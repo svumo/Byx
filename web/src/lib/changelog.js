@@ -6,6 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
+  { date: "2026-12-15", kind: "fix", text: "Version 2.1.1: every project in your project folders is listed, also on a big or slow disk, and the help pages say exactly what chat history is read." },
   { date: "2026-12-14", kind: "new", text: "Version 2.1.0: the first run finds your local projects, git or not, from your folders and chat history; Browse… opens your system's folder window; Spaces group chats your way; Move to project can make a new project." },
   { date: "2026-12-13", kind: "new", text: "Version 2.0.2: a machine tree in Fleet with folders, right-click menus, chat preview, a way back to your chat, and a tidier sidebar and chat header." },
   { date: "2026-12-09", kind: "new", text: "Version 2.0.1: a switch in Settings to allow Bypass perms on the desktop app, and security fixes for passkeys, the live browser and saved provider keys." },
