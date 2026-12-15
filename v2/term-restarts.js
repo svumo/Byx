@@ -7,13 +7,15 @@
 //   const restarts = createRestarts({ terms, bad, sleep, log, hasTranscript, update, modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs });
 //   restarts.model(t, w, m, status) -> { op: "model", model, changed }       status: the terminal's chat status (statusOf)
 //   restarts.mode(t, w, m, status)  -> { op: "mode", mode, restarted }
-//   restarts.started(t, w, mode)    a chat that was just created in Auto: one footer read after its first ready, the same note (v2_term_mode_note) when it is not in Auto
-//   restarts.leftAuto(w, t, real)   the footer follow saw a chat acked as Auto leave it by itself: one note, only within the first seconds
+//   restarts.started(t, w, mode)    a chat that was just created or resumed in Auto (mode is what was asked for, not what followMode has recorded since): one footer read after its first
+//                                   ready, the same note (v2_term_mode_note) once when it is not in Auto
+//   restarts.leftAuto(w, t, real)   the footer follow saw a chat acked as Auto leave it: one note, only within the first seconds and only when the person pressed no key in the Terminal tab
 //   restarts.busy(id)               true while a model or mode change is in flight for that terminal (nothing else may type into it)
 //   restarts.pending(id)            { mode?, model? } waiting to go in (asked for while the terminal worked, waited for an answer or started), or null
 // A change asked for while the terminal is busy (OPS.changeWaits) is not refused: it is queued and acked { queued: true }. A mode then goes in live with Shift+Tab as soon as
 // Claude is working without a question on the screen (the footer line says when the wanted mode is reached; no restart, the turn carries on). Whatever is still owed when
-// the terminal goes idle is applied the usual way (a mode restarts, a model is typed as /model).
+// the terminal goes idle is applied the usual way (a mode restarts, a model is typed as /model). Auto never goes in or out with Shift+Tab (whether Auto is in the cycle depends on the
+// account and Claude Code version, so a press cannot be proven safe): it always waits for the restart at idle, which also reads back whether Auto took.
 const OPS = require("./term-ops");
 const { screenText, parseDialog } = require("./raw-dialog");
 
@@ -25,6 +27,9 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
   // footer follow (leftAuto, called by the bridge's followMode) says so once when the chat leaves Auto on its own within autoWatchMs. No polling of its own.
   const autoAt = new Map();             // terminal id -> when it was acked as Auto
   const armAuto = (t) => { autoAt.set(t.id, Date.now()); };
+  // A chat that was started or resumed in Auto and has not had its one footer read yet: terminal id -> a token. The bridge tick (followMode) records the real mode while the chat is still
+  // starting, so t.permissionMode cannot say any more what was asked for; this does. A change of mode by the person (mode()) or a newer start replaces the token and so cancels the read.
+  const askedAuto = new Map();
   // The note for a chat's subscribers (the ack of the person's own click is not enough: a queued change, a chat that was just started and a late drop have no ack to carry it).
   const say = (w, t, real, wanted) => { try { notify(w, { type: "v2_term_mode_note", id: t.id, mode: real, wanted, notAvailable: true }); } catch (e) { log("terminal bridge: " + t.id + ": mode note: " + String((e && e.message) || e).slice(0, 120)); } };
   const settled = (id) => {
@@ -99,7 +104,7 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
   }
   async function mode(t, w, m, status) {
     const c = OPS.checkMode(m.mode, allowBypass(), t.account); if (!c.ok) throw bad(c.error);
-    autoAt.delete(t.id);                                                  // a new change replaces whatever was being watched
+    autoAt.delete(t.id); askedAuto.delete(t.id);                          // a new change replaces whatever was being watched or still to be read
     if (t.p && OPS.changeWaits(status) && statusNow) { queue(t, "mode", c.mode); return { op: "mode", mode: c.mode, queued: true, ...(m.answered ? { answered: true } : {}) }; }
     const why = OPS.changeBlocked("mode", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
@@ -152,13 +157,17 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
     return { op: "mode", mode: c.mode, restarted: true };
   }
 
-  // A chat that was STARTED in Auto (New chat, v2_term_create) gets the same single footer read after its first ready, and the same note when Claude Code is not in Auto.
-  // Claude Code only. Nothing is waited for by the caller: the read runs on its own, and a footer that is not on the screen says nothing.
+  // A chat that was STARTED in Auto (New chat, v2_term_create), or RESUMED after it was set to Auto while stopped (v2_term_resume), gets one footer read after its first ready, and the
+  // same note when Claude Code is not in Auto. `mode` is what was asked for. Claude Code only. Nothing is waited for by the caller: the read runs on its own, and a footer that is not
+  // on the screen says nothing. The bridge tick may already have recorded the real mode while the chat was starting; that does not matter, only what was asked for is compared.
   function started(t, w, mode) {
     if (mode !== "auto" || !footerMode || OPS.modelIsFlag(t.account)) return;
+    const token = {}; askedAuto.set(t.id, token);
     (async () => {
-      try { await terms.waitReady(t, { timeoutMs: restartReadyMs }); } catch { return; }
-      if (t.permissionMode !== "auto" || restarting.has(t.id) || !t.p) return;           // the person already moved on (another mode, a restart) or it stopped
+      try { await terms.waitReady(t, { timeoutMs: restartReadyMs }); } catch { if (askedAuto.get(t.id) === token) askedAuto.delete(t.id); return; }
+      if (askedAuto.get(t.id) !== token) return;                                       // the person moved on (another mode, a restart) or a newer start took over
+      askedAuto.delete(t.id);
+      if (restarting.has(t.id) || !t.p) return;                                         // a change is in flight, or it stopped
       const real = await footer(t).catch(() => null);
       if (real && real !== "auto") {
         try { terms.setPermissionMode(t.id, real); } catch { return; }
@@ -166,11 +175,12 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
       } else armAuto(t);
     })().catch((e) => log("terminal bridge: " + t.id + ": mode read after start: " + String((e && e.message) || e).slice(0, 120)));
   }
-  // The footer follow (terminal-bridge.js followMode) saw a chat that was acked as Auto leave Auto by itself: say so once if it was within the first seconds.
+  // The footer follow (terminal-bridge.js followMode) saw a chat that was acked as Auto leave Auto: say so once, but only when it fell back by itself within the first seconds. A key the
+  // person pressed in the Terminal tab since the ack (terms.write person: true stamps t.lastInputAt) is the likelier cause, so that ends the watch without a word.
   function leftAuto(w, t, real) {
     const at = autoAt.get(t.id); if (at == null) return false;
     autoAt.delete(t.id);
-    if (Date.now() - at > autoWatchMs) return false;
+    if (Date.now() - at > autoWatchMs || (t.lastInputAt || 0) >= at) return false;
     say(w, t, real, "auto"); return true;
   }
 
@@ -185,21 +195,19 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
   // The footer's mode, read twice in a row the same (a half-painted frame says nothing); null when there is no footer on the screen.
   async function footer(t) { const a = footerMode(t); if (!a) return null; await sleep(120); return footerMode(t) === a ? a : null; }
   // Shift+Tab cycles Claude Code's permission modes while it works (bypass is in the cycle only when it was launched with --allow-dangerously-skip-permissions).
-  // The cycle does not always have the wanted mode in it (Auto is missing on an account or Claude Code version without it). The mode the chat had is remembered: once the cycle
-  // comes back to it without reaching the wanted one, stop there. The chat is then in the mode it had, never in one the person did not choose, and the change is left to the
-  // restart at idle (which also reads back whether the wanted mode took).
+  // Auto is never switched this way, in or out: whether it is in the cycle depends on the account and the Claude Code version, and the footer can lag a press, so there is no way to
+  // prove a press leaves the chat in a mode somebody chose. It is left to the restart at idle (mode()), which also reads back whether the wanted mode took.
   // -> true once the footer shows the wanted mode. Copilot and Codex have no such key here: false.
   async function liveMode(t, w, want) {
     if (!footerMode || OPS.modelIsFlag(t.account)) return false;
+    if (want === "auto" || t.permissionMode === "auto" || w.permMode === "auto") return false;
     lock(t);
     try {
-      let start = null;
-      for (let i = 0; i < 8; i++) {
-        let now = await footer(t);
-        for (let k = 0; !now && start && k < 2; k++) { await sleep(liveStepMs); now = await footer(t); }      // half-way round the cycle a frame that is not readable is waited out, not given up on
+      for (let i = 0; i < 7; i++) {
+        const now = await footer(t);
         if (!now) return false;
-        if (now === want) { w.permMode = want; try { if (typeof terms.noteMode === "function") terms.noteMode(t.id, want); else terms.setPermissionMode(t.id, want); } catch { /* recorded by followMode later */ } if (want === "auto") armAuto(t); return true; }
-        if (start === null) start = now; else if (now === start) return false;      // all the way round, no such mode: back where it was
+        if (now === want) { w.permMode = want; try { if (typeof terms.noteMode === "function") terms.noteMode(t.id, want); else terms.setPermissionMode(t.id, want); } catch { /* recorded by followMode later */ } return true; }
+        if (now === "auto" && i === 0) return false;                                // the chat is in Auto although the record says otherwise: no key
         terms.write(t.id, "\x1b[Z");
         await sleep(liveStepMs);
       }

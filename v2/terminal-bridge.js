@@ -197,8 +197,14 @@ function createBridge(o) {
   const bypassOn = () => (o.allowBypass != null ? !!o.allowBypass : terms.allowBypass === true);      // BYX_ALLOW_BYPASS=1 on the terminals (terminals.js); off by default
   const modeList = () => OPS.modesFor(bypassOn());                                                  // the permission modes the page may offer
   // The names of the accounts a terminal can be started on (accounts.js), each with the permission modes that account may be given (a Linked Server's chat is offered only these; this
-// computer's own account table knows nothing about another Server's accounts). Nothing here asks anyone's login status.
-const accountRows = () => accounts().map((name) => ({ name, modes: modeList().filter((m) => OPS.checkMode(m, bypassOn(), name).ok) }));
+  // computer's own account table knows nothing about another Server's accounts). Nothing here asks anyone's login status. Worked out once and kept until the account list, the table's
+  // version or the Bypass switch changes (v2_term_list asks for it often, and a mode check reads the account's folder), and at most a minute: a hand edit of a folder's routing shows up then.
+  let rowsKey = "", rowsAt = 0, rowsVal = [];
+  const accountRows = () => {
+    const names = accounts(), bypass = bypassOn(), key = (ACC.snapshot().version || 0) + "|" + bypass + "|" + names.join("\n"), at = now();
+    if (key !== rowsKey || at - rowsAt > 60000) { rowsKey = key; rowsAt = at; rowsVal = names.map((name) => ({ name, modes: OPS.modesFor(bypass).filter((m) => OPS.checkMode(m, bypass, name).ok) })); }
+    return rowsVal.map((r) => ({ name: r.name, modes: [...r.modes] }));
+  };
 
   // ---- operations. Each returns the ws reply (without rid) or throws a BridgeError.
   const need = (id, { running = false } = {}) => {

@@ -109,3 +109,14 @@ test("a chat on a Linked Server is offered only the modes its own Server lists f
   assert.deepEqual(values(C.modeItems("default", global, "", null)), ["plan", "default", "acceptEdits", "auto"], "no list of its own: the server's list, as before");
   assert.equal(C.modeRefusal("mode must be one of plan, default", "auto"), "Auto is not available for this chat's account on this Server."); assert.equal(C.modeRefusal("the terminal is gone", "auto"), "the terminal is gone");
 });
+
+test("chatModeItems: the Server's own list for the account decides a Linked Server's chat; a Server that sends none, or a chat with no account, falls back to this computer's lookup and the global list", async () => {
+  const C = await lib("termControls.js"), values = (items) => items.map((i) => i.value), withAuto = ["plan", "acceptEdits", "auto", "default"], olderList = ["plan", "acceptEdits", "default"];
+  const accounts = [{ name: "cp", modes: ["plan", "default"] }, { name: "old" }];
+  assert.deepEqual(values(C.chatModeItems("default", withAuto, accounts, "cp", true, "claude")), ["plan", "default"], "the Server listed it: exactly that, whatever this computer calls the account");
+  assert.deepEqual(values(C.chatModeItems("default", olderList, accounts, "old", true, "copilot")), ["plan", "default"], "no per-account list: this computer's kind and the global list; no Auto, and no Edits allowed for a Copilot name");
+  assert.deepEqual(values(C.chatModeItems("default", withAuto, accounts, "old", true, "copilot")), ["plan", "default"], "a Server that lists Auto globally but nothing per account: a Copilot kind still gets no Auto");
+  assert.deepEqual(values(C.chatModeItems("default", withAuto, accounts, "", true, "claude")), ["plan", "default", "acceptEdits", "auto"], "a chat with no account: the lookup said Claude, so as before");
+  assert.deepEqual(values(C.chatModeItems("default", withAuto, null, "x", true, "codex")), ["plan", "default"], "no accounts at all (an older Server)");
+  assert.deepEqual(values(C.chatModeItems("default", withAuto, accounts, "cp", false, "claude")), ["plan", "default"], "this computer's own chat is read the same way");
+});

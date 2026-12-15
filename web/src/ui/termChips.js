@@ -4,19 +4,15 @@
 import { clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, menu, segmented } from "../components.js";
-import { modelItems, modeItems, accountModes, modelChipLabel, modeLabel, changeBlocked, changeWaits, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
+import { modelItems, chatModeItems, modelChipLabel, modeLabel, changeBlocked, changeWaits, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
 import { modelKind } from "../lib/accounts.js";
 import { accountColor } from "../lib/group.js";
 
 /** v: the chat view's shared state and actions (viewContext in termView.js). composer: its chipsEl is the row this draws. */
 export function createTermChips(v, { composer }) {
   const lastAgent = new Map();      // terminal id -> its last mode that was not plan (Agent goes back to it; R9)
-  // The rows of the mode menu for a chat. A chat on a Linked Server (v.accounts is set) runs on that Server's account, which this computer's account table knows nothing about (the same
-  // name can be another kind here): no kind is looked up for it, and it is offered exactly the modes that Server lists for the account (v2_term_list accounts[].modes).
-  const modeRows = (s) => {
-    const st = (v.getState && v.getState()) || {}, own = accountModes(st.termAccounts, s.account || "");
-    return modeItems(s.permissionMode, own || st.termModes, v.accounts ? "" : modelKind(s.account || ""), own);
-  };
+  // The rows of the mode menu for a chat (termControls.js chatModeItems): on a Linked Server (v.accounts is set) that Server's own list for the chat's account decides when it sent one.
+  const modeRows = (s) => { const st = (v.getState && v.getState()) || {}; return chatModeItems(s.permissionMode, st.termModes, st.termAccounts, s.account || "", !!v.accounts, modelKind(s.account || "")); };
   // Agent | Plan (spec 5.6 item 12): Plan is the plan permission mode, Agent the mode it had before. A change goes through today's mode change (the terminal
   // restarts in the new mode and the conversation carries on); while a turn runs it is refused with today's words.
   function planSeg(s, kind, modeWhy) {

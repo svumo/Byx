@@ -35,6 +35,14 @@ export const modeItems = (current, modes, kind, only) => MODE_CHOICES.filter((m)
  *  computer's account table (accounts.js) knows nothing about that Server's accounts, and the same name can be another kind here. Pass the result as modeItems' `only`. */
 export const accountModes = (accounts, name) => { const row = (accounts || []).find((a) => a && a.name === name); return row && Array.isArray(row.modes) ? row.modes : null; };
 
+/** The mode menu rows of a chat. `linked`: the chat runs on a Linked Server. Only when that Server listed the modes of the chat's account (v2_term_list accounts[].modes) is no kind looked up and
+ *  the menu is exactly that list. An older Server (no per-account list) or a chat with no account has no such row: then this computer's own lookup (`localKind`, modelKind() of the
+ *  account) and the global list decide, as they did before per-account lists existed. */
+export const chatModeItems = (current, globalModes, termAccounts, account, linked, localKind) => {
+  const own = accountModes(termAccounts, account || "");
+  return modeItems(current, own || globalModes, linked && own ? "" : localKind, own);
+};
+
 /** A Server's refusal of a mode ("mode must be one of plan, default") in plain words; any other error is returned as it came. */
 export const modeRefusal = (error, wanted) => (/mode must be one of/i.test(String(error || "")) ? modeLabel(wanted) + " is not available for this chat's account on this Server." : error);
 

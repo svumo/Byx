@@ -10,8 +10,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - A chat on a Linked Server is offered only the permission modes that Server lists for its account, and a Server that refuses a mode says so in plain words.
 
 ### Fixed
-- Picking Auto while Claude works, on an account or Claude Code version without Auto, no longer leaves the chat in another mode (such as Edits allowed) for the rest of the turn: the Shift+Tab cycle stops where it started and the change waits for the restart.
-- A new chat started with Auto on a Copilot, Codex or provider account (an older client) now starts in Asks first and the chip says so.
+- Picking Auto while Claude works no longer presses Shift+Tab, and neither does leaving Auto: the change waits until the chat is idle and is then made by the restart, so a chat is never left in a mode nobody picked. Plan, Edits allowed and Bypass switch as before.
+- A chat started in Auto, or resumed after it was set to Auto, on an account without Auto now says so once even when the chat is slow to start.
+- Any new chat started with Auto on a Copilot, Codex or provider account, whichever way it is asked for (the console, the HTTP API), starts in Asks first and the chip says so.
+- Pressing Shift+Tab yourself in the Terminal tab just after a chat was put in Auto no longer shows "Auto is not available".
+- A chat on a Linked Server whose Server lists no modes per account is offered only the modes this computer's own lookup allows.
 
 ## [2.1.1] - 2026-12-15
 
