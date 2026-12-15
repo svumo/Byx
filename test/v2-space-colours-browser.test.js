@@ -48,7 +48,9 @@ test.before(async () => {
   await new Promise((res, rej) => { let s = ""; fake.stdout.on("data", (d) => { s += d; if (s.includes("fake Byx on")) res(); }); fake.on("exit", (c) => rej(new Error("fake server exited " + c))); });
   origin = "http://127.0.0.1:" + port;
   profile = fs.mkdtempSync(path.join(tmp, "profile-"));
-  browser = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", "about:blank"], { stdio: "ignore" });
+  browser = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
+    // headless Chromium reports (hover: none) and no fine pointer, which keeps every dots button on screen and hides the real desktop path; Emulation.setEmulatedMedia has no hover or pointer feature, so the browser itself is told it has a mouse (hover 2 = hover, pointer 4 = fine)
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4", "about:blank"], { stdio: "ignore" });
   let ws = null; for (let i = 0; i < 200 && !ws; i++) { await sleep(100); try { const l = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n"); if (l[1]) ws = "ws://127.0.0.1:" + l[0].trim() + l[1].trim(); } catch { /* not yet */ } }
   if (!ws) throw new Error("Chrome did not start");
   cdp = await connect(ws, { timeoutMs: 30000 });
@@ -88,6 +90,18 @@ async function page(route, w, h, theme = "dark") {
   P.pick = async (label) => { const it = await settle(() => ev("__h.item(" + JSON.stringify(label) + ")"), (v) => v, 5000); assert.ok(it, "no menu item " + label + ": " + JSON.stringify(await ev("__h.menu()"))); await click(it); };
   P.colour = async (name, label, how = "dots") => { if (how === "dots") await P.dots(name); else await P.rclick(name); await P.pick("Colour"); await waitFor("document.querySelector('.menu-title')"); await P.pick(label); };
   P.icon = (name) => ev("__h.icon(" + JSON.stringify(name) + ")");
+  P.rowRect = (name) => ev("__h.c(__h.row(" + JSON.stringify(name) + "))");
+  // the keyboard way in: focus the row's name, Tab to the dots button (it shows while the row has focus inside), Enter, then down to Colour and Enter
+  P.keyColour = async (name) => {
+    await ev("__h.row(" + JSON.stringify(name) + ").querySelector('.ph-name').focus()"); assert.ok(await ev("document.activeElement.classList.contains('ph-name')"), "the row's name has focus");
+    await key("Tab", 9); assert.ok(await ev("document.activeElement.classList.contains('pl')"), "Tab reaches the dots button");
+    await key("Enter", 13, { text: "\r" }); await waitFor("!!document.querySelector('.menu')");
+    await key("ArrowDown", 40); assert.equal(await ev("document.activeElement.querySelector('.menu-l').textContent"), "Colour", "Down reaches Colour");
+    await key("Enter", 13, { text: "\r" }); await waitFor("document.querySelector('.menu-title')");
+  };
+  // the colour picker that "Custom colour…" makes (an invisible input the browser's own picker opens from): where it was put, read the moment it is added
+  P.watchPicker = () => ev("window.__picks = []; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList && n.classList.contains('pc-pick')) { const r = n.getBoundingClientRect(); window.__picks.push({ l: r.left, t: r.top }); } }).observe(document.body, { childList: true }); true");
+  P.picks = () => ev("window.__picks || []");
   P.newSpace = async (name) => {
     const hd = await ev("__h.c(document.querySelector('.sb-sec--spaces'))"); await move(hd.x, hd.y); await sleep(150);
     const plus = await ev("__h.c(document.querySelector('.sb-sec--spaces .sb-plus'))"); assert.ok(plus && plus.w, "+ on Spaces"); await click(plus);
@@ -97,12 +111,14 @@ async function page(route, w, h, theme = "dark") {
   P.type = (t) => S("Input.insertText", { text: t });
   return P;
 }
+/** How far apart two rects ({l,t,r,b}) are: 0 = they touch or overlap. */
+const gap = (a, b) => ({ dx: Math.max(a.l - b.r, b.l - a.r, 0), dy: Math.max(a.t - b.b, b.t - a.b, 0) });
 const rgbOf = (hex) => { const n = [...Buffer.from(hex.slice(1), "hex")]; return "rgb(" + n.join(", ") + ")"; };
 const idOf = (name) => { const l = savedSpaces().find((e) => e.startsWith("s\t") && e.split("\t")[2] === name); return l && l.split("\t")[1]; };
 
 test("a space's menu: Rename, Colour, Delete (dots and right-click); Red is saved, drawn, kept after a reload and shown selected; Default undoes it; rename keeps it; delete drops it", { skip: SKIP, timeout: 150000 }, async () => {
   fresh();
-  const p = await page("#/new", 1280, 900);
+  const p = await page("#/new", 1280, 900, "dark");
   try {
     await p.waitFor("!!document.querySelector('.sb-sec--spaces')");
     await p.newSpace("Client"); await p.park();
@@ -118,6 +134,7 @@ test("a space's menu: Rename, Colour, Delete (dots and right-click); Red is save
     assert.deepEqual(m.cut, [], "no label or hint is cut off in the colour menu: " + JSON.stringify(m.cut));
     assert.equal(m.items.at(-1).hint, "theme"); assert.equal(m.items.find((i) => i.sel === "true").l, "Default", "Default is the selected one with no colour");
     assert.ok(m.rect.l >= 0 && m.rect.t >= 0 && m.rect.r <= 1280 && m.rect.b <= 900, "the menu is on screen");
+    { const row = await p.rowRect("Client"), g = gap(m.rect, row); assert.ok(g.dx <= 24 && g.dy <= 24, "the menu is beside the row, not in a corner: " + JSON.stringify(m.rect)); }
     await p.pick("Red");
     const id = await until(async () => idOf("Client"), (v) => v, "the space is saved");
     await until(async () => savedSpaces(), (s) => s.includes("k\t" + id + "\t" + NAMED.Red), "saved as a k entry");
@@ -144,6 +161,39 @@ test("a space's menu: Rename, Colour, Delete (dots and right-click); Red is save
     await p.dots("Client work"); await p.pick("Delete"); assert.ok(await p.ev("!!__h.row('Client work')"), "the first press only arms it");
     await p.pick("Click again to delete");
     await until(() => p.ev("__h.spaces()"), (s) => s.length === 0, "the space is gone"); await until(async () => savedSpaces(), (s) => s.length === 0, "the colour went with the space");
+  } finally { await p.close(); }
+});
+
+test("a desktop with a mouse, the hover rules really in force (hover: hover, pointer: fine): the colour menu and the custom colour picker open beside the Space row, from the dots, a right-click and the keyboard", { skip: SKIP, timeout: 150000 }, async () => {
+  fresh();
+  const p = await page("#/new", 1280, 900, "dark");
+  try {
+    assert.equal(await p.ev("matchMedia('(hover: hover)').matches"), true, "the page really has hover");
+    assert.equal(await p.ev("matchMedia('(pointer: fine)').matches"), true, "the page really has a fine pointer");
+    await p.waitFor("!!document.querySelector('.sb-sec--spaces')");
+    for (const n of ["Alpha", "Beta", "Client"]) await p.newSpace(n);
+    await p.park();
+    assert.equal(await p.ev("getComputedStyle(__h.row('Client').querySelector('.pl')).display"), "none", "the dots button is hidden unless its row is hovered or has focus");
+    const rc = (await p.rowRect("Client"));
+    for (const how of ["dots", "right-click", "keyboard"]) {
+      await p.park();
+      if (how === "dots") { await p.dots("Client"); await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); }
+      else if (how === "right-click") { await p.rclick("Client"); await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); }
+      else await p.keyColour("Client");
+      const m = await p.menu(), row = await p.rowRect("Client");
+      assert.equal(m.title, "Client: colour", how);
+      const g = gap(m.rect, row);
+      assert.ok(g.dx <= 24 && g.dy <= 24, how + ": the colour menu is beside the row (menu " + JSON.stringify(m.rect) + ", row " + JSON.stringify({ l: row.l, t: row.t, r: row.r, b: row.b }) + ")");
+      assert.ok(m.rect.l > 8 || m.rect.t > 8, how + ": not in the window's top-left corner");
+      // "Custom colour…": the input the browser's picker opens from is put under the row, 24px in
+      await p.watchPicker(); await p.pick("Custom colour…");
+      const picks = await until(() => p.picks(), (v) => v.length > 0, how + ": the picker input is added");
+      const now = await p.rowRect("Client");
+      assert.ok(Math.abs(picks[0].l - (now.l + 24)) <= 3 && Math.abs(picks[0].t - now.b) <= 3, how + ": the picker input is at the row (input " + JSON.stringify(picks[0]) + ", row left " + now.l + " bottom " + now.b + ")");
+      assert.deepEqual(rc && Math.round(now.t), Math.round(rc.t), "the row did not move");
+      await p.ev("document.querySelectorAll('.pc-pick').forEach((e) => e.remove())");
+      await until(async () => (await p.ev("!!document.querySelector('.menu')")) === false, (v) => v, how + ": the menu is closed");
+    }
   } finally { await p.close(); }
 });
 

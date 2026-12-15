@@ -42,9 +42,11 @@ export function createSidebarSpaces(sb, rows) {
   }
 
   function rowMenu(anchor, sp, at) {
+    // the dots button is hidden (display: none) unless its row is hovered or has focus, so once the first menu has taken the pointer and the focus it measures as an empty rect: the colour menu and its picker hang off the row
+    const rowEl = anchor.closest(".ph") || anchor;
     menu(anchor, [{ label: "Rename", value: "rename" }, { label: "Colour", value: "colour", hint: "folder icon" }, { label: "Delete", value: "delete", hint: "chats stay", arm: "Click again to delete" }], (it) => {
       if (it.value === "rename") return rows.askSpaceName("Rename space", sp.name, (name) => sb.setLayout({ spaces: renameSpace(saved(), sp.id, name) }));
-      if (it.value === "colour") return colourMenu(anchor, { title: sp.name + ": colour", current: sp.color || "", customs: customColors(sb.layout()), at, onSet: (hex) => sb.setLayout({ spaces: setSpaceColor(saved(), sp.id, hex || null) }) });
+      if (it.value === "colour") return colourMenu(rowEl, { title: sp.name + ": colour", current: sp.color || "", customs: customColors(sb.layout()), at, onSet: (hex) => sb.setLayout({ spaces: setSpaceColor(saved(), sp.id, hex || null) }) });
       opened.delete(sp.id); keepOpened();
       sb.setLayout({ spaces: deleteSpace(saved(), sp.id) });
     }, { at });

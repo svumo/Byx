@@ -9,6 +9,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Auto is in the permission picker for Claude chats, in New chat and on a running chat's mode chip. If the account or Claude Code version has no Auto, the chip shows the mode the chat is really in and says so. A chat on a Linked Server is offered only the modes that Server lists for its account.
 - Each space can have its own colour: open its menu, pick Colour, and its folders icon takes that colour.
 - Each space can have its own colour: open its menu, pick Colour, and its folder icon takes that colour.
+- Each space can have its own colour: open its menu, pick Colour, and its folder icon takes that colour. If a device is still on an older version, changing a space there (rename, or moving a chat) saves the list without the colours, so update every device.
 
 ### Fixed
 - Edits allowed or Auto asked for through the API on a Copilot or Codex account now starts in Asks first.
