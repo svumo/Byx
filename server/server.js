@@ -13,7 +13,7 @@ const { createEarlierHistory } = require("./earlier-history");
 const { createLibrary } = require("./library");
 const { createChatStarter } = require("./chat-start");
 const { createProject, sameFolder } = require("./projects");
-const { discoverProjects } = require("./discover");
+const { discoverProjects, NO_LIMIT } = require("./discover");
 const { isInside } = require("./paths");
 const { createServers } = require("./servers");
 const { readBody, sendJson, replyError, needPost } = require("./http-kit");
@@ -134,7 +134,7 @@ const WT_ROOT = process.env.BYX_WT_ROOT || OWN.worktrees;      // Byx's own work
 const MCP_FILE = process.env.BYX_MCP || OWN.mcp;      // the MCP servers list (mcp.js): ~/.byx/mcp.json on a Server, <data>/mcp.json on the desktop profile
 let projCache = { at: 0, v: [] };
 const discover = (more) => discoverProjects(FOLDERS.roots(), { skip: [WT_ROOT], home: HOME, picked: FOLDERS.picked(), hidden: FOLDERS.hidden(), ...more });
-const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: discover({ listOnly: true }).projects }; return projCache.v; };
+const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: discover({ listOnly: true, budget: NO_LIMIT }).projects }; return projCache.v; };
 let lastFound = [];      // what the last discovery offered: add-many takes a chat's folder from it even when the folder has no project file
 // ---- Terminals: real interactive `claude` sessions in pseudo-terminals Byx owns (terminals.js; the v2 console is web/src/ui/termView.js).
 // Done-detection and replies come from Claude Code hooks, not screen scraping. New chats are made through the console's own v2_term_create message (v2/terminal-bridge.js).
@@ -338,7 +338,7 @@ const ROUTES = createRouter([
   { path: "/api/projects/folders", write: true, handler: (req, res) => {
     readBody(req, { limit: 400000 }).then((m) => {      // add-many carries a list of paths
       const op = m && m.op, p = m && m.path;
-      const addMany = () => { const byItself = discover({ listOnly: true, picked: [], hidden: [] }).projects; return FOLDERS.addMany(m, { auto: (d) => byItself.some((x) => sameFolder(x.path, d)), found: (d) => lastFound.some((x) => sameFolder(x.path, d)) }); };
+      const addMany = () => { const byItself = discover({ listOnly: true, picked: [], hidden: [], budget: NO_LIMIT }).projects; return FOLDERS.addMany(m, { auto: (d) => byItself.some((x) => sameFolder(x.path, d)), found: (d) => lastFound.some((x) => sameFolder(x.path, d)) }); };
       const turnOnGit = () => FOLDERS.turnOnGit(p, { listed: (d) => projScan().find((x) => sameFolder(x.path, d)) || null, by: String(req.headers["tailscale-user-login"] || "you") });
       const r = op === "add-root" ? FOLDERS.addRoot(p) : op === "remove-root" ? FOLDERS.removeRoot(p) : op === "remove-extra" ? FOLDERS.removeExtra(p)
         : op === "add-extra" ? FOLDERS.addExtra(p, { listed: (dir) => projScan().some((x) => isInside(dir, x.path)) })

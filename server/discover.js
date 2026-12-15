@@ -12,7 +12,8 @@
 const fs = require("fs"), os = require("os"), path = require("path");
 const { chatFolders } = require("./chat-folders");
 
-const DEFAULT_BUDGET = Object.freeze({ folders: 3000, files: 20000, ms: 2000 });
+const DEFAULT_BUDGET = Object.freeze({ folders: 3000, files: 20000, ms: 2000 });      // for the offer list (first run, Settings), which walks a whole home folder
+const NO_LIMIT = Object.freeze({ folders: Infinity, ms: Infinity });                   // for the everyday list: a project it leaves out is "unknown project"
 const PROJECT_FILES = new Set(["package.json", "Cargo.toml", "pyproject.toml", "go.mod", "CLAUDE.md", "AGENTS.md"]), PROJECT_EXT = /\.(sln|csproj)$/i;
 
 function branchOf(gitDir) {
@@ -185,4 +186,4 @@ function addHistory(found, folders, { roots, home, never, homeSkip }) {
   }
 }
 
-module.exports = { discoverProjects, DEFAULT_BUDGET, gitDirsOf, branchOf, folderKey, checkFolder, projectSignals };
+module.exports = { discoverProjects, DEFAULT_BUDGET, NO_LIMIT, gitDirsOf, branchOf, folderKey, checkFolder, projectSignals };
