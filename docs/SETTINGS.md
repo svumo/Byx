@@ -102,6 +102,16 @@ Each chat can be made bigger or smaller on its own, from 50% to 200% in 10% step
 - **Outside a chat** (the focus and the pointer both off every chat: the sidebar, Settings, the Library) the browser's own page zoom works as usual. In a split view each window zooms on its own, and a chat moved to the other window keeps its level.
 - **Where it is kept:** per chat, in this browser only (`localStorage`, key `byx.v2.zoom`), for the 200 most recently zoomed chats; a chat at 100% takes no space. A chat on a Linked Server is kept apart from a local chat with the same number, and a new chat that reuses the number of a removed one starts at 100%. It is not synced to other browsers or devices. With browser storage blocked, zoom still works until the page is reloaded.
 
+## Sound
+
+**Settings › Notifications › Sound** can play a short, soft chime in the open Byx window (Byx Desktop or the web console) when a chat finishes its turn, needs you or fails. It is off until you turn on **Play a sound when a chat finishes**.
+
+- **When it plays:** when a chat you can see in the list goes from working to idle, to "needs you" or to failed. Not when Byx loads or reloads, not for chats that were already stopped, and not for older changes when you turn the switch on. Several chats ending together, or within 1.5 seconds of each other, play one chime.
+- **The chat you are looking at:** it stays quiet while its window is in front and has the keyboard focus. Turn on **Also for the chat I'm viewing** (shown while the main switch is on) to hear it too.
+- **Play test sound** plays the chime now, and also lets the page start audio (a browser keeps sound silent until the page has had one click).
+- **Where it is kept:** on this device only (`localStorage`, key `byx.v2.doneSound`), not on the Server and not synced. The sound is made by the page, with no sound file and no volume setting: the system volume decides. Two tabs of one browser play a change once. On another device, turn it on there too.
+- **Limits:** it plays only while a Byx window is open. Platform notes are in [platform-differences.md](platform-differences.md#sound).
+
 ## Memory
 
 Node runs the engine's TypeScript files (`src/**/*.ts`) by stripping their types itself, and the stripper it loads for that (WebAssembly) costs about 35 MB of idle memory. Pre-stripping them once into a cache avoids it: on Linux with Node 24 idle goes from about 110 MB RSS (55 MB private) to about 74 MB (24 MB private), and to about 70 MB (19 MB private) with the V8 size flags too. `npm run idle-rss` measures it on your machine (Linux and macOS). Byx Desktop uses both; a Server pre-strips by default and takes the size flags when you ask.

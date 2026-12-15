@@ -78,6 +78,15 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 - **Browse… for a project folder.** Byx Desktop opens the system's own folder dialog: File Explorer's on Windows, Finder's on macOS, a GTK dialog on
   Linux. A console in a browser has no dialog for the Server's disk, so it opens Byx's folder sheet (projects, folders recent chats ran in, a path box).
 
+## Sound
+
+The optional chime (Settings › Notifications › Sound, [SETTINGS.md](SETTINGS.md#sound)) is made with Web Audio in the page, so it depends on the webview or browser.
+
+- **Linux Desktop (WebKitGTK)** needs the GStreamer base plugins installed for Web Audio (on Debian and Ubuntu, `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`). Without them the test button is silent.
+- **Browsers** may stay silent until you click the page once; **Play test sound** does that. A browser tab in the background may play the chime late, because the browser slows its timers.
+- **Byx Desktop** plays no sound while the window is closed to the tray: the chime belongs to the open window.
+- Windows, macOS and Linux Desktop each use the system's sound output and volume. macOS and Linux Desktop were not tried by hand when this was added.
+
 ## The Desktop installers
 
 **Byx Setup** (`Byx-Setup.exe`, `desktop/setup/`) is Windows only: a branded window in front of Byx Desktop's NSIS installer. macOS and Linux keep

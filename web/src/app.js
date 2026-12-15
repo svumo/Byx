@@ -41,6 +41,8 @@ import { setMentionSource } from "./ui/mention.js";
 import { composerFiles, setAttachOpener } from "./ui/composer.js";
 import { filesOf } from "./lib/fileAttach.js";
 import { seen } from "./lib/seen.js";
+import { createDoneSound, readSoundPrefs } from "./lib/doneSound.js";
+import { playChime, unlockAudio } from "./lib/chime.js";
 import { transportMode } from "./lib/transport.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteSeenTerms, remoteKeep, remoteKeepBase, remoteCounts, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
@@ -400,6 +402,9 @@ export function start(root) {
   }, true);
   function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(connBar.el, linkBar.el, phoneTabs.el, views[key].el); } refreshBackChat(views[key].el); }
 
+  const doneSound = createDoneSound();
+  unlockAudio(document);
+
   function render(st) {
     connBar.update(st); paintPreview(st); linkBar.update(st);
     const r = st.route;
@@ -430,7 +435,12 @@ export function start(root) {
     const onScreen = key === "term" || key === "remote" ? [r.id] : key === "mux" ? muxGroups(st.mux).map((g) => g.active).filter(Boolean) : [];
     // one list for ready: this computer's terminals and the connected Linked Servers' chats (same ids as their rows); a Server that is away, or a list that has not arrived, keeps what it had (remoteKeep)
     const remoteSeen = st.switching ? { keep: remoteKeep(st.machines, st.machinesLoaded, st.termsLoaded), keepBase: remoteKeepBase(st.machines, st.machinesLoaded) } : {};
-    seen.observe(st.switching ? [...st.v2terms, ...remoteSeenTerms(st.machines)] : st.v2terms, onScreen, document.visibilityState !== "hidden", { ...remoteSeen, complete: st.termsLoaded && (!st.switching || st.machinesLoaded) });
+    const seenTerms = st.switching ? [...st.v2terms, ...remoteSeenTerms(st.machines)] : st.v2terms;
+    seen.observe(seenTerms, onScreen, document.visibilityState !== "hidden", { ...remoteSeen, complete: st.termsLoaded && (!st.switching || st.machinesLoaded) });
+    // The optional chime when a chat stops working (Settings › Notifications › Sound, this device only): off or not loaded yet, it only keeps up with the statuses, so turning it on dings for nothing old
+    const soundPrefs = st.termsLoaded ? readSoundPrefs() : null;
+    if (!soundPrefs || !soundPrefs.on) doneSound.prime(seenTerms);
+    else if (doneSound.observe(seenTerms, onScreen, document.visibilityState === "visible" && document.hasFocus(), { alsoViewed: soundPrefs.alsoViewed }).length) playChime();
     if (st.switching) toasts.prune((id) => { const x = findRemote(st.machines, id); return !!x && x.chat.status === "needs_you" && x.machine.status === "connected" && !onScreen.includes(id); });
     show(key);
     if (muxOff.matches && (key === "term" || key === "remote") && isMulti(st.mux)) phoneTabs.update(st, r.id); else phoneTabs.hide();
