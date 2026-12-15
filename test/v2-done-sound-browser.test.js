@@ -21,7 +21,8 @@ const free = () => new Promise((r) => { const s = net.createServer().listen(0, "
 // receives (with the time they arrived), and every socket message type.
 const INSTRUMENT = "(" + function () {
   if (window.__audio) return;
-  if (window.__noLocks) Object.defineProperty(Navigator.prototype, "locks", { get() { return undefined; }, configurable: true });      // a page without the Web Locks API (an address that is not a secure context): the storage fallback runs
+  if (window.__noLocks) Object.defineProperty(Navigator.prototype, "locks", { get() { return undefined; }, configurable: true });      // a page without the Web Locks API (an old browser): no claim, the tab plays by itself
+  window.__errs = []; window.addEventListener("error", (e) => window.__errs.push(String(e.message))); window.addEventListener("unhandledrejection", (e) => window.__errs.push(String(e.reason)));
   const A = window.__audio = { ctx: [], starts: [], states: [], stamps: {}, types: [] };
   const Orig = window.AudioContext;
   if (Orig) {
@@ -110,7 +111,7 @@ const send = (id) => driver.send(JSON.stringify({ type: "v2_term_send", id, text
 const chimes = (a) => a.starts.length / 2;
 const total = async (...ps) => { let n = 0; for (const p of ps) n += chimes(await p.audio()); return n; };
 /**
- * What each tab knew when a two-tab test failed: whether the page is in front (focus, visibility), which claim path ran (Web Locks or the storage fallback: "path" in the first trace entry), and every decision
+ * What each tab knew when a two-tab test failed: whether the page is in front (focus, visibility), which claim path ran (Web Locks or none: "path" in the first trace entry), and every decision
  * the sound made with its time (epoch ms, the same clock in all tabs): which chats it found, which it skipped because the tab shows them or another tab does, who won each claim. Printed with the failure.
  */
 async function diag(ps) {
@@ -204,26 +205,25 @@ test("two tabs of one browser, both clicked: each finish plays in exactly one of
   } finally { await one.close(); await two.close(); }
 });
 
-test("the same without the Web Locks API (the storage claim): each finish plays in exactly one tab, and the chat shown in the front tab stays quiet in the back tab", { skip: SKIP, timeout: 600000 }, async () => {
-  const front = await page({ on: true, alsoViewed: false }, { hash: "#/sessions/t1", focus: true, slow: true, noLocks: true });
-  const back = await page({ on: true, alsoViewed: false }, { hash: "#/sessions/t1", focus: false, slow: true, noLocks: true });
+test("a page without the Web Locks API: one tab still plays one chime for each finish and throws nothing", { skip: SKIP, timeout: 180000 }, async () => {
+  const p = await page({ on: true, alsoViewed: false }, { noLocks: true, slow: true });
   try {
-    await withDiag([front, back], async () => {
-      await front.clickBlank(); await back.clickBlank();
-      await front.until(async () => (await front.audio()).ctx.length === 1, "tab 1 audio"); await back.until(async () => (await back.audio()).ctx.length === 1, "tab 2 audio");
-      for (const p of [front, back]) assert.equal(await p.ev("(window.__byxSoundTrace || []).find((e) => e.ev === 'init').path"), "storage", "no Web Locks: the storage claim runs");
-      let n = 0, at = await finishIn("t1", front, back);      // the chat both tabs show, one of them in front: nobody plays it
-      for (const id of ["t4", "t1", "t4"]) {
-        await pastGap(front, at); at = await finishIn(id, front, back);
-        if (id === "t1") { await pastGap(front, at); continue; }
-        n++; await front.until(async () => (await total(front, back)) >= n, id + ": a chime");
-        await pastGap(front, at);
-        assert.equal(await total(front, back), n, id + ": one chime across both tabs (tab 1 " + chimes(await front.audio()) + ", tab 2 " + chimes(await back.audio()) + ")");
+    await withDiag([p], async () => {
+      assert.equal(await p.ev("typeof navigator.locks"), "undefined", "the page has no Web Locks");
+      await p.clickBlank();
+      await p.until(async () => (await p.audio()).ctx.length === 1, "the audio");
+      assert.equal(await p.ev("(window.__byxSoundTrace || []).find((e) => e.ev === 'init').path"), "none", "no Web Locks: no claim");
+      let n = 0;
+      for (const id of ["t1", "t4", "t1"]) {
+        const at = await finishIn(id, p); n++;
+        await p.until(async () => chimes(await p.audio()) >= n, id + ": a chime");
+        await pastGap(p, at);
+        assert.equal(chimes(await p.audio()), n, id + ": one chime, not two");
       }
-      const won = []; for (const p of [front, back]) won.push(...await p.ev("(window.__byxSoundTrace || []).filter((e) => e.ev === 'claim' && e.won).map((e) => e.id)"));
-      assert.deepEqual(won, ["t4", "t4"], "only t4 was played, twice: " + JSON.stringify(won));
+      assert.deepEqual(await p.ev("window.__errs"), [], "no error in the page");
+      assert.equal(await p.ev("Object.keys(localStorage).filter((k) => k.startsWith('byx.v2.dingClaim')).length"), 0, "and no claim entry in storage");
     });
-  } finally { await front.close(); await back.close(); }
+  } finally { await p.close(); }
 });
 
 test("two tabs, one of them with no click yet: the tab that can play plays, and the tab that cannot does not hold the turn", { skip: SKIP, timeout: 180000 }, async () => {

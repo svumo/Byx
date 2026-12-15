@@ -7,11 +7,10 @@ const store = () => {
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), key: (i) => [...m.keys()][i] ?? null, get length() { return m.size; } };
 };
 const T = (id, status) => ({ id, status });
-// locks: null so the storage claim is used (node 24 has a real navigator.locks). The settle time passes on the test's clock (10 ms each), as it does in the page, so a tab that comes after another
-// one has a later claim time.
+// locks: null so no Web Locks API is used unless a test passes a fake one (node 24 has a real navigator.locks). wait() moves the test's clock on by 10 ms.
 const setup = async () => {
   const { createDoneSound } = await lib("doneSound.js"); const clock = { t: 100000 };
-  const mk = (storage = store(), o = {}) => createDoneSound({ storage, now: () => clock.t, locks: null, settleMs: 0, wait: () => { clock.t += 10; return Promise.resolve(); }, ...o });
+  const mk = (storage = store(), o = {}) => createDoneSound({ storage, now: () => clock.t, locks: null, wait: () => { clock.t += 10; return Promise.resolve(); }, ...o });
   return { clock, mk };
 };
 // the Web Locks API as far as the page uses it: request(name, { ifAvailable }, cb); a lock is held until cb's promise settles
@@ -67,33 +66,17 @@ test("two chats finishing in one call are one chime; a third 1 s later is droppe
   assert.deepEqual(await d.observe([T("c", "idle")], [], false), ["c"], "after gapMs");
 });
 
-test("two instances on one storage play a change once; after claimMs it plays again; a storage error plays", async () => {
+test("without Web Locks there is no claim: every tab plays, nothing is written to storage, and a storage error plays", async () => {
   const { clock, mk } = await setup(), st = store(), one = mk(st), two = mk(st);
+  assert.equal(one.path, "none");
   const step = (d, s) => d.observe([T("a", s)], [], false);
   await step(one, "running"); await step(two, "running"); clock.t += 5000;
   assert.deepEqual(await step(one, "idle"), ["a"]);
-  assert.deepEqual(await step(two, "idle"), [], "claimed by the first");
-  assert.ok([...Array(st.length).keys()].some((i) => st.key(i).startsWith("byx.v2.dingClaim:a:idle")));
-  clock.t += 5000; await step(one, "running"); await step(two, "running"); clock.t += 1000;
-  assert.deepEqual(await step(two, "idle"), ["a"], "the claim is older than claimMs");
-  const bad = { getItem() { throw new Error("off"); }, setItem() { throw new Error("full"); } }, d = mk(bad);
+  assert.deepEqual(await step(two, "idle"), ["a"], "no claim: the second tab plays as well");
+  assert.equal([...Array(st.length).keys()].some((i) => st.key(i).startsWith("byx.v2.dingClaim:")), false, "and no claim entry is written");
+  const bad = { getItem() { throw new Error("off"); }, setItem() { throw new Error("full"); }, removeItem() { throw new Error("off"); } }, d = mk(bad);
   await step(d, "running"); clock.t += 5000;
-  assert.deepEqual(await step(d, "idle"), ["a"], "storage error falls back to playing");
-});
-
-test("a tie: both tabs claim at the same moment and both wait for each other's entry, and only one plays (storage claim)", async () => {
-  const { clock, mk } = await setup();
-  for (let round = 0; round < 25; round++) {      // the tab ids are random, so both orders are tried
-    const gates = [], st = store(), wait = () => new Promise((r) => gates.push(r)), one = mk(st, { wait }), two = mk(st, { wait }), key = (s) => ({ id: "a", status: s });
-    await one.observe([T("a", "running")], [], false); await two.observe([T("a", "running")], [], false); clock.t += 5000;
-    const x = one.observe([T("a", "idle")], [], false), y = two.observe([T("a", "idle")], [], false);      // both write their entry (same time) before either has waited
-    await new Promise((r) => setTimeout(r, 5)); gates.forEach((r) => r());
-    const [a, b] = await Promise.all([x, y]);
-    assert.equal(a.length + b.length, 1, "exactly one plays: " + JSON.stringify([a, b]));
-  }
-  // a write that reaches the other tab late: the tab that waited sees the earlier entry of the other, so both agree on the same winner
-  const st = store(), early = mk(st), late = mk(st); await early.observe([T("b", "running")], [], false); await late.observe([T("b", "running")], [], false); clock.t += 5000;
-  assert.deepEqual(await early.observe([T("b", "idle")], [], false), ["b"]); assert.deepEqual(await late.observe([T("b", "idle")], [], false), [], "the later claim loses");
+  assert.deepEqual(await step(d, "idle"), ["a"], "storage error: it plays");
 });
 
 test("Web Locks: the first tab to take the lock plays, the other finds it taken; the lock is held for claimMs", async () => {
@@ -109,14 +92,14 @@ test("Web Locks: the first tab to take the lock plays, the other finds it taken;
   const solo = mk(store(), { locks: fakeLocks(), wait: () => new Promise(() => {}) });
   await solo.observe([T("b", "running")], [], false); clock.t += 5000; assert.deepEqual(await solo.observe([T("b", "idle")], [], false), ["b"]);
   await solo.observe([T("b", "running")], [], false); clock.t += 2000; assert.deepEqual(await solo.observe([T("b", "idle")], [], false), ["b"], "own claim");
-  // locks that throw: fall back to the storage claim, which plays
+  // locks that throw: it plays
   const broken = { request() { throw new Error("no locks here"); } }, f = mk(store(), { locks: broken });
   await f.observe([T("c", "running")], [], false); clock.t += 5000; assert.deepEqual(await f.observe([T("c", "idle")], [], false), ["c"]);
 });
 
-test("a tab that cannot play now (no click yet) never takes the claim: the tab that can play plays, with locks and with storage", async () => {
+test("a tab that cannot play now (no click yet) never takes the claim: the tab that can play plays, with and without locks", async () => {
   const { clock, mk } = await setup();
-  for (const kind of ["storage", "locks"]) {
+  for (const kind of ["no locks", "locks"]) {
     const st = store(), opts = kind === "locks" ? { locks: fakeLocks(), wait: () => new Promise(() => {}) } : {};
     const quiet = mk(st, opts), able = mk(st, opts), step = (d, s, canPlay) => d.observe([T("a", s)], [], false, { canPlay });
     await step(quiet, "running"); await step(able, "running"); clock.t += 5000;
@@ -132,7 +115,7 @@ test("a tab that cannot play now (no click yet) never takes the claim: the tab t
 
 test("a tab that is not looking at a chat stays quiet for it while another tab of the browser is; a chat nobody looks at still chimes", async () => {
   const { clock, mk } = await setup();
-  for (const kind of ["storage", "locks"]) {
+  for (const kind of ["locks"]) {      // (without locks every tab that is not looking plays: nothing takes the turn)
     const st = store(), opts = kind === "locks" ? { locks: fakeLocks(), wait: () => new Promise(() => {}) } : {};
     const front = mk(st, opts), back = mk(st, opts);
     front.viewing(["a"]); back.viewing([]);      // the front tab is looked at and shows chat a; the other tab is behind
@@ -168,13 +151,13 @@ test("the 'shown' entry: kept fresh by the heartbeat, gone when the tab stops be
   assert.doesNotThrow(() => off.viewing(["a"])); assert.doesNotThrow(() => off.viewing([]));
 });
 
-test("the trace says which claim path ran and what each tab decided", async () => {
+test("the trace says which claim path ran (locks or none) and what each tab decided", async () => {
   const { clock, mk } = await setup(), seen = [], d = mk(store(), { trace: (e) => seen.push(e) });
-  assert.equal(d.path, "storage"); assert.equal(seen[0].ev, "init"); assert.equal(seen[0].path, "storage");
+  assert.equal(d.path, "none"); assert.equal(seen[0].ev, "init"); assert.equal(seen[0].path, "none");
   await d.observe([T("a", "running")], ["a"], true); clock.t += 5000; await d.observe([T("a", "idle")], ["a"], true);
   const o = seen.find((e) => e.ev === "observe"); assert.deepEqual(o.looked, ["a:idle"]); assert.equal(o.viewing, true);
   clock.t += 5000; await d.observe([T("b", "running")], [], false); clock.t += 5000; await d.observe([T("b", "idle")], [], false);
-  assert.ok(seen.some((e) => e.ev === "claim" && e.path === "storage" && e.won === true && e.id === "b"), "the storage claim is traced with its path");
+  assert.ok(seen.some((e) => e.ev === "claim" && e.path === "none" && e.won === true && e.id === "b"), "the no-claim path is traced");
   const x = mk(store(), { locks: fakeLocks(), trace: (e) => seen.push(e), wait: () => new Promise(() => {}) }); assert.equal(x.path, "locks");
   await x.observe([T("c", "running")], [], false); clock.t += 5000; await x.observe([T("c", "idle")], [], false);
   assert.ok(seen.some((e) => e.ev === "claim" && e.path === "locks" && e.won === true && e.id === "c"));
@@ -199,10 +182,12 @@ test("createSoundPrefs: read once, kept in memory, refreshed by the storage even
   assert.deepEqual(bad.get(), { on: false, alsoViewed: false }); assert.doesNotThrow(() => bad.set({ on: true })); assert.equal(bad.get().on, true, "with storage off it still works until reload");
 });
 
-test("old claim keys are cleaned up", async () => {
-  const { clock, mk } = await setup(), st = store(); st.setItem("byx.v2.dingClaim:old:idle", "1000:zz"); st.setItem("other", "keep");
-  const d = mk(st); await d.observe([T("a", "running")], [], false); clock.t += 5000; await d.observe([T("a", "idle")], [], false);
-  assert.equal(st.getItem("byx.v2.dingClaim:old:idle"), null); assert.equal(st.getItem("other"), "keep");
+test("claim entries that an older build left in storage are removed once, when the instance is made; other keys stay", async () => {
+  const { mk } = await setup(), st = store(); st.setItem("byx.v2.dingClaim:old:idle#zz", "1000"); st.setItem("byx.v2.dingClaim:old2:idle", "1000:zz"); st.setItem("byx.v2.dingView:t", "{}"); st.setItem("other", "keep");
+  mk(st);
+  assert.equal(st.getItem("byx.v2.dingClaim:old:idle#zz"), null); assert.equal(st.getItem("byx.v2.dingClaim:old2:idle"), null);
+  assert.equal(st.getItem("other"), "keep"); assert.equal(st.getItem("byx.v2.dingView:t"), "{}");
+  assert.doesNotThrow(() => mk({ getItem() { throw new Error("x"); }, setItem() { throw new Error("x"); }, removeItem() { throw new Error("x"); }, key() { throw new Error("x"); }, length: 3 }), "a broken storage is not an error");
 });
 
 test("readSoundPrefs: defaults for missing, broken or wrong-typed values; round-trips through writeSoundPrefs", async () => {
