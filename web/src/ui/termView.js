@@ -114,7 +114,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
 
   async function call(msg, okText, ms) {
     const r = await ws.call(msg, ms);
-    const why = () => (msg && msg.type === "v2_term_mode" ? modeRefusal(errText(r), msg.mode) : errText(r));      // a Server that does not offer the mode says "mode must be one of ...": plain words instead
+    const why = () => (msg && msg.type === "v2_term_mode" ? modeRefusal(errText(r), msg.mode, !!accounts) : errText(r));      // a Server that does not offer the mode says "mode must be one of ...": plain words instead
     if (r && r.type === "v2_term_error") { lastErr = why(); flash("err", lastErr); return null; }
     if (!r || r.ok === false || r.type !== "v2_term_ack") { lastErr = why(); flash("err", lastErr); return null; }
     if (okText) flash("", okText);

@@ -6,7 +6,7 @@
 // table is never looked up for a Server's name (a Copilot or Codex login of this computer with the same name is not that Server's login).
 // Picks are remembered by the Server's origin (its address), which is stable: a machine id is only given by the order the Servers are read in this app run.
 // The saved picks of a Server are removed when it is unlinked (sweepRemotePicks).
-import { modeItems, accountModes } from "./termControls.js";
+import { modeItems, serverModes } from "./termControls.js";
 import { termModel } from "./newChatModels.js";
 
 export const PICKS_PREFIX = "byx.v2.newChatRemote.";
@@ -50,7 +50,7 @@ export function remoteChoices({ machine, sess, storage }) {
   if (!sess.listed()) return { state: sess.dropped() ? "dropped" : "waiting", name, origin };
   const names = namesOf(sess); if (!names.length) return { state: "bare", name, origin };
   const saved = remoteSaved(origin, storage), account = names.includes(saved.account) ? saved.account : names[0];
-  const offered = accountModes(sess.accounts(), account) || sess.modes();      // the modes of THAT account when the Server lists them (Auto is not for a routed one), else the Server's one list (an older Server: no Auto in it)
+  const offered = serverModes(sess.accounts(), account, sess.modes());      // the modes of THAT account when the Server lists them (Auto is not for a routed one), else the Server's one list (an older Server: no Auto in it)
   const modeList = (/** @type {string} */ cur) => modeItems(cur, offered, SERVER_KIND).filter((m) => m.value !== "plan" && (m.value === "default" || offered.includes(m.value)));      // never plan: the Agent | Plan switch covers it
   const model = termModel(SERVER_KIND, saved.model);
   const permission = modeList("").some((m) => m.value === saved.permission) ? saved.permission : "default";

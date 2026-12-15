@@ -24,7 +24,7 @@ export function createTermChips(v, { composer }) {
         const want = x === "plan" ? "plan" : lastAgent.get(v.id()) || "default";
         v.flash("", (changeWaits(s.status) ? "Switching to " : "Restarting in ") + modeLabel(want) + " mode…");
         const r = await v.call(modeMessage(v.id(), want), "", 60000);
-        if (r) { v.flash("", changeNote(r, want)); seg.setValue((r.mode || want) === "plan" ? "plan" : "agent"); }      // the mode it is really in (an ack that says it is not available leaves it where it was)
+        if (r) { v.flash("", changeNote(r, want, s.permissionMode)); seg.setValue((r.mode || want) === "plan" ? "plan" : "agent"); }      // the mode it is really in (an ack that says it is not available leaves it where it was)
         else seg.setValue(plan ? "plan" : "agent");
       } });
     seg.classList.add("c-plan");
@@ -61,7 +61,7 @@ export function createTermChips(v, { composer }) {
       if (it.value === s.permissionMode) return;
       v.flash("", (changeWaits(s.status) ? (it.value === "bypassPermissions" && s.status === "needs_you" ? "Allowing the request and switching to " : "Switching to ") : "Restarting in ") + it.label + " mode…");
       const r = await v.call(modeMessage(v.id(), it.value), "", 60000);                           // stop, resume, wait until Claude is ready again
-      if (r) v.flash("", changeNote(r, it.value));
+      if (r) v.flash("", changeNote(r, it.value, s.permissionMode));
     });
   }
 

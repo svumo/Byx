@@ -22,7 +22,7 @@ import { serverRequest, serverHello, serverSocket, serverUpload, isServerOrigin 
 import { reduceTerms } from "./termData.js";
 import { colorMap, colorFor } from "./sidebarPrefs.js";
 import { MAX_PROJECTS } from "./machines.js";
-import { accountModes } from "./termControls.js";
+import { serverModes } from "./termControls.js";
 import { sweepRemotePicks, forgetRemotePicks } from "./remoteChoices.js";      // New chat's remembered picks per Server (by its address): gone with the link
 
 export const CLIENT_LEVEL = 9;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
@@ -693,7 +693,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       if (!m || !l || !l.open || !l.sock || m.status !== "connected") return { ok: false, error: (m ? m.name : "That Server") + " is not connected, so a chat can't start there." };
       const project = typeof o.project === "string" && o.project && o.project !== "~" ? o.project : "~";
       if (project !== "~" && !l.projects.includes(project)) return { ok: false, error: project + " is not a project on " + m.name + " (any more). Pick another folder." };
-      const offered = accountModes(l.accounts, o.account) || l.modes;
+      const offered = serverModes(l.accounts, o.account, l.modes);
       const rid = "lsc" + ++l.rid + "-" + now().toString(36);
       /** @type {Record<string, unknown>} */ const msg = { type: "v2_term_create", rid, csrf: l.csrf, project, permissionMode: o.plan ? "plan" : typeof o.permission === "string" && offered.includes(o.permission) ? o.permission : "default", name: String(o.name || "New chat").slice(0, 40) };
       if (typeof o.account === "string" && l.accounts.some((a) => a && a.name === o.account)) msg.account = o.account;

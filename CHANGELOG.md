@@ -6,16 +6,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 - New chat on a Linked Server shows that Server's own accounts, models and permission modes to pick before Start (remembered per Server by its address, and forgotten when you unlink it). Every account a Server lists is treated as its own Claude login, so a login on this computer with the same name never changes its model list or modes. The split view's quick start form has the same pickers and sends the same picks. It always starts with the model the chip shows, even when you did not pick one. It says "Waiting for <Server>…" while the Server's list loads and "<Server> is not connected" when the connection dropped, and a long Server name is cut inside its chip instead of running off a phone screen.
-- Auto is in the permission picker for Claude chats, in New chat and on a running chat's mode chip. If the account or Claude Code version has no Auto, the chip shows the mode the chat really is in and says so: after a restart, when the change was queued while Claude worked, for a chat started in Auto, and when Claude Code drops out of Auto a few seconds after starting.
-- A chat on a Linked Server, and a new chat there from New chat or the quick start form, is offered only the permission modes that Server lists for its account (so Auto only where the account can have it), and a Server that refuses a mode says so in plain words.
+- Auto is in the permission picker for Claude chats, in New chat and on a running chat's mode chip. If the account or Claude Code version has no Auto, the chip shows the mode the chat is really in and says so. A chat on a Linked Server is offered only the modes that Server lists for its account.
 
 ### Fixed
-- Picking Auto while Claude works no longer presses Shift+Tab, and neither does leaving Auto: the change waits until the chat is idle and is then made by the restart, so a chat is never left in a mode nobody picked. Plan, Edits allowed and Bypass switch as before.
-- A chat started in Auto, or resumed after it was set to Auto, on an account without Auto now says so once even when the chat is slow to start.
-- Any new chat started with Auto on a Copilot, Codex or provider account, whichever way it is asked for (the console, the HTTP API), starts in Asks first and the chip says so.
-- Pressing Shift+Tab yourself in the Terminal tab just after a chat was put in Auto no longer shows "Auto is not available", including while the chat is still starting.
-- A chat started in Auto on an account without it now says so even when its footer cannot be read at that moment (a dialog, a notice, a repaint).
-- A chat on a Linked Server whose Server lists no modes per account is offered only the modes this computer's own lookup allows.
+- Edits allowed or Auto asked for through the API on a Copilot or Codex account now starts in Asks first.
 
 ## [2.1.1] - 2026-12-15
 

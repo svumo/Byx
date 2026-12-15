@@ -35,16 +35,24 @@ export const modeItems = (current, modes, kind, only) => MODE_CHOICES.filter((m)
  *  computer's account table (accounts.js) knows nothing about that Server's accounts, and the same name can be another kind here. Pass the result as modeItems' `only`. */
 export const accountModes = (accounts, name) => { const row = (accounts || []).find((a) => a && a.name === name); return row && Array.isArray(row.modes) ? row.modes : null; };
 
+/** The global mode list for a pick that matches none of a Server's accounts: when EVERY account row of that Server carries its own modes and `name` is none of them (or no account is given),
+ *  Auto is dropped from the list (no account of that Server is known to have it). A Server with any row that lists no modes (an older one) keeps the list as it came. */
+export const serverModes = (accounts, name, globalModes) => {
+  const own = accountModes(accounts, name || ""), list = globalModes || [], rows = (accounts || []).filter(Boolean);
+  if (own) return own;
+  return rows.length && rows.every((a) => Array.isArray(a.modes)) ? list.filter((m) => m !== "auto") : list;
+};
+
 /** The mode menu rows of a chat. `linked`: the chat runs on a Linked Server. Only when that Server listed the modes of the chat's account (v2_term_list accounts[].modes) is no kind looked up and
  *  the menu is exactly that list. An older Server (no per-account list) or a chat with no account has no such row: then this computer's own lookup (`localKind`, modelKind() of the
  *  account) and the global list decide, as they did before per-account lists existed. */
 export const chatModeItems = (current, globalModes, termAccounts, account, linked, localKind) => {
   const own = accountModes(termAccounts, account || "");
-  return modeItems(current, own || globalModes, linked && own ? "" : localKind, own);
+  return modeItems(current, own || serverModes(termAccounts, account || "", globalModes), linked && own ? "" : localKind, own);
 };
 
-/** A Server's refusal of a mode ("mode must be one of plan, default") in plain words; any other error is returned as it came. */
-export const modeRefusal = (error, wanted) => (/mode must be one of/i.test(String(error || "")) ? modeLabel(wanted) + " is not available for this chat's account on this Server." : error);
+/** A refusal of a mode ("mode must be one of plan, default") in plain words ("on this Server" only for a chat on a Linked Server: `linked`); any other error is returned as it came. */
+export const modeRefusal = (error, wanted, linked) => (/mode must be one of/i.test(String(error || "")) ? modeLabel(wanted) + " is not available for this chat's account" + (linked ? " on this Server." : ".") : error);
 
 /** The mode a new chat starts in: the remembered choice `p` when this account can have it, else Asks first. Auto is remembered on this device, so it must also be checked against
  *  the account the chat is about to start on (Copilot, Codex and provider accounts have none) and the server's list. Everything else: the server's list, when it sent one. */
@@ -80,10 +88,11 @@ export const carryOnMessage = (id, account, rid) => ({ type: "v2_term_carry_on",
 export const modelMessage = (id, model) => ({ type: "v2_term_model", id, model: String(model) });
 export const modeMessage = (id, mode) => ({ type: "v2_term_mode", id, mode: String(mode) });
 
-/** What to tell the person once the server has answered: the ack of v2_term_model / v2_term_mode. */
-export function changeNote(ack, wanted) {
+/** What to tell the person once the server has answered: the ack of v2_term_model / v2_term_mode. `current`: the chat's permission mode when the change was asked for. */
+export function changeNote(ack, wanted, current) {
   if (!ack) return "";
-  if (ack.queued) return ack.op === "model" ? "The model switches to " + wanted + " when this turn ends." : modeLabel(wanted) + " goes in as soon as it can (the turn carries on)" + (ack.answered ? "; the waiting request was allowed." : ".");
+  // A queued mode goes in live only when neither the wanted mode nor the chat's current one is Auto (v2/term-restarts.js liveMode never presses Shift+Tab into or out of Auto): else it waits for the turn to end.
+  if (ack.queued) return ack.op === "model" ? "The model switches to " + wanted + " when this turn ends." : modeLabel(wanted) + (wanted === "auto" || current === "auto" ? " goes in when this turn ends" : " goes in as soon as it can (the turn carries on)") + (ack.answered ? "; the waiting request was allowed." : ".");
   if (ack.op === "model") return ack.changed === false ? "Already on " + wanted + "." : "Model set to " + wanted + ".";
   if (ack.op === "mode" && ack.notAvailable) return modeLabel(ack.wanted || wanted) + " is not available on this account or Claude Code version. It is in " + modeLabel(ack.mode) + ".";
   if (ack.op === "mode") return ack.restarted ? "Restarted in " + modeLabel(wanted) + " mode. The conversation carries on." : ack.mode === wanted ? "Mode set to " + modeLabel(wanted) + "." : "";

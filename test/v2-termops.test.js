@@ -97,6 +97,13 @@ test("chip labels, messages and notes", async () => {
   const na = C.changeNote({ op: "mode", mode: "default", restarted: true, notAvailable: true, wanted: "auto" }, "auto");
   assert.equal(na, "Auto is not available on this account or Claude Code version. It is in Asks first."); assert.doesNotMatch(na, /Restarted in/);
   assert.equal(C.changeNote({ op: "mode", mode: "plan", restarted: true, notAvailable: true, wanted: "auto" }, "auto"), "Auto is not available on this account or Claude Code version. It is in Plan only.", "the chat was in another mode and fell back: it does not say it stayed");
+  // a queued mode: live only when Auto is neither wanted nor current (liveMode never presses Shift+Tab into or out of Auto), else it waits for the turn to end
+  assert.equal(C.changeNote({ op: "mode", mode: "plan", queued: true }, "plan", "default"), "Plan only goes in as soon as it can (the turn carries on).");
+  assert.equal(C.changeNote({ op: "mode", mode: "plan", queued: true }, "plan"), "Plan only goes in as soon as it can (the turn carries on).", "no current mode given: as before");
+  assert.equal(C.changeNote({ op: "mode", mode: "auto", queued: true }, "auto", "default"), "Auto goes in when this turn ends.", "into Auto");
+  assert.equal(C.changeNote({ op: "mode", mode: "default", queued: true }, "default", "auto"), "Asks first goes in when this turn ends.", "out of Auto");
+  assert.equal(C.changeNote({ op: "mode", mode: "bypassPermissions", queued: true, answered: true }, "bypassPermissions", "default"), "Bypass perms goes in as soon as it can (the turn carries on); the waiting request was allowed.");
+  assert.equal(C.changeNote({ op: "mode", mode: "default", queued: true, answered: true }, "default", "auto"), "Asks first goes in when this turn ends; the waiting request was allowed.");
 });
 
 test("a chat on a Linked Server is offered only the modes its own Server lists for its account, and a Server's refusal is said in plain words", async () => {
@@ -107,7 +114,9 @@ test("a chat on a Linked Server is offered only the modes its own Server lists f
   assert.deepEqual(values(C.modeItems("default", C.accountModes(accounts, "a") || global, "", C.accountModes(accounts, "a"))), ["plan", "default"]);
   assert.deepEqual(values(C.modeItems("default", C.accountModes(accounts, "b") || global, "", C.accountModes(accounts, "b"))), ["plan", "default", "acceptEdits", "auto"]);
   assert.deepEqual(values(C.modeItems("default", global, "", null)), ["plan", "default", "acceptEdits", "auto"], "no list of its own: the server's list, as before");
-  assert.equal(C.modeRefusal("mode must be one of plan, default", "auto"), "Auto is not available for this chat's account on this Server."); assert.equal(C.modeRefusal("the terminal is gone", "auto"), "the terminal is gone");
+  assert.equal(C.modeRefusal("mode must be one of plan, default", "auto", true), "Auto is not available for this chat's account on this Server."); assert.equal(C.modeRefusal("the terminal is gone", "auto", true), "the terminal is gone");
+  assert.equal(C.modeRefusal("mode must be one of plan, default", "auto"), "Auto is not available for this chat's account.", "a chat on this computer: no Server to name");
+  assert.equal(C.modeRefusal("mode must be one of plan, default", "auto", false), "Auto is not available for this chat's account.");
 });
 
 test("chatModeItems: the Server's own list for the account decides a Linked Server's chat; a Server that sends none, or a chat with no account, falls back to this computer's lookup and the global list", async () => {
@@ -119,4 +128,11 @@ test("chatModeItems: the Server's own list for the account decides a Linked Serv
   assert.deepEqual(values(C.chatModeItems("default", withAuto, accounts, "", true, "claude")), ["plan", "default", "acceptEdits", "auto"], "a chat with no account: the lookup said Claude, so as before");
   assert.deepEqual(values(C.chatModeItems("default", withAuto, null, "x", true, "codex")), ["plan", "default"], "no accounts at all (an older Server)");
   assert.deepEqual(values(C.chatModeItems("default", withAuto, accounts, "cp", false, "claude")), ["plan", "default"], "this computer's own chat is read the same way");
+  // every account row carries modes and the chat's account matches none (or it has none): Auto is not known for any of them, so it is not offered
+  const allListed = [{ name: "cp", modes: ["plan", "default"] }, { name: "cl", modes: withAuto }];
+  assert.deepEqual(values(C.chatModeItems("default", withAuto, allListed, "gone", true, "claude")), ["plan", "default", "acceptEdits"], "the account is none of the rows");
+  assert.deepEqual(values(C.chatModeItems("default", withAuto, allListed, "", true, "claude")), ["plan", "default", "acceptEdits"], "no account given");
+  assert.deepEqual(values(C.chatModeItems("default", withAuto, allListed, "cl", true, "claude")), ["plan", "default", "acceptEdits", "auto"], "a matching row still decides");
+  assert.deepEqual(C.serverModes(allListed, "gone", withAuto), ["plan", "acceptEdits", "default"]); assert.deepEqual(C.serverModes(accounts, "gone", withAuto), withAuto, "one row lists none (an older Server): the list as it came");
+  assert.deepEqual(C.serverModes([], "x", withAuto), withAuto); assert.deepEqual(C.serverModes(null, "x", null), []);
 });
