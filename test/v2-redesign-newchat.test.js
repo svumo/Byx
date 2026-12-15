@@ -525,6 +525,23 @@ test("New chat on a Linked Server: picks are kept by the Server's address, so an
   assert.ok(same.chipOf(/home/), "the same address finds its picks");
 });
 
+test("New chat on a Linked Server: Auto only for an account that Server says can have it; a remembered Auto is not carried to its other accounts, and an older Server offers none", async (t) => {
+  const all = ["plan", "acceptEdits", "auto", "default"], plain = ["plan", "acceptEdits", "default"];
+  const modesOf = (r) => { r.tagOf(/^Permissions/).click(); const m = r.items().map((s) => s.replace(/ .*/, "")).filter((s) => s !== "Start"); r.tagOf(/^Permissions/).click(); return m; };
+  const r = await renderRemote(t, { accounts: [{ name: "work", modes: all }, { name: "home", modes: plain }], modes: all });      // 'home' is routed to a provider on that Server: no Auto there
+  assert.deepEqual(modesOf(r), ["Asks", "Edits", "Auto"], "the Server lists Auto for 'work'");
+  r.tagOf(/^Permissions/).click(); r.pickItem("Auto"); r.nc.update(r.state);
+  assert.match(r.ctx().join("|"), /Permissions: Auto/);
+  r.chipOf(/work/).click(); r.pickItem("home"); r.nc.update(r.state);
+  assert.match(r.ctx().join("|"), /Permissions: Asks first/, "the chip says what the chat will start in");
+  assert.deepEqual(modesOf(r), ["Asks", "Edits"], "no Auto for 'home', although the Server has it for another account");
+  await r.start(); assert.deepEqual([r.asks[0][1].account, r.asks[0][1].permission], ["home", "default"]);
+  const back = await renderRemote(t, { accounts: [{ name: "work", modes: all }], modes: all, store: { [KEY]: JSON.stringify({ permission: "auto" }) } });
+  await back.start(); assert.deepEqual([back.asks[0][1].account, back.asks[0][1].permission], ["work", "auto"], "the remembered Auto where the account has it");
+  const old = await renderRemote(t, { modes: plain, store: { [KEY]: JSON.stringify({ permission: "auto" }) } });      // a Server from before Auto: no list per account, and none with Auto
+  assert.deepEqual(modesOf(old), ["Asks", "Edits"]); await old.start(); assert.equal(old.asks[0][1].permission, "default");
+});
+
 test("New chat on a Linked Server: a made-up Server (no session) that shows as connected does not say 'not connected'; one that is not connected does", async (t) => {
   const up = await renderRemote(t, { sessionless: true });
   assert.ok(up.chipOf(/Studio: default login and model/), up.chips().join("|")); assert.ok(!up.chipOf(/not connected/));

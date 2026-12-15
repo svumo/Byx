@@ -4,7 +4,7 @@
 // The lists the page shows live in web/src/lib/newChatModels.js; test/v2-termops.test.js checks every one of them passes here.
 const ACC = require("../server/accounts");
 
-const MODES = ["plan", "acceptEdits", "default", "bypassPermissions"];         // what the mode chip can offer (a terminal may also have started in another mode: auto, dontAsk). bypassPermissions only when the host set BYX_ALLOW_BYPASS=1 (see .github/SECURITY.md)
+const MODES = ["plan", "acceptEdits", "auto", "default", "bypassPermissions"];  // what the mode chip can offer (a terminal may also have started in dontAsk, which is only read back). auto is offered to Claude accounts only (checkMode); bypassPermissions only when the host set BYX_ALLOW_BYPASS=1 (see .github/SECURITY.md)
 const modesFor = (allowBypass) => MODES.filter((m) => allowBypass || m !== "bypassPermissions");
 const COPILOT_MODELS = ["auto", "claude-sonnet-5.5", "claude-opus-5.5"];   // "auto" = no --model flag
 const COPILOT_MODES = ["plan", "default", "bypassPermissions"];             // acceptEdits has no Copilot or Codex equivalent (Codex: plan = read-only sandbox, default = workspace-write, bypass = no sandbox, terminals.js codexArgs)
@@ -32,9 +32,9 @@ function checkModel(model, account) {
   return { ok: true, model: m };
 }
 
-/** -> { ok: true, mode } or { ok: false, error }. allowBypass: bypassPermissions is a choice only when true (default: off). `account` (optional): a Copilot terminal has no acceptEdits. */
+/** -> { ok: true, mode } or { ok: false, error }. allowBypass: bypassPermissions is a choice only when true (default: off). `account` (optional): a Copilot or Codex terminal has no acceptEdits and no auto; a provider or routed Claude account has no auto. */
 function checkMode(mode, allowBypass = false, account) {
-  const m = typeof mode === "string" ? mode : "", list = modesFor(allowBypass).filter((x) => !["copilot", "codex"].includes(kindOf(account)) || COPILOT_MODES.includes(x));
+  const kind = kindOf(account), m = typeof mode === "string" ? mode : "", list = modesFor(allowBypass).filter((x) => (!["copilot", "codex"].includes(kind) || COPILOT_MODES.includes(x)) && (kind !== "api" || x !== "auto"));
   return list.includes(m) ? { ok: true, mode: m } : { ok: false, error: "mode must be one of " + list.join(", ") };
 }
 

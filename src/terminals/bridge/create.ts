@@ -7,6 +7,7 @@ import ACC from "../../../server/accounts.js";
 import paths from "../../../server/paths.js";
 import A from "../../../v2/attachments.js";
 import handoff from "../../../v2/earlier-handoff.js";
+import OPS from "../../../v2/term-ops.js";
 
 const { norm, isInside: inside } = paths;        // the one "is this path inside that folder" rule
 const { earlierHandoffText, carryOnText, syncedHandoffText } = handoff;
@@ -24,6 +25,8 @@ export function allowedFolder({ cwd, home = "", projScan = () => [] }: { cwd: un
 }
 
 export interface CreateDeps {
+  /** Called once for a chat that was started in a mode worth reading back (Auto): one footer read after its first ready (v2/term-restarts.js started). */
+  afterStart?: (t: Any, w: Any, mode: string) => void;
   terms: Any; home: string; projScan: () => { path: string; name: string }[]; projectOf: (cwd: string) => string | null;
   attachments: Any; notes: Any; earlierHistory: Any; synced?: Any; log: (s: string) => void; now: () => number;
   bad: (msg: string, code?: string) => Error;
@@ -73,6 +76,13 @@ export function createCreate(d: CreateDeps) {
     const w = d.watcherFor(t.id); d.update(w);
     return { type: "v2_term_created", terminal: JSON.parse(w.last), worktree: null };
   }
+  // The permission mode a new chat starts in: the one asked for, unless it is a real mode this account cannot have (Auto on a Copilot, Codex, provider or routed account, Edits allowed on
+  // Copilot or Codex): then "default", the mode the CLI really starts in, so the chip never says one thing and the terminal does another. A mode that is not a mode at all, and Bypass
+  // that the host has not switched on, are still refused by the terminal itself (terminals create).
+  function modeFor(asked: unknown, account: string): unknown {
+    const mode = asked || "default";
+    return typeof mode === "string" && (OPS.MODES as string[]).includes(mode) && !OPS.checkMode(mode, true, account).ok ? "default" : mode;
+  }
   async function opCreate(m: Any) {
     if (m.signIn === true) return opSignIn(m);
     const account = m.account ? String(m.account) : d.defaultAccount() || ""; if (account && !d.creatable().includes(account)) throw bad("unknown account", "unknown_account");
@@ -80,13 +90,14 @@ export function createCreate(d: CreateDeps) {
     const checked = images.checkedImages(m.images);                         // refused before anything (a worktree, a terminal) exists
     attached.resolve("new", m.files);                                       // New chat's uploads (bridge/files.ts): all there, or nothing is made
     const attach = Array.isArray(m.attach) ? m.attach.filter(A.validItem).slice(0, 200).map((i: Any) => ({ type: i.type, id: i.id, mode: i.mode })) : [];
+    const mode = modeFor(m.permissionMode, account);
     let cwd = cwdFor(m), wt: Any = null, t: Any = null, files: string[] = [], fpaths: string[] = []; const project = projectOf(cwd);
     // The images go to disk first (named "new-..." as the terminal has no id yet): a disk failure then costs nothing but the files.
     files = images.saveImages("new", null, checked);
     try {
       if (m.worktree) { wt = await makeWorktree(cwd, m.worktree); cwd = wt.cwd; }
       // credHint: the project and this chat's own ticks, which are saved only once it has an id, so Library > Credentials can load what applies at its very first start
-      try { t = terms.create({ cwd, name: m.name ? String(m.name).slice(0, 60) : m.project && m.project !== "~" ? String(m.project) : undefined, model: m.model, permissionMode: m.permissionMode || "default", account, source: "ui", credHint: { project, attach } }); }
+      try { t = terms.create({ cwd, name: m.name ? String(m.name).slice(0, 60) : m.project && m.project !== "~" ? String(m.project) : undefined, model: m.model, permissionMode: mode, account, source: "ui", credHint: { project, attach } }); }
       catch (e) { throw bad(String((e && (e as Error).message) || e).slice(0, 300), e && (e as Any).noRetry ? "bad_request" : "failed"); }
       log("terminal bridge: new " + t.id + " " + cwd + (wt ? " (worktree " + wt.branch + ")" : ""));
       // This chat's own ticks, always written (an empty list too): a terminal id that is reused after a removal must not inherit the old chat's ticks.
@@ -99,6 +110,7 @@ export function createCreate(d: CreateDeps) {
     const body = images.withImages(files, attached.withFiles(fpaths, text)), first = body && pre ? pre + "\n\n" + body : body;
     if (first.trim()) serial(t.id, () => terms.waitReady(t).then(() => terms.submit(t.id, first))).catch((e) => { nc.failed(); log("terminal bridge: " + t.id + ": first message not sent: " + String((e && e.message) || e).slice(0, 200)); });
     const w = d.watcherFor(t.id); d.update(w);
+    if (d.afterStart) { try { d.afterStart(t, w, String(mode)); } catch (e) { log("terminal bridge: " + t.id + ": mode read after start: " + String((e && (e as Error).message) || e).slice(0, 120)); } }
     return { type: "v2_term_created", terminal: JSON.parse(w.last), worktree: wt ? { branch: wt.branch, dir: wt.dir } : null };
   }
   // "Continue in Claude Code" on an earlier chat (earlier-history.js): a NEW terminal that starts with a hand-off note built from the last turns of the old chat.
