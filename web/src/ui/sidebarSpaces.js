@@ -1,12 +1,14 @@
 // The sidebar's Spaces section (ui/sidebar.js): the person's own groups of chats (lib/spaces.js), from any folder or none. A head with the + that makes one,
-// a row per space that folds open to its chats, and each row's menu (Rename, Delete). Nothing else in the sidebar changes with it: Chats and Projects show
+// a row per space that folds open to its chats, and each row's menu (Rename, Colour, Delete). Nothing else in the sidebar changes with it: Chats and Projects show
 // every chat as before. Which rows are open is kept in this browser.
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { menu } from "../components.js";
 import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { recentChats, projectCut, PROJECT_MAX } from "../lib/group.js";
-import { readSpaces, addSpace, renameSpace, deleteSpace, chatKey, SPACE_NAME_MAX } from "../lib/spaces.js";
+import { readSpaces, addSpace, renameSpace, deleteSpace, setSpaceColor, chatKey, SPACE_NAME_MAX } from "../lib/spaces.js";
+import { customColors } from "../lib/sidebarPrefs.js";
+import { colourMenu, backWhenGone, standIn, rowBy } from "./colourMenu.js";
 
 export const SPACES_OPEN_KEY = "byx.v2.sidebar.spacesOpen";      // the ids of the spaces folded open
 export const SPACE_HINT_KEY = "byx.v2.sidebar.spaceHintSeen";    // the hint below was shown once: the first press of +
@@ -40,11 +42,18 @@ export function createSidebarSpaces(sb, rows) {
   }
 
   function rowMenu(anchor, sp, at) {
-    menu(anchor, [{ label: "Rename", value: "rename" }, { label: "Delete", value: "delete", hint: "chats stay", arm: "Click again to delete" }], (it) => {
+    // the dots button is hidden (display: none) unless its row is hovered or has focus, so once the first menu has taken the pointer and the focus it measures as an empty rect: the colour menu and its picker hang off the row.
+    // The row can be replaced before Colour is picked (a redraw), so its rect is taken now, and the live row is looked up again by the space's id when it is needed.
+    const rowEl = anchor.closest(".ph") || anchor, rect = rowEl.getBoundingClientRect();
+    const live = () => rowBy("data-space", sp.id);
+    const gone = () => document.body.querySelector(".sb-sec--spaces .sec-toggle");      // deleted while a menu is open: the focus goes to the section's head
+    const exists = () => readSpaces(saved()).spaces.some((s) => s.id === sp.id);
+    menu(anchor, [{ label: "Rename", value: "rename" }, { label: "Colour", value: "colour", hint: "folder icon" }, { label: "Delete", value: "delete", hint: "chats stay", arm: "Click again to delete" }], (it) => {
       if (it.value === "rename") return rows.askSpaceName("Rename space", sp.name, (name) => sb.setLayout({ spaces: renameSpace(saved(), sp.id, name) }));
+      if (it.value === "colour") return colourMenu(live() || (document.body.contains(rowEl) ? rowEl : standIn(rect)), { title: sp.name + ": colour", current: sp.color || "", customs: customColors(sb.layout()), at, live, gone, onSet: (hex) => { if (exists()) sb.setLayout({ spaces: setSpaceColor(saved(), sp.id, hex || null) }); } });      // nothing to save for a deleted space, and no redraw to take the focus off the section's head
       opened.delete(sp.id); keepOpened();
       sb.setLayout({ spaces: deleteSpace(saved(), sp.id) });
-    }, { at });
+    }, { at, back: () => (exists() ? null : backWhenGone(gone)) });
   }
 
   /** Fill the section's block. chats: the ones a space may show; colourOf: chat id -> its project's colour. */
@@ -64,11 +73,12 @@ export function createSidebarSpaces(sb, rows) {
     for (const sp of spaces) {
       const mine = recentChats(chats.filter((s) => chatSpace.get(chatKey(s)) === sp.id)).all;
       const open = opened.has(sp.id);
-      const row = h("div", { class: "ph ph--space" },
+      // the saved colour goes on the row as --sp and sidebar.css draws the icon from it (as saved in a dark theme, darkened in a light one); no colour: no variable, and the theme's own rule stays
+      const row = h("div", { class: "ph ph--space", "data-space": sp.id, "data-colour": sp.color || null, style: sp.color ? { "--sp": sp.color } : null },
         h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), title: sp.name, onClick: () => { if (!opened.delete(sp.id)) opened.add(sp.id); keepOpened(); sb.redraw(); } },
           icon("folders", 14), h("span", { class: "ph-t" }, sp.name)),
         h("span", { class: "pc" }, String(mine.length)),
-        h("button", { class: "pl", type: "button", "aria-label": "Options for " + sp.name, title: "Rename or delete", "aria-haspopup": "menu", onClick: (e) => rowMenu(e.currentTarget, sp) }, icon("dots", 14)));
+        h("button", { class: "pl", type: "button", "aria-label": "Options for " + sp.name, title: "Rename, colour or delete", "aria-haspopup": "menu", onClick: (e) => rowMenu(e.currentTarget, sp) }, icon("dots", 14)));
       row.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); rowMenu(row, sp, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined); });
       box.append(row);
       if (!open) continue;

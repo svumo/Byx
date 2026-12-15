@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Added
 - New chat on a Linked Server shows that Server's own accounts, models and permission modes to pick before Start (remembered per Server by its address, and forgotten when you unlink it). Every account a Server lists is treated as its own Claude login, so a login on this computer with the same name never changes its model list or modes. The split view's quick start form has the same pickers and sends the same picks. It always starts with the model the chip shows, even when you did not pick one. It says "Waiting for <Server>…" while the Server's list loads and "<Server> is not connected" when the connection dropped, and a long Server name is cut inside its chip instead of running off a phone screen.
 - Auto is in the permission picker for Claude chats, in New chat and on a running chat's mode chip. If the account or Claude Code version has no Auto, the chip shows the mode the chat is really in and says so. A chat on a Linked Server is offered only the modes that Server lists for its account.
+- Each space can have its own colour: open its menu, pick Colour, and its folder icon takes that colour. If a device is still on an older version, changing a space there (rename, or moving a chat) saves the list without the colours, so update every device.
 
 ### Fixed
 - Edits allowed or Auto asked for through the API on a Copilot or Codex account now starts in Asks first.
