@@ -83,7 +83,7 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 The optional chime (Settings › Notifications › Sound, [SETTINGS.md](SETTINGS.md#sound)) is made with Web Audio in the page, so it depends on the webview or browser.
 
 - **Linux Desktop (WebKitGTK)** needs the GStreamer base plugins installed for Web Audio (on Debian and Ubuntu, `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`). Without them the test button is silent.
-- **Browsers** may stay silent until you click the page once; **Play test sound** does that. A browser tab in the background may play the chime late, because the browser slows its timers.
+- **Browsers** may stay silent until you click the page once; **Play test sound** does that. Until then a finish plays nothing, and it is not saved up: the first click does not play it later. A key such as Shift or Ctrl alone does not count as a click for the browser. A browser tab in the background may play the chime late, because the browser slows its timers.
 - **Byx Desktop** plays no sound while the window is closed to the tray: the chime belongs to the open window.
 - Windows, macOS and Linux Desktop each use the system's sound output and volume. macOS and Linux Desktop were not tried by hand when this was added.
 

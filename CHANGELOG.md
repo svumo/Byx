@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Added
 - New chat on a Linked Server shows that Server's own accounts, models and permission modes to pick before Start (remembered per Server by its address, and forgotten when you unlink it). Every account a Server lists is treated as its own Claude login, so a login on this computer with the same name never changes its model list or modes. The split view's quick start form has the same pickers and sends the same picks. It always starts with the model the chip shows, even when you did not pick one. It says "Waiting for <Server>…" while the Server's list loads and "<Server> is not connected" when the connection dropped, and a long Server name is cut inside its chip instead of running off a phone screen.
 - Settings › Notifications › Sound: an optional soft chime in the open Byx window when a chat finishes, needs you or fails. Off by default, kept per device. A chat you are looking at stays quiet unless you also turn on "Also for the chat I'm viewing". "Play test sound" lets you hear it.
+- Settings › Notifications › Sound: an optional soft chime in the open Byx window when a chat finishes, needs you or fails. Off by default, kept per device. A chat you are looking at stays quiet unless you also turn on "Also for the chat I'm viewing". "Play test sound" lets you hear it. Two tabs of one browser play a finish once, and a chime the browser keeps silent (no click on the page yet) is dropped rather than played all at once on the first click.
 
 ## [2.1.1] - 2026-12-15
 

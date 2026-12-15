@@ -403,7 +403,7 @@ export function start(root) {
   function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(connBar.el, linkBar.el, phoneTabs.el, views[key].el); } refreshBackChat(views[key].el); }
 
   const doneSound = createDoneSound();
-  unlockAudio(document);
+  unlockAudio(document, () => readSoundPrefs().on);      // audio is only made when the setting is on (the test button and the switch make it themselves)
 
   function render(st) {
     connBar.update(st); paintPreview(st); linkBar.update(st);
@@ -440,7 +440,7 @@ export function start(root) {
     // The optional chime when a chat stops working (Settings › Notifications › Sound, this device only): off or not loaded yet, it only keeps up with the statuses, so turning it on dings for nothing old
     const soundPrefs = st.termsLoaded ? readSoundPrefs() : null;
     if (!soundPrefs || !soundPrefs.on) doneSound.prime(seenTerms);
-    else if (doneSound.observe(seenTerms, onScreen, document.visibilityState === "visible" && document.hasFocus(), { alsoViewed: soundPrefs.alsoViewed }).length) playChime();
+    else doneSound.observe(seenTerms, onScreen, document.visibilityState === "visible" && document.hasFocus(), { alsoViewed: soundPrefs.alsoViewed }).then((ids) => { if (ids.length) playChime(); }, () => {});
     if (st.switching) toasts.prune((id) => { const x = findRemote(st.machines, id); return !!x && x.chat.status === "needs_you" && x.machine.status === "connected" && !onScreen.includes(id); });
     show(key);
     if (muxOff.matches && (key === "term" || key === "remote") && isMulti(st.mux)) phoneTabs.update(st, r.id); else phoneTabs.hide();

@@ -108,8 +108,8 @@ Each chat can be made bigger or smaller on its own, from 50% to 200% in 10% step
 
 - **When it plays:** when a chat you can see in the list goes from working to idle, to "needs you" or to failed. Not when Byx loads or reloads, not for chats that were already stopped, and not for older changes when you turn the switch on. Several chats ending together, or within 1.5 seconds of each other, play one chime.
 - **The chat you are looking at:** it stays quiet while its window is in front and has the keyboard focus. Turn on **Also for the chat I'm viewing** (shown while the main switch is on) to hear it too.
-- **Play test sound** plays the chime now, and also lets the page start audio (a browser keeps sound silent until the page has had one click).
-- **Where it is kept:** on this device only (`localStorage`, key `byx.v2.doneSound`), not on the Server and not synced. The sound is made by the page, with no sound file and no volume setting: the system volume decides. Two tabs of one browser play a change once. On another device, turn it on there too.
+- **Play test sound** plays the chime now, and also lets the page start audio (a browser keeps sound silent until the page has had one click). Byx makes no audio until the setting is on or you press the test button, and a chime the browser would keep silent is dropped, not saved up for the next click.
+- **Where it is kept:** on this device only (`localStorage`, key `byx.v2.doneSound`), not on the Server and not synced. The sound is made by the page, with no sound file and no volume setting: the system volume decides. Two tabs of one browser play a change once (the tab that takes the browser's lock for that change plays it; where the browser has no locks, the tab whose claim is still stored after a short wait does). On another device, turn it on there too.
 - **Limits:** it plays only while a Byx window is open. Platform notes are in [platform-differences.md](platform-differences.md#sound).
 
 ## Memory

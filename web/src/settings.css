@@ -277,6 +277,8 @@
   .us-bar .meter { max-width: 90px; }
 }
 /* notification control (Settings) */
+.set-notify { display: grid; gap: 22px; min-width: 0; }      /* Notifications, then Sound: the same room as between the Servers groups */
+.snd-test { grid-template-columns: auto; justify-items: start; }      /* a row with only the test button */
 .ntf-wrap { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .ntf-msg { font-size: 12.5px; color: var(--tx3); line-height: 1.5; }
 .ntf-msg.err { color: var(--err); }
