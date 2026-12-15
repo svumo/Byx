@@ -147,7 +147,14 @@ export function createOps(d: OpsDeps) {
     // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
     terms.write(t.id, w.cop && choice === "deny" ? "\x1b" : String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
   }
-  function opResume(m: Any) { const { t } = need(m.id); try { terms.resume(t.id); } catch (e) { throw bad(String((e && (e as Error).message) || e).slice(0, 300), "failed"); } return { op: "resume" }; }
+  // A stopped chat that was set to Auto starts in Auto: one footer read after its first ready, and the same "not available" note as a new chat when Claude Code is not in it (the mode
+  // ack at the time of the change could only say "it will start in Auto"). A chat that was already running is not started again, so nothing is read.
+  function opResume(m: Any) {
+    const { t, w } = need(m.id), was = !!t.p;
+    try { terms.resume(t.id); } catch (e) { throw bad(String((e && (e as Error).message) || e).slice(0, 300), "failed"); }
+    if (!was && t.p && t.permissionMode === "auto") restarts.started(t, w, "auto");
+    return { op: "resume" };
+  }
   function opStop(m: Any) { const { t } = need(m.id); terms.kill(t.id); return { op: "stop" }; }
   return { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop };
 }

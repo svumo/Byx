@@ -236,6 +236,12 @@ test("quick start form on a Linked Server: the Server's own account, model and p
   assert.ok(pk("Account").getAttribute("aria-label").includes("work"));
   assert.deepEqual(optionsOf("Model"), claude.map((m) => m[0]), "the Claude models, although this computer's 'work' is a Copilot login");
   assert.deepEqual(optionsOf("Permissions"), ["default", "acceptEdits"], "only the Server's modes, never plan");
+  // Auto follows the account: the Server lists the modes of each one, and the Permissions picker changes with the Account picker
+  s.modes = ["plan", "acceptEdits", "auto", "default"]; s.accounts = [{ name: "work", modes: s.modes }, { name: "home", modes: ["plan", "acceptEdits", "default"] }]; for (const f of [...listeners]) f({ type: "v2_term_list" });
+  assert.deepEqual(optionsOf("Permissions"), ["default", "acceptEdits", "auto"], "Auto for 'work'");
+  choose("Permissions", "auto"); choose("Account", "home");
+  assert.deepEqual(optionsOf("Permissions"), ["default", "acceptEdits"], "no Auto for 'home'"); assert.match(pk("Permissions").getAttribute("aria-label"), /Asks first/, "and the picker shows the mode the chat will start in");
+  choose("Account", "work"); assert.match(pk("Permissions").getAttribute("aria-label"), /Auto/, "back on 'work': the remembered Auto");
   choose("Account", "home"); choose("Permissions", "acceptEdits"); choose("Model", claude[1][0]);
   assert.deepEqual(optionsOf("Model"), claude.map((m) => m[0]), "still the Claude models for 'home', which is a provider here");
   p.el.querySelectorAll(".tp-acts button")[1].click(); await new Promise((r) => setTimeout(r, 0));

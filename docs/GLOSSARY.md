@@ -72,6 +72,10 @@ _Avoid_: Split view (that is the side-by-side layout from 600 px up)
 The permission mode in which a chat runs any command and edits any file without asking. Not offered unless turned on: `BYX_ALLOW_BYPASS=1` on a Server, or the "Allow Bypass perms" switch in Byx Desktop.
 _Avoid_: YOLO mode, auto mode (that is another mode)
 
+**Auto (permission mode)**:
+The permission mode in which Claude Code decides what is safe to run without asking. Offered by default for Claude accounts (not Copilot, Codex or provider accounts), with no switch. If the account or Claude Code version has no Auto, or Claude Code drops out of it a moment after starting, the chat is in the mode Claude Code really chose and Byx says so once.
+_Avoid_: Bypass perms (that runs everything without any check)
+
 **Local folder**:
 A project without git: a folder with a project file and no `.git`. It is listed only after the person adds it. Git can be turned on for it in Settings; until then a chat in it cannot use a worktree.
 _Avoid_: Non-git project, plain folder
