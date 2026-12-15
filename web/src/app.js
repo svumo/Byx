@@ -10,7 +10,7 @@ import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
 import { loadAttach, loadTerminals } from "./lib/data.js";
-import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder } from "./lib/group.js";
+import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder, newChatHash } from "./lib/group.js";
 import { trapTab } from "./components.js";
 import { createMux } from "./ui/mux.js";
 import { openAttachPopover } from "./ui/quickNew.js";
@@ -126,7 +126,8 @@ export function start(root) {
 
   const nav = (hash) => { location.hash = hash; };
   // newChat(path): a new chat in that folder. newChat("") (the sidebar's New session): a fresh one in the default folder, never the folder picked last time (that one is easy to miss).
-  const newChat = (projectPath) => nav("#/new" + (projectPath ? "?project=" + encodeURIComponent(projectPath) : "?fresh=" + Date.now().toString(36)));
+  // newChat(path, { space, on }): the chat goes into that Space once it has started (New chat in a Space's or a chat's menu); on: a Linked Server, then path is its project name.
+  const newChat = (projectPath, { space = "", on = "" } = {}) => nav(newChatHash(projectPath, { space, on }));
 
   // ---- the multiplexer: several chats open at once, one window each. State and rules in lib/mux.js (saved per browser); the windows are drawn by ui/mux.js.
   const hashOf = (id) => "#/sessions/" + encodeURIComponent(muxChatOf(id));      // a panel window (lib/mux.js panelRef) routes to its chat
@@ -256,7 +257,7 @@ export function start(root) {
   const views = {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
     synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
-    fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, sessionOf, onProjects: (list) => store.set({ projects: list }) }),
+    fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, sessionOf, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), onProjects: (list) => store.set({ projects: list }) }),
     term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced(), setLayout: (p) => setLayout(p), machines: machineActions }),

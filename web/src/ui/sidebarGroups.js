@@ -24,6 +24,8 @@ function pickColor(anchor, start, onPick) {
   inp.click();
 }
 
+const NEW_CHAT = "new-chat";      // a menu value that is no colour
+
 export function createSidebarGroups(sb) {
   let earlierAll = false;                                                           // Earlier chats past the first 12. Earlier chats and Archived fold like every section (sidebarToggles.js), folded by default
 
@@ -63,14 +65,14 @@ export function createSidebarGroups(sb) {
           h("button", { class: "pm", type: "button", "aria-label": "Move " + g.name + " down", disabled: orderKeys[orderKeys.length - 1] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, 1)) }, icon("chevron", 15)))
         : [h("span", { class: "pc" }, String(count)),
           startsHere(g) ? h("button", { class: "pl", type: "button", "aria-label": "New chat in " + g.name, title: "New chat in " + g.name, onClick: () => sb.newChat(g.path) }, icon("plus", 14)) : null]);
-    // right click (or the context-menu key): pick the project's colour. It is used wherever the project shows (projColor), and fills the dot of its running chats.
+    // right click (or the context-menu key): New chat here, and pick the project's colour. It is used wherever the project shows (projColor), and fills the dot of its running chats.
     if (g.project && g.path) ph.addEventListener("contextmenu", (e) => {
       e.preventDefault(); const cur = colorMap(sb.layout()).get(normPath(g.path)) || "";
       const set = (hex) => sb.setLayout(setProjectColor(sb.layout(), g.path, hex || null));
-      menu(ph, [{ title: g.name + ": colour" }, ...PROJECT_COLORS.map((c) => ({ label: c.name, value: c.hex, dot: c.hex, selected: cur === c.hex })),
+      menu(ph, [...(startsHere(g) ? [{ label: "New chat", value: NEW_CHAT }] : []), { title: g.name + ": colour" }, ...PROJECT_COLORS.map((c) => ({ label: c.name, value: c.hex, dot: c.hex, selected: cur === c.hex })),
         ...customColors(sb.layout()).map((c) => ({ label: "Custom", hint: c, value: c, dot: c, selected: cur === c })),
         { label: "Custom colour…", value: "?", hint: "any colour" }, { label: "Default", value: "", hint: "the theme colour", selected: !cur }],
-        (it) => (it.value === "?" ? pickColor(ph, cur || "#46d6c8", set) : set(it.value)));
+        (it) => (it.value === NEW_CHAT ? sb.newChat(g.path) : it.value === "?" ? pickColor(ph, cur || "#46d6c8", set) : set(it.value)));
     });
     if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there (above it from its top half, below it from its bottom half); touch uses Reorder
       dropZone(ph, "project", g.key);

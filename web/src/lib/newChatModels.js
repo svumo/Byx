@@ -118,13 +118,15 @@ export const PICK_FIRST = "Pick the folder this chat works in first.";
 /**
  * The chip row under the composer, per mode. mode: "desktop" for the desktop app, anything else for a Server's Web console.
  * switching: Server switching is on (Desktop), so the machine chip is a menu. folderNeeded: Desktop's first chat has no folder yet. folder: the folder's name ("" = default).
- * -> [{ key, label, menu, warn }]: machine, folder, worktree, permissions. Worktree and permissions are shown, not chosen, here (the chat's own mode chip changes them).
+ * spaces ([{ id, name }]) and space (an id): with at least one Space there is a Space chip after the folder, "Space: <name>" or "Space: none" (an id not in spaces).
+ * -> [{ key, label, menu, warn }]: machine, folder, (space), worktree, permissions. Worktree and permissions are shown, not chosen, here (the chat's own mode chip changes them).
  */
-export function contextChips({ mode, switching = false, folderNeeded = false, folder = "" } = {}) {
-  const desk = mode === "desktop";
+export function contextChips({ mode, switching = false, folderNeeded = false, folder = "", spaces = [], space = "" } = {}) {
+  const desk = mode === "desktop", sp = (spaces || []).find((x) => x.id === space);
   return [
     { key: "machine", label: desk ? "This computer" : "On the Server", menu: desk && !!switching, warn: false },
     { key: "folder", label: desk && folderNeeded ? "Pick a folder" : "Folder: " + (folder || "Default folder"), menu: true, warn: desk && !!folderNeeded },
+    ...(spaces && spaces.length ? [{ key: "space", label: "Space: " + (sp ? sp.name : "none"), menu: true, warn: false }] : []),
     { key: "worktree", label: "Worktree off", menu: false, warn: false },
     { key: "perm", label: "Permissions: Asks first", menu: true, warn: false },
   ];

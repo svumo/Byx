@@ -6,7 +6,7 @@ import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { isMulti, allIds as muxAll, previewOf } from "../lib/mux.js";
 import { termKey, setArchived } from "../lib/archive.js";
-import { statusOf, sessionTitle, relTime, statusWord, chatName, renameChat } from "../lib/group.js";
+import { statusOf, sessionTitle, relTime, statusWord, chatName, renameChat, sessionProject } from "../lib/group.js";
 import { menu, modal, button } from "../components.js";
 import { markPreview, dropPreview } from "../lib/preview.js";
 import { chatDot } from "../lib/projColor.js";
@@ -62,12 +62,15 @@ export function createSidebarRows(sb) {
     row.addEventListener("touchcancel", stopHold, { passive: true });
     return row;
   }
-  /** A chat's menu: Open beside, Keep, Rename, Move to project, Move to space, Archive (or Restore), Copy session id. */
+  /** A chat's menu: New chat, Open beside, Keep, Rename, Move to project, Move to space, Archive (or Restore), Copy session id. */
   function chatMenu(anchor, s, at, { loc, inSplit, st }) {
     const store = sb.store.get(), r = store.route || {}, cur = r.dest === "sessions" ? r.id : "", inPreview = previewOf(store.mux, cur) === s.id;
     const key = termKey(s.id), archived = (sb.layout().archived || []).includes(key), busy = st === "running" || st === "needs";
     const sid = s.sid || s.id;
+    // New chat: in this chat's project folder and in its Space when it has one. A chat on a Linked Server starts on that Server, in its project of that name (its folders are its own).
+    const here = !s.loc && isTermId(s.id) ? sessionProject(s, store.projects || []) : null, folder = s.loc ? s.project || "" : here && here.path ? here.path : "", inSpace = spaceOf(sb.layout().spaces || [], chatKey(s));
     menu(anchor, [
+      { label: "New chat", value: "new" },
       { label: "Open beside", value: "beside", disabled: inSplit || cur === s.id, hint: inSplit ? "Already open" : cur === s.id ? "On screen" : "" },
       { label: "Keep", value: "keep", disabled: !inPreview, hint: inPreview ? "stop the preview" : "Kept" },
       { label: "Rename", value: "rename" },
@@ -76,7 +79,8 @@ export function createSidebarRows(sb) {
       archived ? { label: "Restore", value: "restore" } : { label: "Archive", value: "archive", disabled: busy || !!loc, hint: busy ? "Still working" : loc ? "On its machine" : "" },
       { label: "Copy session id", value: "copy", hint: s.sid ? "" : "this chat's id" },
     ], (it) => {
-      if (it.value === "beside") sb.openBeside(s.id);
+      if (it.value === "new") sb.newChat(folder, { ...(inSpace ? { space: inSpace } : {}), ...(s.loc ? { on: s.loc.id } : {}) });
+      else if (it.value === "beside") sb.openBeside(s.id);
       else if (it.value === "keep") sb.keepChat && sb.keepChat(s.id);
       else if (it.value === "rename") renameAsk(s);
       else if (it.value === "project") openProjectPicker({ at, projects: store.projects || [], current: s.project || "", title: "Move \u201c" + sessionTitle(s) + "\u201d to", onPick: (name) => sb.setChatProject(s.id, name), onCreate: sb.createProject });

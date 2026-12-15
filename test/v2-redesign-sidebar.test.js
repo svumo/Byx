@@ -40,7 +40,7 @@ async function build(st, saved) {
   const { createSidebar } = await lib("ui/sidebar.js");
   let cur = st;
   const layoutCalls = [];
-  const sb = createSidebar({ store: { get: () => cur }, nav() {}, newChat() {}, refreshLists() {}, setLayout: (p) => { layoutCalls.push(p); cur = { ...cur, sidebar: { ...cur.sidebar, ...p } }; sb.draw(cur); }, createProject() {}, extraNav: st.extraNav || [] });
+  const sb = createSidebar({ store: { get: () => cur }, nav() {}, newChat: st.newChat || (() => {}), refreshLists() {}, setLayout: (p) => { layoutCalls.push(p); cur = { ...cur, sidebar: { ...cur.sidebar, ...p } }; sb.draw(cur); }, createProject() {}, extraNav: st.extraNav || [] });
   sb.draw(cur);
   return { sb, el: sb.el, bits, layoutCalls, set(next) { cur = next; sb.draw(cur); } };
 }
@@ -405,5 +405,72 @@ test("spaces: Fleet's folders never show as spaces, and placing a chat never wri
     assert.doesNotMatch(r.el.querySelector(".sb-block--spaces").textContent, /Lab/);
     moveTo(r.el, "Chat 1", "Client");
     assert.deepEqual(r.layoutCalls, [{ spaces: ["s\ta\tClient", "c\tt1\ta"] }]);
+  } finally { r.bits.restore(); restore(); }
+});
+
+// ---- New chat in the right-click menus, and New chat into a Space ----
+const menuLabels = () => document.body.querySelectorAll(".menu button").map((b) => b.querySelector(".menu-l").textContent);
+const newChatCalls = () => { const calls = []; return { calls, f: (...a) => { calls.push(a); } }; };
+
+test("New chat menus: every section head lists New chat, Collapse all, Expand all; New chat opens a fresh one", async (t) => {
+  const restore = dom.install(), nc = newChatCalls();
+  const P = Object.getPrototypeOf(document.createElement("div"));
+  if (!("closest" in P)) { P.closest = function (sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; }; t.after(() => { delete P.closest; }); }
+  const r = await build(baseState({ sessions: [chat(1)], earlierChats: [{ id: "e1", title: "Old", at: NOW - 9e6, cwd: "/w/demo-app" }], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient"], archived: ["t:t9"] }, newChat: nc.f }));
+  try {
+    const count = r.el.querySelectorAll(".sb-sec").length;
+    assert.ok(count >= 3, "several section heads");
+    for (let i = 0; i < count; i++) {
+      const head = r.el.querySelectorAll(".sb-sec")[i];      // the sidebar is drawn again after each pick
+      head.dispatchEvent(dom.makeEvent("contextmenu", { bubbles: true }));
+      assert.deepEqual(menuLabels(), ["New chat", "Collapse all", "Expand all"], head.querySelector(".sec-title").textContent);
+      click(menuItem("Expand all"));
+    }
+    r.el.querySelectorAll(".sb-sec")[0].dispatchEvent(dom.makeEvent("contextmenu", { bubbles: true }));
+    click(menuItem("New chat"));
+    assert.deepEqual(nc.calls, [[""]], "a fresh New chat, in no project and no space");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("New chat menus: a Space's menu (right click and the ... button) starts with New chat that carries the Space", async () => {
+  const restore = dom.install(), nc = newChatCalls();
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient"] }, newChat: nc.f }));
+  try {
+    spaceRow(r.el, "Client").dispatchEvent(dom.makeEvent("contextmenu"));
+    assert.deepEqual(menuLabels(), ["New chat", "Rename", "Delete"]);
+    click(menuItem("New chat"));
+    click(spaceRow(r.el, "Client").querySelector(".pl"));
+    assert.deepEqual(menuLabels(), ["New chat", "Rename", "Delete"], "the ... button too");
+    click(menuItem("New chat"));
+    assert.deepEqual(nc.calls, [["", { space: "a" }], ["", { space: "a" }]]);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("New chat menus: a project head offers New chat above the colours", async () => {
+  const restore = dom.install(), nc = newChatCalls();
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [] }, newChat: nc.f }));
+  try {
+    const head = r.el.querySelectorAll(".sb-block--projects .ph").find((x) => x.querySelector(".ph-t").textContent === "demo-app");
+    head.dispatchEvent(dom.makeEvent("contextmenu"));
+    assert.equal(menuLabels()[0], "New chat"); assert.ok(menuLabels().includes("Default"), "the colours stay");
+    click(menuItem("New chat"));
+    assert.deepEqual(nc.calls, [["/w/demo-app"]]);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("New chat menus: a chat's menu starts with New chat in that chat's folder and Space; a Linked Server's chat starts on that Server, in its project there", async () => {
+  const restore = dom.install(), nc = newChatCalls();
+  const remote = chat(5, { id: "studio~t5", name: "Far chat", loc: { id: "studio", name: "Studio", reach: true } });
+  const remoteIn = chat(6, { id: "studio~t6", name: "Far project chat", project: "api", loc: { id: "studio", name: "Studio", reach: true } });
+  const machines = [{ id: "studio", name: "Studio", status: "connected", chats: [] }];
+  const r = await build(baseState({ mode: "desktop", linked: true, switching: true, machines, sessions: [chat(1), chat(2, { cwd: "/w/notes" }), remote, remoteIn], newChat: nc.f,
+    sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient", "c\tt1\ta", "c\tstudio/t5\ta"] } }));
+  try {
+    const rightClick = (name) => rowNamed(r.el, name).dispatchEvent(dom.makeEvent("contextmenu"));
+    rightClick("Chat 1"); assert.equal(menuLabels()[0], "New chat"); click(menuItem("New chat"));
+    rightClick("Chat 2"); click(menuItem("New chat"));
+    rightClick("Far chat"); click(menuItem("New chat"));
+    rightClick("Far project chat"); click(menuItem("New chat"));
+    assert.deepEqual(nc.calls, [["/w/demo-app", { space: "a" }], ["/w/notes", {}], ["", { space: "a", on: "studio" }], ["api", { on: "studio" }]]);
   } finally { r.bits.restore(); restore(); }
 });

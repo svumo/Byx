@@ -90,3 +90,17 @@ test("spaces and Fleet's folders never mix: each reader ignores the other's entr
   assert.deepEqual(S.readSpaces(fleet), { spaces: [], chatSpace: new Map() }, "a Fleet folder is not a space");
   assert.deepEqual(T.readTree(spaces).filter((e) => e.kind === "folder"), [], "a space is not a Fleet folder");
 });
+
+test("the route keeps a space for New chat, and newChatHash builds the link", async () => {
+  const G = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "group.js")).href);
+  assert.equal(G.parseRoute("#/new?fresh=x&space=s1").space, "s1");
+  assert.equal(G.parseRoute("#/new?project=%2Fw%2Fa&space=s1").project, "/w/a");
+  assert.equal(G.parseRoute("#/new?fresh=x").space, undefined, "no space param, no space");
+  assert.equal(G.routeHash(G.parseRoute("#/new?project=%2Fw%2Fa&space=s1")), "#/new?project=%2Fw%2Fa&space=s1", "a draft keeps its space");
+  assert.equal(G.newChatHash("/w/a", { space: "s1" }), "#/new?project=%2Fw%2Fa&space=s1");
+  assert.equal(G.newChatHash("/w/a"), "#/new?project=%2Fw%2Fa");
+  assert.equal(G.newChatHash("", { space: "s 1", fresh: "k" }), "#/new?fresh=k&space=s%201");
+  assert.equal(G.newChatHash("", { fresh: "k" }), "#/new?fresh=k");
+  assert.equal(G.newChatHash("api", { on: "studio", space: "s1" }), "#/new?project=api&on=studio&space=s1", "a Linked Server's chat: its Server, its project name and its Space");
+  assert.deepEqual(G.parseRoute(G.newChatHash("api", { on: "studio", space: "s1" })), { dest: "sessions", id: null, draft: true, project: "api", on: "studio", space: "s1" });
+});
