@@ -15,6 +15,10 @@ const ROOT = path.join(__dirname, "..");
 const CHROME = findBrowser(), BUILT = fs.existsSync(path.join(ROOT, "public", "v2", "index.html"));
 const SKIP = !CHROME ? "no Chrome or Edge here" : !BUILT ? "the console is not built (npm run web:build)" : false;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Poll read() until ok(value) holds (up to ms, default 5 s) and return the last value either way: a slow machine saves settings and repaints later, so no fixed sleep stands in for that. */
+const settle = async (read, ok = (v) => v, ms = 5000) => { const end = Date.now() + ms; let v; for (;;) { v = await read(); if (ok(v) || Date.now() >= end) return v; await sleep(100); } };
+/** Like settle, but fails the test when the value never matches. */
+const until = async (read, ok, msg, ms = 5000) => { const v = await settle(read, ok, ms); assert.ok(ok(v), msg + " (not true after " + ms + " ms; last: " + JSON.stringify(v) + ")"); return v; };
 const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 const NAMED = { Teal: "#46d6c8", Green: "#2bd373", Blue: "#5b8def", Violet: "#9b7bf5", Pink: "#e879c8", Red: "#ef5b5b", Orange: "#f59e3b", Yellow: "#e8c547", Slate: "#8a96ad" };
 
@@ -78,10 +82,11 @@ async function page(route, w, h, theme = "dark") {
   const waitFor = async (expr, ms = 8000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await ev(expr); if (v) return v; await sleep(120); } return v; };
   const P = { ev, move, click, key, waitFor, reload: () => load(() => S("Page.reload")), close: () => cdp.send("Target.closeTarget", { targetId }) };
   P.park = async () => { await move(Math.round(w * 0.7), Math.round(h * 0.6)); await sleep(150); };
-  P.dots = async (name) => { const rc = await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.ph-name'))"); await move(rc.x, rc.y); await sleep(150); const d = await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.pl'))"); assert.ok(d && d.w, "the dots button shows"); await click(d); return d; };
+  P.dots = async (name) => { const rc = await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.ph-name'))"); await move(rc.x, rc.y); const d = await until(() => ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.pl'))"), (v) => v && v.w, "the dots button shows"); await click(d); return d; };
   P.rclick = async (name) => click(await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.ph-name'))"), "right");
-  P.pick = async (label) => { const it = await ev("__h.item(" + JSON.stringify(label) + ")"); assert.ok(it, "no menu item " + label + ": " + JSON.stringify(await ev("__h.menu()"))); await click(it); };
-  P.colour = async (name, label, how = "dots") => { if (how === "dots") await P.dots(name); else await P.rclick(name); await P.pick("Colour"); await waitFor("document.querySelector('.menu-title')"); await P.pick(label); await sleep(250); };
+  P.menu = async () => { await waitFor("!!document.querySelector('.menu')", 5000); return ev("__h.menu()"); };
+  P.pick = async (label) => { const it = await settle(() => ev("__h.item(" + JSON.stringify(label) + ")"), (v) => v, 5000); assert.ok(it, "no menu item " + label + ": " + JSON.stringify(await ev("__h.menu()"))); await click(it); };
+  P.colour = async (name, label, how = "dots") => { if (how === "dots") await P.dots(name); else await P.rclick(name); await P.pick("Colour"); await waitFor("document.querySelector('.menu-title')"); await P.pick(label); };
   P.icon = (name) => ev("__h.icon(" + JSON.stringify(name) + ")");
   P.newSpace = async (name) => {
     const hd = await ev("__h.c(document.querySelector('.sb-sec--spaces'))"); await move(hd.x, hd.y); await sleep(150);
@@ -101,42 +106,44 @@ test("a space's menu: Rename, Colour, Delete (dots and right-click); Red is save
   try {
     await p.waitFor("!!document.querySelector('.sb-sec--spaces')");
     await p.newSpace("Client"); await p.park();
-    const plain = await p.icon("Client"); assert.equal(plain.data, null); const untinted = plain.color;
+    // the untinted colour, once the hover fade from the mouse leaving has finished
+    let prev = null; const plain = await until(async () => { const i = await p.icon("Client"); const same = prev && prev.color === i.color; prev = i; return same && !i.hovered ? i : null; }, (v) => v, "the untinted icon settles");
+    assert.equal(plain.data, null); const untinted = plain.color;
     // from the dots button: the order, the title, the nine colours, then Custom colour… and Default, nothing cut off
     await p.dots("Client");
-    let m = await p.ev("__h.menu()"); assert.deepEqual(m.items.map((i) => i.l), ["Rename", "Colour", "Delete"]);
+    let m = await p.menu(); assert.deepEqual(m.items.map((i) => i.l), ["Rename", "Colour", "Delete"]);
     assert.equal(m.items[1].hint, "folder icon", "the hint says folder icon"); assert.deepEqual(m.cut, [], "no label or hint is cut off in the space menu");
-    await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); m = await p.ev("__h.menu()");
+    await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); m = await p.menu();
     assert.equal(m.title, "Client: colour"); assert.deepEqual(m.items.map((i) => i.l), [...Object.keys(NAMED), "Custom colour…", "Default"]);
     assert.deepEqual(m.cut, [], "no label or hint is cut off in the colour menu: " + JSON.stringify(m.cut));
     assert.equal(m.items.at(-1).hint, "theme"); assert.equal(m.items.find((i) => i.sel === "true").l, "Default", "Default is the selected one with no colour");
     assert.ok(m.rect.l >= 0 && m.rect.t >= 0 && m.rect.r <= 1280 && m.rect.b <= 900, "the menu is on screen");
-    await p.pick("Red"); await sleep(400);
-    const id = idOf("Client"); assert.ok(id, "the space is saved");
-    assert.ok(savedSpaces().includes("k\t" + id + "\t" + NAMED.Red), "saved as a k entry: " + JSON.stringify(savedSpaces()));
-    let ic = await p.icon("Client"); assert.equal(ic.data, NAMED.Red); assert.equal(ic.color, rgbOf(NAMED.Red), "the icon is drawn in the saved colour on a dark sidebar");
+    await p.pick("Red");
+    const id = await until(async () => idOf("Client"), (v) => v, "the space is saved");
+    await until(async () => savedSpaces(), (s) => s.includes("k\t" + id + "\t" + NAMED.Red), "saved as a k entry");
+    let ic = await until(() => p.icon("Client"), (i) => i && i.data === NAMED.Red && i.color === rgbOf(NAMED.Red), "the icon is drawn in the saved colour on a dark sidebar");
     await p.reload(); await p.waitFor("!!__h.row('Client')");
-    assert.equal((await p.icon("Client")).color, rgbOf(NAMED.Red), "kept after a reload");
+    await until(() => p.icon("Client"), (i) => i && i.color === rgbOf(NAMED.Red), "kept after a reload");
     // right-click opens the same menu; the current colour is selected
-    await p.park(); await p.rclick("Client"); m = await p.ev("__h.menu()"); assert.deepEqual(m.items.map((i) => i.l), ["Rename", "Colour", "Delete"]);
-    await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); m = await p.ev("__h.menu()");
+    await p.park(); await p.rclick("Client"); m = await p.menu(); assert.deepEqual(m.items.map((i) => i.l), ["Rename", "Colour", "Delete"]);
+    await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); m = await p.menu();
     assert.deepEqual(m.items.filter((i) => i.sel === "true").map((i) => i.l), ["Red"], "the current colour is selected");
     await p.key("Escape", 27); await p.park();
     // Rename keeps it
     await p.dots("Client"); await p.pick("Rename"); await p.waitFor("!!document.querySelector('input.ft-in')");
     await p.key("a", 65, { modifiers: 2, commands: ["selectAll"] }); await p.type("Client work"); await p.key("Enter", 13, { text: "\r" });
-    await p.waitFor("!!__h.row('Client work')"); await p.park(); await sleep(300);
-    assert.equal((await p.icon("Client work")).color, rgbOf(NAMED.Red), "renaming keeps the colour");
-    assert.ok(savedSpaces().includes("k\t" + id + "\t" + NAMED.Red));
+    await p.waitFor("!!__h.row('Client work')"); await p.park();
+    await until(() => p.icon("Client work"), (i) => i && i.color === rgbOf(NAMED.Red), "renaming keeps the colour");
+    await until(async () => savedSpaces(), (s) => s.includes("k\t" + id + "\t" + NAMED.Red) && s.some((e) => e.endsWith("\tClient work")), "the colour is still saved after the rename");
     // Default removes the k entry and the theme's own colour returns
-    await p.colour("Client work", "Default"); await p.park(); await sleep(300);
-    assert.ok(!savedSpaces().some((e) => e.startsWith("k\t")), "no k entry: " + JSON.stringify(savedSpaces()));
-    ic = await p.icon("Client work"); assert.equal(ic.data, null); assert.equal(ic.color, untinted, "back to the theme's colour");
+    await p.colour("Client work", "Default"); await p.park();
+    await until(async () => savedSpaces(), (s) => !s.some((e) => e.startsWith("k\t")), "no k entry");
+    ic = await until(() => p.icon("Client work"), (i) => i && i.data === null && i.color === untinted, "back to the theme's colour");
     // Delete drops the space and its colour
-    await p.colour("Client work", "Blue"); await p.park(); assert.ok(savedSpaces().some((e) => e.startsWith("k\t")));
-    await p.dots("Client work"); await p.pick("Delete"); await sleep(200); assert.ok(await p.ev("!!__h.row('Client work')"), "the first press only arms it");
-    await p.pick("Click again to delete"); await sleep(400);
-    assert.deepEqual(await p.ev("__h.spaces()"), []); assert.deepEqual(savedSpaces(), [], "the colour went with the space");
+    await p.colour("Client work", "Blue"); await p.park(); await until(async () => savedSpaces(), (s) => s.some((e) => e.startsWith("k\t")), "Blue is saved");
+    await p.dots("Client work"); await p.pick("Delete"); assert.ok(await p.ev("!!__h.row('Client work')"), "the first press only arms it");
+    await p.pick("Click again to delete");
+    await until(() => p.ev("__h.spaces()"), (s) => s.length === 0, "the space is gone"); await until(async () => savedSpaces(), (s) => s.length === 0, "the colour went with the space");
   } finally { await p.close(); }
 });
 
@@ -147,15 +154,14 @@ test("light theme: every named colour's icon is 3:1 or more against the sidebar 
     await p.waitFor("!!document.querySelector('.sb-sec--spaces')");
     assert.equal(await p.ev("document.documentElement.getAttribute('data-theme')"), "light");
     await p.newSpace("Keep"); await p.park();
-    const base = await p.icon("Keep"); assert.ok(base.contrast >= 3, "the untinted icon reads: " + base.contrast);
+    await until(() => p.icon("Keep"), (i) => i && !i.hovered && i.contrast >= 3, "the untinted icon reads");
     const low = [];
     for (const [name, hex] of Object.entries(NAMED)) {
       await p.colour("Keep", name); await p.park();
-      assert.ok(savedSpaces().includes("k\t" + idOf("Keep") + "\t" + hex), name + " is saved as chosen: " + JSON.stringify(savedSpaces()));
-      const rest = await p.icon("Keep"); assert.equal(rest.data, hex);
-      assert.notEqual(rest.color, rgbOf(hex), name + " is darkened for light, not drawn as saved");
-      const rc = await p.ev("__h.c(__h.row('Keep').querySelector('.ph-name'))"); await p.move(rc.x, rc.y); await sleep(250);
-      const hov = await p.icon("Keep"); assert.ok(hov.hovered, "the row is hovered");
+      await until(async () => savedSpaces(), (s) => s.includes("k\t" + idOf("Keep") + "\t" + hex), name + " is saved as chosen");
+      const rest = await until(() => p.icon("Keep"), (i) => i && i.data === hex && !i.hovered && i.color !== rgbOf(hex), name + " is drawn darkened for light, not as saved");
+      const rc = await p.ev("__h.c(__h.row('Keep').querySelector('.ph-name'))"); await p.move(rc.x, rc.y);
+      const hov = await settle(() => p.icon("Keep"), (i) => i && i.hovered && i.contrast >= 3); assert.ok(hov.hovered, "the row is hovered");
       if (rest.contrast < 3) low.push(name + " rest " + rest.contrast.toFixed(2)); if (hov.contrast < 3) low.push(name + " hover " + hov.contrast.toFixed(2));
     }
     assert.deepEqual(low, [], "under 3:1 on the light sidebar");
@@ -167,16 +173,16 @@ test("a phone-wide window: the dots button is there without hover, and the colou
   const p = await page("#/new", 390, 844);
   try {
     await p.click(await p.ev("__h.c(document.querySelector('[aria-label=\"Open sidebar\"]'))")); await p.waitFor("document.querySelector('.app--drawer')");
-    await p.ev("document.querySelector('.sb-sec--spaces').scrollIntoView({ block: 'center' })"); await sleep(300);
+    await p.ev("document.querySelector('.sb-sec--spaces').scrollIntoView({ block: 'center' })");
     await p.click(await p.ev("__h.c(document.querySelector('.sb-sec--spaces .sb-plus'))"));
     await p.waitFor("document.activeElement && document.activeElement.classList.contains('sb-newspace-in')"); await p.type("Phone"); await p.key("Enter", 13, { text: "\r" }); await p.waitFor("!!__h.row('Phone')");
-    await p.ev("__h.row('Phone').scrollIntoView({ block: 'center' })"); await sleep(300);
-    const d = await p.ev("__h.c(__h.row('Phone').querySelector('.pl'))"); assert.ok(d.w >= 28 && d.h >= 28, "the dots button shows with no hover: " + JSON.stringify(d));
+    await p.ev("__h.row('Phone').scrollIntoView({ block: 'center' })");
+    const d = await until(() => p.ev("__h.c(__h.row('Phone').querySelector('.pl'))"), (v) => v && v.w >= 28 && v.h >= 28, "the dots button shows with no hover");
     await p.click(d); await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')");
-    const m = await p.ev("__h.menu()"); assert.equal(m.title, "Phone: colour"); assert.deepEqual(m.cut, [], "nothing cut off: " + JSON.stringify(m.cut));
+    const m = await p.menu(); assert.equal(m.title, "Phone: colour"); assert.deepEqual(m.cut, [], "nothing cut off: " + JSON.stringify(m.cut));
     assert.ok(m.rect.l >= 0 && m.rect.t >= 0 && m.rect.r <= 390 && m.rect.b <= 844, "inside the screen: " + JSON.stringify(m.rect));
     assert.equal(await p.ev("document.documentElement.scrollWidth > innerWidth"), false, "the page does not scroll sideways");
-    await p.pick("Orange"); await sleep(400);
-    assert.equal((await p.icon("Phone")).data, NAMED.Orange); assert.equal(await p.ev("!!document.querySelector('.app--drawer')"), true, "the drawer stays open");
+    await p.pick("Orange");
+    await until(() => p.icon("Phone"), (i) => i && i.data === NAMED.Orange, "Orange is drawn"); assert.equal(await p.ev("!!document.querySelector('.app--drawer')"), true, "the drawer stays open");
   } finally { await p.close(); }
 });
