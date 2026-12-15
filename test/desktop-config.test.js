@@ -324,6 +324,17 @@ test("Linux updates install through pkexec only: the shell's own install, never 
   assert.ok(u.indexOf("linux_plan(&bytes)") < u.indexOf("e.stop_for_update(QUIT_GRACE)"), "the package is checked before the engine (and the chats) are stopped");
 });
 
+test("updates: a check or a download that hangs ends by itself, and the claim is released by a drop guard", () => {
+  const u = rust("update.rs").replace(/^\s*\/\/.*$/gm, "");
+  assert.match(u, /const CHECK_TIMEOUT: Duration = Duration::from_secs\(60\);/);
+  assert.match(u, /const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs\(15 \* 60\);/);
+  assert.match(u, /app\.updater_builder\(\)\.timeout\(CHECK_TIMEOUT\)\.build\(\)\?\.check\(\)\.await/);
+  assert.doesNotMatch(u, /app\.updater\(\)/, "the plugin's own updater() has no timeout");
+  const set = u.indexOf("update.timeout = Some(DOWNLOAD_TIMEOUT);");
+  assert.ok(set >= 0 && set < u.indexOf(".download("), "the download's limit is set before the download starts");
+  assert.match(u, /impl Drop for Claim \{/);
+});
+
 /** The body of fn name in Rust source src (from its opening brace to the matching closing one). */
 function rustFnBody(src, name) {
   const at = src.search(new RegExp("fn " + name + "\\s*\\("));
