@@ -162,11 +162,11 @@ const clients = new Set(), subs = new Map();
 let started = 0;      // the chats BYX_FAKE_START made
 const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
 const toSubs = (id, o) => { for (const c of subs.get(id) || []) if (c.readyState === 1) c.send(JSON.stringify(o)); };
-const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, name: t.name, project: t.project }); };
+const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, turns: t.turns, name: t.name, project: t.project }); };
 const upsert = (t, it) => { const i = t.items.findIndex((x) => x.id === it.id); if (i < 0) t.items.push(it); else t.items[i] = it; toSubs(t.id, { type: "v2_term_items", id: t.id, upserts: [it] }); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function reply(t, text) {
+async function runTurn(t, text) {
   setStatus(t, "running"); await wait(900);
   const id = "r" + Date.now(), words = ("You said: " + text + ". This is a replayed answer from the fake server, streamed in a few pieces so the transcript updates in place.").split(" ");
   for (let i = 3; i <= words.length; i += 3) { upsert(t, asst(id, Date.now(), [{ type: "text", text: words.slice(0, i).join(" ") }])); await wait(350); }
@@ -196,7 +196,7 @@ ws.on("connection", (c) => {
         return out({ type: "v2_term_snapshot", id: t.id, summary: summary(t), items: t.items.slice(-(m.limit || 300)), truncatedBefore: t.id === "t4" ? 12 : 0, stats: statsOf(t) });
       case "v2_term_close": if (t && subs.has(t.id)) subs.get(t.id).delete(c); return;
       case "v2_term_send": if (!t) return err("no such terminal", "no_such_terminal"); if (t.status === "needs_you") return err("answer the open question first", "busy"); if (t.status === "stopped") return err("terminal is not running", "not_running");
-        out({ type: "v2_term_ack", id: t.id, op: "send" }); upsert(t, user("u" + Date.now(), Date.now(), m.text)); return reply(t, m.text);
+        out({ type: "v2_term_ack", id: t.id, op: "send" }); upsert(t, user("u" + Date.now(), Date.now(), m.text)); return runTurn(t, m.text);
       case "v2_term_interrupt": out({ type: "v2_term_ack", id: t.id, op: "interrupt" }); return setStatus(t, "idle");
       case "v2_term_answer": { const o = t && t.needs && t.needs.options.find((x) => x.n === m.n); if (!o) return err("that option is not on the screen", "not_offered");
         out({ type: "v2_term_ack", id: t.id, op: "answer", n: o.n }); setStatus(t, "running"); await wait(1500);
