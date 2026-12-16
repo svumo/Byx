@@ -55,7 +55,8 @@ async function page(route, w, { shell = true, reduced = false, storage = null } 
   const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 });
   for (const d of ["Page", "Runtime"]) await S(d + ".enable");
   await S("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
-  if (reduced) await S("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  // always forced, both ways: a machine with system animations off (GitHub's Windows Server and macOS runners) reports reduce, and every animation check here would see the steady ring
+  await S("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduced ? "reduce" : "no-preference" }] });
   if (shell) await S("Page.addScriptToEvaluateOnNewDocument", { source: shellStub(storage) });
   const load = async (fn) => { const fired = cdp.once("Page.loadEventFired", 30000).catch(() => null); await fn(); await fired; await sleep(1200); };
   await load(() => S("Page.navigate", { url: origin + "/v2/" + route }));
