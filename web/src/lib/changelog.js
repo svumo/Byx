@@ -6,8 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
-  { date: "2026-12-15", kind: "new", text: "New chat is the first item in the right-click menus of a chat, a project, a Space and every sidebar heading, and a chat can start straight into a Space. A chat on a Linked Server starts on that Server, and says why when it can't (Server switching is off, or it is not connected), instead of starting on this computer. The split view's quick start form can start a chat into a Space too." },
-  { date: "2026-12-15", kind: "new", text: "Each space can have its own colour: open its menu, pick Colour, and its folder icon takes that colour. If a device is still on an older version, changing a space there (rename, or moving a chat) saves the list without the colours, so update every device." },
+  { date: "2026-12-16", kind: "new", text: "Version 2.2.0: Auto in the permission picker, a colour for each Space, New chat in right-click menus and straight into a Space, an optional chime when a chat finishes, New chat on a Linked Server with that Server's accounts and models, and Byx Desktop tells you when a new version is out." },
   { date: "2026-12-15", kind: "fix", text: "Version 2.1.1: every project in your project folders is listed, also on a big or slow disk, and the help pages say exactly what chat history is read." },
   { date: "2026-12-14", kind: "new", text: "Version 2.1.0: the first run finds your local projects, git or not, from your folders and chat history; Browse… opens your system's folder window; Spaces group chats your way; Move to project can make a new project." },
   { date: "2026-12-13", kind: "new", text: "Version 2.0.2: a machine tree in Fleet with folders, right-click menus, chat preview, a way back to your chat, and a tidier sidebar and chat header." },
