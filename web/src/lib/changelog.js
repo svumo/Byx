@@ -6,7 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
-  { date: "2026-12-16", kind: "new", text: "Version 2.2.0: Auto in the permission picker, a colour for each Space, New chat in right-click menus and straight into a Space, an optional chime when a chat finishes, New chat on a Linked Server with that Server's accounts and models, and Byx Desktop tells you when a new version is out." },
+  { date: "2026-12-16", kind: "new", text: "Version 2.2.0: Auto in the permission picker, a colour for each Space, New chat in right-click menus and straight into a Space, an optional chime when a chat finishes, New chat on a Linked Server with that Server's accounts and models, and the desktop app tells you when a new version is out." },
   { date: "2026-12-15", kind: "fix", text: "Version 2.1.1: every project in your project folders is listed, also on a big or slow disk, and the help pages say exactly what chat history is read." },
   { date: "2026-12-14", kind: "new", text: "Version 2.1.0: the first run finds your local projects, git or not, from your folders and chat history; Browse… opens your system's folder window; Spaces group chats your way; Move to project can make a new project." },
   { date: "2026-12-13", kind: "new", text: "Version 2.0.2: a machine tree in Fleet with folders, right-click menus, chat preview, a way back to your chat, and a tidier sidebar and chat header." },
