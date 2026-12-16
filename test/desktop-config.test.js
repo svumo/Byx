@@ -321,7 +321,12 @@ test("Linux updates install through pkexec only: the shell's own install, never 
   const p = rust("policy.rs");
   assert.match(p, /tool: "\/usr\/bin\/dpkg", arg: "-i", ext: "deb"/);
   assert.match(p, /tool: "\/usr\/bin\/rpm", arg: "-U", ext: "rpm"/);
-  assert.ok(u.indexOf("linux_plan(&bytes)") < u.indexOf("e.stop_for_update(QUIT_GRACE)"), "the package is checked before the engine (and the chats) are stopped");
+  const code = u.replace(/^\s*\/\/.*$/gm, "");
+  const at = (s) => { const i = code.indexOf(s); assert.ok(i >= 0, s); return i; };
+  assert.ok(at(".download(") < at("linux_plan(&bytes)"), "the download (which checks the signature) comes before the package check");
+  assert.ok(at("linux_plan(&bytes)") < at("e.stop_for_update(QUIT_GRACE)"), "the package is checked before the engine (and the chats) are stopped");
+  assert.ok(at("e.stop_for_update(QUIT_GRACE)") < at("install_package(&how, &bytes)"), "the engine is stopped before pkexec installs");
+  assert.ok(at("e.stop_for_update(QUIT_GRACE)") < at("update.install(&bytes)"), "the engine is stopped before the plugin installs");
 });
 
 test("updates: a check or a download that hangs ends by itself, and the claim is released by a drop guard", () => {
