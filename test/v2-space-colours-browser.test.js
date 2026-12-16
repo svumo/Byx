@@ -138,7 +138,7 @@ const gap = (a, b) => ({ dx: Math.max(a.l - b.r, b.l - a.r, 0), dy: Math.max(a.t
 const rgbOf = (hex) => { const n = [...Buffer.from(hex.slice(1), "hex")]; return "rgb(" + n.join(", ") + ")"; };
 const idOf = (name) => { const l = savedSpaces().find((e) => e.startsWith("s\t") && e.split("\t")[2] === name); return l && l.split("\t")[1]; };
 
-test("a space's menu: Rename, Colour, Delete (dots and right-click); Red is saved, drawn, kept after a reload and shown selected; Default undoes it; rename keeps it; delete drops it", { skip: SKIP, timeout: 150000 }, async () => {
+test("a space's menu: New chat, Colour, Rename, Delete (dots and right-click); Red is saved, drawn, kept after a reload and shown selected; Default undoes it; rename keeps it; delete drops it", { skip: SKIP, timeout: 150000 }, async () => {
   fresh();
   const p = await page("#/new", 1280, 900, "dark");
   try {
@@ -149,7 +149,7 @@ test("a space's menu: Rename, Colour, Delete (dots and right-click); Red is save
     assert.equal(plain.data, null); const untinted = plain.color;
     // from the dots button: the order, the title, the nine colours, then Custom colour… and Default, nothing cut off
     await p.dots("Client");
-    let m = await p.menu(); assert.deepEqual(m.items.map((i) => i.l), ["Rename", "Colour", "Delete"]);
+    let m = await p.menu(); assert.deepEqual(m.items.map((i) => i.l), ["New chat", "Colour", "Rename", "Delete"]);
     assert.equal(m.items[1].hint, "folder icon", "the hint says folder icon"); assert.deepEqual(m.cut, [], "no label or hint is cut off in the space menu");
     await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); m = await p.menu();
     assert.equal(m.title, "Client: colour"); assert.deepEqual(m.items.map((i) => i.l), [...Object.keys(NAMED), "Custom colour…", "Default"]);
@@ -164,7 +164,7 @@ test("a space's menu: Rename, Colour, Delete (dots and right-click); Red is save
     await p.reload(); await p.waitFor("!!__h.row('Client')");
     await until(() => p.icon("Client"), (i) => i && i.color === rgbOf(NAMED.Red), "kept after a reload");
     // right-click opens the same menu; the current colour is selected
-    await p.park(); await p.rclick("Client"); m = await p.menu(); assert.deepEqual(m.items.map((i) => i.l), ["Rename", "Colour", "Delete"]);
+    await p.park(); await p.rclick("Client"); m = await p.menu(); assert.deepEqual(m.items.map((i) => i.l), ["New chat", "Colour", "Rename", "Delete"]);
     await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); m = await p.menu();
     assert.deepEqual(m.items.filter((i) => i.sel === "true").map((i) => i.l), ["Red"], "the current colour is selected");
     await p.key("Escape", 27); await p.park();

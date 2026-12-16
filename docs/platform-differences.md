@@ -50,6 +50,8 @@ Skipped with the reason in the test output; they run on Linux and macOS: the tes
 
 Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the mouse wheel over it, see [SETTINGS.md](SETTINGS.md#zoom-a-chat)) uses **Cmd** instead of Ctrl on macOS. Ctrl+wheel behaves the same in a Linux desktop browser as on Windows. Ctrl+Alt (AltGr on Windows keyboards) is never a zoom key, and neither is Ctrl+_ (Ctrl+Shift+-) on any system: it reaches the terminal as undo.
 
+The sidebar's right-click menus (New chat and the rest) also open with the context-menu key or Shift+F10 on Windows and Linux. macOS has no such key: right-click or Ctrl+click there, or use the ... button of a Space.
+
 ## Doctor
 
 - macOS only: when you have no GUI login session of your own, `npm run doctor` also asks who holds the console (`/usr/bin/stat -f %Su /dev/console`, which only reads)
@@ -81,6 +83,18 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 
 - **Custom colour… for a project or a space.** It opens the colour picker of the browser, or of the system's web view in Byx Desktop, so the picker looks different on
   each OS. The colour is saved and drawn the same way everywhere.
+
+## Sound
+
+The optional chime (Settings › Notifications › Sound, [SETTINGS.md](SETTINGS.md#sound)) is made with Web Audio in the page, so it depends on the webview or browser.
+
+- **Linux Desktop (WebKitGTK)** needs the GStreamer base plugins installed for Web Audio (on Debian and Ubuntu, `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`). Without them the sound is skipped and nothing else breaks: the page makes no sound, Play test sound is silent, and chats, notifications and every other setting work as before. Byx catches an audio context that cannot be made, or that never starts, and carries on without sound.
+- **Browsers** may stay silent until you click the page once; **Play test sound** does that. Until then a finish plays nothing, and it is not saved up: the first click does not play it later. A key such as Shift or Ctrl alone does not count as a click for the browser. With two tabs of one browser, only a tab that has had a click can play, and a finish plays in one tab only, however late the other tab hears of it. The tab you are looking at stays quiet for its own chat, and a tab behind it stays quiet for that chat too. Both are decided by the browser's Web Locks (`navigator.locks`), which is in Chrome, Edge, WebView2, Safari and WKWebView since 15.4, and WebKitGTK, so every Desktop webview and current browser has it: the front tab holds a lock for each chat it shows for as long as it shows it, and the tab that plays holds a lock for the finish until that chat runs again. Nothing is a time window, so a slow computer gets it right too. A rare old browser without Web Locks has no coordination at all: each open tab plays, so two tabs there may chime twice. A browser tab in the background may play the chime late, because the browser slows its timers.
+- **Byx Desktop** plays no sound while the window is closed to the tray: the chime belongs to the open window.
+- **macOS Desktop (WKWebView)** suspends a minimised or hidden web view after a few minutes (macOS 14 and later), which would stop the page and the chime. The Desktop window is therefore built with background throttling disabled (`BackgroundThrottlingPolicy::Disabled`, desktop/src-tauri/src/main.rs). The option is not tied to the sound setting: on a Mac it applies with the sound off too, so a minimised or hidden Byx window keeps running its page and its timers instead of being paused by macOS. Windows and Linux ignore the option. This was added without a Mac to try it on: **confirm on a real Mac before release** that a minimised Byx window still chimes after 10 minutes.
+- **Known limit, all platforms:** a chat that only answers an attachment note (Byx sends the chat a note about an attached file, and the chat's reply is automatic) also chimes when that reply ends. The server skips its own "finished" notification for that turn, but the chat list the page receives does not say which turn it was, and a protocol change is out of scope for the sound.
+- Audio is made only while the setting is on or while you press Play test sound. The audio context is suspended after each chime, and closed when the setting goes off.
+- Windows, macOS and Linux Desktop each use the system's sound output and volume. macOS and Linux Desktop were not tried by hand when this was added.
 
 ## The Desktop installers
 

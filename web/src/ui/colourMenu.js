@@ -43,13 +43,14 @@ export const backWhenGone = (gone) => {
  * row measures as an empty rect (the menu would land in the window's corner), so "Custom colour…" looks the row up again, and falls back to the rect it had when
  * the menu opened. The row's name button gets the focus back when the menu closes, as the row itself cannot hold it (after a keyboard pick the sidebar keeps it there through the redraw).
  * gone(): what gets the focus instead when the row has left the page.
+ * lead: items above the colours, each { label, run }; run() is called when it is picked (a project head's New chat).
  */
-export function colourMenu(anchor, { title, current = "", customs = [], onSet, at, live, gone }) {
+export function colourMenu(anchor, { title, lead = [], current = "", customs = [], onSet, at, live, gone }) {
   const rect = anchor.getBoundingClientRect();
   const now = () => { const l = (live && live()) || anchor; return l && l.nodeType === 1 && document.body.contains(l) ? l : null; };      // a stand-in is not a node: contains() would throw on it
   const nameBtn = () => { const l = now(); if (l) return l.querySelector(".ph-name"); return gone ? backWhenGone(gone) : null; };
-  menu(anchor, [{ title }, ...PROJECT_COLORS.map((c) => ({ label: c.name, value: c.hex, dot: c.hex, selected: current === c.hex })),
+  menu(anchor, [...lead, { title }, ...PROJECT_COLORS.map((c) => ({ label: c.name, value: c.hex, dot: c.hex, selected: current === c.hex })),
     ...customs.map((c) => ({ label: "Custom", hint: c, value: c, dot: c, selected: current === c })),
     { label: "Custom colour…", value: "?", hint: "any colour" }, { label: "Default", value: "", hint: "theme", selected: !current }],
-    (it) => (it.value === "?" ? pickColor(now() || standIn(rect), current || "#46d6c8", onSet) : onSet(it.value)), { at, back: nameBtn });
+    (it) => (it.run ? it.run() : it.value === "?" ? pickColor(now() || standIn(rect), current || "#46d6c8", onSet) : onSet(it.value)), { at, back: nameBtn });
 }

@@ -89,6 +89,7 @@ export function reduceTerms(terms, m) {
     case "v2_term_state": {
       if (!m.id) return list;
       const patch = { id: m.id, status: m.status, needs: m.needs || null, failure: m.failure || null };
+      if (typeof m.turns === "number") patch.turns = m.turns;      // which turn this status belongs to (lib/doneSound.js names a finish by it)
       if (m.name) patch.name = m.name;
       if (m.project !== undefined) patch.project = m.project;
       return put(patch);

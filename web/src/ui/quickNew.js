@@ -9,7 +9,8 @@ import { icon } from "../lib/icons.js";
 import { segmented, picker, ptag, placeBox, trapTab, focusables } from "../components.js";
 import { startableAccounts, accountOrDefault, baseName, projectOf } from "../lib/group.js";
 import { modelKind } from "../lib/accounts.js";
-import { modelsFor, modelStorageKey, termModel, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
+import { modelsFor, modelStorageKey, termModel, newChatMessage, folderIssue, createStartTracker, contextChips } from "../lib/newChatModels.js";
+import { readSpaces, moveChat, chatKey } from "../lib/spaces.js";
 import { modeItems, startMode } from "../lib/termControls.js";
 import { projColor, chatDot } from "../lib/projColor.js";
 import { LOCAL_ID, whereOptions } from "../lib/machines.js";
@@ -32,9 +33,11 @@ export const quickNewOpen = () => open;
  * (app.js, lib/machines.js startChat: its own project by name, Agent or Plan, the first message) and its id is "<machine>~<id>".
  * sessionOf(machine id) (lib/linkedServers.js session): that Server's own account, model and permission mode lists. With a Server picked the Model, Permissions and Account pickers
  * are that Server's (lib/remoteChoices.js, the same as New chat's chips) and Start sends them; until its list has arrived they are off and say why.
+ * setLayout(patch) (app.js): saves a sidebar setting. With at least one Space the form has a Space picker (lib/newChatModels.js contextChips, the same rule as New chat), and the chat that started is put in the chosen Space
+ * through it (sidebar.spaces, lib/spaces.js moveChat), only after the start has worked: by its id here, by "<Server>/<id>" (chatKey) on a Linked Server.
  * A second press on the same anchor closes it. Returns { el, close } (null when it only closed).
  */
-export function openAttachPopover(anchor, { ws, bus, getState, rows = [], project = "", account: winAccount = "", onOpen, onBeside, onStarted, remoteStart = null, sessionOf = () => null }) {
+export function openAttachPopover(anchor, { ws, bus, getState, rows = [], project = "", account: winAccount = "", onOpen, onBeside, onStarted, remoteStart = null, sessionOf = () => null, setLayout = null }) {
   if (open && open.anchor === anchor) { open.close(true); return null; }
   closeQuickNew();
   const el = h("div", { class: "pop tpop", role: "dialog", "aria-label": "Attach a chat" });
@@ -71,6 +74,13 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     let model = termModel(kind, ls.get(modelStorageKey(kind), ""));
     let folder = projects.length && folderIssue(project, projects) ? "" : project;      // a window outside every project starts at home
     const tracker = createStartTracker();
+    // The Space the chat goes into once it has started (none by default). Shown only when a Space exists; one deleted meanwhile is ignored (moveChat leaves the entries alone)
+    const spacesOf = () => readSpaces((getState().sidebar || {}).spaces).spaces;
+    let space = "", startSpace = "";
+    const placeInSpace = (key, id) => { if (!id || !setLayout) return; const saved = (getState().sidebar || {}).spaces || [], next = moveChat(saved, key, id); if (next !== saved) setLayout({ spaces: next }); };
+    const spaces = spacesOf();
+    const sPick = contextChips({ spaces, space }).some((c) => c.key === "space")
+      ? picker({ label: "Space", value: space, options: [{ value: "", label: "No space" }, ...spaces.map((x) => ({ value: x.id, label: x.name }))], onChange: (v) => { space = v; } }) : null;
     const modelOpts = () => modelsFor(kind).map((x) => ({ value: x[0], label: x[1] }));
     const permOpts = () => modeItems(perm, st.termModes, kind).filter((x) => x.value !== "plan").map((x) => ({ value: x.value, label: x.label, hint: x.hint }));
     // With a Linked Server picked the three pickers are that Server's (remoteC): a pick is remembered for that Server and is what Start sends
@@ -133,7 +143,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
         h("button", { class: "iconbtn tp-x", type: "button", "aria-label": "Close", title: "Close", onClick: () => close(true) }, icon("x", 14))),
       h("div", { class: "tp-form" },
         segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, full: true, label: "Agent or Plan", onChange: (v) => { mode = v; } }),
-        h("div", { class: "tp-pkg" }, wPick ? field("Where", wPick) : null, field("Model", mPick), field("Permissions", pPick), field("Project", fPick), field("Account", aPick)),
+        h("div", { class: "tp-pkg" }, wPick ? field("Where", wPick) : null, field("Model", mPick), field("Permissions", pPick), field("Project", fPick), sPick ? field("Space", sPick) : null, field("Account", aPick)),
         ta, msg, h("div", { class: "tp-acts" }, beside, go)));
     const say = (k, t) => { msg.className = "tp-msg" + (k ? " " + k : ""); msg.textContent = t; };
     const lock = (on) => { busy = on; for (const b of [go, beside, ta]) b.disabled = on; };
@@ -144,14 +154,14 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
       const text = ta.value.trim();
       let name = text.replace(/\s+/g, " "); if (name.length > 40) name = name.slice(0, 40).replace(/\s\S*$/, "") + "…";
       if (remoteM()) {      // on a Linked Server: it starts there, and it opens like a chat here
-        const m = remoteM(); wantBeside = b; lock(true); say("", "Starting on " + m.name + "…");
-        remoteStart(m.id, { text, name: name || "New chat", project: folder || "~", plan: mode === "plan", ...remoteAsk(remoteC()) }).then((r) => { if (r && r.ok) { close(false); onStarted(r.id, b); } else fail((r && r.error) || "Could not start the chat on " + m.name + "."); });
+        const m = remoteM(); wantBeside = b; lock(true); say("", "Starting on " + m.name + "…"); const into = space;
+        remoteStart(m.id, { text, name: name || "New chat", project: folder || "~", plan: mode === "plan", ...remoteAsk(remoteC()) }).then((r) => { if (r && r.ok) { placeInSpace(chatKey({ id: r.id, loc: { id: m.id } }), into); close(false); onStarted(r.id, b); } else fail((r && r.error) || "Could not start the chat on " + m.name + "."); });
         return;
       }
       const issue = projects.length ? folderIssue(folder, projects) : ""; if (issue) { say("err", issue); return; }
       const t = tracker.begin({ text }); if (t.busy) return;
       let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, project: folder, model, plan: mode === "plan", permission: startMode(perm, st.termModes, kind), rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
-      wantBeside = b; lock(true); say("", "Starting…");
+      wantBeside = b; startSpace = space; lock(true); say("", "Starting…");
       timer = setTimeout(() => { if (tracker.expire()) fail("The server did not answer. Check the sidebar: the chat may have been started."); }, 20500);
       if (!ws.send(out)) { tracker.abort(); fail("Not connected to the server. Try again in a moment."); }
     }
@@ -159,6 +169,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
       const w = tracker.claim(m); if (!w) return;
       const id = m.terminal && m.terminal.id; if (!id) { fail("The server did not say which chat it started"); return; }
       pendingFirst.park(id, { text: w.text });
+      placeInSpace(id, startSpace);
       close(false); onStarted(id, wantBeside);
     });
     const offErr = bus.on("v2_term_error", (m) => { if (tracker.failure(m)) fail(m.error || "Could not start the chat"); });

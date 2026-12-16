@@ -20,6 +20,7 @@ use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
+use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -70,6 +71,9 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         // the page handles drag and drop itself (a chat row dragged into the split view, files dragged from Explorer / Finder onto the composer). Tauri's own drop handler
         // would take those drags from the page on Windows; the console never asks for Tauri's drop events.
         .disable_drag_drop_handler()
+        // WKWebView on macOS 14 and later suspends a minimised or hidden view after a few minutes, which would stop the page and so the done sound (web/src/lib/doneSound.js) exactly
+        // when it is wanted. Disabled keeps the page running. It changes nothing on Windows and Linux, where Tauri documents the option as unsupported.
+        .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .build()
         .ok()?;
     // a new webview starts at zoom 1, whatever the last one had

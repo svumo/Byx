@@ -560,3 +560,198 @@ test("remoteChoices: a Server's accounts are Claude logins; sweepRemotePicks kee
   const c = C.remoteChoices({ machine: { name: "S", baseUrl: "", status: "connected" }, sess, storage });
   assert.equal(c.kind, "claude"); C.remoteSave("", { account: "x" }, storage); assert.deepEqual(Object.keys(mem), ["byx.v2.other"], "a Server with no address remembers nothing");
 });
+
+// ---- New chat into a Space ----
+async function spaceScreen(t, { route = {}, spaces = ["s\ta\tWork", "s\tb\tHome"], remote = false, machines = null, machinesLoaded, store = null, desktop = false } = {}) {
+  withDom(t);
+  if (desktop) { const T = await imp("lib/transport.js"); T.configure({ baseUrl: "http://127.0.0.1:4321", headers: { "X-Byx-Launch": "k".repeat(40) } }); t.after(() => T.configure(null)); }
+  if (store) { const prev = globalThis.localStorage, mem = { ...store }; globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } }; globalThis.__mem = mem; t.after(() => { if (prev) globalThis.localStorage = prev; else delete globalThis.localStorage; delete globalThis.__mem; }); }
+  const savedLoc = globalThis.location; globalThis.location = { hash: "#/new" }; t.after(() => { if (savedLoc === undefined) delete globalThis.location; else globalThis.location = savedLoc; });
+  const F = await imp("lib/firstRun.js"); F.forgetFolderPickedHere(); t.after(() => F.forgetFolderPickedHere());
+  if (desktop && store) F.noteFolderPicked(globalThis.localStorage);      // Desktop's first chat asks for a folder on purpose: this one has had it
+  const list = machines || [{ id: "studio", name: "Studio", status: "connected", sshHosts: [], projects: [], chats: [] }];
+  const state = { route: { dest: "sessions", id: null, draft: true, project: PROJECTS[0].path, ...route }, projects: PROJECTS, sessions: [], conn: "open", switching: remote, machines: list, v2terms: [], sidebar: { spaces } };
+  if (machinesLoaded !== undefined) state.machinesLoaded = machinesLoaded;
+  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const sent = [], handlers = {}, layout = [], started = [];
+  const nc = createNewChat({ ws: { send: (m) => { sent.push(m); return true; } }, bus: { on: (type, f) => { handlers[type] = f; return () => {}; } }, getState: () => state, nav: () => {},
+    setLayout: (p) => { layout.push(p); state.sidebar = { ...state.sidebar, ...p }; },
+    remoteStart: async (id, ask) => { started.push([id, ask]); return state.remoteAnswer || { ok: true, id: "studio~t5" }; } });
+  document.body.append(nc.el); nc.update(state); await flush(); nc.update(state);
+  const send = (text) => { nc.el.querySelector(".composer textarea").value = text; nc.el.querySelector(".composer .send").dispatchEvent(new Event("click")); };
+  return { nc, state, sent, handlers, layout, started, send, chip: () => nc.el.querySelectorAll(".hero-ctx .tag, .hero-ctx button").find((c) => /^Space: /.test(c.textContent)) };
+}
+
+test("New chat: the Space chip shows only with a Space, route.space picks it, an unknown id and a plain fresh chat read none", async (t) => {
+  const none = await spaceScreen(t, { spaces: [] });
+  assert.equal(none.chip(), undefined, "no Spaces, no chip");
+  const s = await spaceScreen(t, { route: { space: "a" } });
+  assert.match(s.chip().textContent, /^Space: Work/);
+  s.state.route = { ...s.state.route, space: "gone", fresh: "k2" }; s.nc.update(s.state);
+  assert.match(s.chip().textContent, /^Space: none/, "a Space that is not there is ignored");
+  s.state.route = { ...s.state.route, space: "b", fresh: "k3" }; s.nc.update(s.state);
+  assert.match(s.chip().textContent, /^Space: Home/);
+  s.state.route = { ...s.state.route, space: undefined, fresh: "k4" }; s.nc.update(s.state);
+  assert.match(s.chip().textContent, /^Space: none/, "a plain fresh New chat resets it");
+});
+
+test("New chat: the Space chip opens a menu of No space and each Space", async (t) => {
+  const s = await spaceScreen(t, { route: { space: "a" } });
+  s.chip().dispatchEvent(new Event("click"));
+  const items = document.body.querySelectorAll(".menu button");
+  assert.deepEqual(items.map((b) => b.querySelector(".menu-l").textContent), ["No space", "Work", "Home"]);
+  items[2].dispatchEvent(new Event("click"));
+  assert.match(s.chip().textContent, /^Space: Home/);
+});
+
+test("New chat from a Space with no folder opens the folder list at once; with a folder it does not", async (t) => {
+  const s = await spaceScreen(t, { route: { space: "a", project: "", fresh: "k" } });
+  assert.ok(document.body.querySelector(".fpl"), "the usual folder sheet");
+  document.body.querySelectorAll(".fpl").forEach((n) => n.remove());
+  const w = await spaceScreen(t, { route: { space: "a" } });
+  assert.equal(document.body.querySelector(".fpl"), null, "a folder came with the link");
+  assert.ok(w && s);
+});
+
+test("New chat: a chat started with a Space lands in it (this computer by its id, a Linked Server's by Server/id); a failed start saves nothing", async (t) => {
+  const s = await spaceScreen(t, { route: { space: "a" } });
+  s.send("hello");
+  assert.equal(s.sent.length, 1);
+  s.handlers.v2_term_created({ type: "v2_term_created", rid: s.sent[0].rid, terminal: { id: "t9" } });
+  assert.deepEqual(s.layout, [{ spaces: ["s\ta\tWork", "s\tb\tHome", "c\tt9\ta"] }]);
+
+  const f = await spaceScreen(t, { route: { space: "a" } });
+  f.send("hello");
+  f.handlers.v2_term_error({ type: "v2_term_error", rid: f.sent[0].rid, error: "no" });
+  assert.deepEqual(f.layout, [], "a failed start leaves the Spaces as they were");
+
+  const none = await spaceScreen(t, {});
+  none.send("hello"); none.handlers.v2_term_created({ type: "v2_term_created", rid: none.sent[0].rid, terminal: { id: "t3" } });
+  assert.deepEqual(none.layout, [], "no Space chosen, nothing saved");
+
+  const r = await spaceScreen(t, { route: { space: "a", on: "studio" }, remote: true });
+  r.send("far away"); await flush(); await flush();
+  assert.equal(r.started.length, 1, "started on the Server");
+  assert.deepEqual(r.layout, [{ spaces: ["s\ta\tWork", "s\tb\tHome", "c\tstudio/t5\ta"] }]);
+
+  const bad = await spaceScreen(t, { route: { space: "a", on: "studio" }, remote: true });
+  bad.state.remoteAnswer = { ok: false, error: "nope" };
+  bad.send("far away"); await flush(); await flush();
+  assert.deepEqual(bad.layout, [], "a Server start that failed saves nothing");
+});
+
+test("New chat: shown again by the same link, the screen reads the link's Space again, and a started chat does not leave its Space behind", async (t) => {
+  // the project link of a project head carries no fresh part, so its route key repeats
+  const a = await spaceScreen(t, { route: { space: "a" } });
+  assert.match(a.chip().textContent, /^Space: Work/);
+  a.chip().dispatchEvent(new Event("click")); document.body.querySelectorAll(".menu button")[2].dispatchEvent(new Event("click"));
+  assert.match(a.chip().textContent, /^Space: Home/, "the chip was changed on this visit");
+  a.nc.hide(); a.nc.update(a.state);
+  assert.match(a.chip().textContent, /^Space: Work/, "the second visit by the same link reads the link's Space");
+
+  const b = await spaceScreen(t, { route: {} });      // a project link with no Space: a Space picked on the chip last time is not kept
+  assert.match(b.chip().textContent, /^Space: none/);
+  b.chip().dispatchEvent(new Event("click")); document.body.querySelectorAll(".menu button")[1].dispatchEvent(new Event("click"));
+  assert.match(b.chip().textContent, /^Space: Work/);
+  b.nc.hide(); b.nc.update(b.state);
+  assert.match(b.chip().textContent, /^Space: none/, "the link has no Space");
+
+  const c = await spaceScreen(t, { route: {} });      // started with a Space chosen, and still on this screen: the next chat is not saved into it too
+  c.chip().dispatchEvent(new Event("click")); document.body.querySelectorAll(".menu button")[1].dispatchEvent(new Event("click"));
+  c.send("one"); c.handlers.v2_term_created({ type: "v2_term_created", rid: c.sent[0].rid, terminal: { id: "t9" } });
+  assert.deepEqual(c.layout, [{ spaces: ["s\ta\tWork", "s\tb\tHome", "c\tt9\ta"] }]);
+  c.nc.update(c.state);
+  assert.match(c.chip().textContent, /^Space: none/, "a successful start clears the chip");
+  c.send("two"); c.handlers.v2_term_created({ type: "v2_term_created", rid: c.sent[1].rid, terminal: { id: "t10" } });
+  assert.equal(c.layout.length, 1, "the second chat is in no Space");
+});
+
+test("New chat: a link with on= starts on that Linked Server, in its project of that name, and saves the chat in the Space as Server/id", async (t) => {
+  const s = await spaceScreen(t, { route: { on: "studio", project: "api", space: "a" }, remote: true });
+  s.state.machines[0].projects = ["api", "web"];
+  s.state.route = { ...s.state.route, fresh: "k" }; s.nc.update(s.state);      // the Server's project list had not arrived at the first draw
+  assert.match(s.nc.el.textContent, /Folder: api/, "the Server's own project, not a folder on this computer");
+  assert.match(s.chip().textContent, /^Space: Work/);
+  assert.equal(document.body.querySelector(".fpl"), null, "no folder sheet of this computer");
+  s.send("far away"); await flush(); await flush();
+  assert.equal(s.started.length, 1);
+  assert.equal(s.started[0][0], "studio"); assert.equal(s.started[0][1].project, "api");
+  assert.equal(s.sent.length, 0, "nothing was sent to this computer");
+  assert.deepEqual(s.layout, [{ spaces: ["s\ta\tWork", "s\tb\tHome", "c\tstudio/t5\ta"] }]);
+  s.nc.update(s.state);
+  assert.match(s.chip().textContent, /^Space: none/, "cleared after the start");
+
+  const g = await spaceScreen(t, { route: { on: "studio", space: "a", project: "" }, remote: true });
+  assert.equal(document.body.querySelector(".fpl"), null, "a Space with no folder opens the folder list only on this computer");
+  assert.ok(g);
+});
+
+// ---- A link to a Linked Server that is off, offline or no longer linked ----
+const heroMsg = (s) => s.nc.el.querySelector(".hero-msg").textContent;
+const whereText = (s) => s.nc.el.querySelectorAll(".hero-ctx .tag, .hero-ctx button").map((c) => text(c).trim());
+const noteText = (s) => s.nc.el.querySelectorAll(".nc-pick").filter((n) => !n.hidden && /linked/.test(n.textContent)).map((n) => n.textContent).join("");
+
+test("New chat: a link to an offline Linked Server keeps Where on it, says it is not connected and Start refuses; it starts there once the Server is back", async (t) => {
+  const offline = [{ id: "studio", name: "Studio", status: "reconnecting", sshHosts: [], projects: ["api"], chats: [] }];
+  const s = await spaceScreen(t, { route: { on: "studio", project: "api", space: "a" }, remote: true, desktop: true, machines: offline, machinesLoaded: true, store: { "byx.v2.project": PROJECTS[1].path } });
+  const ctx = whereText(s).join("|");
+  assert.match(ctx, /Studio/, "Where stays on that Server");
+  assert.doesNotMatch(ctx, /This computer/, "not moved to This computer");
+  assert.match(ctx, /Space: Work/, "the Space is kept");
+  assert.match(s.nc.el.textContent, /Studio is not connected/, "the plain not connected state");
+  assert.equal(noteText(s), "", "a Server that is only offline is not 'no longer linked'");
+  s.send("hello"); await flush();
+  assert.match(heroMsg(s), /Studio is not connected, so a chat can't start there\./);
+  assert.equal(s.started.length, 0); assert.equal(s.sent.length, 0, "nothing starts on this computer");
+  assert.deepEqual(s.layout, [], "no Space is saved");
+  assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path, "the folder used last on this computer is left alone");
+  offline[0].status = "connected"; s.nc.update(s.state);
+  s.send("hello again"); await flush(); await flush();
+  assert.equal(s.started.length, 1); assert.equal(s.started[0][0], "studio");
+  assert.equal(s.sent.length, 0);
+});
+
+test("New chat: a link to a Linked Server while Server switching is off keeps Where on it (no Server name to show) and Start refuses", async (t) => {
+  const s = await spaceScreen(t, { route: { on: "studio", project: "api", space: "a" }, remote: false, desktop: true, machines: [], machinesLoaded: false, store: { "byx.v2.project": PROJECTS[1].path } });
+  const ctx = whereText(s).join("|");
+  assert.match(ctx, /That Server/); assert.doesNotMatch(ctx, /This computer/);
+  assert.match(ctx, /Space: Work/);
+  assert.doesNotMatch(ctx, /Folder:/, "no folder of this computer is shown for it");
+  assert.match(s.nc.el.textContent, /Server switching is off/, "says why: the setting is off");
+  assert.doesNotMatch(s.nc.el.textContent, /not connected/);
+  assert.equal(noteText(s), "");
+  s.send("hello"); await flush();
+  assert.equal(heroMsg(s), "Server switching is off, so a chat can't start there.");
+  assert.equal(s.started.length, 0); assert.equal(s.sent.length, 0);
+  assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path);
+});
+
+test("New chat: a link to a Linked Server whose list has not arrived yet waits on it; once the list is here without it, the chat moves to This computer with the default folder and says so", async (t) => {
+  const s = await spaceScreen(t, { route: { on: "studio", project: "api", space: "a" }, remote: true, desktop: true, machines: [], machinesLoaded: false, store: { "byx.v2.project": PROJECTS[1].path } });
+  assert.match(whereText(s).join("|"), /That Server/, "the Servers are still loading: not 'no longer linked' yet");
+  assert.match(s.nc.el.textContent, /That Server is not connected/, "switching is on: the plain not connected state, not the switching note");
+  assert.doesNotMatch(s.nc.el.textContent, /switching is off/);
+  assert.equal(noteText(s), "");
+  s.state.machinesLoaded = true; s.nc.update(s.state);
+  const ctx = whereText(s).join("|");
+  assert.match(ctx, /This computer/); assert.match(ctx, /Folder: Default folder/, "the folder used last is not carried over");
+  assert.match(ctx, /Space: Work/, "the Space is kept");
+  assert.equal(noteText(s), "That Server is no longer linked, so this chat starts on This computer in the default folder.");
+  assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path, "only this screen's folder is reset: the folder saved from the last visit is left alone");
+  assert.equal(document.body.querySelector(".fpl"), null, "no folder sheet opens: the default folder was asked for");
+  s.send("hello"); await flush();
+  assert.equal(s.started.length, 0, "not sent to a Server"); assert.equal(s.sent.length, 1);
+  assert.equal(s.sent[0].type, "v2_term_create"); assert.equal(s.sent[0].project, "~", "the home (default) folder, not the last one");
+  assert.equal(s.sent[0].cwd, undefined);
+  // a later visit by another link does not show the line again
+  s.state.route = { ...s.state.route, on: undefined, project: "", fresh: "n2" }; s.nc.update(s.state);
+  assert.equal(noteText(s), "");
+});
+
+test("New chat: a link to a Linked Server that is not in the list (switching on, list loaded) falls back at once and picking Where again clears the line", async (t) => {
+  const s = await spaceScreen(t, { route: { on: "gone", space: "b", fresh: "k" }, remote: true, desktop: true, machines: [], machinesLoaded: true, store: { "byx.v2.project": PROJECTS[0].path } });
+  assert.match(whereText(s).join("|"), /This computer/);
+  assert.match(noteText(s), /no longer linked/);
+  assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[0].path, "the saved folder is left alone here too");
+});

@@ -159,13 +159,14 @@ const statsOf = (t) => ({ ...(t.stats || { tokens: 63000, window: 200000, pct: 3
 const summary = (t) => { const { items, stats, noAuto, ...s } = t; return s; };
 const MODES = ["plan", "acceptEdits", "auto", "default"];      // what the real server lists (v2/term-ops.js modesFor(false)): no bypass unless the host allows it
 const clients = new Set(), subs = new Map();
+let started = 0;      // the chats BYX_FAKE_START made
 const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
 const toSubs = (id, o) => { for (const c of subs.get(id) || []) if (c.readyState === 1) c.send(JSON.stringify(o)); };
-const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, name: t.name, project: t.project }); };
+const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, turns: t.turns, name: t.name, project: t.project }); };
 const upsert = (t, it) => { const i = t.items.findIndex((x) => x.id === it.id); if (i < 0) t.items.push(it); else t.items[i] = it; toSubs(t.id, { type: "v2_term_items", id: t.id, upserts: [it] }); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function reply(t, text) {
+async function runTurn(t, text) {
   setStatus(t, "running"); await wait(900);
   const id = "r" + Date.now(), words = ("You said: " + text + ". This is a replayed answer from the fake server, streamed in a few pieces so the transcript updates in place.").split(" ");
   for (let i = 3; i <= words.length; i += 3) { upsert(t, asst(id, Date.now(), [{ type: "text", text: words.slice(0, i).join(" ") }])); await wait(350); }
@@ -185,12 +186,17 @@ ws.on("connection", (c) => {
     const t = T_[m.id], err = (error, code) => out({ type: "v2_term_error", id: m.id, op: String(m.type).slice(8), error, code });
     switch (m.type) {
       case "v2_term_list": return out({ type: "v2_term_list", terminals: Object.values(T_).map(summary), accounts, modes: MODES, ...(CAP ? { capacity: capacity() } : {}) });
-      case "v2_term_create": { const c = capacity(); if (c.running >= c.max) return err(fullMessage(c.running, c.max), "at_capacity"); return err("the fake server starts no new chats", "bad_request"); }
+      // BYX_FAKE_START=1: a new chat starts (test/v2-rightclick-new-chat-browser.test.js); a first message with FAILME in it gets the refusal below, as ever. Off by default: every start is refused.
+      case "v2_term_create": if (process.env.BYX_FAKE_START === "1" && !String(m.text || "").includes("FAILME")) {
+        const n = ++started, id = "t" + (40 + n), cwd = m.cwd || "C:\\Users\\you";
+        const nt = { id, name: m.name || "New chat", cwd, project: /[\\/]byx$/.test(cwd) ? "byx" : null, account: m.account || "default", model: "claude-sonnet-5-5", permissionMode: m.permissionMode || "default", source: "ui", status: "idle", needs: null, failure: null, live: true, pid: 5000 + n, turns: 1, sid: "new" + n, title: m.text || null, createdAt: now, lastActiveAt: now, items: [user("nu" + n, now, m.text || "")] };
+        T_[id] = nt; return out({ type: "v2_term_created", terminal: summary(nt), worktree: null });
+      } else { const c = capacity(); if (c.running >= c.max) return err(fullMessage(c.running, c.max), "at_capacity"); return err("the fake server starts no new chats", "bad_request"); }
       case "v2_term_open": if (!t) return err("no such terminal", "no_such_terminal"); if (!subs.has(t.id)) subs.set(t.id, new Set()); subs.get(t.id).add(c);
         return out({ type: "v2_term_snapshot", id: t.id, summary: summary(t), items: t.items.slice(-(m.limit || 300)), truncatedBefore: t.id === "t4" ? 12 : 0, stats: statsOf(t) });
       case "v2_term_close": if (t && subs.has(t.id)) subs.get(t.id).delete(c); return;
       case "v2_term_send": if (!t) return err("no such terminal", "no_such_terminal"); if (t.status === "needs_you") return err("answer the open question first", "busy"); if (t.status === "stopped") return err("terminal is not running", "not_running");
-        out({ type: "v2_term_ack", id: t.id, op: "send" }); upsert(t, user("u" + Date.now(), Date.now(), m.text)); return reply(t, m.text);
+        out({ type: "v2_term_ack", id: t.id, op: "send" }); upsert(t, user("u" + Date.now(), Date.now(), m.text)); return runTurn(t, m.text);
       case "v2_term_interrupt": out({ type: "v2_term_ack", id: t.id, op: "interrupt" }); return setStatus(t, "idle");
       case "v2_term_answer": { const o = t && t.needs && t.needs.options.find((x) => x.n === m.n); if (!o) return err("that option is not on the screen", "not_offered");
         out({ type: "v2_term_ack", id: t.id, op: "answer", n: o.n }); setStatus(t, "running"); await wait(1500);

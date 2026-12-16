@@ -3,7 +3,7 @@
 //   its own route, #/settings/<sec> (#/settings is General). At 899 px and below the nav is a horizontal row of tabs without the group labels (settings.css).
 //   Byx Desktop, nothing linked and the Link card not dismissed: the "Link your Server" card under General, with its own dismiss (the sidebar card's key).
 //   Sections: General (ui/settingsGeneral.js), Accounts (ui/logins.js), Project folders (ui/settingsProjects.js), Shared setup (ui/sharedSetup.js), Other providers (ui/providers.js),
-//   Notifications (ui/notifyControl.js); Connections: Servers on Byx Desktop (ui/linkedServers.js), Server usage on the Web console (ui/usage.js, live only while open);
+//   Notifications (ui/notifyControl.js, and the Sound group under it, ui/soundControl.js); Connections: Servers on Byx Desktop (ui/linkedServers.js), Server usage on the Web console (ui/usage.js, live only while open);
 //   Safety: Sign-in and security, Approvals and audit (ui/security.js: the old Security page's parts; #/security opens Approvals and audit); About: Updates.
 // Each section is one persistent element (a half-typed form survives a redraw); only the one on screen is updated, so a section loads its data when it is opened.
 import { h } from "../lib/dom.js";
@@ -20,6 +20,7 @@ import { createLogins } from "./logins.js";
 import { createSharedSetup } from "./sharedSetup.js";
 import { createProviders } from "./providers.js";
 import { createNotifyControl } from "./notifyControl.js";
+import { createSoundControl } from "./soundControl.js";
 import { createLinkedServers } from "./linkedServers.js";
 import { createSecurity } from "./security.js";
 import { createUsage } from "./usage.js";
@@ -50,6 +51,8 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const shared = createSharedSetup();                                               // one setup for all of the accounts: v2/shared-setup.js
   const providers = createProviders({ onChanged: onAccountsChanged });              // other providers: v2/custom-providers.js
   const notify = createNotifyControl({ getGate: () => gate });
+  const sound = createSoundControl();                                               // an optional chime when a chat finishes: this device only (lib/doneSound.js)
+  const notifyEl = h("div", { class: "set-notify" }, notify.el, sound.el);
   // Byx Desktop only: Link a Server and the Linked Servers (ui/linkedServers.js, R18 redraws it); a Server's own console has none
   const modeAtStart = (fixedMode || transportMode()) === "desktop" ? "desktop" : "server";
   let lastSt = /** @type {any} */ (null);
@@ -69,7 +72,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
     projects: { el: folders.el, update() { folders.update(); }, hide() { folders.hide(); } },
     shared: { el: shared.el, update() { shared.update(); } },
     providers: { el: providers.el, update() { providers.update(); } },
-    notify: { el: notify.el, update() { if (Date.now() - lastNotify > 4000) { lastNotify = Date.now(); notify.refresh(true); } } },      // checked at most every 4 s
+    notify: { el: notifyEl, update() { if (Date.now() - lastNotify > 4000) { lastNotify = Date.now(); notify.refresh(true); } } },      // checked at most every 4 s
     ...(servers ? { servers } : {}),
     ...(usage ? { usage } : {}),
     security: security.signIn,
