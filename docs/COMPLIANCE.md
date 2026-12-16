@@ -69,6 +69,8 @@ Byx Desktop is an app that runs Byx on your own computer with no Server (its sou
 
 A Server you link may offer extra pages. Byx Desktop shows them only for a Server that reports them, and only after you turn on that Server's own switch, which is off to begin with. The Server serves and runs those pages; Byx Desktop itself automates nothing.
 
+Byx Desktop reads its own release file on GitHub once at start and then at most every 6 hours while it is open, to see if a newer version exists. It adds nothing about you to that request (GitHub sees your IP address, as with any download), and you can turn it off in Settings > Updates.
+
 ## If you are unsure
 
 Ask Anthropic, or get advice from a qualified person. If you are not sure that your use is allowed, do not do it.

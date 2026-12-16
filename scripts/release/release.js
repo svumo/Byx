@@ -193,7 +193,7 @@ function manifest(ctx, o, s) {
   ctx.step("every updater artefact has a good signature, and the download-only files are there", () => { checkSigs(s, arts.map((a) => a.name)); checkDownloads(s); });
   ctx.step("write " + path.join(s.out, "latest.json") + " (platforms: " + arts.flatMap((a) => a.keys).join(", ") + ") and SHA256SUMS", () => {
     const sigs = Object.fromEntries(arts.map((a) => [a.name, fs.readFileSync(path.join(s.out, a.name + ".sig"), "utf8")]));
-    const m = L.buildManifest({ cfg: s.cfg, version: s.version, sigs });
+    const m = L.buildManifest({ cfg: s.cfg, version: s.version, sigs, notes: L.changelogNotes(s.version) });      // the What's new line for this version, when there is one
     const p = L.manifestProblems(m, { cfg: s.cfg });
     if (p.length) throw new Error("latest.json: " + p.join("; "));
     fs.writeFileSync(path.join(s.out, "latest.json"), JSON.stringify(m, null, 2) + "\n");

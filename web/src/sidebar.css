@@ -315,6 +315,17 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sb-foot .acct { gap: 8px; font-size: 13px; font-weight: 600; }
 .sb-foot .iconbtn { color: var(--tx3); }
 .sb-foot .iconbtn:hover { color: var(--tx); }
+/* The update ring: a newer Byx Desktop is waiting and nobody has looked at it (lib/updateNotice.js). An accent ring grows out of the What's new bolt and fades, clearly stronger than the
+   chat's pulse. While the sidebar is folded (or the narrow window's drawer is closed) the bolt is out of sight, so the same ring sits on the button that opens it instead (app.js sets
+   .app--ring-btn; components.js refreshUpdateRing leaves .ring-skip on all but the first visible one): never both. Only transform and opacity move; with reduced motion the ring is steady. */
+.sb-bolt, .app--ring-btn [data-sb-btn] { position: relative; }
+.sb-bolt.sb-ring, .app--ring-btn [data-sb-btn]:not(.ring-skip) { color: var(--accl); }
+.sb-bolt.sb-ring::after, .app--ring-btn [data-sb-btn]:not(.ring-skip)::after { content: ""; position: absolute; inset: -1px; border: 2px solid var(--accl); border-radius: 50%; pointer-events: none; animation: sb-ring 1.8s ease-out infinite; }
+.app--ring-btn .sb-bolt.sb-ring::after { content: none; }
+@keyframes sb-ring { 0% { transform: scale(.8); opacity: .95; } 70%, 100% { transform: scale(1.85); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .sb-bolt.sb-ring::after, .app--ring-btn [data-sb-btn]:not(.ring-skip)::after { animation: none; transform: scale(1.12); opacity: .9; }
+}
 /* Machines rows [.sb-srv .cr]: dot, name, a small status */
 .srv { gap: 8px; height: auto; min-height: 30px; padding: 5px 6px 5px 10px; border-radius: 7px; font: var(--t-row); }
 .srv > .dot { flex: none; }

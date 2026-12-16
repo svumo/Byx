@@ -64,6 +64,21 @@ test("no build host is hard-coded: the release scripts name no host, every ssh a
   for (const l of remote) assert.match(l, /\s(build-win|build-linux)(:|\s)/, l);
 });
 
+test("latest.json's notes are the What's new line for that version, without the leading version; with no entry they are today's text, and nothing else changes", () => {
+  assert.match(L.changelogNotes("2.1.1"), /^Every project in your project folders is listed/);
+  assert.ok(!/^version/i.test(L.changelogNotes("2.1.1")), "the banner names the version itself");
+  assert.equal(L.changelogNotes("9.9.9"), "", "no entry for that version");
+  for (const v of ["2.0.1", "2.0.2", "2.1.0", "2.1.1"]) assert.ok(L.changelogNotes(v).length > 20 && L.changelogNotes(v).length <= 300, v + " has a line the app can show");
+  const sigsFor = (v) => Object.fromEntries(L.allArtefacts(CFG, v).map((a) => [a.name, "c2ln" + a.name.length]));
+  const date = new Date("2026-11-27T10:00:00.123Z");
+  const plain = L.buildManifest({ cfg: CFG, version: "2.1.1", sigs: sigsFor("2.1.1"), date });
+  const withNotes = L.buildManifest({ cfg: CFG, version: "2.1.1", sigs: sigsFor("2.1.1"), notes: L.changelogNotes("2.1.1"), date });
+  assert.equal(withNotes.notes, L.changelogNotes("2.1.1"));
+  assert.deepEqual({ ...withNotes, notes: "" }, { ...plain, notes: "" }, "no other field changes");
+  const none = L.buildManifest({ cfg: CFG, version: "9.9.9", sigs: sigsFor("9.9.9"), notes: L.changelogNotes("9.9.9"), date });
+  assert.equal(none.notes, "Byx Desktop 9.9.9: https://github.com/svumo/byx-releases/releases/tag/v9.9.9");
+});
+
 test("latest.json carries every configured platform, with URLs in the version's own release", () => {
   const sigs = Object.fromEntries(L.allArtefacts(CFG, "1.4.0").map((a) => [a.name, "c2ln" + a.name.length]));
   const m = L.buildManifest({ cfg: CFG, version: "1.4.0", sigs, date: new Date("2026-11-27T10:00:00.123Z") });

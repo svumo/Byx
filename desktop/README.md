@@ -19,7 +19,7 @@ console the engine's address and per-launch secret; the shell keeps a connection
 | `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart; the running-chat count for Quit |
 | `src-tauri/src/linked.rs` | Linked Servers: the six window commands, the device keys in the OS keychain, the challenge-response and the 15-minute tokens in memory, the list in `<app data>/linked-servers.json` |
 | `src-tauri/src/device.rs` | pure rules with unit tests: the `*.ts.net` address, the Ed25519 key and its proof, the token cache, the Server's answers, the list file |
-| `src-tauri/src/update.rs` | "Check for updates" in the tray: the Tauri updater against the fixed `desktop-updates` feed, signature and signed version checked, never a downgrade |
+| `src-tauri/src/update.rs` | The automatic check, the banner's install and "Check for updates" in the tray: the Tauri updater against the fixed `desktop-updates` feed, signature and signed version checked, never a downgrade |
 | `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the external-link check, the command allow-list, the hand-off script, the ticket request and answer, `v2_notify`, the running-chat count and Quit's question, the no-downgrade rule, the interface scale for a screen's size |
 | `isolation/` | the isolation app (Tauri's isolation pattern): every IPC message of the window passes its hook first, which lets only the allow-listed commands with their exact arguments through |
 | `RELEASING.md` | the release runbook: build hosts, signing, the smoke test, promote, the update key (rotation, loss) |
@@ -197,7 +197,7 @@ dpkg-deb --root-owner-group -Zxz -z9 --build repack <out.deb>
 - First run (desktop only): New chat shows which of claude, codex and copilot are installed (`GET /api/v2/clis`, `src/desktop/clis.ts`), with the
   official install command and link for a missing one and "Check again"; nothing is installed. The first chat needs a folder picked on purpose.
   A Server answers the same route, and its Web console's New chat shows the short "CLIs on this Server" list (no first-run cards).
-- Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the `desktop-updates` release of the public repo
+- Updates: Byx Desktop looks for a newer version by itself (at start, then at most every 6 hours; Settings > Updates has the off switch) and rings What's new; Download and install is in the banner there, and "Check for updates" in the tray also works (the M3 posture, with a per-user NSIS install). The feed is the `desktop-updates` release of the public repo
   `svumo/Byx`. The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
   is the owner's real update key (id `03C39B35976FDC11`). Releases: `RELEASING.md` and `scripts/release/`.
 - Linked Servers (Settings > Linked Servers): the console checks the Server's `GET /api/hello`, the shell makes a key pair (OS keychain,

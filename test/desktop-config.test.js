@@ -53,7 +53,8 @@ test("the main window's capability grants no Tauri or plugin API, only Byx's own
   assert.deepEqual(conf.app.security.capabilities, ["default"]);
   assert.deepEqual(cap.windows, ["main"]);
   assert.deepEqual(cap.permissions, ["allow-open-external", "allow-start-at-login", "allow-set-start-at-login", "allow-quit-app", "allow-window-control", "allow-open-notify-settings", "allow-pick-folder",
-    "allow-server-links", "allow-server-link-start", "allow-server-link-status", "allow-server-access-token", "allow-server-reconfirm", "allow-server-unlink"], "no plugin permission (autostart:*, dialog:*, ...) and nothing else");
+    "allow-server-links", "allow-server-link-start", "allow-server-link-status", "allow-server-access-token", "allow-server-reconfirm", "allow-server-unlink",
+    "allow-update-status", "allow-install-update", "allow-set-update-check"], "no plugin permission (autostart:*, dialog:*, ...) and nothing else");
   for (const p of cap.permissions) assert.ok(!/^(core|shell|fs|updater|http|dialog|notification|opener|process|os|clipboard|autostart)/.test(p), p);
   assert.equal(cap.remote, undefined, "no remote origin may call into the shell");
 });
@@ -62,7 +63,8 @@ test("the main window's capability grants no Tauri or plugin API, only Byx's own
 test("the command allow-list is one list everywhere: policy.rs, build.rs, main.rs, the capability and the isolation hook", () => {
   const listOf = (src, re, what) => { const m = re.exec(src); assert.ok(m, what); return m[1].split(",").map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean).sort(); };
   const policy = listOf(rust("policy.rs"), /pub const COMMANDS: \[&str; \d+\] = \[([^\]]*)\]/, "policy.rs COMMANDS");
-  assert.deepEqual(policy, ["open_external", "open_notify_settings", "pick_folder", "quit_app", "server_access_token", "server_link_start", "server_link_status", "server_links", "server_reconfirm", "server_unlink", "set_start_at_login", "start_at_login", "window_control"]);
+  assert.equal(policy.length, 16, "13 before the updates' three");
+  assert.deepEqual(policy, ["open_external", "open_notify_settings", "pick_folder", "quit_app", "server_access_token", "server_link_start", "server_link_status", "server_links", "server_reconfirm", "server_unlink", "set_start_at_login", "set_update_check", "start_at_login", "update_status", "install_update", "window_control"].sort());
   assert.deepEqual(listOf(fs.readFileSync(path.join(tauri, "commands.in"), "utf8"), /^&\[([^\]]*)\]/m, "commands.in"), policy);
   const build = fs.readFileSync(path.join(tauri, "build.rs"), "utf8");
   assert.match(build, /const APP_COMMANDS: &\[&str\] = include!\("commands\.in"\);/);
@@ -122,13 +124,16 @@ test("the isolation hook passes the allow-listed commands with their exact argum
   assert.equal(hook(ok), ok, "passed on unchanged");
   for (const good of [msg("start_at_login", {}), msg("set_start_at_login", { on: true }), msg("set_start_at_login", { on: false }), msg("quit_app", {}), msg("window_control", { action: "minimize" }), msg("window_control", { action: "toggle_maximize" }), msg("window_control", { action: "close" }), msg("window_control", { action: "drag" }), msg("open_notify_settings", {}), msg("pick_folder", {}),
     msg("server_links", {}), msg("server_link_start", { address: "box.example.ts.net", name: "Laptop" }), msg("server_link_status", { origin: "https://box.example.ts.net" }), msg("server_access_token", { origin: "https://box.example.ts.net", fresh: false }),
-    msg("server_reconfirm", { origin: "https://box.example.ts.net", code: "123456" }), msg("server_unlink", { origin: "https://box.example.ts.net" })]) assert.equal(hook(good), good, good.cmd);
+    msg("server_reconfirm", { origin: "https://box.example.ts.net", code: "123456" }), msg("server_unlink", { origin: "https://box.example.ts.net" }),
+    msg("update_status", {}), msg("install_update", {}), msg("set_update_check", { on: true }), msg("set_update_check", { on: false })]) assert.equal(hook(good), good, good.cmd);
   for (const bad of [msg("open_external", { url: "http://example.com/" }), msg("open_external", { url: "file:///etc/passwd" }), msg("open_external", { url: "https://u:p@example.com/" }),
     msg("open_external", { url: "https://example.com/", extra: 1 }), msg("open_external", { url: ["https://example.com/"] }), msg("open_external", null), msg("open_external", { url: "https://localhost/" }), msg("open_external", { url: "https://127.0.0.1/" }), msg("open_external", { url: "https://tauri.localhost/" }),
     msg("set_start_at_login", { on: "yes" }), msg("set_start_at_login", {}), msg("set_start_at_login", { on: true, x: 1 }), msg("quit_app", { now: true }), msg("start_at_login", null), msg("open_notify_settings", { url: "x-apple.systempreferences:" }), msg("open_notify_settings", null), msg("pick_folder", { path: "/" }), msg("pick_folder", null), msg("plugin:dialog|open", { options: { directory: true } }),
     msg("window_control", { action: "fullscreen" }), msg("window_control", { action: "close", x: 1 }), msg("window_control", {}), msg("window_control", { action: ["close"] }), msg("plugin:window|start_dragging", {}), msg("plugin:window|close", {}),
     msg("server_links", { x: 1 }), msg("server_link_start", { address: "a" }), msg("server_link_status", { origin: 1 }), msg("server_access_token", { origin: "https://box.example.ts.net", fresh: "yes" }), msg("server_access_token", { origin: "https://box.example.ts.net" }),
     msg("server_reconfirm", { origin: "https://box.example.ts.net", code: 123456 }), msg("server_unlink", { origin: "x".repeat(5000) }), msg("server_unlink", null),
+    msg("update_status", { x: 1 }), msg("update_status", null), msg("install_update", { version: "9.9.9" }), msg("install_update", { url: "https://example.com/x.exe" }), msg("install_update", null), msg("install_update", []),
+    msg("set_update_check", {}), msg("set_update_check", { on: "yes" }), msg("set_update_check", { on: 1 }), msg("set_update_check", { on: true, x: 1 }), msg("set_update_check", null), msg("plugin:updater|check", {}), msg("plugin:updater|download_and_install", {}),
     msg("plugin:autostart|enable", {}), msg("plugin:notification|notify", { options: {} }), msg("plugin:shell|open", { path: "https://example.com/" }), msg("toString", {}), msg("__proto__", {}), null]) {
     const out = hook(bad);
     assert.equal(out.cmd, "refused_by_isolation", JSON.stringify(bad));
@@ -316,7 +321,23 @@ test("Linux updates install through pkexec only: the shell's own install, never 
   const p = rust("policy.rs");
   assert.match(p, /tool: "\/usr\/bin\/dpkg", arg: "-i", ext: "deb"/);
   assert.match(p, /tool: "\/usr\/bin\/rpm", arg: "-U", ext: "rpm"/);
-  assert.ok(u.indexOf("linux_plan(&bytes)") < u.indexOf("e.stop_for_update(QUIT_GRACE)"), "the package is checked before the engine (and the chats) are stopped");
+  const code = u.replace(/^\s*\/\/.*$/gm, "");
+  const at = (s) => { const i = code.indexOf(s); assert.ok(i >= 0, s); return i; };
+  assert.ok(at(".download(") < at("linux_plan(&bytes)"), "the download (which checks the signature) comes before the package check");
+  assert.ok(at("linux_plan(&bytes)") < at("e.stop_for_update(QUIT_GRACE)"), "the package is checked before the engine (and the chats) are stopped");
+  assert.ok(at("e.stop_for_update(QUIT_GRACE)") < at("install_package(&how, &bytes)"), "the engine is stopped before pkexec installs");
+  assert.ok(at("e.stop_for_update(QUIT_GRACE)") < at("update.install(&bytes)"), "the engine is stopped before the plugin installs");
+});
+
+test("updates: a check or a download that hangs ends by itself, and the claim is released by a drop guard", () => {
+  const u = rust("update.rs").replace(/^\s*\/\/.*$/gm, "");
+  assert.match(u, /const CHECK_TIMEOUT: Duration = Duration::from_secs\(60\);/);
+  assert.match(u, /const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs\(15 \* 60\);/);
+  assert.match(u, /app\.updater_builder\(\)\.timeout\(CHECK_TIMEOUT\)\.build\(\)\?\.check\(\)\.await/);
+  assert.doesNotMatch(u, /app\.updater\(\)/, "the plugin's own updater() has no timeout");
+  const set = u.indexOf("update.timeout = Some(DOWNLOAD_TIMEOUT);");
+  assert.ok(set >= 0 && set < u.indexOf(".download("), "the download's limit is set before the download starts");
+  assert.match(u, /impl Drop for Claim \{/);
 });
 
 /** The body of fn name in Rust source src (from its opening brace to the matching closing one). */

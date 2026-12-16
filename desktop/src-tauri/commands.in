@@ -1,3 +1,3 @@
 // The commands build.rs makes a permission for (AppManifest::commands, allow-<name>). build.rs and main.rs both include this file: main.rs's
-// check_command_list (debug and test builds) compares it with policy::COMMANDS. The six server_* ones are the Linked Servers' (linked.rs).
-&["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "pick_folder", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"]
+// check_command_list (debug and test builds) compares it with policy::COMMANDS. The six server_* ones are the Linked Servers' (linked.rs); the three update_* / set_update_check ones are the updates' (main.rs, update.rs).
+&["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "pick_folder", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink", "update_status", "install_update", "set_update_check"]

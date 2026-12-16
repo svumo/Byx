@@ -33,8 +33,9 @@ import { createProjectFolders } from "./settingsProjects.js";
 // serverRows: a private build's rows under each Linked Server (ui/linkedServers.js); public Byx passes none.
 // extras: Byx Desktop's per-Server switch for a Server's extra features (ui/linkedServers.js extras; app.js), else null.
 // onProjects(list): the project list after Settings › Project folders changed it (app.js puts it in the store).
+// updates: the update notice (lib/updateNotice.js; Byx Desktop only): the Updates section's switch for the automatic check.
 // panelTabs: { tp, existing } (app.js): the Panel tabs card under General (ui/settingsPanelTabs.js), which tabs a new chat shows; none = no card.
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null, onProjects = () => {} }) {
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null, onProjects = () => {}, updates: updateNotice = null }) {
   const navEl = h("nav", { class: "snav", "aria-label": "Settings sections" });
   const slot = h("div", { class: "set-slot" }), linkSlot = h("div", { class: "set-linkslot" });
   const main = h("div", { class: "set-main" }, slot, linkSlot);
@@ -59,7 +60,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const security = createSecurity({ mode: modeAtStart, links: () => (links ? links.provider.entries().map((e) => ({ name: e.name || "", origin: e.origin, state: e.state })) : []), on: (cap) => featureOn(cap, gate) });
   const usage = modeAtStart === "server" && ws && bus ? createUsage({ ws, bus, ...(nav ? { nav } : {}) }) : null;      // Server usage: the Web console only (spec 2)
   let version = "", helloAsked = false;
-  const updates = createUpdates({ mode: modeAtStart, getVersion: () => version });
+  const updates = createUpdates({ mode: modeAtStart, getVersion: () => version, notice: updateNotice });
   const switchSec = switching ? h("div", { class: "grp" }, h("h3", null, "Servers in the sidebar"),
     card([item("Show Servers in the sidebar (preview)", "The sidebar lists This computer and the Servers this app is linked to, and New chat can pick where a chat runs.", switchEl({ checked: switching.get(), label: "Show Linked Servers in the sidebar", onChange: (v) => switching.set(v) }))], { list: true })) : null;
   const servers = linked ? { el: h("div", { class: "set-servers" }, linked.el, ...(switchSec ? [switchSec] : [])), update() { linked.update(); } } : null;

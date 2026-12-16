@@ -132,6 +132,16 @@ const signedArtefacts = (cfg, version) => allArtefacts(cfg, version).filter((a) 
 const assetUrl = (repo, version, name) => "https://github.com/" + repo + "/releases/download/v" + version + "/" + name;
 const updatesUrl = (repo) => "https://github.com/" + repo + "/releases/download/" + UPDATES_TAG + "/latest.json";
 
+/** The What's new line the app's own changelog (web/src/lib/changelog.js) has for this version, without its leading "Version X.Y.Z: " (the banner says the version itself): the notes
+ *  Byx Desktop shows when it finds this release. "" when no entry names the version (buildManifest then keeps its default text). Node 24 reads that ES module with require(). */
+function changelogNotes(version, root = path.join(__dirname, "..", "..")) {
+  let C;
+  try { C = require(path.join(root, "web", "src", "lib", "changelog.js")); } catch { return ""; }
+  const entry = (C.CHANGELOG || []).find((e) => C.versionOf(e) === version);
+  if (!entry) return "";
+  return String(entry.text).replace(/^\s*(?:version|release|v|byx(?: desktop| server)?)\s?\d+\.\d+\.\d+[^\s:]*\s*[:\u2013-]?\s*/i, "").trim().replace(/^./, (c) => c.toUpperCase());
+}
+
 /** latest.json (Tauri updater v2 format). sigs: artefact name -> the .sig file's text. Every configured platform must be there: the updater reads the
  *  whole file, so a half-filled one breaks updates on every OS (spec 11). */
 function buildManifest({ cfg, version, sigs, notes, date = new Date() }) {
@@ -339,7 +349,7 @@ const usesTestKey = (conf) => keyId(conf.plugins.updater.pubkey) === TEST_KEY_ID
 module.exports = {
   repoRoot, LOCAL_CONFIG, UPDATES_TAG, PUBLIC_REPO, downloadArtefacts, sha256sums, OSES, TEST_KEY_ID, tauriConfPath,
   SETUP_NAME, parseVersion, compareVersions, isNewer, versionBelow, loadConfig, checkConfig, artefacts, allArtefacts, signedArtefacts, payloadManifest, assetUrl, updatesUrl,
-  buildManifest, manifestProblems, verifyUpdateSignature, keyId, readTauriConf, usesTestKey,
+  buildManifest, changelogNotes, manifestProblems, verifyUpdateSignature, keyId, readTauriConf, usesTestKey,
   jobDir, buildScript, sshArgv, scpRemote, cleanupScript, smokeFeed,
 };
 

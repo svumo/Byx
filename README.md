@@ -58,7 +58,7 @@ Download the installer for your system from the [latest release](https://github.
 | **macOS** | `Byx_x.y.z.dmg` | The app is not notarized yet, so macOS blocks the first launch. Open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. Apple Silicon builds come from CI and have not been hand-tested yet. |
 | **Linux** | `.deb` (Ubuntu 22.04+, Debian 12+) or `.rpm` (Fedora) | Nothing extra. Needs `tmux` 3.2 or newer, which the package pulls in. |
 
-Byx Desktop updates itself when you ask it to (tray menu), and only accepts updates signed for that exact version.
+Byx Desktop looks for a new version by itself (when it starts, then at most every 6 hours; you can turn that off in Settings > Updates) and installs one only when you ask, and only accepts updates signed for that exact version.
 
 ### Your own Server (reach it from your phone)
 
@@ -89,7 +89,7 @@ Byx starts real coding-agent terminals on your computer, so whoever can type in 
 
 **Byx Desktop (the app)**
 - Its engine answers only on `127.0.0.1`, on a new port each launch, and only to its own window holding a fresh random secret. There is no login: anyone using your computer account can use it, as with any desktop app.
-- The window can call only a short, fixed list of app commands. Updates are checked only when you ask, and must carry a valid signature for that exact version.
+- The window can call only a short, fixed list of app commands. Updates are looked for at most every 6 hours (a switch turns that off), installed only when you ask, and must carry a valid signature for that exact version.
 - Pairing with a Server uses a key kept in your OS keychain, is approved on the Server with a fresh code, and gives short-lived tokens you can revoke at any time.
 - Installers are not code-signed yet (see [Install](#install)); the SHA-256 of every file is on the release page.
 

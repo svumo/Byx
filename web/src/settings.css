@@ -81,6 +81,22 @@
 .cl-sum { display: block; margin-top: 2px; color: var(--tx2); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .cl-pr { color: var(--tx3); font-family: var(--mono); font-size: 11.5px; }
 .cl-gen { margin: 0; color: var(--tx3); font-size: 12px; }
+.cl-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* the update banner at the top of What's new (ui/pages.js createUpdateBanner): the existing card, tokens and buttons; nothing wider than the column */
+.upd { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-color: var(--acc); box-shadow: 0 0 0 3px var(--accbg); }
+.upd[hidden] { display: none; }
+.upd-t { font: var(--t-title); }
+.upd-notes { margin: 0; color: var(--tx2); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.upd-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.upd-w { color: var(--tx2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.upd-bar { height: 6px; border-radius: 3px; background: var(--bg3); overflow: hidden; }
+.upd-bar > i { display: block; height: 100%; width: 0; background: var(--acc); transition: width .3s ease-out; }
+.upd-bar--wait > i { width: 40%; animation: upd-wait 1.4s ease-in-out infinite alternate; }      /* no size to show: a bar moving to and fro (transform only) */
+@keyframes upd-wait { from { transform: translateX(0); } to { transform: translateX(150%); } }
+.upd-err { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.upd-live { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }      /* read aloud, not drawn */
+@media (prefers-reduced-motion: reduce) { .upd-bar--wait > i { animation: none; width: 100%; opacity: .5; } .upd-bar > i { transition: none; } }
+@media (max-width: 899px) { .upd .btn { min-height: 44px; } }
 .page--changelog .page-body { padding: 18px 20px 28px; }
 
 /* Settings > Accounts > Other providers (ui/providers.js) */
