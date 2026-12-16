@@ -12,19 +12,22 @@ permissions:
 
 jobs:
   test:
-    # Windows runs npm test about 3x slower than Linux, so its tests split into shards side by side (node --test-shard,
-    # passed through NODE_OPTIONS); the other steps run once, on shard 1. Public repo: GitHub-hosted runners cost nothing.
-    # To split a slower OS further, give it more shard entries and raise its shards count.
-    name: test (${{ matrix.os }}${{ matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    # Windows runs npm test about 3x slower than Linux, so on Windows the tests split into shards side by side
+    # (node --test-shard, passed through NODE_OPTIONS) and the other steps (typecheck, web check, cargo test) run in their
+    # own entry, shard 0, alongside them. Linux and macOS run everything in one job (shards: 1). Public repo: GitHub-hosted
+    # runners cost nothing. To split an OS further, add shard entries and raise its shards count.
+    name: test (${{ matrix.os }}${{ matrix.shard == 0 && ' build' || (matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '') }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-latest, shard: 1, shards: 1 }
           - { os: macos-latest, shard: 1, shards: 1 } # arm64
-          - { os: windows-latest, shard: 1, shards: 3 }
-          - { os: windows-latest, shard: 2, shards: 3 }
-          - { os: windows-latest, shard: 3, shards: 3 }
+          - { os: windows-latest, shard: 0, shards: 4 } # typecheck, web check, cargo test
+          - { os: windows-latest, shard: 1, shards: 4 }
+          - { os: windows-latest, shard: 2, shards: 4 }
+          - { os: windows-latest, shard: 3, shards: 4 }
+          - { os: windows-latest, shard: 4, shards: 4 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90 # Windows: about 40 min of npm test, then the Rust build for cargo test
     steps:
@@ -44,16 +47,17 @@ jobs:
         run: command -v tmux || brew install tmux
       - run: npm ci
       - run: npm test
+        if: matrix.shard != 0
         env:
           NODE_OPTIONS: ${{ matrix.shards > 1 && format('--test-shard={0}/{1}', matrix.shard, matrix.shards) || '' }}
       - run: npm run typecheck
-        if: matrix.shard == 1
+        if: matrix.shards == 1 || matrix.shard == 0
       - run: npm run web:install
-        if: matrix.shard == 1
+        if: matrix.shards == 1 || matrix.shard == 0
       - run: npm run web:check
-        if: matrix.shard == 1
+        if: matrix.shards == 1 || matrix.shard == 0
       - uses: actions/cache@v4
-        if: matrix.shard == 1
+        if: matrix.shards == 1 || matrix.shard == 0
         with:
           path: |
             ~/.cargo/registry
@@ -63,9 +67,9 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
       # cargo test needs the bundle's resources to exist (tauri.conf.json bundle.resources)
       - run: npm ci --prefix desktop
-        if: matrix.shard == 1
+        if: matrix.shards == 1 || matrix.shard == 0
       - run: node desktop/scripts/assemble.js
-        if: matrix.shard == 1
+        if: matrix.shards == 1 || matrix.shard == 0
       - run: cargo test --locked
-        if: matrix.shard == 1
+        if: matrix.shards == 1 || matrix.shard == 0
         working-directory: desktop/src-tauri
