@@ -97,11 +97,11 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const foot = h("div", { class: "sb-foot" });
   const linkBox = h("div", { class: "sb-linkwrap" });
   const el = h("aside", { class: "sidebar", "aria-label": "Sidebar" }, top, navEl, navGrip, scroll, linkBox, foot);
-  // right click on any section header (Chats, Projects, Earlier chats, Archived): Collapse all / Expand all
+  // right click on any section header (Chats, Spaces, Projects, Earlier chats, Archived): New chat, Collapse all, Expand all
   el.addEventListener("contextmenu", (e) => {
     const sec = e.target && e.target.closest ? e.target.closest(".sb-sec") : null; if (!sec) return;
     e.preventDefault();
-    menu(sec, [{ label: "Collapse all", value: "c", disabled: !anyOpen() }, { label: "Expand all", value: "e" }], (it) => foldAll(it.value === "c"), { at: { x: e.clientX, y: e.clientY } });
+    menu(sec, [{ label: "New chat", value: "n" }, { label: "Collapse all", value: "c", disabled: !anyOpen() }, { label: "Expand all", value: "e" }], (it) => (it.value === "n" ? newChat("") : foldAll(it.value === "c")), { at: { x: e.clientX, y: e.clientY } });
   });
   const hideLink = () => { linkHidden = true; dismissLink(); draw(store.get()); };
   try { globalThis.addEventListener(LINK_HIDE_EVENT, () => { if (!linkHidden) { linkHidden = true; draw(store.get()); } }); } catch { /* no window events */ }      // dismissed in Settings

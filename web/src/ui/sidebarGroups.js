@@ -52,11 +52,11 @@ export function createSidebarGroups(sb) {
           h("button", { class: "pm", type: "button", "aria-label": "Move " + g.name + " down", disabled: orderKeys[orderKeys.length - 1] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, 1)) }, icon("chevron", 15)))
         : [h("span", { class: "pc" }, String(count)),
           startsHere(g) ? h("button", { class: "pl", type: "button", "aria-label": "New chat in " + g.name, title: "New chat in " + g.name, onClick: () => sb.newChat(g.path) }, icon("plus", 14)) : null]);
-    // right click (or the context-menu key): pick the project's colour. It is used wherever the project shows (projColor), and fills the dot of its running chats.
+    // right click (or the context-menu key): New chat here, and pick the project's colour. It is used wherever the project shows (projColor), and fills the dot of its running chats.
     if (g.project && g.path) ph.addEventListener("contextmenu", (e) => {
       e.preventDefault(); const cur = colorMap(sb.layout()).get(normPath(g.path)) || "";
       const set = (hex) => sb.setLayout(setProjectColor(sb.layout(), g.path, hex || null));
-      colourMenu(ph, { title: g.name + ": colour", current: cur, customs: customColors(sb.layout()), onSet: set, live: () => rowBy("data-key", g.key) });
+      colourMenu(ph, { title: g.name + ": colour", lead: startsHere(g) ? [{ label: "New chat", run: () => sb.newChat(g.path) }] : [], current: cur, customs: customColors(sb.layout()), onSet: set, live: () => rowBy("data-key", g.key) });
     });
     if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there (above it from its top half, below it from its bottom half); touch uses Reorder
       dropZone(ph, "project", g.key);

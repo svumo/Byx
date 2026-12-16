@@ -50,6 +50,8 @@ Skipped with the reason in the test output; they run on Linux and macOS: the tes
 
 Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the mouse wheel over it, see [SETTINGS.md](SETTINGS.md#zoom-a-chat)) uses **Cmd** instead of Ctrl on macOS. Ctrl+wheel behaves the same in a Linux desktop browser as on Windows. Ctrl+Alt (AltGr on Windows keyboards) is never a zoom key, and neither is Ctrl+_ (Ctrl+Shift+-) on any system: it reaches the terminal as undo.
 
+The sidebar's right-click menus (New chat and the rest) also open with the context-menu key or Shift+F10 on Windows and Linux. macOS has no such key: right-click or Ctrl+click there, or use the ... button of a Space.
+
 ## Doctor
 
 - macOS only: when you have no GUI login session of your own, `npm run doctor` also asks who holds the console (`/usr/bin/stat -f %Su /dev/console`, which only reads)

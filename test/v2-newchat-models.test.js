@@ -70,3 +70,15 @@ test("the new-chat screen takes its model list from the account's tool (it was f
   const M = await import("../web/src/lib/newChatModels.js");
   assert.equal(M.termModel("copilot", "sonnet"), "auto", "a Claude alias is not a Copilot model"); assert.equal(M.termModel("codex", "opus"), "auto");
 });
+
+test("contextChips: a Space chip after the folder only when a Space exists; an unknown id reads none", async () => {
+  const L = await lib();
+  assert.equal(L.contextChips({ mode: "browser", spaces: [] }).some((c) => c.key === "space"), false, "no Spaces, no chip");
+  assert.deepEqual(L.contextChips({ mode: "browser" }).map((c) => c.key), ["machine", "folder", "worktree", "perm"], "without Spaces the row is as it was");
+  const spaces = [{ id: "s1", name: "Work" }];
+  const on = L.contextChips({ mode: "browser", spaces, space: "s1" });
+  assert.deepEqual(on.map((c) => c.key), ["machine", "folder", "space", "worktree", "perm"], "just after the folder chip");
+  assert.equal(on[2].label, "Space: Work"); assert.equal(on[2].menu, true);
+  assert.equal(L.contextChips({ mode: "browser", spaces, space: "gone" })[2].label, "Space: none");
+  assert.equal(L.contextChips({ mode: "browser", spaces, space: "" })[2].label, "Space: none");
+});

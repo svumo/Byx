@@ -91,6 +91,29 @@ test("spaces and Fleet's folders never mix: each reader ignores the other's entr
   assert.deepEqual(T.readTree(spaces).filter((e) => e.kind === "folder"), [], "a space is not a Fleet folder");
 });
 
+test("the route keeps a space for New chat, and newChatHash builds the link", async () => {
+  const G = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "group.js")).href);
+  assert.equal(G.parseRoute("#/new?fresh=x&space=s1").space, "s1");
+  assert.equal(G.parseRoute("#/new?project=%2Fw%2Fa&space=s1").project, "/w/a");
+  assert.equal(G.parseRoute("#/new?fresh=x").space, undefined, "no space param, no space");
+  assert.equal(G.routeHash(G.parseRoute("#/new?project=%2Fw%2Fa&space=s1")), "#/new?project=%2Fw%2Fa&space=s1", "a draft keeps its space");
+  assert.equal(G.newChatHash("/w/a", { space: "s1" }), "#/new?project=%2Fw%2Fa&space=s1");
+  assert.equal(G.newChatHash("/w/a"), "#/new?project=%2Fw%2Fa");
+  assert.equal(G.newChatHash("", { space: "s 1", fresh: "k" }), "#/new?fresh=k&space=s%201");
+  assert.equal(G.newChatHash("", { fresh: "k" }), "#/new?fresh=k");
+  assert.equal(G.newChatHash("api", { on: "studio", space: "s1" }), "#/new?project=api&on=studio&space=s1", "a Linked Server's chat: its Server, its project name and its Space");
+  assert.deepEqual(G.parseRoute(G.newChatHash("api", { on: "studio", space: "s1" })), { dest: "sessions", id: null, draft: true, project: "api", on: "studio", space: "s1" });
+});
+
+test("newChatHash keeps every platform's folder as it is: Windows drives and shares, and names with &, #, +, % or spaces", async () => {
+  const G = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "group.js")).href);
+  for (const dir of ["C:\\Users\\you\\R&D #1", "\\\\device-a\\share\\my app", "/home/you/50% a+b", "/Users/you/Projets/été"]) {
+    const r = G.parseRoute(G.newChatHash(dir, { space: "s1" }));
+    assert.equal(r.project, dir); assert.equal(r.space, "s1"); assert.equal(r.fresh, undefined);
+    assert.deepEqual(G.parseRoute(G.routeHash(r)), r, "and once more through routeHash");
+  }
+});
+
 test("a space's colour: set, lowercased, cleared with null; a bad hex or unknown space changes nothing", async () => {
   const S = await load();
   const a = S.addSpace([], "Work");

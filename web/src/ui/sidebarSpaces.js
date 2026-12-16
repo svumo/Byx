@@ -1,5 +1,5 @@
 // The sidebar's Spaces section (ui/sidebar.js): the person's own groups of chats (lib/spaces.js), from any folder or none. A head with the + that makes one,
-// a row per space that folds open to its chats, and each row's menu (Rename, Colour, Delete). Nothing else in the sidebar changes with it: Chats and Projects show
+// a row per space that folds open to its chats, and each row's menu (New chat, Colour, Rename, Delete). Nothing else in the sidebar changes with it: Chats and Projects show
 // every chat as before. Which rows are open is kept in this browser.
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
@@ -48,7 +48,8 @@ export function createSidebarSpaces(sb, rows) {
     const live = () => rowBy("data-space", sp.id);
     const gone = () => document.body.querySelector(".sb-sec--spaces .sec-toggle");      // deleted while a menu is open: the focus goes to the section's head
     const exists = () => readSpaces(saved()).spaces.some((s) => s.id === sp.id);
-    menu(anchor, [{ label: "Rename", value: "rename" }, { label: "Colour", value: "colour", hint: "folder icon" }, { label: "Delete", value: "delete", hint: "chats stay", arm: "Click again to delete" }], (it) => {
+    menu(anchor, [{ label: "New chat", value: "new" }, { label: "Colour", value: "colour", hint: "folder icon" }, { label: "Rename", value: "rename" }, { label: "Delete", value: "delete", hint: "chats stay", arm: "Click again to delete" }], (it) => {
+      if (it.value === "new") return sb.newChat("", { space: sp.id });      // the folder list opens at once (a Space has no folder of its own)
       if (it.value === "rename") return rows.askSpaceName("Rename space", sp.name, (name) => sb.setLayout({ spaces: renameSpace(saved(), sp.id, name) }));
       if (it.value === "colour") return colourMenu(live() || (document.body.contains(rowEl) ? rowEl : standIn(rect)), { title: sp.name + ": colour", current: sp.color || "", customs: customColors(sb.layout()), at, live, gone, onSet: (hex) => { if (exists()) sb.setLayout({ spaces: setSpaceColor(saved(), sp.id, hex || null) }); } });      // nothing to save for a deleted space, and no redraw to take the focus off the section's head
       opened.delete(sp.id); keepOpened();
@@ -78,7 +79,7 @@ export function createSidebarSpaces(sb, rows) {
         h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), title: sp.name, onClick: () => { if (!opened.delete(sp.id)) opened.add(sp.id); keepOpened(); sb.redraw(); } },
           icon("folders", 14), h("span", { class: "ph-t" }, sp.name)),
         h("span", { class: "pc" }, String(mine.length)),
-        h("button", { class: "pl", type: "button", "aria-label": "Options for " + sp.name, title: "Rename, colour or delete", "aria-haspopup": "menu", onClick: (e) => rowMenu(e.currentTarget, sp) }, icon("dots", 14)));
+        h("button", { class: "pl", type: "button", "aria-label": "Options for " + sp.name, title: "New chat, colour, rename or delete", "aria-haspopup": "menu", onClick: (e) => rowMenu(e.currentTarget, sp) }, icon("dots", 14)));
       row.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); rowMenu(row, sp, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined); });
       box.append(row);
       if (!open) continue;
