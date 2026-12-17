@@ -30,6 +30,31 @@ export function visibleChats(rows, archived) {
 /** @param {any[] | null | undefined} rows @param {string[] | null | undefined} archived */
 export const archivedChats = (rows, archived) => (rows || []).filter((r) => has(archived, termKey(r.id)) && !mustShow(r));
 
+/** When a chat was last active: lastAt (or started) for a terminal chat row, at for an earlier chat. 0 when unknown. @param {any} c */
+export const lastActive = (c) => (c && (c.lastAt || c.started || c.at)) || 0;
+
+/** The list newest first by last activity (a copy; ties keep their order). @template T @param {T[] | null | undefined} list @returns {T[]} */
+export const newestFirst = (list) => [...(list || [])].sort((a, b) => lastActive(b) - lastActive(a));
+
+/**
+ * The last `n` chats archived, newest archive first, as [{ key, t }] for a terminal row or [{ key, p }] for an earlier chat.
+ * setArchived appends new keys at the end, so the archive list is in archive order. Keys that match no row are skipped, and so is a
+ * terminal chat that is running or waiting for you (it is still on screen, not in Archived).
+ * @param {any[] | null | undefined} rows terminal chat rows @param {any[] | null | undefined} earlier earlier chats @param {string[] | null | undefined} archived @param {number} [n]
+ * @returns {{ key: string, t?: any, p?: any }[]}
+ */
+export function recentlyArchived(rows, earlier, archived, n = 10) {
+  const t = new Map((rows || []).map((r) => [termKey(r.id), r])), p = new Map((earlier || []).map((c) => [earlierKey(c.id), c]));
+  /** @type {{ key: string, t?: any, p?: any }[]} */ const out = [];
+  const list = archived || [];
+  for (let i = list.length - 1; i >= 0 && out.length < n; i--) {
+    const key = /** @type {string} */ (list[i]), r = t.get(key), c = p.get(key);
+    if (r && !mustShow(r)) out.push({ key, t: r });
+    else if (!r && c) out.push({ key, p: c });
+  }
+  return out;
+}
+
 /** Earlier earlier chats minus the archived ones. */
 /** @param {any[] | null | undefined} list @param {string[] | null | undefined} archived */
 export const visibleEarlier = (list, archived) => (list || []).filter((c) => !has(archived, earlierKey(c.id)));

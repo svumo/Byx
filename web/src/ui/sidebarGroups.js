@@ -7,7 +7,7 @@ import { setProjectColor, colorMap, normPath, customColors } from "../lib/sideba
 import { colourMenu, rowBy } from "./colourMenu.js";
 import { projColor } from "../lib/projColor.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats } from "../lib/earlierChats.js";
-import { RULES, termKey, earlierKey, setArchived, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
+import { RULES, termKey, earlierKey, setArchived, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS, recentlyArchived, newestFirst } from "../lib/archive.js";
 import { sectionOrder, moveSection, dropSection } from "../lib/layout.js";
 import { baseName, sessionTitle, relTime, shiftKey, placeKey, startsHere } from "../lib/group.js";
 import { dragSource, dropZone } from "../lib/pointerDrag.js";
@@ -96,14 +96,22 @@ export function createSidebarGroups(sb) {
     if (sweep) box.append(h("button", { class: "sb-more sb-sweep", type: "button", title: "Stopped chats nobody has touched for " + OLD_DAYS + " days. They are hidden, not deleted.", onClick: () => sb.setLayout({ archived: setArchived(sb.layout().archived || [], [...sweepT, ...sweepP], true) }) },
       "Archive " + sweep + " old chat" + (sweep === 1 ? "" : "s") + " (stopped, over " + OLD_DAYS + " days)"));
     box.append(h("p", { class: "sb-rule sb-rule--one" }, "Hidden, never deleted", h("span", { class: "sb-rule-i", tabindex: "0", role: "img", "aria-label": RULES.chats, title: RULES.chats }, icon("info", 13))));      // one line; the full rules on hover or focus
-    // by project: the folder each chat worked in, so a project's old chats sit together (earlier chats carry their folder too)
+    const termRow = (r) => h("a", { class: "srow srow--earlier", href: "#/sessions/" + encodeURIComponent(r.id) }, statusDot("stopped"), h("span", { class: "srow-t" }, sessionTitle(r)), h("span", { class: "srow-m" }, relTime(r.lastAt || r.started)), sb.archBtn([termKey(r.id)], false, sessionTitle(r)));
+    const earlierRow = (c) => h("a", { class: "srow srow--earlier", href: earlierHash(c.id) }, statusDot("stopped"), h("span", { class: "srow-t" }, earlierTitle(c)), h("span", { class: "srow-m" }, relTime(c.at)), sb.archBtn([earlierKey(c.id)], false, earlierTitle(c)));
+    // Recently archived: the last 10 put away, newest first, so one archived by mistake a minute ago is easy to find
+    const recent = recentlyArchived(rows, st.earlierChats || [], arch, 10);
+    if (recent.length) {
+      box.append(h("div", { class: "sb-arch-proj" }, h("span", null, "Recently archived"), h("small", null, String(recent.length))));
+      for (const x of recent) box.append(x.t ? termRow(x.t) : earlierRow(x.p));
+    }
+    // by project: the folder each chat worked in, so a project's old chats sit together (earlier chats carry their folder too), newest first inside each
     const proj = (cwd) => baseName(cwd || "") || "No folder", byProj = new Map();
     for (const r of aT) { const k = proj(r.cwd); (byProj.get(k) || byProj.set(k, { t: [], p: [] }).get(k)).t.push(r); }
     for (const c of aP) { const k = proj(c.cwd); (byProj.get(k) || byProj.set(k, { t: [], p: [] }).get(k)).p.push(c); }
     for (const [name, g] of [...byProj.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: "base" }))) {
       box.append(h("div", { class: "sb-arch-proj" }, h("span", null, name), h("small", null, String(g.t.length + g.p.length))));
-      for (const r of g.t) box.append(h("a", { class: "srow srow--earlier", href: "#/sessions/" + encodeURIComponent(r.id) }, statusDot("stopped"), h("span", { class: "srow-t" }, sessionTitle(r)), h("span", { class: "srow-m" }, relTime(r.lastAt || r.started)), sb.archBtn([termKey(r.id)], false, sessionTitle(r))));
-      for (const c of g.p) box.append(h("a", { class: "srow srow--earlier", href: earlierHash(c.id) }, statusDot("stopped"), h("span", { class: "srow-t" }, earlierTitle(c)), h("span", { class: "srow-m" }, relTime(c.at)), sb.archBtn([earlierKey(c.id)], false, earlierTitle(c))));
+      const isT = new Set(g.t);
+      for (const x of newestFirst([...g.t, ...g.p])) box.append(isT.has(x) ? termRow(x) : earlierRow(x));
     }
     if (n > 1) box.append(h("button", { class: "sb-more", type: "button", onClick: () => sb.setLayout({ archived: setArchived(sb.layout().archived || [], [...aT.map((r) => termKey(r.id)), ...aP.map((c) => earlierKey(c.id))], false) }) }, "Restore all " + n));
   }

@@ -49,6 +49,32 @@ test("the sweep takes only stopped chats untouched for 14 days, and skips what i
   assert.deepEqual(a.staleEarlierKeys(old, [], { now: NOW }), ["p:p1"]);
 });
 
+test("recently archived: the last n in archive order, newest first, only keys that resolve and are not on screen", async () => {
+  const a = await lib();
+  const rows = [{ id: "1", alive: false }, { id: "2", alive: false }, { id: "run", running: true }];
+  const earlier = [{ id: "e1" }, { id: "e2" }];
+  const arch = ["t:1", "p:e1", "t:gone", "t:run", "p:e2", "t:2"];
+  assert.deepEqual(a.recentlyArchived(rows, earlier, arch, 10).map((x) => x.key), ["t:2", "p:e2", "p:e1", "t:1"]);
+  const top2 = a.recentlyArchived(rows, earlier, arch, 2);
+  assert.deepEqual(top2.map((x) => x.key), ["t:2", "p:e2"]);
+  assert.equal(top2[0].t, rows[1]);
+  assert.equal(top2[1].p, earlier[1]);
+  assert.deepEqual(a.recentlyArchived(null, null, null), []);
+  const many = Array.from({ length: 15 }, (_, i) => ({ id: "m" + i }));
+  assert.deepEqual(a.recentlyArchived(many, [], many.map((r) => "t:" + r.id)).map((x) => x.key), Array.from({ length: 10 }, (_, i) => "t:m" + (14 - i)), "10 by default");
+});
+
+test("newestFirst sorts by last activity: lastAt or started for terminal rows, at for earlier chats", async () => {
+  const a = await lib();
+  const rows = [{ id: "a", lastAt: 5 }, { id: "b", started: 9 }, { id: "c" }, { id: "d", lastAt: 7, started: 1 }];
+  assert.deepEqual(a.newestFirst(rows).map((r) => r.id), ["b", "d", "a", "c"]);
+  assert.deepEqual(a.newestFirst([{ id: "x", at: 1 }, { id: "y", at: 3 }]).map((c) => c.id), ["y", "x"]);
+  assert.deepEqual(a.newestFirst(undefined), []);
+  const src = [{ id: "q", at: 1 }, { id: "r", at: 2 }];
+  a.newestFirst(src);
+  assert.deepEqual(src.map((c) => c.id), ["q", "r"], "the input is not changed");
+});
+
 test("skills: archived ones leave the list and come back", async () => {
   const a = await lib();
   const skills = [{ id: "a" }, { id: "b" }];
