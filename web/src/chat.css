@@ -110,6 +110,8 @@ pre code { background: none; padding: 0; }
 
 /* the desktop header (spec 6.3, termHead.js): project square, title, project name; then account, model, mode, status, Stop (Esc), Split, Details */
 .tchat .chat-head.chd { flex-wrap: wrap; row-gap: 8px; gap: 12px; min-height: 56px; padding: 10px 20px; }
+.tchat .seg > button > svg { display: none; }      /* Chat | Terminal: words only on a desktop and in a split window; the phone header (.chd-phone, termHead.js) shows the icons */
+.tchat .chat-head.chd-phone .seg > button > svg { display: inline-block; flex: none; }
 .chd-sq { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .tchat .chat-head.chd > .chat-title { flex: 1 1 180px; flex-direction: row; align-items: baseline; gap: 10px; min-width: 0; }
 .chd .chat-title > b { font-size: 16px; line-height: 1.2; min-width: 0; }
@@ -357,11 +359,10 @@ pre code { background: none; padding: 0; }
   .tchat .chat-head .btn--stop { flex: none; height: 44px; padding: 0 12px; }
   .tchat .chat-head .seg { flex: none; }
   .tchat .chat-head .seg button { padding: 0 11px; }
-  /* Chat | Terminal: two equal 44 px segments under the header row (spec 6.14; the concept's 36 px raised to the map's 44 px) */
-  .tchat .ctabs { padding: 6px 12px; }
-  .tchat .ctabs .seg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: 100%; height: auto; }
-  .tchat .ctabs .seg button { min-height: 44px; font-size: 13px; }
-  .tchat .ctabs .seg button::after { content: none; }
+  .tchat .chat-head.chd-phone .seg { height: auto; padding: 2px; border-radius: 10px; }
+  .tchat .chat-head.chd-phone .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 40px; border-radius: 8px; }
+  .tchat .chat-head.chd-phone .seg button::after { content: none; }
+  .tchat .chat-head .chd-more { flex: none; }
   /* the 12 keys: 6 x 2, each at least 44 px tall ((390 - 2 x 12 - 5 x 4) / 6 = 57 px wide at 390 px); the mini composer types into the terminal */
   .raw-dock { padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
   .pkeys { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); overflow: visible; }
@@ -428,16 +429,32 @@ pre code { background: none; padding: 0; }
   .iconbtn.hd-add { display: inline-flex; }
   .ptabs:not([hidden]) ~ * .iconbtn.hd-add { display: none; }
   .iconbtn.hd-add-wide { display: none; }
-  .ptabs { display: flex; flex: none; align-items: stretch; gap: 4px; min-width: 0; padding: 4px 8px 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; border-bottom: 1px solid var(--line); background: var(--bg1); }
+  .ptabs { display: flex; flex: none; align-items: center; min-width: 0; border-bottom: 1px solid var(--line); background: var(--bg1); }
   .ptabs[hidden] { display: none; }
-  .ptabs::-webkit-scrollbar { display: none; }
-  .ptabs-list { display: flex; flex: none; align-items: stretch; gap: 4px; }
-  .ptab { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; max-width: 180px; box-sizing: border-box; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--tc, var(--line2)) 45%, transparent); border-bottom: 0; border-radius: 8px 8px 0 0; background: none; color: var(--tx3); font: 500 13px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-  .ptab.on { background: var(--bg0); border-color: var(--tc, var(--line2)); color: var(--tx); font-weight: 600; }
-  .ptab:focus-visible, .ptab-x:focus-visible, .ptab-add:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+  /* only the pills scroll; the count and the + stay pinned at the right, and the row fades out under them so a cut tab reads as "more this way" */
+  .ptabs-list { display: flex; flex: 1 1 auto; align-items: center; gap: 4px; min-width: 0; padding: 4px 6px 4px 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, black calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, black calc(100% - 20px), transparent); }
+  .ptabs-list::-webkit-scrollbar { display: none; }
+  .ptabs-pin { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 2px; border-left: 1px solid var(--line); }
+  .ptab { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; max-width: 136px; box-sizing: border-box; padding: 0 12px; border: 1.5px solid transparent; border-radius: var(--r-pill); background: none; background-clip: padding-box; color: var(--tx2); font: 500 13px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .ptab.on { max-width: 200px; background: var(--bg0); border-color: var(--tc, var(--line2)); color: var(--tx); font-weight: 600; box-shadow: 0 1px 3px color-mix(in srgb, var(--shadow) 35%, transparent); }
+  .ptab:focus-visible, .ptab-x:focus-visible, .ptab-add:focus-visible, .ptab-all:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
   .ptab .dot { flex: none; }
   .ptab-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .ptab-x, .ptab-add { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--tx3); cursor: pointer; }
-  .ptab-x { margin-left: -4px; }
-  .ptab-x:hover, .ptab-add:hover { background: var(--bg3); color: var(--tx); }
+  .ptab-x, .ptab-add { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--tx3); cursor: pointer; }
+  .ptab-x { margin-left: -8px; }      /* sits tight against its pill, still a 44 px target */
+  .ptab-all { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: 40px; padding: 0 9px; border: 0; border-radius: 10px; background: var(--bg2); color: var(--tx); font: 700 13px var(--font); font-variant-numeric: tabular-nums; cursor: pointer; }
+  .ptab-x:hover, .ptab-add:hover, .ptab-all:hover { background: var(--bg3); color: var(--tx); }
+  /* the sheet of every open chat: one 56 px row each, the showing one tinted */
+  .ptabs-sheet { display: flex; flex-direction: column; gap: 2px; }
+  .pts-row { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 2px 2px 2px 10px; border-radius: var(--r-m); }
+  .pts-row.on { background: var(--accbg); }
+  .pts-pick { flex: 1 1 auto; min-width: 0; min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: var(--tx); text-align: left; cursor: pointer; }
+  .pts-pick .dot { flex: none; }
+  .pts-t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .pts-t b { font: 600 14.5px/1.3 var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pts-s { font: var(--t-small); color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pts-x { flex: none; color: var(--tx3); }
+  .pts-pick:focus-visible { outline: 2px solid var(--accl); outline-offset: 2px; border-radius: 8px; }
+  /* the header's Chat | Terminal switch: icons only on a phone (the words stay as the buttons' text for screen readers) */
+  .tchat .chat-head.chd-phone .seg .seg-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }

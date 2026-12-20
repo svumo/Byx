@@ -7,10 +7,9 @@ const { viewSource } = require("./helpers/web-src");
 
 test("the header's details button is on every width (desktop header and phone header), and is not the desktop-only class", () => {
   const s = viewSource("termView");
-  assert.ok(/const panelBtn = h\("button", \{ class: "iconbtn"/.test(s), "one button, no only-wide class");
-  const uses = s.match(/\bpanelBtn\b/g) || [];
-  // R7 (spec 6.3): the desktop header's details button is the text button "Details" / "Hide details"; the phone header keeps the icon button
-  assert.ok(uses.length >= 2, "defined once, used in the phone header");
+  // R7 (spec 6.3): the desktop header's details button is the text button "Details" / "Hide details"; the phone header has "Details and files" in its ... menu
+  assert.match(s, /\{ label: "Details and files", value: "panel" \}/, "the phone's ... menu has Details and files");
+  assert.match(s, /it\.value === "panel" \? onTogglePanel\(\)/, "and it opens the panel");
   assert.match(s, /det \? "Hide details" : "Details"/, "the desktop header has Details / Hide details");
   assert.ok(!/only-wide/.test(s), "nothing in the chat header hides it on narrow screens");
 });

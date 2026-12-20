@@ -69,7 +69,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const needsHost = h("div", { class: "tneeds-host" }), queueHost = h("div", { class: "tqueue-host" }), notesHost = h("div", { class: "tnotes-host", "aria-label": "Attachment changes" });
   const dock = h("div", { class: "dock" }, h("div", { class: "dock-in" }, needsHost, notesHost, flashEl, queueHost, composer.el));
   // Chat | Terminal is a tab list (spec 5.6.5): arrows move and switch, Home/End jump. On a desktop it is the strip under the header (spec 6.3).
-  const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", tabs: true, label: "Chat or Terminal", controls: (v) => uid + "-" + v, onChange: (v) => setTab(v) });
+  const tabs = segmented({ options: [{ value: "chat", label: "Chat", icon: "chat" }, { value: "term", label: "Terminal", icon: "term" }], value: "chat", tabs: true, label: "Chat or Terminal", controls: (v) => uid + "-" + v, onChange: (v) => setTab(v) });
   const tabsBar = h("div", { class: "ctabs", hidden: true });
   const el = h("section", { class: "chat tchat", tabindex: "-1", "aria-label": "Terminal chat" }, head, tabsBar, lead, banners, body, dock);      // banners under the Chat | Terminal strip, over the transcript (spec 6.3)
   composer.dropOn(chatPane);      // files dropped anywhere on the conversation are attached to the message (the box lights up)
@@ -174,7 +174,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (which === "chat") paintZoom(); else raw.setScale(next);
     const inHead = head.contains(document.activeElement);
     draw(getState());      // the header's N% chip
-    const again = inHead ? head.querySelector(".chd-zoom") : null;      // the header was rebuilt under the focus: it goes to the new Zoom button
+    const again = inHead ? head.querySelector(".chd-zoom, .chd-more") : null;      // the header was rebuilt under the focus: it goes to the new Zoom button (a phone: the ... menu that holds zoom)
     if (again) again.focus();
   }
   const onScreen = () => { if (!curId || !document.body.contains(el)) return false; for (let n = el; n && n !== document.body; n = n.parentNode) if (n.hidden) return false; return true; };

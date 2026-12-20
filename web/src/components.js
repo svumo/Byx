@@ -57,7 +57,7 @@ export function segmented({ options, value, onChange, tabs = false, full = false
         ? { role: "tab", "aria-selected": String(on), tabindex: on ? "0" : "-1", "aria-controls": controls ? controls(o.value) : null }
         : { "aria-pressed": String(on) };
       wrap.append(h("button", { type: "button", class: on ? "on" : null, title: o.title || null, dataset: { value: String(o.value) }, ...attrs,
-        onClick: () => pick(o.value, false), onKeydown: (e) => onKey(e, i) }, o.label));
+        onClick: () => pick(o.value, false), onKeydown: (e) => onKey(e, i) }, o.icon ? [icon(o.icon, 16), h("span", { class: "seg-t" }, o.label)] : o.label));      // an icon option: a narrow header hides the word (.seg-t) and keeps the icon
     });
   };
   draw(value); wrap.setValue = draw;

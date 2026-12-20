@@ -1,36 +1,55 @@
 // Phone chat tabs (below 600 px): the open chats as one sideways row between the connection bars and the chat. The tabs are lib/phoneTabs.js (the split view's saved state);
-// the active one has the close X, a trailing + opens another chat (app.js besideMenu). The row is hidden by CSS from 600 px up and by update() when fewer than two chats are open.
+// each tab is a pill with its status dot, outlined in its project's colour when it is the one showing; the active one has the close X beside it. Pinned at the right, outside
+// the scrolling row so they never scroll away: the count button (a sheet listing every open chat with its project, status and a close X) and the + (app.js besideMenu).
+// The row is hidden by CSS from 600 px up and by update() when fewer than two chats are open.
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chatDot } from "../lib/projColor.js";
 import { chatRow } from "../lib/chatRow.js";
 import { tabsOf } from "../lib/phoneTabs.js";
+import { sheet } from "../components.js";
 
-/** createPhoneTabs({ onSelect(id), onClose(id), onAdd(anchor) }) -> { el, update(st, routeId) } */
+const WORDS = { running: "Running", needs: "Needs you", ready: "Ready", stopped: "Stopped", failed: "Failed", idle: "Idle" };
+const word = (dot) => WORDS[dot] || "Idle";
+
+/** createPhoneTabs({ onSelect(id), onClose(id), onAdd(anchor) }) -> { el, update(st, routeId), hide() } */
 export function createPhoneTabs({ onSelect, onClose, onAdd }) {
-  const el = h("div", { class: "ptabs", hidden: true }), list = h("div", { class: "ptabs-list", role: "tablist", "aria-label": "Open chats" });      // the + is a button of the row, not a tab: it sits beside the tablist
-  let sig = "";
+  const el = h("div", { class: "ptabs", hidden: true }), list = h("div", { class: "ptabs-list", role: "tablist", "aria-label": "Open chats" });      // the count and the + are buttons of the row, not tabs: they sit beside the tablist
+  const pin = h("div", { class: "ptabs-pin" });
+  let sig = "", rows = [], open = null;
+  /** The sheet of every open chat: a row picks it (and closes the sheet), its X closes that chat. */
+  function all() {
+    const body = h("div", { class: "ptabs-sheet" });
+    for (const r of rows) {
+      const pickBtn = h("button", { class: "pts-pick", type: "button", "aria-current": r.active ? "true" : null, onClick: () => { if (open) open.close(); onSelect(r.id); } },
+        chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "pts-t" }, h("b", null, r.title), h("span", { class: "pts-s" }, [r.proj, word(r.dot)].filter(Boolean).join(" \u00b7 "))));
+      body.append(h("div", { class: "pts-row" + (r.active ? " on" : "") }, pickBtn,
+        h("button", { class: "iconbtn pts-x", type: "button", "aria-label": "Close " + r.title, title: "Close this chat", onClick: () => { if (open) open.close(); onClose(r.id); } }, icon("x", 16))));
+    }
+    open = sheet({ title: "Open chats", body, cls: "sheet--ptabs", focus: () => body.querySelector(".pts-row.on .pts-pick") || body.querySelector(".pts-pick"), onClose: () => { open = null; } });      // focus starts on the chat that shows
+  }
   /** st: the app state (v2terms, machines, mux); routeId: the chat the page shows. Fewer than two open chats: the row hides. */
   function update(st, routeId) {
     const tabs = tabsOf(st && st.mux, routeId);
     if (tabs.length < 2) { hide(); return; }
     el.hidden = false;
-    const rows = tabs.map((t) => ({ ...t, ...chatRow(st, t.id) }));
+    rows = tabs.map((t) => ({ ...t, ...chatRow(st, t.id) }));
     const next = rows.map((r) => [r.id, r.active ? 1 : 0, r.title, r.dot, r.pc].join("|")).join("\n");
     if (next === sig) return;      // nothing changed: no rebuild (a rebuild between a press and a release would lose the tap)
-    sig = next; clear(el); clear(list); el.append(list);
+    sig = next; clear(el); clear(list); clear(pin); el.append(list, pin);
     for (const r of rows) {
       const tab = h("button", { class: "ptab" + (r.active ? " on" : ""), type: "button", role: "tab", "aria-selected": String(r.active), "data-id": r.id, title: r.title, onClick: () => onSelect(r.id) },
         chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "ptab-t" }, r.title));
-      tab.style.setProperty("--tc", r.pc);      // the tab's outline is its project's colour, as a window's chat tab
+      tab.style.setProperty("--tc", r.pc);      // the active pill's outline is its project's colour, as a window's chat tab
       list.append(tab);
       if (r.active) list.append(h("button", { class: "ptab-x", type: "button", "aria-label": "Close " + r.title, title: "Close this chat", onClick: () => onClose(r.id) }, icon("x", 14)));
     }
-    el.append(h("button", { class: "ptab-add", type: "button", "aria-label": "Open another chat", title: "Open another chat", onClick: (e) => onAdd(e.currentTarget) }, icon("plus", 16)));
-    const on = el.querySelector(".ptab.on");
-    if (on && on.scrollIntoView) on.scrollIntoView({ inline: "nearest", block: "nearest" });
+    pin.append(h("button", { class: "ptab-all", type: "button", "aria-haspopup": "dialog", "aria-label": "All open chats (" + rows.length + ")", title: "All open chats", onClick: all }, icon("grid", 15), h("span", null, String(rows.length))),
+      h("button", { class: "ptab-add", type: "button", "aria-label": "Open another chat", title: "Open another chat", onClick: (e) => onAdd(e.currentTarget) }, icon("plus", 16)));
+    const on = list.querySelector(".ptab.on");
+    if (on && on.scrollIntoView) on.scrollIntoView({ inline: "center", block: "nearest" });      // centred: clear of the fade at the row's right edge
   }
   /** Hide the row and forget what it drew: when it shows again it is built and scrolled to the active tab again. */
-  function hide() { el.hidden = true; sig = ""; }
+  function hide() { el.hidden = true; sig = ""; if (open) open.close(); }
   return { el, update, hide };
 }

@@ -82,8 +82,19 @@ test("ui/phoneTabs: tablist, tabs, X on the active tab only, + last; clicks call
   const add = p.el.querySelector("button.ptab-add");
   assert.equal(add.getAttribute("aria-label"), "Open another chat");
   assert.equal(p.el.querySelectorAll("button").pop(), add, "the + is last");
+  const allBtn = p.el.querySelector("button.ptab-all");
+  assert.equal(allBtn.getAttribute("aria-label"), "All open chats (3)"); assert.equal(list.querySelector(".ptab-all"), null, "the count is outside the tablist, pinned with the +");
   tabs[0].click(); xs[0].click(); add.click();
   assert.deepEqual(calls, [["select", "t1"], ["close", "t2"], ["add", true]]);
+  allBtn.click();      // the sheet: one row per open chat, the showing one marked; a row picks, its X closes
+  const rowsEl = document.body.querySelectorAll(".pts-row");
+  assert.equal(rowsEl.length, 3); assert.ok(rowsEl[1].classList.contains("on"));
+  assert.ok(rowsEl[0].textContent.includes("Chat 1")); assert.ok(rowsEl[1].querySelector(".pts-s").textContent.includes("Running"));
+  rowsEl[2].querySelector(".pts-x").click();
+  assert.deepEqual(calls.slice(3), [["close", "t3"]], "the X of a row closes that chat and the sheet");
+  assert.equal(document.body.querySelectorAll(".pts-row").length, 0);
+  allBtn.click(); document.body.querySelectorAll(".pts-pick")[0].click();
+  assert.deepEqual(calls.slice(4), [["select", "t1"]]);
   const txt = gate.visibleText(p.el) + " " + gate.labels(p.el).join(" ");
   assert.deepEqual(gate.tracesIn(txt), []);
 });
@@ -108,8 +119,9 @@ test("CSS: the strip scrolls sideways inside max-width 599px, 44 px targets; hid
   const rule = (css, sel) => [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].split(",").map((s) => s.trim()).includes(sel)).map((m) => m[2]).join(" ");      // every rule whose selector list has sel
   for (const sel of [".ptab", ".ptab-x", ".ptab-add"]) assert.match(rule(inside, sel), /min-height: 44px/, sel + " is 44 px tall");
   for (const sel of [".ptab-x", ".ptab-add"]) assert.match(rule(inside, sel), /(?:min-)?width: 44px/, sel + " is 44 px wide");
-  const ptabs = rule(inside, ".ptabs");
-  assert.match(ptabs, /display: flex/); assert.match(ptabs, /min-width: 0/); assert.match(ptabs, /overflow-x: auto/); assert.match(ptabs, /overscroll-behavior-x: contain/);
+  const ptabs = rule(inside, ".ptabs"), scroller = rule(inside, ".ptabs-list");
+  assert.match(ptabs, /display: flex/); assert.match(ptabs, /min-width: 0/); assert.match(scroller, /min-width: 0/); assert.match(scroller, /overflow-x: auto/); assert.match(scroller, /overscroll-behavior-x: contain/);
+  assert.match(rule(inside, ".ptab-all"), /min-width: 44px/, "the count button is a 44 px target"); assert.doesNotMatch(rule(inside, ".ptabs-pin"), /overflow/, "the count and the + never scroll away");
   assert.match(rule(inside, ".ptab"), /max-width/); assert.match(rule(inside, ".ptab"), /text-overflow: ellipsis|ellipsis/);
   assert.match(rule(outside, ".ptabs"), /display: none/, "never shows on a desktop or in the 600-899 px stacked split");
 });
@@ -158,7 +170,7 @@ test("ui/phoneTabs: scrolls the active tab into view, hides with one chat, and d
   const m = mux([{ chats: ["t1", "t2", "t3"], active: "t3" }], "t3");
   p.update({ v2terms: terms, machines: [], mux: m }, "t3");
   assert.equal(p.el.hidden, false);
-  assert.deepEqual(scrolls, [["t3", { inline: "nearest", block: "nearest" }]]);
+  assert.deepEqual(scrolls, [["t3", { inline: "center", block: "nearest" }]]);
   const first = p.el.querySelector("button.ptab");
   p.update({ v2terms: terms, machines: [], mux: m }, "t3");
   assert.equal(p.el.querySelector("button.ptab"), first, "same tabs: the buttons are kept, so a tap is not lost");

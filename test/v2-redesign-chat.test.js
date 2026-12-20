@@ -75,9 +75,10 @@ test("desktop header: Hide details while the panel shows; account unknown is a p
   assert.equal(head.querySelector(".chd-acct"), null); assert.ok(all(head, ".tag").some((x) => text(x) === "account unknown"));
 });
 
-test("a phone puts the Chat | Terminal switch in the strip under the header row (R13, spec 6.14); the account chip is under the composer", async (t) => {
+test("a phone puts the Chat | Terminal switch in its one header row (the strip under it is gone, so the chat starts higher); the account chip is under the composer", async (t) => {
   const phone = await header(t, { ...SUM, status: "running" }, { narrow: true });
-  assert.equal(phone.tabsBar.hidden, false); assert.equal(all(phone.tabsBar, "[role=tablist]").length, 1); assert.equal(all(phone.head, "[role=tablist]").length, 0); assert.ok(!phone.head.classList.contains("chd"));
+  assert.equal(phone.tabsBar.hidden, true); assert.equal(all(phone.head, "[role=tablist]").length, 1); assert.ok(!phone.head.classList.contains("chd")); assert.ok(phone.head.classList.contains("chd-phone"));
+  assert.ok(phone.head.querySelector(".chd-more"), "zoom and details are in the ... menu");
   assert.equal(phone.head.querySelector(".chd-acct"), null, "a phone has the account chip under the composer");
 });
 test("a split window keeps the Chat | Terminal switch in its slim header row", async (t) => {
@@ -93,7 +94,8 @@ test("the header's Zoom button and N% chip: no chip at 100%, a chip that resets 
     const c = ctx(SUM, o); c.v.zoomLevel = () => level; c.v.doZoom = (a) => did.push(a);
     const head = document.createElement("header"), hd = createTermHead(c.v, { head, tabs: document.createElement("div"), tabsBar: document.createElement("div"), compact: !!o.compact, onTogglePanel() {}, onSplit() {} });
     hd.draw(SUM);
-    assert.equal(head.querySelector(".chd-zoom").getAttribute("aria-label"), "Zoom the Chat tab", name);
+    if (o.narrow) assert.equal(head.querySelector(".chd-more").getAttribute("aria-label"), "More: zoom and details", name);      // a phone: zoom is in the ... menu
+    else assert.equal(head.querySelector(".chd-zoom").getAttribute("aria-label"), "Zoom the Chat tab", name);
     assert.equal(head.querySelector(".chd-zoomchip"), null, name + ": no chip at 100%");
     level = 1.3; hd.draw(SUM);
     const chip = head.querySelector(".chd-zoomchip");
@@ -143,7 +145,7 @@ test("Chat | Terminal tab list: tab roles, arrows switch and move focus, Home / 
   dom.key(document.activeElement, "ArrowLeft"); assert.deepEqual(seen, ["term", "chat", "term", "chat"]);
   // the chat view builds its switch as that tab list, points it at its panes and puts it in the strip under the header
   const tv = src("ui/termView.js");
-  assert.match(tv, /segmented\(\{ options: \[\{ value: "chat", label: "Chat" \}, \{ value: "term", label: "Terminal" \}\], value: "chat", tabs: true,/);
+  assert.match(tv, /segmented\(\{ options: \[\{ value: "chat", label: "Chat", icon: "chat" \}, \{ value: "term", label: "Terminal", icon: "term" \}\], value: "chat", tabs: true,/);
   assert.match(tv, /role: "tabpanel"/); assert.match(tv, /class: "ctabs"/);
 });
 
