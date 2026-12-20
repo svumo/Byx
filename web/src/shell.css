@@ -17,7 +17,8 @@ button, input, textarea { font-family: inherit; }
 @property --panel-eff { syntax: "<length>"; inherits: false; initial-value: 340px; }
 .app > .rz, .app > .panel { --sidebar-w: inherit; --panel-w: inherit; --panel-eff: inherit; }
 .app { position: relative; display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); height: 100dvh; box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); }      /* viewport-fit=cover: nothing sits under an iPhone's notch or status bar */
-.app::before { content: ""; position: fixed; inset: 0 0 auto 0; height: env(safe-area-inset-top, 0px); background: var(--bg1); z-index: 40; pointer-events: none; }      /* the strip under the status bar: one solid colour, the same as the theme-color and the bars below it */
+.app::before { content: ""; position: fixed; inset: 0 0 auto 0; height: max(env(safe-area-inset-top, 0px), 2px); background: var(--bg1); z-index: 40; pointer-events: none; }      /* the strip under the status bar: one solid colour, the same as the theme-color and the bars below it.
+   Never 0 px tall: iPhone Safari tints its status bar from a fixed bar touching the top edge, and with none it blurs the page under it (the haze). In Safari the inset is 0, so 2 px; it overlays the top bars' own --bg1. */
 /* The panel can be dragged very wide (a browser or a file preview wants room), but the chat keeps at least 380px: the width that is drawn is the saved one, held back on a small window. */
 .app { --panel-eff: max(280px, min(var(--panel-w), calc(100vw - var(--sidebar-w) - 380px))); }
 .app--sb-off { --panel-eff: max(280px, min(var(--panel-w), calc(100vw - 380px))); }
