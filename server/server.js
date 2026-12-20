@@ -392,14 +392,36 @@ function serveStatic(req, res, url) {
   res.setHeader("Content-Security-Policy", appCsp(req.headers.host));
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader("Cache-Control", "no-store");
+  // The build's hashed files (vite names them by their content) never change under one name: the browser keeps them, so a phone reopening the console downloads only
+  // the page. Private (behind the identity gate), never a shared cache. Everything else, the page included, stays no-store, so a deploy shows at once.
+  const hashed = /^v2\/assets\/[\w.-]+-[\w-]{8,}\.(js|css|woff2|svg|png)$/.test(rel);
+  res.setHeader("Cache-Control", hashed ? "private, max-age=31536000, immutable" : "no-store");
   if (rel === "v2/sw.js") res.setHeader("Service-Worker-Allowed", "/");   // the console is served at /, so its worker (web/public/sw.js, built to v2/sw.js) needs scope / ; only this file may ask for it
   if (path.extname(f) === ".html") {
     // Stamp the page with its own version so a stale page can tell it is stale.
     const html = fs.readFileSync(f, "utf8").replace("</head>", '<meta name="ver" content="' + VERSION + '"></head>');
     return res.end(html);
   }
+  // The hashed build files go gzipped when the browser takes it (the bundle is ~1 MB, ~330 KB gzipped; a reverse proxy in front may not compress). Kept per name: a hashed
+  // file's content never changes under its name.
+  if (hashed && /^(application\/javascript|text\/|image\/svg)/.test(ctype)) {
+    res.setHeader("Vary", "Accept-Encoding");
+    if (/\bgzip\b/.test(String(req.headers["accept-encoding"] || ""))) {
+      const gz = gzipped(f);
+      if (gz) { res.setHeader("Content-Encoding", "gzip"); res.setHeader("Content-Length", gz.length); return res.end(gz); }
+    }
+  }
   fs.createReadStream(f).pipe(res);
+}
+const GZ = new Map();      // hashed file path -> its gzipped bytes
+function gzipped(f) {
+  const hit = GZ.get(f); if (hit) return hit;
+  try {
+    if (fs.statSync(f).size > 8 << 20) return null;
+    const body = require("zlib").gzipSync(fs.readFileSync(f), { level: 9 });
+    if (GZ.size > 50) GZ.clear();      // old builds' names
+    GZ.set(f, body); return body;
+  } catch { return null; }
 }
 const DEVICE_API = PAIRED ? require("./devices").createDeviceApi({ pairing: PAIRED, gate: GATE, readBody, sendJson, replyError, routes: DEVICE_ROUTES }) : null;
 const SYNC_API = SYNC ? require("./sync-store").createSyncApi({ store: SYNC, pairing: PAIRED, readBody, sendJson, writeOk: (req, typeRe) => GATE.devicePostOk(req, typeRe), enabled: () => SYNC_ACCEPT.on(), log: LOG.scoped("sync") }) : null;

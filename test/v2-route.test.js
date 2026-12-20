@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { b32encode } = require("../server/stepup");
-const { startServer, request, ID } = require("./helpers/server");
+const { startServer, request, ID, sessions } = require("./helpers/server");
 
 const V2 = path.join(__dirname, "..", "public", "v2");
 const req = (port, p, headers = ID) => request(port, "GET", p, headers);
@@ -122,4 +122,64 @@ test("parseRoute carries a fresh flag on #/new only when ?fresh= is given", asyn
   assert.equal(parseRoute("#/new?fresh=123").fresh, "123");
   assert.equal("fresh" in parseRoute("#/new"), false);
   assert.equal(parseRoute("#/new?project=%2Fsrv%2Fprojects%2Fapp").project, "/srv/projects/app");
+});
+
+// A raw GET: the body stays bytes, so a gzipped answer can be gunzipped and compared with the file.
+const rawGet = (port, p, headers = {}) => new Promise((resolve, reject) => {
+  const r = require("http").request({ host: "127.0.0.1", port, method: "GET", path: p, headers: { host: "127.0.0.1:" + port, ...ID, cookie: (sessions.get(port) || {}).cookie || "", ...headers } }, (res) => {
+    const chunks = []; res.on("data", (c) => chunks.push(c)); res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+  });
+  r.on("error", reject); r.end();
+});
+
+test("the build's hashed assets are cached for a year (private, immutable) and gzipped when asked, kept in memory by name; the page and unhashed files stay no-store", async (t) => {
+  const zlib = require("zlib");
+  ensureBuild(t);
+  const dir = path.join(V2, "assets"), made = [];
+  const put = (name, content) => { const f = path.join(dir, name); fs.writeFileSync(f, content); if (!made.includes(f)) made.push(f); return f; };
+  t.after(() => { for (const f of made) fs.rmSync(f, { force: true }); });
+  const js = "export const x = " + JSON.stringify("a".repeat(5000)) + ";\n", name = "zz-test-AbCd1234.js";
+  put(name, js);
+  const port = await boot(t), GZIP = { "accept-encoding": "gzip, br" };
+
+  const gz = await rawGet(port, "/v2/assets/" + name, GZIP);
+  assert.equal(gz.status, 200); assert.equal(gz.headers["cache-control"], "private, max-age=31536000, immutable");
+  assert.equal(gz.headers["content-encoding"], "gzip"); assert.equal(gz.headers.vary, "Accept-Encoding");
+  assert.ok(+gz.headers["content-length"] < 1000, "compressed"); assert.equal(gz.headers["content-length"], String(gz.body.length));
+  assert.equal(zlib.gunzipSync(gz.body).toString("utf8"), js, "gunzips to the file's bytes");
+
+  const plain = await rawGet(port, "/v2/assets/" + name);
+  assert.equal(plain.headers["content-encoding"], undefined); assert.equal(plain.headers.vary, "Accept-Encoding"); assert.equal(plain.headers["cache-control"], "private, max-age=31536000, immutable");
+  assert.equal(plain.body.toString("utf8"), js, "sent uncompressed without gzip in Accept-Encoding");
+  assert.equal((await rawGet(port, "/v2/assets/" + name, { "accept-encoding": "br" })).headers["content-encoding"], undefined);
+
+  // css and svg are gzipped too
+  for (const [n, body] of [["zz-test-AbCd1234.css", "a{color:red}".repeat(300)], ["zz-test-AbCd1234.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\">" + " ".repeat(2000) + "</svg>"]]) {
+    put(n, body); const r = await rawGet(port, "/v2/assets/" + n, GZIP);
+    assert.equal(r.headers["content-encoding"], "gzip", n); assert.equal(zlib.gunzipSync(r.body).toString("utf8"), body, n);
+  }
+
+  // the second request is served from the kept bytes: the file changes on disk under the same name and the answer is still the first one
+  put(name, "export const y = 1;\n");
+  const again = await rawGet(port, "/v2/assets/" + name, GZIP);
+  assert.equal(zlib.gunzipSync(again.body).toString("utf8"), js, "served from the cache, not read again");
+
+  // the page and unhashed files stay no-store, and are never gzipped
+  const page = await rawGet(port, "/", { accept: "text/html", ...GZIP });
+  assert.equal(page.headers["cache-control"], "no-store"); assert.equal(page.headers["content-encoding"], undefined);
+  const stub = await rawGet(port, "/v2/assets/stub-test.js", GZIP);
+  if (stub.status === 200) { assert.equal(stub.headers["cache-control"], "no-store"); assert.equal(stub.headers["content-encoding"], undefined); }
+  assert.equal((await rawGet(port, "/manifest.json", GZIP)).headers["cache-control"], "no-store");
+  assert.equal((await rawGet(port, "/v2/sw.js", GZIP)).headers["cache-control"] || "no-store", "no-store");
+
+  // a file over 8 MB is sent as it is
+  const big = "export const b = '" + "x".repeat(9 << 20) + "';\n";
+  put("zz-big-AbCd1234.js", big);
+  const b = await rawGet(port, "/v2/assets/zz-big-AbCd1234.js", GZIP);
+  assert.equal(b.status, 200); assert.equal(b.headers["content-encoding"], undefined); assert.equal(b.body.length, Buffer.byteLength(big));
+
+  // the cache is cleared past 50 entries: after 51 more names, the first one is read again
+  for (let i = 0; i < 51; i++) { put("zz-many" + i + "-AbCd1234.js", "export const n = " + i + ";\n"); await rawGet(port, "/v2/assets/zz-many" + i + "-AbCd1234.js", GZIP); }
+  const fresh = await rawGet(port, "/v2/assets/" + name, GZIP);
+  assert.equal(zlib.gunzipSync(fresh.body).toString("utf8"), "export const y = 1;\n", "the cleared cache reads the file again");
 });
