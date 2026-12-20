@@ -431,10 +431,10 @@ pre code { background: none; padding: 0; }
   .iconbtn.hd-add-wide { display: none; }
   .ptabs { display: flex; flex: none; align-items: center; min-width: 0; border-bottom: 1px solid var(--line); background: var(--bg1); }
   .ptabs[hidden] { display: none; }
-  /* only the pills scroll; the count and the + stay pinned at the right, and the row fades out under them so a cut tab reads as "more this way" */
-  .ptabs-list { display: flex; flex: 1 1 auto; align-items: center; gap: 4px; min-width: 0; padding: 4px 6px 4px 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, black calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, black calc(100% - 20px), transparent); }
+  /* only the pills scroll; the count and the + stay pinned at the right, and the row fades out under them (.ptabs-pin's shadow) so a cut tab reads as "more this way" */
+  .ptabs-list { display: flex; flex: 1 1 auto; align-items: center; gap: 4px; min-width: 0; padding: 4px 6px 4px 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   .ptabs-list::-webkit-scrollbar { display: none; }
-  .ptabs-pin { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 2px; border-left: 1px solid var(--line); }
+  .ptabs-pin { flex: none; position: relative; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 2px; border-left: 1px solid var(--line); background: var(--bg1); box-shadow: -14px 0 12px -6px var(--bg1); }      /* the fade over the row's right edge is this shadow, not a mask: iOS Safari draws a masked scroller blurry */
   .ptab { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; max-width: 136px; box-sizing: border-box; padding: 0 12px; border: 1.5px solid transparent; border-radius: var(--r-pill); background: none; background-clip: padding-box; color: var(--tx2); font: 500 13px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
   .ptab.on { max-width: 200px; background: var(--bg0); border-color: var(--tc, var(--line2)); color: var(--tx); font-weight: 600; box-shadow: 0 1px 3px color-mix(in srgb, var(--shadow) 35%, transparent); }
   .ptab:focus-visible, .ptab-x:focus-visible, .ptab-add:focus-visible, .ptab-all:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
