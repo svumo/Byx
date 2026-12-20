@@ -48,9 +48,9 @@ test("accent presets: the concept's six in its order, then Black (owner request)
   assert.equal(A.presetName("#2BD373"), "Green");
 });
 
-test("theme: the browser chrome colour is --bg0 of each palette", async () => {
+test("theme: the browser chrome colour is --bg1 of each palette (the bars at the top, so an iPhone's notch area is one colour)", async () => {
   const T = await lib("theme.js");
-  assert.equal(T.CHROME.light, "#f4f3ef"); assert.equal(T.CHROME.light, LIGHT["--bg0"]); assert.equal(T.CHROME.dark, DARK["--bg0"]);
+  assert.equal(T.CHROME.light, "#fbfaf7"); assert.equal(T.CHROME.light, LIGHT["--bg1"]); assert.equal(T.CHROME.dark, DARK["--bg1"]);
 });
 
 test("spec 5.1: the new and changed token values", () => {

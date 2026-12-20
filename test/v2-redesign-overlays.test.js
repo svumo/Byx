@@ -168,7 +168,7 @@ test("toastStack: newest on top, three at most, a low-priority toast goes first,
 test("the stylesheet: a rule for every overlay class, sheet 460px with 16px margins, radius and depth from tokens, 44px on touch", () => {
   for (const c of ["ovl", "sheet", "sheet-head", "sheet-body", "sheet-foot", "sheet-x", "ndlg", "ndt", "ndt-t", "ndt-x", "ndb", "ndi", "ndf", "pop", "pkb", "pkb-v", "pkb-l", "pkb-ph", "pkb-c", "pkm-ck", "mtoasts", "mtoast", "mtoast-r1", "mtoast-x", "mtoast-t", "mtoast-row", "mtoast-p", "mtoast--note", "lb", "lb-bar", "lb-btn"])
     assert.match(css, new RegExp("\\." + c + "[\\s,{:.\\[]"), "." + c);
-  assert.match(css, /\.scrim, \.ovl \{[^}]*background: var\(--scrim\)[^}]*padding: 16px/);
+  assert.match(css, /\.scrim, \.ovl \{[^}]*background: var\(--scrim\)[^}]*padding: max\(16px, env\(safe-area-inset-top, 0px\)\) 16px 16px/);
   assert.match(css, /\.modal, \.sheet \{[^}]*width: min\(460px, 100%\)[^}]*border-radius: var\(--r-l\)[^}]*box-shadow: var\(--sh-sheet\)/);
   assert.match(css, /\.pop \{[^}]*width: min\(340px[^}]*box-shadow: var\(--sh-pop\)/); assert.match(css, /\.menu \{[^}]*box-shadow: var\(--sh-pop\)/);
   assert.match(css, /\.ndlg \{[^}]*box-shadow: var\(--sh-pop\)/); assert.match(css, /\.mtoast \{[^}]*box-shadow: var\(--sh-pop\)/); assert.match(css, /\.lb-bar \{[^}]*box-shadow: var\(--sh-pop\)/);
