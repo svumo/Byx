@@ -43,12 +43,12 @@ test("tabsSync: a newer copy from another page is applied without an echo; its o
   r.s.heard({ mux: '{"ids":["t2"]}', cid: "pc", at: 200 }); assert.equal(r.get(), '{"ids":["t2"]}', "the desktop changed them afterwards");
 });
 
-test("tabsSync: a change waiting to be sent loses to a newer copy from the server", async () => {
+test("tabsSync: a change made on this page just now wins over another page's copy that arrives before it is sent (the newest change wins)", async () => {
   const S = await lib(), r = rig(S, '{"ids":[]}');
   r.s.heard({ mux: '{"ids":[]}', cid: "x", at: 1 });
   r.set('{"ids":["mine"]}');
   r.s.heard({ mux: '{"ids":["theirs"]}', cid: "pc", at: 5 }); await r.flush();
-  assert.equal(r.get(), '{"ids":["theirs"]}'); assert.equal(r.sent.length, 0);
+  assert.equal(r.get(), '{"ids":["mine"]}'); assert.deepEqual(r.sent.map((t) => t.mux), ['{"ids":["mine"]}'], "it goes out and becomes the newest copy");
 });
 
 test("settings: tabs are kept per login with the server's time, sent whole, validated, and survive a restart", (tc) => {
@@ -118,4 +118,33 @@ test("app.js wiring: setMux tells tabsSync only when the shared tabs changed; bo
   assert.match(src, /createTabsSync\(\{ read: \(\) => shareMux\(store\.get\(\)\.mux\), apply: \(raw\) => setMux\(adoptShared\(store\.get\(\)\.mux, raw\)\)/, "apply goes through setMux, read gives the shared text");
   assert.match(src, /m\.type === "v2_settings"[\s\S]*?tabsSync\.heard\(m\.settings\.tabs \|\| null\)/, "the server's copy on connect");
   assert.match(src, /m\.type === "v2_tabs"\) \{\s*tabsSync\.heard\(m\.tabs \|\| null\)/, "a change from another browser");
+});
+
+test("tabsSync: two pages changing at once end up on the server's copy, even when the other page's older change arrives before this page's answer", async () => {
+  const S = await lib(), timers = [];
+  let mine = '{"ids":[]}', answer;
+  const s = S.createTabsSync({ cid: "a", read: () => mine, apply: (raw) => { mine = raw; s.changed(); }, post: (t) => new Promise((res) => { answer = () => res({ ok: true, settings: { tabs: { ...t, at: 10 } } }); }),
+    setTimer: (fn) => { timers.push(fn); return timers.length; }, clearTimer: (id) => { timers[id - 1] = null; } });
+  const flush = async () => { const fns = timers.splice(0).filter(Boolean); for (const f of fns) f(); await new Promise((r) => setImmediate(r)); };
+  s.heard({ mux: '{"ids":[]}', cid: "b", at: 1 });
+  mine = '{"ids":["mine"]}'; s.changed(); await flush();       // A's POST is out (the server will stamp it 10)
+  s.heard({ mux: '{"ids":["theirs"]}', cid: "b", at: 9 });     // B's earlier change reaches A first
+  assert.equal(mine, '{"ids":["theirs"]}');
+  answer(); await new Promise((r) => setImmediate(r));
+  assert.equal(mine, '{"ids":["mine"]}', "the server holds A's copy (10): A shows it again");
+  s.heard({ mux: '{"ids":["mine"]}', cid: "a", at: 10 }); assert.equal(mine, '{"ids":["mine"]}', "A's own v2_tabs changes nothing");
+});
+
+test("tabsSync: a change that could not be sent is tried again, and sent on the next connect instead of taking the server's older copy", async () => {
+  const S = await lib(), timers = [], sent = [];
+  let mine = '{"ids":[]}', up = false;
+  const s = S.createTabsSync({ cid: "a", read: () => mine, apply: (raw) => { mine = raw; }, post: async (t) => { sent.push(t.mux); if (!up) throw new Error("offline"); return { ok: true, settings: { tabs: { ...t, at: 50 } } }; },
+    retryMs: [1, 1], setTimer: (fn) => { timers.push(fn); return timers.length; }, clearTimer: (id) => { timers[id - 1] = null; } });
+  const flush = async () => { for (let k = 0; k < 4; k++) { const fns = timers.splice(0).filter(Boolean); for (const f of fns) f(); await new Promise((r) => setImmediate(r)); } };
+  s.heard({ mux: '{"ids":[]}', cid: "b", at: 5 });
+  mine = '{"ids":["new"]}'; s.changed(); await flush();
+  assert.equal(sent.length, 3, "the first try and two retries");
+  up = true;
+  s.heard({ mux: '{"ids":[]}', cid: "b", at: 5 }); await flush();      // the reconnect's v2_settings: the same old copy
+  assert.equal(mine, '{"ids":["new"]}', "the unsent change is kept"); assert.equal(sent.at(-1), '{"ids":["new"]}'); assert.equal(sent.length, 4);
 });
