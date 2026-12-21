@@ -131,7 +131,7 @@ if (KINDS) {
 // BYX_FAKE_LIBRARY=big: the Library at a real owner's scale (the Library page screenshots, scripts/parity/shots-wf.js): 49 skills found in three accounts (most of
 // them a vendor's family, attached nowhere), three projects with 100+ chats each, skills on everywhere, on a project and on single chats. Neutral names.
 const BIG_LIB = process.env.BYX_FAKE_LIBRARY === "big";
-const BIG_PROJECTS = [{ name: "byx", path: "C:\\Users\\me\\byx", branch: "main" }, { name: "web-shop", path: "C:\\Users\\me\\web-shop", branch: "main" }, { name: "docs-site", path: "C:\\Users\\me\\docs-site", branch: "main" }];
+const BIG_PROJECTS = [{ name: "byx", path: "C:\\work\\byx", branch: "main" }, { name: "web-shop", path: "C:\\work\\web-shop", branch: "main" }, { name: "docs-site", path: "C:\\work\\docs-site", branch: "main" }];
 if (BIG_LIB) {
   const words = ["Fix the cart totals", "Tidy the header", "Release notes for 2.3", "Check the sign-in copy", "Speed up the search", "Sort the order list", "Add the export button", "Review the pricing page"];
   let n = 1000;

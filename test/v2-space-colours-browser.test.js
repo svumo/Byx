@@ -252,7 +252,8 @@ test("a redraw while the menu is open: the colour menu and the custom colour pic
     const proj = await p.ev("(() => { const r = [...document.querySelectorAll('.ph:not(.ph--space)')].find((x) => x.querySelector('.ph-t')); if (r) r.scrollIntoView({ block: 'center' }); return r ? { name: r.querySelector('.ph-t').textContent, c: __h.c(r.querySelector('.ph-name')) } : null; })()");      // the taller sidebar top can put the head below a 900 px window
     assert.ok(proj, "the fake server has a project head");
     {
-      await p.click(proj.c, "right"); const pm = await p.menu(); assert.equal(pm.title, proj.name + ": colour");
+      await p.click(proj.c, "right"); const first = await p.menu(); assert.equal(first.title, proj.name);      // the short menu (Colour opens the colours as their own menu)
+      await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title') && document.querySelector('.menu-title').textContent.endsWith(': colour')"); const pm = await p.menu(); assert.equal(pm.title, proj.name + ": colour");
       await p.key("Escape", 27);
       const f = await until(() => p.focused(), (x) => x.cls === "ph-name" && x.inRow === proj.name, "a project head's colour menu: Escape puts the focus on the head's name button");
       assert.equal(f.tag, "BUTTON");

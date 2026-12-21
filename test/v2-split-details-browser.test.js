@@ -9,7 +9,14 @@ const fs = require("fs"), path = require("path"), cp = require("child_process"),
 const { findBrowser } = require("../v2/livebrowser");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
 const { connect } = require("../v2/cdp");
-const { startFake } = require("./helpers/fake-server");
+const net = require("net");
+const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+async function startFake(env) {
+  const port = await free();
+  const proc = cp.spawn(process.execPath, [path.join(__dirname, "fixtures", "v2-term", "fake-server.js"), String(port)], { cwd: path.join(__dirname, ".."), env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((res, rej) => { let s = ""; proc.stdout.on("data", (d) => { s += d; if (s.includes("fake Byx on")) res(); }); proc.on("exit", (c) => rej(new Error("fake server exited " + c))); });
+  return { proc, port };
+}
 
 const ROOT = path.join(__dirname, "..");
 const CHROME = findBrowser(), BUILT = fs.existsSync(path.join(ROOT, "public", "v2", "index.html"));
@@ -19,7 +26,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fake, browser, cdp, origin, profile;
 test.before(async () => {
   if (SKIP) return;
-  const started = await startFake({ BYX_FAKE_NOW: "1795600000000", BYX_CHROME_DIR: path.join(TEST_CHROME_DIR, "split-details-test") }); fake = started.proc;
+  const started = await startFake({ BYX_FAKE_NOW: "1795600000000", BYX_FAKE_FULL: "1", BYX_CHROME_DIR: path.join(TEST_CHROME_DIR, "split-details-test") }); fake = started.proc;
   origin = "http://127.0.0.1:" + started.port;
   profile = fs.mkdtempSync(path.join(os.tmpdir(), "byx-split-details-test-"));
   browser = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--force-device-scale-factor=1", "about:blank"], { stdio: "ignore" });
