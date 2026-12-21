@@ -94,3 +94,27 @@ test("HTTP: a tabs POST is stored with a rising server time, shown on reload, an
   await h.call("POST", "/api/v2/settings", { tabs: { mux: '{"ids":[]}', cid: "z" } }, "other@example.com");
   assert.deepEqual(h.told.slice(n).map((x) => x.login), ["other@example.com"], "told to the login that changed them, not the other one");
 });
+
+const muxLib = () => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "mux.js")).href);
+
+test("mux: the shared text leaves out window sizes, and a copy from another browser keeps our sizes when the windows are laid out the same", async () => {
+  const M = await muxLib();
+  const raw = (s) => JSON.stringify({ groups: [{ u: "a", chats: ["t1"], active: "t1" }, { u: "b", chats: ["t2"], active: "t2" }], focus: "t1", tree: { d: "r", k: ["a", "b"], s: s }, tabs: {}, preview: "" });
+  const wide = M.readMux(raw([3, 1])), even = M.readMux(raw([1, 1]));
+  assert.notEqual(M.saveMux(wide), M.saveMux(even), "saved per browser: sizes differ");
+  assert.equal(M.shareMux(wide), M.shareMux(even), "shared: sizes do not count");
+  assert.equal(JSON.parse(M.shareMux(wide)).tree.s, undefined);
+  assert.deepEqual(M.adoptShared(wide, M.shareMux(even)).tree, wide.tree, "same layout: our sizes stay");
+  const stacked = M.readMux(JSON.stringify({ groups: [{ u: "a", chats: ["t1"], active: "t1" }, { u: "b", chats: ["t2"], active: "t2" }], focus: "t1", tree: { d: "c", k: ["a", "b"], s: [1, 1] } }));
+  assert.equal(M.adoptShared(wide, M.shareMux(stacked)).tree.d, "c", "another layout is taken");
+  assert.deepEqual(M.adoptShared(wide, M.shareMux(M.readMux('{"ids":["t9"]}'))).ids, ["t9"], "other chats are taken");
+});
+
+test("app.js wiring: setMux tells tabsSync only when the shared tabs changed; both settings and v2_tabs are heard; applying goes through setMux", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
+  assert.match(src, /const setMux = [^\n]*shareMux\(store\.get\(\)\.mux\)[^\n]*shareMux\(next\)[^\n]*if \(now !== before\) tabsSync\.changed\(\)/, "changed() only when the shared text differs");
+  assert.match(src, /ls\.set\("byx\.v2\.mux", saveMux\(next\)\)/, "the whole state, sizes too, is still kept per browser");
+  assert.match(src, /createTabsSync\(\{ read: \(\) => shareMux\(store\.get\(\)\.mux\), apply: \(raw\) => setMux\(adoptShared\(store\.get\(\)\.mux, raw\)\)/, "apply goes through setMux, read gives the shared text");
+  assert.match(src, /m\.type === "v2_settings"[\s\S]*?tabsSync\.heard\(m\.settings\.tabs \|\| null\)/, "the server's copy on connect");
+  assert.match(src, /m\.type === "v2_tabs"\) \{\s*tabsSync\.heard\(m\.tabs \|\| null\)/, "a change from another browser");
+});
