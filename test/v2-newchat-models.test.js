@@ -82,3 +82,46 @@ test("contextChips: a Space chip after the folder only when a Space exists; an u
   assert.equal(L.contextChips({ mode: "browser", spaces, space: "gone" })[2].label, "Space: none");
   assert.equal(L.contextChips({ mode: "browser", spaces, space: "" })[2].label, "Space: none");
 });
+
+// The Open chats button on New chat: back to the open chat tabs (the split view st.mux, or the last chat), else the newest chat running or needing you
+const chat = (id, cstatus, at = 0) => ({ id, name: "Chat " + id, cstatus, lastAt: at, started: 1, alive: cstatus !== "stopped", running: cstatus === "running" });
+
+test("openChatsTarget: nothing to open gives null; the last chat stands in when there is no split; a gone last chat is ignored", async () => {
+  const { openChatsTarget } = await lib();
+  const { emptyMux } = await import("../web/src/lib/mux.js");
+  assert.equal(openChatsTarget({}), null);
+  assert.equal(openChatsTarget({ mux: emptyMux(), last: "", sessions: [chat("t1", "idle")] }), null, "an idle chat, nothing open: no button");
+  assert.deepEqual(openChatsTarget({ mux: emptyMux(), last: "t1", sessions: [chat("t1", "idle")] }), { id: "t1", open: ["t1"], running: 0, label: "Open chat" });
+  assert.deepEqual(openChatsTarget({ mux: emptyMux(), last: "t1", sessions: [chat("t1", "running")] }), { id: "t1", open: ["t1"], running: 1, label: "Open chat (1 running)" });
+  assert.equal(openChatsTarget({ mux: null, last: "gone", sessions: [chat("t1", "idle")] }), null, "the last chat was deleted");
+});
+
+test("openChatsTarget: a split opens its focused chat; a missing focus or a closed chat falls back to the first open tab; counts and labels", async () => {
+  const { openChatsTarget } = await lib();
+  const M = await import("../web/src/lib/mux.js");
+  const m = M.open(M.open(M.emptyMux(), "t2", "t1"), "t3");      // windows t1, t2, t3; focus t3
+  const sessions = [chat("t1", "running"), chat("t2", "running"), chat("t3", "idle"), chat("t4", "running"), chat("t5", "needs_you")];
+  const a = openChatsTarget({ mux: m, last: "t1", sessions });
+  assert.deepEqual(a, { id: "t3", open: ["t1", "t2", "t3"], running: 3, label: "Open chats (3 running)" }, "running counts every chat, open or not");
+  assert.equal(openChatsTarget({ mux: { ...m, focus: "" }, sessions }).id, "t1", "no focus: the first open tab");
+  assert.equal(openChatsTarget({ mux: { ...m, focus: "t9" }, sessions }).id, "t1", "a focus that is not open");
+  const lessT3 = sessions.filter((s) => s.id !== "t3");
+  assert.deepEqual(openChatsTarget({ mux: m, sessions: lessT3 }).open, ["t1", "t2"], "a deleted chat is not counted as open");
+  assert.equal(openChatsTarget({ mux: m, sessions: lessT3 }).id, "t1", "the focused chat was deleted");
+  const idle = sessions.map((s) => ({ ...s, cstatus: "idle", running: false }));
+  assert.equal(openChatsTarget({ mux: m, sessions: idle }).label, "Open chats (3 open)", "none running: how many are open");
+  assert.equal(openChatsTarget({ mux: m, sessions: [] }), null, "no chats at all");
+});
+
+test("openChatsTarget: nothing open but chats running or needing you: the newest of them; pickUpBeside caps at 3 and drops a lone duplicate", async () => {
+  const { openChatsTarget, pickUpBeside, PICKUP_BESIDE } = await lib();
+  const t = openChatsTarget({ mux: null, last: "", sessions: [chat("a", "running", 5), chat("b", "needs_you", 9), chat("c", "idle", 20)] });
+  assert.deepEqual(t, { id: "b", open: [], running: 1, label: "Open chat (1 running)" });
+  assert.equal(openChatsTarget({ sessions: [chat("n", "needs_you", 1)] }).label, "Open chat", "needs you, none running");
+  assert.equal(PICKUP_BESIDE, 3);
+  const rows = ["r1", "r2", "r3", "r4", "r5"].map((id) => ({ id }));
+  assert.deepEqual(pickUpBeside(rows, null), rows, "no button: the list as it was");
+  assert.deepEqual(pickUpBeside(rows, { id: "r1" }).map((r) => r.id), ["r1", "r2", "r3"], "beside the button: 3 rows");
+  assert.deepEqual(pickUpBeside([{ id: "x" }], { id: "x" }), [], "the only row is the chat the button opens: no list");
+  assert.deepEqual(pickUpBeside([{ id: "y" }], { id: "x" }).map((r) => r.id), ["y"]);
+});
