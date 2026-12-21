@@ -51,9 +51,10 @@ test("tabsSync: a change waiting to be sent loses to a newer copy from the serve
   assert.equal(r.get(), '{"ids":["theirs"]}'); assert.equal(r.sent.length, 0);
 });
 
-test("settings: tabs are kept per login with the server's time, sent whole, validated, and survive a restart", () => {
+test("settings: tabs are kept per login with the server's time, sent whole, validated, and survive a restart", (tc) => {
   const { createSettings, validate } = require("../v2/settings.js");
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "byx-tabs-")), "settings.json");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-tabs-")); tc.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "settings.json");
   let t = 1000; const S = createSettings({ file, now: () => t });
   const r = S.set("a@example.com", { tabs: { mux: '{"ids":["t1","t2"]}', cid: "phone1" } });
   assert.ok(r.ok); assert.deepEqual(r.settings.tabs, { mux: '{"ids":["t1","t2"]}', cid: "phone1", at: 1000 });
