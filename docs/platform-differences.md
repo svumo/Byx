@@ -74,6 +74,8 @@ The sidebar's right-click menus (New chat and the rest) also open with the conte
 
 - **Credential masking across a redraw.** A redraw that splits a loaded credential value is seen with tmux (Linux and macOS): it puts cursor moves inside the value. Windows has no tmux; ConPTY output goes through the same masking code.
 
+- **Terminal tab fits above the on-screen keyboard (phone browsers).** The page is as tall as the visual viewport (`--vvh`, `web/src/lib/viewportHeight.js`) at 899 px and below, because iOS Safari does not shrink `100dvh` for the keyboard. It does nothing on Windows, macOS or Linux desktop windows, which are wider and have no on-screen keyboard.
+
 - **Finding projects.** Byx looks under the project folders and at the folders chats ran in (`docs/adr/0002-project-discovery.md`). Windows and macOS
   compare those paths without case, Linux with it. `~/Library`, `~/Music`, `~/Pictures` and `~/Movies` are never walked. A folder the system refuses to
   open (macOS privacy rules, TCC) is named with its error code on the first run and in Settings, not shown as having no projects.

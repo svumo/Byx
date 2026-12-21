@@ -1,0 +1,149 @@
+"use strict";
+// The phone's Terminal tab keeps its last row above the key dock: the size is re-sent whenever the tab is looked at again (another viewer of the same
+// terminal may have changed it), the view follows new output only while it is at the bottom, and the app is as tall as the visual viewport (the on-screen keyboard).
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), path = require("path");
+const { pathToFileURL } = require("url");
+const dom = require("./helpers/mini-dom.js");
+
+const imp = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", f)).href);
+const src = (f) => fs.readFileSync(path.join(__dirname, "..", "web", "src", f), "utf8").replace(/\r\n/g, "\n");      // a Windows checkout has CRLF
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+/** The page around the terminal: stubbed xterm (the size never changes by itself, so a fit reports nothing), a window with listeners, a ResizeObserver we can fire, a socket we can feed. */
+async function rig(t) {
+  const restore = dom.install();
+  const saved = ["window", "getComputedStyle", "ResizeObserver", "requestAnimationFrame", "cancelAnimationFrame"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  t.after(() => { restore(); for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } });
+  document.head = document.createElement("head"); document.querySelector = () => ({});      // xterm.css is "already there"
+  document.visibilityState = "visible";
+  const terms = [], observers = [], sent = [];
+  class Terminal {
+    constructor(o) { this.opts = { ...o }; this.cols = 80; this.rows = 24; this.scrolls = 0; this.buffer = { active: { type: "normal", viewportY: 0, baseY: 0 } }; terms.push(this); }
+    loadAddon(a) { a.term = this; } open() {} focus() {} dispose() {} reset() {} onData() {} onResize(f) { this.ls = (this.ls || []).concat(f); } attachCustomKeyEventHandler() {}
+    scrollToBottom() { this.scrolls++; this.buffer.active.viewportY = this.buffer.active.baseY; }
+    write(d, cb) { this.buffer.active.baseY += this.grow || 0; if (cb) cb(); }
+  }
+  class FitAddon { fit() { const t = this.term, n = t.next; if (!n) return; t.next = null; t.cols = n.cols; t.rows = n.rows; for (const l of t.ls) l(n); } }      // t.next: the size the next fit finds
+  const ls = {};
+  globalThis.window = {
+    Terminal, FitAddon: { FitAddon }, matchMedia: () => ({ matches: false }),
+    addEventListener: (type, f) => { (ls[type] = ls[type] || []).push(f); }, removeEventListener: (type, f) => { ls[type] = (ls[type] || []).filter((x) => x !== f); },
+  };
+  const fire = (type) => { for (const f of (ls[type] || []).slice()) f({ type }); };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
+  globalThis.requestAnimationFrame = (f) => setTimeout(f, 0); globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+  globalThis.ResizeObserver = class { constructor(f) { this.f = f; observers.push(this); } observe() {} disconnect() { this.gone = true; } };
+  let sock = null;
+  const net = { openSocket: (p, ok) => { sock = { readyState: 1, send: (s) => sent.push(JSON.parse(s)), close() {} }; ok(sock); return () => {}; }, getCsrf: () => "", setCsrf() {} };
+  const { createRawTerm } = await imp("ui/termRaw.js");
+  const raw = createRawTerm({ net });
+  raw.show("t1"); await tick();
+  const feed = (m) => sock.onmessage({ data: JSON.stringify(m) });
+  return { raw, terms, term: terms[0], observers, sent, ls, fire, feed, resizes: () => sent.filter((m) => m.type === "resize") };
+}
+
+test("show() on the chat that is already open sends one resize, even when the size did not change, and scrolls to the bottom", async (t) => {
+  const r = await rig(t);
+  r.term.buffer.active.baseY = 50; r.term.buffer.active.viewportY = 10;
+  r.sent.length = 0; r.term.scrolls = 0;
+  r.raw.show("t1");
+  assert.deepEqual(r.sent, [{ type: "resize", cols: 80, rows: 24 }], "the window you look at wins: its size is told again");
+  assert.equal(r.term.scrolls, 1); assert.equal(r.term.buffer.active.viewportY, 50);
+  r.raw.hide();
+});
+
+test("a visibilitychange to visible, a pageshow and a window focus each send one resize; a hidden page sends none; after hide() nothing is left listening", async (t) => {
+  const r = await rig(t);
+  r.sent.length = 0;
+  document.visibilityState = "hidden"; document.dispatchEvent({ type: "visibilitychange" });
+  assert.deepEqual(r.resizes(), [], "going to the background sends nothing");
+  document.visibilityState = "visible"; document.dispatchEvent({ type: "visibilitychange" });
+  assert.equal(r.resizes().length, 1);
+  r.fire("pageshow"); assert.equal(r.resizes().length, 2);
+  r.fire("focus"); assert.equal(r.resizes().length, 3);
+  assert.ok(r.resizes().every((m) => m.cols === 80 && m.rows === 24));
+  r.raw.hide(); r.sent.length = 0;
+  document.dispatchEvent({ type: "visibilitychange" }); r.fire("pageshow"); r.fire("focus");
+  assert.deepEqual(r.sent, [], "no resize after hide()");
+  assert.equal((document._ls.visibilitychange || []).length, 0, "no document listener is left");
+  assert.equal((r.ls.pageshow || []).length + (r.ls.focus || []).length, 0, "no window listener is left");
+});
+
+test("the ResizeObserver refit (after the frame gate) sends one resize even when the size is the same; a changed size is still sent once", async (t) => {
+  const r = await rig(t);
+  r.sent.length = 0;
+  r.observers[0].f(); r.observers[0].f(); r.observers[0].f(); await tick(); await tick();
+  assert.deepEqual(r.sent, [{ type: "resize", cols: 80, rows: 24 }], "three callbacks in one frame, one refit, one resize");
+  // a fit that really changes the size reports it through xterm's onResize: that and the resync must not double up
+  r.sent.length = 0; r.term.next = { cols: 60, rows: 30 };
+  r.observers[0].f(); await tick(); await tick();
+  assert.deepEqual(r.sent, [{ type: "resize", cols: 60, rows: 30 }]);
+  r.raw.hide(); await tick();
+  assert.equal(r.observers[0].gone, true, "the observer is disconnected by hide()");
+});
+
+test("new output keeps the view at the bottom when it was there; scrolled up, it stays where the person put it", async (t) => {
+  const r = await rig(t);
+  const b = r.term.buffer.active;
+  b.baseY = 100; b.viewportY = 100; r.term.grow = 3; r.term.scrolls = 0;
+  r.feed({ type: "out", data: "more" });
+  assert.equal(r.term.scrolls, 1, "followed the output"); assert.equal(b.viewportY, 103);
+  b.viewportY = 20; r.term.scrolls = 0;
+  r.feed({ type: "out", data: "more" });
+  assert.equal(r.term.scrolls, 0, "left alone"); assert.equal(b.viewportY, 20);
+});
+
+test("a ResizeObserver refit scrolls only when the view was at the bottom; a visibility resync always does", async (t) => {
+  const r = await rig(t);
+  const b = r.term.buffer.active;
+  b.baseY = 100; b.viewportY = 40; r.term.scrolls = 0;
+  r.observers[0].f(); await tick(); await tick();
+  assert.equal(r.term.scrolls, 0, "scrolled up: a refit leaves it");
+  b.viewportY = 100;
+  r.observers[0].f(); await tick(); await tick();
+  assert.equal(r.term.scrolls, 1, "at the bottom: it stays there");
+  b.viewportY = 40; r.fire("focus");
+  assert.equal(r.term.scrolls, 2, "coming back to the tab brings the last row into view");
+  r.raw.hide();
+});
+
+function vvRig({ narrow, vv }) {
+  const mq = { matches: narrow, ls: [], addEventListener(t, f) { this.ls.push(f); }, removeEventListener(t, f) { this.ls = this.ls.filter((x) => x !== f); } };
+  const props = {};
+  const root = { style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: (k) => { delete props[k]; } } };
+  const vvls = {};
+  const visualViewport = vv ? { height: vv, addEventListener: (t, f) => { (vvls[t] = vvls[t] || []).push(f); }, removeEventListener: (t, f) => { vvls[t] = (vvls[t] || []).filter((x) => x !== f); } } : undefined;
+  const win = { matchMedia: (q) => { assert.equal(q, "(max-width: 899px)"); return mq; }, visualViewport };
+  return { mq, props, root, win, vvls, setMatch(m) { mq.matches = m; for (const f of mq.ls.slice()) f({ matches: m }); }, fireVv(type, h) { visualViewport.height = h; for (const f of (vvls[type] || []).slice()) f({ type }); } };
+}
+
+test("startViewportHeight: narrow sets --vvh to the visual viewport's height and follows its resize and scroll; wide never sets it; wide again removes it", async () => {
+  const { startViewportHeight } = await imp("lib/viewportHeight.js");
+  const a = vvRig({ narrow: true, vv: 512.4 });
+  const stop = startViewportHeight(a.win, a.root);
+  assert.equal(a.props["--vvh"], "512px");
+  a.fireVv("resize", 380.6); assert.equal(a.props["--vvh"], "381px", "the keyboard opened");
+  a.fireVv("scroll", 390); assert.equal(a.props["--vvh"], "390px");
+  a.setMatch(false); assert.equal("--vvh" in a.props, false, "narrow to wide: removed");
+  assert.equal((a.vvls.resize || []).length + (a.vvls.scroll || []).length, 0, "and no listener is left");
+  a.setMatch(true); assert.equal(a.props["--vvh"], "390px");
+  stop(); assert.equal("--vvh" in a.props, false); assert.equal(a.mq.ls.length, 0);
+  const w = vvRig({ narrow: false, vv: 700 }); startViewportHeight(w.win, w.root);
+  assert.deepEqual(w.props, {}, "a wide window never sets it");
+  w.fireVv("resize", 500); assert.deepEqual(w.props, {});
+  const n = vvRig({ narrow: true, vv: 0 }); startViewportHeight(n.win, n.root);
+  assert.deepEqual(n.props, {}, "no visualViewport: never set");
+});
+
+test("CSS: .app takes var(--vvh, 100dvh) only inside the 899 px block (with the title bar subtracted); app.js starts it once", () => {
+  const css = src("shell.css");
+  const phone = css.split("@media (max-width: 899px)").slice(1).join("\n");
+  assert.match(phone, /\.app \{ height: var\(--vvh, 100dvh\); \}/);
+  assert.match(phone, /body\.has-tb \.app \{ height: calc\(var\(--vvh, 100dvh\) - var\(--tb-h\)\); \}/);
+  const wide = css.split("@media (max-width: 899px)")[0];
+  assert.doesNotMatch(wide, /--vvh/, "desktop rules are unchanged");
+  const app = src("app.js");
+  assert.equal((app.match(/startViewportHeight\(/g) || []).length, 1);
+});

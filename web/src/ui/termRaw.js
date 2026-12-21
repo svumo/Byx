@@ -30,6 +30,7 @@ function loadXterm() {
 export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZoom = () => {} } = {}) {
   let sockCsrf = "";      // the CSRF token this socket was given (a Linked Server gives each device socket its own)
   let sock = null, term = null, fit = null, ro = null, retry = 0, curId = null, gen = 0, cancelOpen = () => {}, misses = 0, scale = 1;
+  let sizes = 0, offs = [];      // sizes: resizes told to the server so far; offs: removers of the page listeners that live while a terminal is open
   const msg = h("div", { class: "raw-msg" }, "Opens when you choose this tab.");
   let noteT = 0;          // a short status line in the strip at the top (the chat's flash line is not visible on this tab)
   const note = (t, ms) => { clearTimeout(noteT); if (!t) { msg.hidden = true; return; } msg.hidden = false; msg.textContent = t; if (ms) noteT = setTimeout(() => { msg.hidden = true; }, ms); };
@@ -73,8 +74,23 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
     screen.addEventListener("touchend", done, { passive: true }); screen.addEventListener("touchcancel", done, { passive: true });
   }
 
+  const atBottom = () => !!term && term.buffer.active.viewportY >= term.buffer.active.baseY;
+  /** Refit and tell the server the size again, even when it did not change: another viewer of this terminal (a wide desktop window) may have changed it, and then only
+   * this re-send brings the last row back. The view goes to the bottom when asked to, or when it was there already. */
+  function resync(toBottom) {
+    if (!term) return;
+    const stick = toBottom || atBottom(), before = sizes;
+    try { if (fit) fit.fit(); } catch { /* ignore */ }
+    if (sizes === before) sendSize();      // fit() already told the server when the size changed: one resize either way
+    if (stick) term.scrollToBottom();
+  }
+  function sendSize() { sizes++; send({ type: "resize", cols: term.cols, rows: term.rows }); }
+  function listen(target, type, fn) { if (!target || !target.addEventListener) return; target.addEventListener(type, fn); offs.push(() => target.removeEventListener(type, fn)); }
+
   function stop() {
-    gen++; clearTimeout(retry); cancelOpen();
+    gen++;
+    for (const off of offs) off();
+    offs = []; clearTimeout(retry); cancelOpen();
     if (sock) { sock.onclose = null; try { sock.close(); } catch { /* ignore */ } sock = null; }
     if (ro) { ro.disconnect(); ro = null; }
     if (term) { try { term.dispose(); } catch { /* ignore */ } term = null; }
@@ -88,12 +104,12 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
   }
   function wire(s, id, g) {
     sock = s;
-    sock.onopen = () => { msg.hidden = true; send({ type: "resize", cols: term.cols, rows: term.rows }); };
+    sock.onopen = () => { msg.hidden = true; sendSize(); };
     sock.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.type === "csrf") { sockCsrf = typeof m.token === "string" ? m.token : ""; net.setCsrf(m.token); }
-      else if (m.type === "hello") { term.reset(); send({ type: "resize", cols: term.cols, rows: term.rows }); }
-      else if (m.type === "out") term.write(m.data);
+      else if (m.type === "hello") { term.reset(); sendSize(); }
+      else if (m.type === "out") term.write(m.data, atBottom() ? () => term.scrollToBottom() : undefined);      // at the bottom, the last row stays in view; scrolled up, the view stays put
       else if (m.type === "exit") term.write("\r\n\x1b[2m[terminal ended]\x1b[0m\r\n");
       else if (m.type === "gone") { msg.hidden = false; msg.textContent = "This terminal no longer exists."; }
     };
@@ -109,7 +125,7 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
       try { if (fit) fit.fit(); } catch { /* ignore */ }
     },
     show(id) {
-      if (curId === id && term) { try { fit && fit.fit(); } catch { /* ignore */ } if (!touchOnly()) term.focus(); return; }
+      if (curId === id && term) { resync(true); if (!touchOnly()) term.focus(); return; }
       stop(); curId = id; const g = gen; msg.hidden = false; msg.textContent = "Loading the terminal viewer...";
       loadXterm().then(() => {
         if (g !== gen) return;
@@ -130,9 +146,12 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
           }).catch((err) => note("Could not attach the picture: " + String((err && err.message) || err).slice(0, 120), 5000));
         }, true);
         term.attachCustomKeyEventHandler(zoomKeyHandler(keyHandler((d) => send({ type: "in", data: d })), (a) => onZoom(a)));      // Shift/Ctrl/Alt+Enter: a newline (ESC CR), not xterm's plain CR; Ctrl + - 0: zoom, nothing sent
-        refit(); term.onData((d) => send({ type: "in", data: d })); term.onResize((s) => send({ type: "resize", cols: s.cols, rows: s.rows }));
+        refit(); term.onData((d) => send({ type: "in", data: d })); term.onResize((s) => { sizes++; send({ type: "resize", cols: s.cols, rows: s.rows }); });
         // a size change refits once a frame, and not at all while a layout drag lasts (lib/frame.js): one refit when it ends, so the server and claude redraw once
-        const onSize = perFrame(() => layoutDrag.after(refit)); ro = new ResizeObserver(() => onSize.push()); ro.observe(screen);
+        const onSize = perFrame(() => layoutDrag.after(() => resync(false))); ro = new ResizeObserver(() => onSize.push()); ro.observe(screen);
+        // Looking at this terminal again (the tab is shown, the phone wakes, the window gets the focus) tells the server our size again and shows the last row
+        listen(document, "visibilitychange", () => { if (document.visibilityState === "visible") resync(true); });
+        listen(window, "pageshow", () => resync(true)); listen(window, "focus", () => resync(true));
         msg.textContent = "Connecting..."; connect(id, g);
       }).catch((e) => { if (g === gen) { msg.hidden = false; msg.textContent = "Could not load the terminal viewer: " + e.message; } });
     },
