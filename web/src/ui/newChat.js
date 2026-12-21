@@ -1,10 +1,11 @@
 // New chat (spec 6.2, concept #new / #firstrun): the page header, the hero (the 46 px lockup and "What should <project> work on?"), the full composer with
 // Agent | Plan, model and account on it, and the chip row under it: where it runs, the folder, worktree, permissions (lib/newChatModels.js contextChips).
 // Below: "Open chats (N running)" (lib/newChatModels.js openChatsTarget), a link straight back to the open chat tabs (the split view, st.mux, or the last chat; with
-// none open, the newest chat running or needing you), shown whenever it has somewhere to go and not on the first run. Then "Pick up where you left off" (running /
-// needs you / ready, at most 5: pickUpChats; at most 3 beside the button, and hidden when its one row is the chat the button opens: pickUpBeside, build choice).
-// Then the CLIs (ui/firstRun.js): on Byx Desktop the three cards while this computer has no chats yet, then a short list; on a Server's console always the short
-// list, "CLIs on this Server"; once set up (a CLI signed in and a chat exists) one line with a Settings link. A new chat is always a Claude Code terminal: Start sends
+// none open, the newest chat running or needing you), shown whenever it has somewhere to go and not on the first run. Until the chat list arrives it shows from the saved
+// tabs and last chat (no running count yet). Then "Pick up where you left off" (running / needs you / ready, at most 5: pickUpChats; beside the button it leaves out the
+// chats the button opens and shows at most 3: pickUpBeside, build choice). Then the CLIs (ui/firstRun.js): on Byx Desktop the three cards while this computer has no
+// chats yet, then a short list; on a Server's console always the short list, "CLIs on this Server"; once set up (a CLI signed in and a chat exists) one line with a
+// Settings link, remembered per browser so a reload shows it at once. A new chat is always a Claude Code terminal: Start sends
 // `v2_term_create` (account, folder, model, mode and the first message in one go) and opens the terminal chat it answers with.
 // Plan mode starts the terminal in plan mode. The model choices and the message shape live in lib/newChatModels.js.
 import { h, clear, put } from "../lib/dom.js";
@@ -86,7 +87,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   // Byx Desktop only (lib/firstRun.js): the CLI cards and accounts under the composer, and the first chat needs a folder picked on purpose.
   // A Server's console keeps its default folder and shows only the short list of the Server's own CLIs.
   const desktop = firstRunOn(transportMode());
-  const firstRun = createFirstRun({ nav, onProjects, where: desktop ? "this computer" : "this Server", compact: () => !desktop || !firstRunNow(getState()), chats: () => chatsOf(getState()) });
+  const firstRun = createFirstRun({ nav, onProjects, where: desktop ? "this computer" : "this Server", compact: () => !desktop || !firstRunNow(getState()), chats: () => chatsOf(getState()), loaded: () => { const st = getState(); return !st || st.termsLoaded !== false; } });
   const ncBody = h("div", { class: "nc-body" });
   composer.dropOn(ncBody);      // files dropped anywhere on the page are attached to the first message
   const el = h("section", { class: "newchat", "aria-label": "New chat" }, topbar({ title: "New chat" }), put(ncBody,
@@ -252,13 +253,14 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     pickUp.append(sec("Pick up where you left off"), card(rows.map((r) => h("a", { class: "li nc-pu", href: "#/sessions/" + encodeURIComponent(r.id) },
       h("div", { class: "li-t" }, h("b", null, r.title), h("small", null, r.sub)), pill(r.pill, r.word))), { list: true }));
   }
-  // The Open chats button: a plain link to the chat; app.js keeps the split view, so its tabs (or the phone's chat tabs) show around it
-  const targetOf = (st) => (firstRunNow(st) ? null : openChatsTarget({ mux: st.mux, last: ls.get("byx.v2.last", ""), sessions: chatsOf(st) }));
+  // The Open chats button: a plain link to the chat; app.js keeps the split view, so its tabs (or the phone's chat tabs) show around it. Before the chat list arrives it
+  // is built from the saved tabs and last chat (loaded: false), and checked against the real list once that arrives.
+  const targetOf = (st) => (firstRunNow(st) ? null : openChatsTarget({ mux: st.mux, last: ls.get("byx.v2.last", ""), sessions: chatsOf(st), loaded: st.termsLoaded !== false }));
   function drawOpen(t) {
     clear(openRow); openRow.hidden = !t;
     if (t) openRow.append(h("a", { class: "btn btn--primary nc-open", href: "#/sessions/" + encodeURIComponent(t.id) }, t.label));
   }
-  const pickUpRows = (st, t) => pickUpBeside(pickUpChats(chatsOf(st), { projects: st.projects }), t);
+  const pickUpRows = (st, t) => pickUpBeside(pickUpChats(chatsOf(st), { projects: st.projects, max: t ? Infinity : undefined }), t);      // beside the button: cut after the open chats are left out
   function pickFolder() {
     const st = getState();
     // A repo outside every project folder typed in the sheet: remembered on the server as an extra project (Settings › Project folders), then picked as its path
@@ -298,7 +300,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       const rn = remoteNow(st).c;      // a Linked Server's list arriving (or its accounts changing) redraws the chips
       const rsig = rn ? rn.state + ":" + (rn.state === "ready" ? rn.names.join(",") + ":" + rn.modes.map((x) => x.value).join(",") + ":" + rn.account + "/" + rn.model + "/" + rn.permission : "") : "";
       const sig = [key, project, account, mode, modelId(), rsig, startableAccounts().length, st.projects.length, folderNeeded(transportMode(), store()), where, unlinkedNote, spaceNow(st), spacesOf(st).map((x) => x.id + ":" + x.name).join(","), remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
-        firstRunNow(st), chatsOf(st).length > 0, target ? target.id + ":" + target.label : "", rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
+        firstRunNow(st), st.termsLoaded !== false, chatsOf(st).length > 0, target ? target.id + ":" + target.label : "", rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
       if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table; the cards turn into the short list once there is a chat
       if (sig === lastSig) return;               // nothing this screen shows changed: don't rebuild (keeps open menus anchored)
       lastSig = sig; drawTitle(st); drawChips(); drawCtx(st); drawOpen(target); drawPickUp(rows);
