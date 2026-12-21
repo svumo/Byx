@@ -382,3 +382,11 @@ test("chime.js: a context that never leaves 'suspended' (no GStreamer plugins, n
     assert.equal(await playChime(), false); assert.equal(canPlayNow(), false); assert.deepEqual(made.starts, []);
   } finally { delete globalThis.AudioContext; }
 });
+
+test("a chat whose turn ended but whose sub-agent or background job still runs is still running: the ding waits for the work to end", async () => {
+  const { clock, mk } = await setup(), d = mk();
+  await d.observe([T("a", "running")], [], false); clock.t += 5000;
+  assert.deepEqual(await d.observe([{ id: "a", status: "idle", activity: { subagents: 0, background: 1, monitors: 0 } }], [], false), [], "Running · 1 background job: no ding");
+  clock.t += 5000;
+  assert.deepEqual(await d.observe([{ id: "a", status: "idle", activity: null }], [], false), ["a"], "the work ended: now it dings, once");
+});

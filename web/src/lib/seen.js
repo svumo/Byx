@@ -1,6 +1,7 @@
 // "Ready to view": a chat that finished a turn while you were not looking at it. The sidebar row, the split-view tab and the page title say so
 // until the chat is on screen (with the page visible). Kept per browser (localStorage), so a reload or another tab of the same browser still knows.
 // Pure apart from the storage it is given; one shared instance (`seen`) for the page.
+import { liveStatus } from "./activity.js";
 
 const KEY = "byx.v2.seen";
 const memStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); } }; };
@@ -40,7 +41,7 @@ export function createSeen({ storage, now = () => Date.now() } = {}) {
       for (const [m, newest] of fresh) { bases.set(m, Math.max(now(), newest)); basesMoved = true; }
       for (const t of terms || []) {
         if (!t || !t.id) continue;
-        const id = String(t.id), s = t.status, prev = last.get(id); live.add(id);
+        const id = String(t.id), s = liveStatus(t), prev = last.get(id); live.add(id);      // background work still running: not Ready yet
         if (vis.has(id)) { data.seen[id] = now(); seenMoved = true; if (ready.delete(id)) changed = true; }
         else if (s === "running" || s === "needs_you" || s === "starting") { if (ready.delete(id)) changed = true; }
         else if ((s === "idle" || s === "failed") && !ready.has(id)) {

@@ -285,3 +285,9 @@ test("public Byx names no private feature in this code: the words come from the 
   assert.doesNotMatch(js, /wf_[a-z]/, "public/v2 has no workflow message");
   assert.ok(js.includes("/framed"), "the bundle is built with the Server page frame");
 });
+
+test("a Linked Server page's badge is a count bubble only when it is a count: \"5h 41%\" is not 5", async () => {
+  const { badgeCount } = await import(require("url").pathToFileURL(require("path").join(__dirname, "..", "web", "src", "ui", "sidebarNav.js")).href);
+  assert.equal(badgeCount("2 need you"), 2); assert.equal(badgeCount("3"), 3);
+  for (const t of ["5h 41%", "41%", "1.5k", "", null, "need you"]) assert.equal(badgeCount(t), 0, String(t));
+});

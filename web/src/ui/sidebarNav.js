@@ -38,6 +38,9 @@ export function navCount(n, st) {
   return null;
 }
 
+/** A Linked Server page's badge as a count bubble: the number a count starts with ("2 need you" -> 2, "3" -> 3), 0 for words that only begin with a digit ("5h 41%"). */
+export const badgeCount = (text) => { const m = /^\s*(\d+)(?=\s|$)/.exec(String(text || "")); return m ? +m[1] : 0; };
+
 /** extra: [{ dest, label, icon, gate, before?, also?, count? }] private destinations, each drawn only when featureOn(gate, st.gate); count(st): the entry's own badge. */
 export function createSidebarNav({ extra = [] } = {}) {
   // One row of icon tiles (Fleet, Library, Memory), each with its count badge. The row is short, so the old handle
@@ -53,7 +56,7 @@ export function createSidebarNav({ extra = [] } = {}) {
   }
   // A Linked Server's page: its name, which Server in the title, and its badge's number.
   function serverItem(x, route) {
-    const on = route.dest === "srv" && route.id === x.machine && route.sub === x.page, b = x.badge, k = b ? parseInt(String(b.text || ""), 10) : 0;
+    const on = route.dest === "srv" && route.id === x.machine && route.sub === x.page, b = x.badge, k = b ? badgeCount(b.text) : 0;
     const say = x.label + (x.sub ? " (" + x.sub + ")" : "") + (b ? ": " + b.text : "");
     return h("a", { class: "nav-item nav-tile nav-item--srv" + (on ? " on" : ""), href: x.href, title: say + " · " + x.title, "aria-label": say, "aria-current": on ? "page" : null },
       h("span", { class: "nav-ic", "aria-hidden": "true" }, icon("server", 20)), h("span", { class: "nav-label" }, x.label), badge(k > 0 ? { n: k, kind: b.kind === "need" ? "need" : b.kind ? "live" : "" } : null));

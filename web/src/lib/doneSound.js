@@ -1,6 +1,7 @@
 // "Done sound": an optional chime in the open Byx window when a chat stops working (running -> idle, needs_you or failed). Off by default, kept per device.
 // Pure apart from the storage it is given (localStorage in the page); the chime itself is lib/chime.js. One shared instance for the page (app.js render()).
 // Same family as lib/seen.js: it watches the terminal summaries ({ id, status }) and remembers each chat's last status in memory.
+import { liveStatus } from "./activity.js";
 
 const PREFS_KEY = "byx.v2.doneSound";
 const CLAIM = "byx.v2.dingClaim:", VIEW = "byx.v2.dingView:";      // lock names (Web Locks); an older build also kept entries under these names in storage
@@ -72,7 +73,7 @@ export function createDoneSound({ storage = defaultStorage(), now = () => Date.n
   const letGo = (id) => { for (const [k, h] of [...holds]) if (h.id === id) { holds.delete(k); try { h.release(); } catch { /* ignore */ } } };
   const remember = (terms) => {
     const live = new Set();
-    for (const t of terms || []) if (t && t.id != null) { const id = String(t.id); live.add(id); last.set(id, t.status); if (t.status === "running") letGo(id); }
+    for (const t of terms || []) if (t && t.id != null) { const id = String(t.id), st = liveStatus(t); live.add(id); last.set(id, st); if (st === "running") letGo(id); }
     for (const id of [...last.keys()]) if (!live.has(id)) { last.delete(id); letGo(id); }
   };
   const keys = (prefix) => { const out = []; if (!storage || !storage.key || typeof storage.length !== "number") return out; for (let i = 0; i < storage.length; i++) { const k = storage.key(i); if (k && k.startsWith(prefix)) out.push(k); } return out; };
@@ -133,7 +134,7 @@ export function createDoneSound({ storage = defaultStorage(), now = () => Date.n
       for (const t of terms || []) {
         if (!t || t.id == null) continue;
         const id = String(t.id), prev = last.get(id);
-        if (!(prev === "running" && STOP.has(t.status))) continue;
+        if (!(prev === "running" && STOP.has(liveStatus(t)))) continue;      // a chat whose sub-agents or background jobs still run is still running: no ding yet
         const c = { id, status: t.status, turn: turnKey(t), alsoViewed: !!alsoViewed };
         if (!alsoViewed && viewing && screen.has(id)) looked.push(c);      // this tab shows it to someone: quiet here
         else found.push(c);

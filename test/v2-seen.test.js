@@ -159,3 +159,12 @@ test("a revoked Server's ready, viewed and last status are forgotten, also with 
   await pass(s, [], srv("connected", [chat(1, "idle", 600), chat(2, "idle", 700)]));
   assert.equal(s.count(), 0, "linked again: nothing ready at first sight, not read as running to idle");
 });
+
+test("a chat with background work still running is not Ready yet; it is once the work ends", async () => {
+  const { createSeen } = await lib(); let t = 1000; const s = createSeen({ storage: store(), now: () => t });
+  s.observe([{ id: "t1", status: "running" }], [], true);
+  t += 5000; s.observe([{ id: "t1", status: "idle", activity: { subagents: 1, background: 0, monitors: 0 } }], [], true);
+  assert.equal(s.isReady("t1"), false, "the UI still says Running · 1 sub-agent");
+  t += 5000; s.observe([{ id: "t1", status: "idle" }], [], true);
+  assert.equal(s.isReady("t1"), true);
+});
