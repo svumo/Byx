@@ -249,7 +249,7 @@ test("a redraw while the menu is open: the colour menu and the custom colour pic
     await until(async () => savedSpaces(), (s) => s.some((e) => e.startsWith("k\t")), "a colour was picked from the keyboard");
     await until(() => p.focused(), (f) => f.cls === "ph-name" && f.inRow === "Client", "a keyboard pick: the focus is on the row's name button, not the page");
     // the same for a project head's colour menu (right-click or the context-menu key)
-    const proj = await p.ev("(() => { const r = [...document.querySelectorAll('.ph:not(.ph--space)')].find((x) => x.querySelector('.ph-t')); return r ? { name: r.querySelector('.ph-t').textContent, c: __h.c(r.querySelector('.ph-name')) } : null; })()");
+    const proj = await p.ev("(() => { const r = [...document.querySelectorAll('.ph:not(.ph--space)')].find((x) => x.querySelector('.ph-t')); if (r) r.scrollIntoView({ block: 'center' }); return r ? { name: r.querySelector('.ph-t').textContent, c: __h.c(r.querySelector('.ph-name')) } : null; })()");      // the taller sidebar top can put the head below a 900 px window
     assert.ok(proj, "the fake server has a project head");
     {
       await p.click(proj.c, "right"); const pm = await p.menu(); assert.equal(pm.title, proj.name + ": colour");

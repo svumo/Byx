@@ -405,32 +405,23 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .hd-backchat[hidden] { display: none; }
 
 /* ---- the chat list redesign (ui/sidebar.js, sidebarNav.js, sidebarRows.js listRow): a compact top, one row of destination tiles, Running / Needs you / Recent */
-.sb-top { padding: 12px 12px 10px 14px; gap: 10px; }
-.sb-toprow { gap: 6px; }
-.sb-toprow .grow { flex: 1 1 auto; min-width: 0; }
-.sb-toprow .sb-brand { width: auto; gap: 8px; padding: 0 4px 0 2px; }
-.sb-toprow:has(> .sb-hide:not([hidden])) .sb-new .btn-t { display: none; }      /* a page with no chat header shows the hide button too: New chat keeps its + (and its label) and gives it the room */
-.sb-toprow:has(> .sb-hide:not([hidden])) .sb-new { width: 38px; padding: 0; justify-content: center; }
-.sb-top .sb-toprow .sb-hide { position: static; transform: none; flex: none; width: 38px; height: 38px; }      /* in the compact top it is one more button of the row, after New chat */
-.sb-top .sb-new { width: auto; flex: none; height: 38px; padding: 0 13px; gap: 6px; border-radius: 11px; font-weight: 600; }
-.sb-top .sb-new.btn--primary { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
-.sb-top .sb-new.btn--primary:hover { filter: brightness(1.06); }
-.sb-searchbtn { flex: none; width: 38px; height: 38px; border-radius: 11px; color: var(--tx2); }
-.sb-searchbtn.on { background: var(--accbg); color: var(--accl); }
-.sb-searcharea { display: flex; flex-direction: column; gap: 8px; }
-.sb-searcharea[hidden] { display: none; }
-.sb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* the top keeps the earlier look (lockup, New chat, search box); the chips sit under the search box while it is in use */
+.sb-chips[hidden] { display: none; }
+.sb-chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
 .sb-chip { height: 30px; padding: 0 12px; border-radius: 999px; background: var(--bg1); box-shadow: inset 0 0 0 1px var(--line2); color: var(--tx2); font-weight: 600; cursor: pointer; }
 .sb-chip:hover { color: var(--tx); }
 .sb-chip.chip--on { background: var(--accbg); box-shadow: inset 0 0 0 1px var(--accl); color: var(--accl); }
 .sb-chip:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
-.sb-nav.sb-nav--tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 0; padding: 0 4px 10px; border-bottom: 1px solid var(--line); overflow: visible; }
+/* the tiles always share one row: each takes an equal part, however narrow the sidebar; below about 225 px of sidebar the words go and the icons stay (their names are in the title) */
+.sb-nav.sb-nav--tiles { container: sbtiles / inline-size; display: flex; flex-direction: row; flex-wrap: nowrap; max-height: none; gap: 0; padding: 2px 4px 10px; border-bottom: 1px solid var(--line); overflow: visible; }
+.sb-nav--tiles > .nav-tile { flex: 1 1 0; min-width: 0; }
 .nav-item.nav-tile { position: relative; flex-direction: column; justify-content: center; gap: 3px; height: 54px; padding: 0 2px; border-radius: 12px; color: var(--tx2); font-weight: 600; }
 .nav-tile .nav-ic { display: flex; color: var(--tx2); }
-.nav-tile .nav-label { flex: none; white-space: nowrap; font-size: 10px; font-weight: 500; letter-spacing: -.02em; }      /* a long word ("Library") may reach a little past its tile in a narrow sidebar: whole, not cut */
+.nav-tile .nav-label { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; font-weight: 500; letter-spacing: -.02em; }
+@container sbtiles (max-width: 215px) { .nav-tile .nav-label { display: none; } .nav-item.nav-tile { height: 44px; } .nav-n { top: 2px; } }
 .nav-tile:hover .nav-ic, .nav-tile.on .nav-ic { color: var(--tx); }
 .nav-tile:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
-.nav-n { position: absolute; top: 3px; right: calc(50% - 22px); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: var(--tx3); color: var(--on-acc); font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.nav-n { position: absolute; top: 3px; right: max(0px, calc(50% - 22px)); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: var(--tx3); color: var(--on-acc); font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .nav-n[data-kind="need"] { background: var(--warn); }
 .nav-n[data-kind="live"] { background: var(--live); }
 .sidebar .sb-scroll { border-top: 0; padding-top: 2px; }
@@ -471,13 +462,10 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .srow--two .srow-m { flex: none; font-size: 11.5px; }
 .srow--two .srow-more { width: 26px; height: 26px; margin: 0; }
 @media not ((hover: hover) and (pointer: fine)) { .srow--two .srow-more { display: none; } }      /* touch: the long press opens the same menu */
-.sb-top .sb-new svg { color: inherit; }
 .sb-foot .acct-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-foot .acct-main > * { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }      /* the name and any line under it end with "..." before the icons */
+.sb-foot .acct > .iconbtn { flex: none; }
 @media (max-width: 899px) {
-  .sb-top { padding: 8px 12px 10px 16px; }
-  .sb-top .sb-new { height: 44px; min-height: 44px; padding: 0 14px; border-radius: 12px; font-size: 14px; }
-  .sb-searchbtn { width: 44px; height: 44px; border-radius: 12px; }
-  .sb-word { font-size: 22px; }
   .sb-chip { min-height: 44px; }
   .nav-item.nav-tile { height: 56px; min-height: 56px; }
   .nav-tile .nav-label { font-size: 11px; }

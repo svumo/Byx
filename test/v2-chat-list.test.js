@@ -175,8 +175,7 @@ test("sidebar: a chat open in a tab shows the small tab icon (not the accent edg
     assert.match(src("sidebar.css"), /\.srow--two\.srow--split \{ box-shadow: none; \}/, "the tab icon replaces the accent edge");
     click(r.el.querySelector(".sb-ghead--recent"));
     assert.deepEqual(listed(r.el), []); assert.equal(r.bits.store["byx.v2.sidebar.chatGroupsClosed"], '["recent"]');
-    click(r.el.querySelector(".sb-searchbtn"));
-    const search = r.el.querySelector(".sb-search"); search.value = "Chat 3"; search.dispatchEvent(dom.makeEvent("input"));
+    const search = r.el.querySelector(".sb-search"); search.dispatchEvent(dom.makeEvent("focus")); search.value = "Chat 3"; search.dispatchEvent(dom.makeEvent("input"));
     assert.deepEqual(listed(r.el), ["Chat 3"], "searching opens the folded group's matches");
   } finally { r.bits.restore(); restore(); }
 });
@@ -196,7 +195,6 @@ test("sidebar: a search finds a chat by its folder's name too (a folder that is 
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2, { cwd: "/w/scratch-area" })] }));
   try {
-    click(r.el.querySelector(".sb-searchbtn"));
     const search = r.el.querySelector(".sb-search"), type = (v) => { search.value = v; search.dispatchEvent(dom.makeEvent("input")); };
     type("scratch-area"); assert.deepEqual(listed(r.el), ["Chat 2"], "the folder's name matches its chat");
     type("demo-app"); assert.deepEqual(listed(r.el), ["Chat 1"], "a project's name too");
@@ -206,15 +204,17 @@ test("sidebar: a search finds a chat by its folder's name too (a folder that is 
   } finally { r.bits.restore(); restore(); }
 });
 
-test("sidebar: the search button shows the chips (All, Running, Needs you, one per project) and the search box; a chip filters; closing clears both", async () => {
+test("sidebar: the top keeps the lockup, New chat and the search box; the box in use shows the chips (All, Running, Needs you, one per project); a chip filters; leaving an empty box hides them", async () => {
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true }), chat(3, { cstatus: "needs_you" }), chat(4, { cwd: "/w/notes" })] }));
   try {
-    const btn = r.el.querySelector(".sb-searchbtn"), area = r.el.querySelector(".sb-searcharea");
-    assert.equal(area.hidden, true); assert.equal(btn.getAttribute("aria-expanded"), "false");
-    assert.ok(r.el.querySelector(".sb-top .sb-new"), "New chat in the top row"); assert.ok(r.el.querySelector(".sb-top .sb-brand"), "the lockup");
-    click(btn);
-    assert.equal(area.hidden, false); assert.equal(btn.getAttribute("aria-expanded"), "true"); assert.equal(document.activeElement, r.el.querySelector(".sb-search"), "the box takes the focus");
+    const area = r.el.querySelector(".sb-chips"), search = r.el.querySelector(".sb-search");
+    assert.equal(r.el.querySelector(".sb-searchbtn"), null, "no separate search button: the box is always there");
+    assert.ok(r.el.querySelector(".sb-top .sb-new"), "New chat across the top, under the lockup"); assert.equal(r.el.querySelector(".sb-toprow .sb-new"), null, "not squeezed into the lockup's row"); assert.ok(r.el.querySelector(".sb-top .sb-toprow .sb-brand"), "the lockup");
+    assert.ok(r.el.querySelector(".sb-top .sb-searchwrap .sb-search"), "the search box under New chat");
+    assert.equal(area.hidden, true);
+    search.dispatchEvent(dom.makeEvent("focus"));
+    assert.equal(area.hidden, false, "the box in use shows the chips");
     const chips = () => r.el.querySelectorAll(".sb-chip");
     assert.deepEqual(chips().map((c) => c.textContent), ["All", "Running", "Needs you", "demo-app", "notes"]);
     assert.equal(chips()[0].getAttribute("aria-pressed"), "true");
@@ -222,12 +222,15 @@ test("sidebar: the search button shows the chips (All, Running, Needs you, one p
     assert.equal(r.el.querySelector(".sb-block--projects"), null, "a chip on: Projects steps aside, the matches are the list");
     click(chips()[2]); assert.deepEqual(listed(r.el), ["Chat 3"]);
     click(chips()[4]); assert.deepEqual(listed(r.el), ["Chat 4"], "a project's chip");
-    const search = r.el.querySelector(".sb-search"); search.value = "nothing like it"; search.dispatchEvent(dom.makeEvent("input"));
+    search.value = "nothing like it"; search.dispatchEvent(dom.makeEvent("input"));
     assert.match(r.el.querySelector(".sb-block--recent").textContent, /No chats match this filter\./);
     assert.equal(r.el.textContent.split("No chats match").length - 1, 1, "said once"); assert.doesNotMatch(r.el.textContent, /Nothing matches/, "not twice in other words");
-    click(btn);
-    assert.ok(r.el.querySelector(".sb-block--projects"), "closed: Projects is back");
-    assert.equal(area.hidden, true); assert.equal(search.value, ""); assert.deepEqual(listed(r.el), ["Chat 2", "Chat 3", "Chat 1", "Chat 4"], "closed: every chat again");
+    search.value = ""; search.dispatchEvent(dom.makeEvent("input"));
+    click(chips()[0]);
+    search.dispatchEvent(dom.makeEvent("blur")); await new Promise((res) => setTimeout(res, 5));
+    assert.equal(area.hidden, true, "an empty box with All on: the chips go");
+    assert.ok(r.el.querySelector(".sb-block--projects"), "Projects is back");
+    assert.deepEqual(listed(r.el), ["Chat 2", "Chat 3", "Chat 1", "Chat 4"], "every chat again");
   } finally { r.bits.restore(); restore(); }
 });
 
