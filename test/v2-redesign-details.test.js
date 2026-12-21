@@ -102,11 +102,18 @@ test("Overview: a full context is the red card; Carry on in a new chat and Compa
   assert.deepEqual(acts, [["carry", "t1"], ["compact", "t1"]]);
 });
 
-test("Overview: Running now fills sub-agents, background jobs and monitors when the summary carries them; the status chip counts sub-agents", async (t) => {
-  const st = state(); st.v2terms[0] = { ...T1, status: "running", activity: { subagents: 2, jobs: 0, monitors: 1 } };
-  const { body } = await panelOf(t, st);
-  const s = text(body());
-  for (const k of ["Running · 2 sub-agents", "Working", "Sub-agents", "2 running", "Background jobs", "None", "Monitors", "1 watching"]) assert.ok(s.includes(k), "has " + k);
+test("Overview: Compact now and Carry on wait per chat: a chat whose answer is still coming does not hold up another chat in the same panel", async (t) => {
+  const st = state({ termStats: { id: "t1", stats: { pct: 94, tokens: 188000, window: 200000 } } });
+  let release; const acts = [];
+  const actions = { compact: (id) => { acts.push(id); return new Promise((r) => { release = () => r({ ok: true }); }); }, carryOn: async () => ({ ok: true }), newChat: async () => ({ ok: true }), copy: async () => ({ ok: true }) };
+  const { p, body, btn } = await panelOf(t, st, { actions });
+  const { terminalPanelData } = await imp("lib/termPanel.js");
+  btn("Compact now").click(); await tick();
+  assert.equal(btn("Sending…").disabled, true, "t1 waits");
+  const st2 = { ...st, termStats: { id: "t2", stats: { pct: 94, tokens: 188000, window: 200000 } } }, td2 = terminalPanelData(st2, "t2");
+  p.draw(st2, td2.session, td2);
+  assert.equal(btn("Compact now").disabled, false, "t2's button is free"); btn("Compact now").click(); await tick();
+  assert.deepEqual(acts, ["t1", "t2"]); release(); await tick();
 });
 
 test("Overview: what is attached to this chat is a filled chip with remove; what comes from further up says where from", async (t) => {
@@ -136,7 +143,7 @@ test("Process at the end of the Overview: Stop chat takes two presses (the first
   const { body, btn, redraw } = await panelOf(t);
   assert.match(text(body()), /Ends this chat's Claude Code process\. The chat stays in the list and can be resumed\./);
   btn("Stop chat").click(); redraw();
-  assert.ok(btn("Yes, stop it"), "armed"); assert.match(text(body()), /Sure\? Sub-agents and background jobs stop too\./);
+  assert.ok(btn("Yes, stop it"), "armed"); assert.match(text(body()), /Sure\? Everything it is running stops too\./);
   assert.ok(btn("Yes, stop it").classList.contains("btn--armed"));
 });
 
@@ -152,6 +159,24 @@ test("Chats: the other chats in this folder as whole-row links with a status lin
   assert.doesNotMatch(text(body()), /Tidy the header/, "this chat is not listed");
   btn("New chat in this folder").click(); await tick();
   assert.deepEqual(acts, [["new", "/home/demo/projects/demo-app"]]);
+});
+
+test("Chats: one press on a stopped chat's row starts it again, then opens it; a refusal says why and stays", async (t) => {
+  const posted = []; let answer = { ok: true };
+  const net = { remote: true, postJson: async (p, b) => { posted.push([p, b.id]); return answer; }, getJson: async () => null, request: async () => ({ status: 404, json: async () => ({}) }), mediaSrc() {} };
+  const { tabs, body } = await panelOf(t, state(), { net });
+  const hadLoc = Object.getOwnPropertyDescriptor(globalThis, "location"); globalThis.location = { hash: "" };
+  t.after(() => { if (hadLoc) Object.defineProperty(globalThis, "location", hadLoc); else delete globalThis.location; });
+  tabs()[3].click();
+  const row = (name) => body().querySelectorAll("a.chrow").find((r) => text(r.querySelector("b")) === name);
+  location.hash = "";
+  row("Other work").click(); await tick();
+  assert.deepEqual(posted, [], "a running or idle chat only opens"); assert.equal(location.hash, "#/sessions/t2");
+  location.hash = ""; answer = { ok: false, error: "That folder is gone." };
+  row("Closed one").click(); await tick(); await tick();
+  assert.deepEqual(posted, [["/api/terminals/resume", "t3"]]); assert.equal(location.hash, "", "not opened"); assert.match(text(body()), /That folder is gone\./);
+  answer = { ok: true }; row("Closed one").click(); await tick(); await tick();
+  assert.equal(posted.length, 2); assert.equal(location.hash, "#/sessions/t3", "started again, then opened");
 });
 
 test("Context: a start before today is written as a date, month first or day first, whatever the time of day the test runs", async () => {

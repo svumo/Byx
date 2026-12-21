@@ -16,9 +16,12 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 test("contextCard: the meter, and the full state from 90% (build choice)", async () => {
   const V = await imp("lib/detailsView.js");
   assert.equal(V.contextCard(null), null);
-  assert.deepEqual(V.contextCard({ pct: 19, text: "19% · 38k of 200k" }), { full: false, pct: 19, used: "38k of 200k", note: "Plenty of room." });
+  assert.deepEqual(V.contextCard({ pct: 19, text: "19% · 38k of 200k" }), { full: false, pct: 19, used: "38k of 200k", tool: "Claude", compact: true, note: "Plenty of room." });
   assert.equal(V.contextCard({ pct: 80, text: "80% · 160k of 200k" }).note, "Getting full. Compact or carry on in a new chat soon.");
-  const f = V.contextCard({ pct: 94, text: "94% · 188k of 200k" }); assert.equal(f.full, true); assert.match(f.note, /compact soon/);
+  const f = V.contextCard({ pct: 94, text: "94% · 188k of 200k" }); assert.equal(f.full, true); assert.equal(f.note, "Claude will compact soon. A new chat keeps a short summary of this one.");
+  // the chat's own tool: its name, and Compact now only where that tool has a /compact (lib/slashCatalog.js)
+  assert.match(V.contextCard({ pct: 94, text: "94%" }, "codex").note, /^Codex will compact soon/); assert.equal(V.contextCard({ pct: 94 }, "copilot").tool, "Copilot");
+  for (const k of ["claude", "codex", "copilot"]) assert.equal(V.hasCompact(k), true, k + " lists /compact");
   assert.equal(V.CONTEXT_FULL, 90);
 });
 
@@ -29,14 +32,13 @@ test("limitTiles: the usage rows as tiles with a plain title and the reset under
   assert.deepEqual(V.limitTiles(null), []);
 });
 
-test("runningNow and statusChip: only the rows it can fill; sub-agents, jobs and monitors from the summary (a number or a list)", async () => {
+test("runningNow and statusChip: the main turn from the status", async () => {
   const V = await imp("lib/detailsView.js");
   assert.deepEqual(V.runningNow({ status: "idle" }), [{ key: "main", label: "Main turn", value: "Idle" }]);
-  assert.deepEqual(V.runningNow({ status: "running", activity: { subagents: [1, 2], jobs: 0, monitors: 1 } }).map((r) => r.value), ["Working", "2 running", "None", "1 watching"]);
-  assert.deepEqual(V.runningNow({ status: "needs_you", bgJobs: 3 }).map((r) => [r.label, r.value]), [["Main turn", "Waiting for you"], ["Background jobs", "3 running"]]);
+  assert.deepEqual(V.runningNow({ status: "needs_you" }).map((r) => [r.label, r.value]), [["Main turn", "Waiting for you"]]);
   assert.equal(V.runningNow({ status: "running", alive: false })[0].value, "Stopped");
   assert.deepEqual(V.runningNow(null), []);
-  assert.deepEqual(V.statusChip({ status: "running", activity: { subagents: 1 } }), { kind: "run", text: "Running · 1 sub-agent" });
+  assert.deepEqual(V.statusChip({ status: "running" }), { kind: "run", text: "Running" });
   assert.deepEqual(V.statusChip({ status: "failed" }).kind, "err"); assert.deepEqual(V.statusChip({ status: "stopped" }), { kind: "idle", text: "Stopped" });
 });
 
@@ -157,12 +159,39 @@ test("Files tab: the changes are read again when the tab comes into view and whe
   assert.equal(count(), 2, "the turn ended"); assert.match(text(f.el), /v2\.txt/);
   f.show("t1", { status: "idle", fresh: true }); for (let i = 0; i < 4; i++) await tick();
   assert.equal(count(), 3, "the tab came into view"); assert.match(text(f.el), /v3\.txt/);
-  // two reads in flight: the first one's answer comes last and is dropped
+  // a slow git: a read while one is out asks for one more after it, not a second read at once (and not one per redraw)
   let release; hold = new Promise((r) => { release = r; });
   f.show("t1", { fresh: true }); await tick();
-  hold = null; f.show("t1", { fresh: true }); for (let i = 0; i < 4; i++) await tick();
-  assert.match(text(f.el), /v5\.txt/); release(); for (let i = 0; i < 4; i++) await tick();
-  assert.match(text(f.el), /v5\.txt/, "the older answer (v4) did not replace it"); assert.doesNotMatch(text(f.el), /v4\.txt/);
-  partial = "timeout"; f.show("t1", { fresh: true }); for (let i = 0; i < 4; i++) await tick();
+  hold = null; f.show("t1", { fresh: true }); f.show("t1", { fresh: true }); for (let i = 0; i < 4; i++) await tick();
+  assert.equal(count(), 4, "one read at a time"); release(); for (let i = 0; i < 6; i++) await tick();
+  assert.equal(count(), 5, "then one more"); assert.match(text(f.el), /v5\.txt/);
+  // another chat comes on screen while a read is out: the first chat's answer is dropped
+  hold = new Promise((r) => { release = r; });
+  f.show("t1", { fresh: true }); await tick(); hold = null;
+  f.show("t2", { status: "idle" }); for (let i = 0; i < 4; i++) await tick();
+  assert.match(text(f.el), /v7\.txt/); release(); for (let i = 0; i < 4; i++) await tick();
+  assert.match(text(f.el), /v7\.txt/, "the older answer (v6) did not replace it"); assert.doesNotMatch(text(f.el), /v6\.txt/);
+  partial = "timeout"; f.show("t2", { fresh: true }); for (let i = 0; i < 4; i++) await tick();
   assert.match(text(f.el), /Git took too long to answer, so this list may be incomplete\./);
+});
+
+test("Files tab in split panes: each pane or window body keeps its own last tab, so Files in one and another tab in the next read the changes once; Files again after another tab, or after a gap (the panel closed), reads again", async (t) => {
+  const restore = dom.install(); t.after(restore);
+  const { createTabContent } = await imp("ui/tabContent.js");
+  const { net, asked } = fakeNet((p) => {
+    if (p.endsWith("/files")) return [200, { ok: true, root: "app", entries: [] }];
+    if (p.endsWith("/changes")) return [200, { ok: true, git: true, branch: "main", files: [] }];
+    return null;
+  });
+  let clock = 1000;
+  const tc = createTabContent({ net, now: () => clock });
+  const count = () => asked.filter((u) => u.includes("/changes")).length;
+  const s = { id: "t1", status: "idle", cwd: "/w/app" }, st = { conn: "open" }, td = { folder: [] };
+  const a = document.createElement("div"), b = document.createElement("div");
+  const draw = async (tab, body) => { body.textContent = ""; tc.renderTab(tab, body, st, s, td); clock += 1000; for (let i = 0; i < 4; i++) await tick(); };
+  await draw("files", a); assert.equal(count(), 1);
+  for (let i = 0; i < 5; i++) { await draw("files", a); await draw("terminals", b); }
+  assert.equal(count(), 1, "the once-a-second redraws of both panes read nothing more");
+  await draw("terminals", a); await draw("files", a); assert.equal(count(), 2, "Files came back into view in pane a");
+  clock += 60e3; await draw("files", a); assert.equal(count(), 3, "a pane away for a while (a window on its chat, the panel closed) reads again");
 });

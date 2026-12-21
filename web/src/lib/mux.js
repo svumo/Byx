@@ -19,8 +19,8 @@ const isChatId = (id) => isTermId(id) || isRemoteId(id) || !!panelOf(id);
 const PANEL_RE = /^(t\d{1,8}):(context|web|terminals|files|process)$/;
 /** The ref of chat `id`'s panel `tab` as a window holds it, or "" when that chat has no such panel. */
 export const panelRef = (id, tab) => (PANEL_RE.test(id + ":" + tab) ? id + ":" + tab : "");
-/** A panel ref -> { id: its chat, tab }; anything else -> null. */
-export function panelOf(ref) { const x = typeof ref === "string" ? PANEL_RE.exec(ref) : null; return x ? { id: x[1], tab: x[2] } : null; }
+/** A panel ref -> { id: its chat, tab }; anything else -> null. A window saved on the old Process tab shows the Overview, whose end it now is. */
+export function panelOf(ref) { const x = typeof ref === "string" ? PANEL_RE.exec(ref) : null; return x ? { id: x[1], tab: x[2] === "process" ? "context" : x[2] } : null; }
 /** The chat a window entry stands for: a panel ref's chat, else the id itself (what the page's route names). */
 export const chatOf = (id) => { const p = panelOf(id); return p ? p.id : id; };
 

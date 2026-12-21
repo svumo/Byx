@@ -11,7 +11,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Overview: chips for status, model, account and mode, the folder with Copy, a context card (red when the chat is nearly full, with Carry on in a new chat and Compact now), one cost line with a Breakdown, Running now, the project, Attach chips and Stop chat.
 - Files: Find a file, and "Changed in this folder" (the folder's changes against the last commit). A changed file opens a coloured diff with Use in chat and Open file.
 - Browser: one card with the address box and Open. An open page shows who drives it, with Take over or Hand back, and an X to close it.
-- Chats: the other chats in the same folder as whole rows, and New chat in this folder.
+- Chats: the other chats in the same folder as whole rows (a stopped one resumes and opens in one press), and New chat in this folder.
 
 ## [2.2.1] - 2026-12-21
 

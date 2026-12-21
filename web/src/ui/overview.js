@@ -1,5 +1,5 @@
 // The details panel's Overview tab (was Context and Process): the chip row (status, kind · model, account, mode), the folder with Copy and its uptime, the context
-// card (a meter, or the red "Context is full" card with Carry on in a new chat and Compact now), the account's limit tiles, one cost line that folds open into
+// card (a meter, or the red "Context is full" card with Carry on in a new chat and Compact now), the rate-limit windows the chat's own transcript reports (Codex) as tiles, one cost line that folds open into
 // the token breakdown, "Running now", the project chips, "Attach to this chat" (filled chips for what is attached, with remove, and a dashed chip per kind that
 // opens the Attach sheet), and the process card with Stop chat (two presses). The words and numbers come from lib/detailsView.js (pure, tested).
 // One instance per panel or split window: the panel rebuilds the tab about once a second, so what must survive a redraw (the open breakdown, an armed Stop, a
@@ -28,7 +28,8 @@ const bar = (pct, tone) => h("div", { class: "ov-bar" + (tone ? " ov-bar--" + to
  * net (lib/net.js: a chat on a Linked Server is stopped there), web (the live browser, for the process card's Browser row).
  */
 export function createOverview({ openAttach, refreshAttach = () => {}, actions = null, net = null, web = null, onChange = () => {} } = {}) {
-  let costOpen = false, stopFor = "", stopArmed = 0, note = { id: "", text: "", err: false }, busy = "";
+  let costOpen = false, stopFor = "", stopArmed = 0, note = { id: "", text: "", err: false };
+  const busy = {};          // chat id -> "carry" | "compact" while that chat's button waits (another chat in this window is not held up by it)
   const say = (id, text, err = false) => { note = { id, text, err }; onChange(); };
 
   function chipRow(session) {
@@ -46,17 +47,18 @@ export function createOverview({ openAttach, refreshAttach = () => {}, actions =
   }
   function contextBlock(session, v) {
     if (v.state === "loading") return h("div", { class: "empty-note" }, "Loading this chat's usage…");
-    const c = contextCard(v.context); if (!c) return null;
+    const c = contextCard(v.context, accountKind(session.account || "")); if (!c) return null;
+    const b = busy[session.id] || "";
     if (!c.full) return h("div", { class: "ov-card" }, h("div", { class: "ov-card-h" }, h("b", null, "Context"), h("span", null, c.used)), bar(c.pct, "ok"), h("div", { class: "ov-card-p" }, c.note));
     const go = (what) => async () => {
-      if (busy) return; busy = what; onChange();
-      const r = what === "carry" ? await actions.carryOn(session) : await actions.compact(session.id);
-      busy = ""; say(session.id, r.ok ? (what === "carry" ? "" : "Compacting. Claude summarises the chat now.") : r.error, !r.ok);
+      const id = session.id; if (busy[id]) return; busy[id] = what; onChange();
+      const r = what === "carry" ? await actions.carryOn(session) : await actions.compact(id);
+      delete busy[id]; say(id, r.ok ? (what === "carry" ? "" : "Compacting. " + c.tool + " summarises the chat now.") : r.error, !r.ok);
     };
     return h("div", { class: "ov-card ov-card--full" }, h("div", { class: "ov-card-h" }, h("b", null, "Context is full"), h("span", null, c.used)), bar(100, "err"), h("div", { class: "ov-card-p" }, c.note),
       actions ? h("div", { class: "ov-acts" },
-        h("button", { type: "button", class: "btn btn--primary", disabled: !!busy || session.alive === false, onClick: go("carry") }, busy === "carry" ? "Starting…" : "Carry on in a new chat"),
-        h("button", { type: "button", class: "btn", disabled: !!busy || session.alive === false, onClick: go("compact") }, busy === "compact" ? "Sending…" : "Compact now")) : null);
+        h("button", { type: "button", class: "btn btn--primary", disabled: !!b || session.alive === false, onClick: go("carry") }, b === "carry" ? "Starting…" : "Carry on in a new chat"),
+        c.compact ? h("button", { type: "button", class: "btn", disabled: !!b || session.alive === false, onClick: go("compact") }, b === "compact" ? "Sending…" : "Compact now") : null) : null);
   }
   function tiles(v) {
     const t = limitTiles(v.limits);
@@ -103,7 +105,7 @@ export function createOverview({ openAttach, refreshAttach = () => {}, actions =
     if (stopFor !== session.id) { stopFor = session.id; stopArmed = 0; }
     if (stopArmed && Date.now() - stopArmed > 5000) stopArmed = 0;      // an armed Stop lets go after 5 s
     const tool = toolFull(accountKind(session.account || ""));
-    const text = !alive ? "This chat is not running." : stopArmed ? "Sure? Sub-agents and background jobs stop too." : "Ends this chat's " + tool + " process. The chat stays in the list and can be resumed.";
+    const text = !alive ? "This chat is not running." : stopArmed ? "Sure? Everything it is running stops too." : "Ends this chat's " + tool + " process. The chat stays in the list and can be resumed.";
     const stop = alive ? h("button", { type: "button", class: "btn ov-stop " + (stopArmed ? "btn--armed" : "btn--danger"), onClick: async () => {
       if (!stopArmed) { stopArmed = Date.now(); onChange(); return; }
       stopArmed = 0; const id = session.id;

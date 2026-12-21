@@ -107,7 +107,7 @@ test("explainOf: says the agent is driving only while it is", async () => {
 test("tap targets: the Overview's attachment X, the Browser's X and arrows and the Files Refresh are 44 px under 900 px", () => {
   const css = read("web/src/details.css") + "\n" + read("web/src/web.css");
   const narrow = [...css.matchAll(/@media \(max-width: 899px\) \{([^\n]*)\}/g)].map((m) => m[1]).join(" ");
-  const size = (sel, prop) => { const m = new RegExp("(?:^|[ ,}])" + sel.replace(/\./g, "\\.") + "[^{]*\\{([^}]*)\\}").exec(narrow); const v = m && new RegExp(prop + ":\\s*(\\d+)px").exec(m[1]); return v ? +v[1] : 0; };
+  const size = (sel, prop) => { const m = new RegExp("(?:^|[ ,}])" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[^{]*\\{([^}]*)\\}").exec(narrow); const v = m && new RegExp(prop + ":\\s*(\\d+)px").exec(m[1]); return v ? +v[1] : 0; };
   for (const [sel, props] of [[".ov-att-x", ["width", "height"]], [".web-x", ["width", "height"]], [".web-nav", ["width", "height"]], [".ffind-r", ["height"]]]) for (const p of props) assert.ok(size(sel, p) >= 44, sel + " " + p + " is " + size(sel, p));
   assert.match(css, /\.web-x \{[^}]*margin-left: 12px/, "the Browser's X keeps away from the address field");
 });

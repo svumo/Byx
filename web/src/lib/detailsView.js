@@ -2,52 +2,45 @@
 // "Running now" card say, the Chats tab's rows, and the Files tab's changed-file rows and diff lines. No DOM; tested in node (test/v2-details-view.test.js).
 import { statusInfo } from "./termData.js";
 import { modeLabel } from "./termControls.js";
-import { accountKind, toolFull } from "./accounts.js";
+import { accountKind, toolFull, toolWord } from "./accounts.js";
+import { ROWS } from "./slashCatalog.js";
 
 // ---- Overview
 
 /** The context card's state at or above this share of the window: red "Context is full" with Carry on and Compact now (build choice: 90%, where Claude Code is about to compact). */
 export const CONTEXT_FULL = 90;
 /**
- * The context card from usageView's context ({ pct, text: "41% · 82k of 200k" }) -> { full, pct, used: "82k of 200k", note } or null when the window is not known.
+ * The context card from usageView's context ({ pct, text: "41% · 82k of 200k" }) -> { full, pct, used: "82k of 200k", note, tool, compact } or null when the window
+ * is not known. kind: the chat's account kind, for its own tool's name ("Codex will compact soon") and compact: whether that tool has a /compact to offer.
  */
-export function contextCard(context) {
+export function contextCard(context, kind = "") {
   if (!context) return null;
-  const pct = Math.max(0, Math.round(+context.pct || 0)), used = String(context.text || "").replace(/^\d+% · /, "");
-  if (pct >= CONTEXT_FULL) return { full: true, pct, used, note: "Claude will compact soon. A new chat keeps a short summary of this one." };
-  return { full: false, pct, used, note: pct < 50 ? "Plenty of room." : pct < 75 ? "About half used." : "Getting full. Compact or carry on in a new chat soon." };
+  const pct = Math.max(0, Math.round(+context.pct || 0)), used = String(context.text || "").replace(/^\d+% · /, ""), tool = toolWord(kind), compact = hasCompact(kind);
+  if (pct >= CONTEXT_FULL) return { full: true, pct, used, tool, compact, note: tool + " will compact soon. A new chat keeps a short summary of this one." };
+  return { full: false, pct, used, tool, compact, note: pct < 50 ? "Plenty of room." : pct < 75 ? "About half used." : compact ? "Getting full. Compact or carry on in a new chat soon." : "Getting full. Carry on in a new chat soon." };
 }
-const TILE_TITLE = { "5h": "5-hour limit", Weekly: "Weekly limit", Premium: "Premium requests" };
+const SLASH_TOOL = { Claude: "cl", Codex: "co", Copilot: "cp" };
+/** Whether the chat's tool has a /compact (lib/slashCatalog.js, the commands each tool's own version lists). */
+export const hasCompact = (kind) => ROWS.some((r) => r[0] === SLASH_TOOL[toolWord(kind)] && r[1] === "/compact");
+const TILE_TITLE = { "5h": "5-hour limit", Weekly: "Weekly limit" };
 /** usageView's limit rows ([{ label, pct, text: "42% · resets 14:00" }]) as the Overview's tiles: [{ title, pct, sub, hint }]. */
 export const limitTiles = (rows) => (rows || []).map((r) => ({
   title: TILE_TITLE[r.label] || (/^\d+(h|d|w|m|mo)$/.test(r.label) ? r.label + " limit" : String(r.label || "Limit")),
   pct: Math.max(0, Math.min(100, Math.round(+r.pct || 0))), sub: String(r.text || "").replace(/^\d+%( · )?/, ""), hint: r.title || "",
 }));
 
-const count = (v) => (Array.isArray(v) ? v.length : Number.isFinite(+v) && v !== null && v !== "" ? Math.max(0, Math.round(+v)) : null);
-/**
- * What the chat has running now, for the Overview's "Running now" card: [{ key, label, value }]. Only rows it can fill: the main turn always (from the status),
- * then sub-agents, background jobs and monitors when the terminal's summary carries them (t.activity = { subagents, jobs, monitors }, or the same names at the top
- * level; a number or a list). Kept separate so a server that reports more fills more rows without touching the panel.
- */
+/** What the chat has running now, for the Overview's "Running now" card: [{ key, label, value }]. The main turn, from the status. */
 export function runningNow(t) {
   if (!t) return [];
-  const st = t.status || "idle", a = (t.activity && typeof t.activity === "object") ? t.activity : t;
+  const st = t.status || "idle";
   const main = st === "stopped" || t.alive === false ? "Stopped" : st === "running" ? "Working" : st === "needs_you" ? "Waiting for you" : st === "failed" || st === "error" ? "Failed" : st === "starting" ? "Starting" : "Idle";
-  const rows = [{ key: "main", label: "Main turn", value: main }];
-  const sub = count(a.subagents != null ? a.subagents : a.subAgents), jobs = count(a.jobs != null ? a.jobs : a.bgJobs), mon = count(a.monitors);
-  if (sub != null) rows.push({ key: "subagents", label: "Sub-agents", value: sub ? sub + " running" : "None" });
-  if (jobs != null) rows.push({ key: "jobs", label: "Background jobs", value: jobs ? jobs + " running" : "None" });
-  if (mon != null) rows.push({ key: "monitors", label: "Monitors", value: mon ? mon + " watching" : "None" });
-  return rows;
+  return [{ key: "main", label: "Main turn", value: main }];
 }
-/** The status chip: { kind: run|need|err|idle, text } ("Running · 1 sub-agent" when the summary says so). */
+/** The status chip: { kind: run|need|err|idle, text }. */
 export function statusChip(t) {
   if (!t || t.status === "stopped" || t.alive === false) return { kind: "idle", text: "Stopped" };
   const s = t.status, k = s === "running" ? "run" : s === "needs_you" ? "need" : s === "failed" || s === "error" ? "err" : "idle";
-  const a = (t.activity && typeof t.activity === "object") ? t.activity : t, sub = count(a.subagents != null ? a.subagents : a.subAgents);
-  const word = s === "running" ? "Running" : statusInfo(s).label;
-  return { kind: k, text: word + (s === "running" && sub ? " · " + sub + " sub-agent" + (sub === 1 ? "" : "s") : "") };
+  return { kind: k, text: s === "running" ? "Running" : statusInfo(s).label };
 }
 /** The chip row under the tabs: status, kind · model, account, mode ([{ key, text, tone? }]); the mode chip is red when nothing asks first. */
 export function overviewChips(session) {

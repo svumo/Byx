@@ -30,7 +30,7 @@ const GIT_TROUBLE = { timeout: "Git took too long to answer, so this list may be
 export function createFiles({ useFile, net = localNet } = {}) {
   let id = null, root = "", sel = null, error = "", busy = false, gen = 0, file = null, q = "";
   let dirs = new Map(), open = new Set();            // dirs: relative folder -> { entries, truncated, broad, busy, error }; open: the folders that are expanded
-  let ch = null, diff = null, chGen = 0, lastStatus = "";                        // ch: { loading, files, branch, git, error }; diff: { entry, loading, rows, truncated, error }
+  let ch = null, diff = null, chGen = 0, lastStatus = "", chRun = "", chAgain = false;                        // ch: { loading, files, branch, git, error }; diff: { entry, loading, rows, truncated, error }
   const find = h("input", { class: "field ffind-in", type: "search", name: "file-find", placeholder: "Find a file", "aria-label": "Find a file", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   find.addEventListener("input", () => { q = find.value; draw(); });
   const refreshBtn = h("button", { type: "button", class: "iconbtn ffind-r", "aria-label": "Refresh", title: "Refresh", onClick: () => (diff ? openDiff(diff.entry) : sel ? preview(sel.rel, sel.name) : refresh()) }, icon("refresh", 16));
@@ -47,13 +47,17 @@ export function createFiles({ useFile, net = localNet } = {}) {
     else d.error = errorText(j);
     draw();
   }
+  // One read of a chat's changes at a time: a call while one is out only asks for one more read after it (a slow git is never asked again and again).
   async function loadChanges() {
-    const g = ++chGen, tid = id; ch = { ...(ch || {}), loading: true }; draw();
+    if (chRun && chRun === id) { chAgain = true; return; }
+    const g = ++chGen, tid = id; chRun = tid; chAgain = false; ch = { ...(ch || {}), loading: true }; draw();
     const j = await fetchJson(changesUrl(tid), net);
-    if (g !== chGen || tid !== id) return;           // a newer read started (or another chat came on screen): this answer is old
+    if (chRun === tid) chRun = "";
+    if (g !== chGen || tid !== id) return;           // another chat came on screen (or a newer read started): this answer is old
     ch = j && j.ok ? { loading: false, files: j.files || [], branch: j.branch || "", git: !!j.git, truncated: !!j.truncated, error: "", partial: GIT_TROUBLE[j.error] || "" }
       : { loading: false, files: [], branch: "", git: false, error: j && (j.code === "no_route" || j.code === "too_broad") ? "" : errorText(j) };      // an older server, or a wide folder: no list, no error
     draw();
+    if (chAgain) { chAgain = false; loadChanges(); }
   }
   async function openDiff(entry) {
     const g = ++gen, tid = id; sel = null; file = null; diff = { entry, loading: true, rows: [], truncated: false, error: "" }; draw();
