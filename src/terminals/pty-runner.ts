@@ -127,6 +127,7 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     stop(t);
     if (killPtyGroupSync && Number.isInteger(pid) && pid > 0) { try { killPtyGroupSync(pid); } catch {} }
   }
-  function resize(t: Term, cols: number, rows: number): void { if (t.p) { try { t.p.resize(cols, rows); t.cols = cols; t.rows = rows; if (t.screen) t.screen.resize(cols, rows); } catch {} } }
+  // The same size again (a viewer telling its size when it is looked at again) changes nothing: no PTY resize, so ConPTY and the CLI do not repaint
+  function resize(t: Term, cols: number, rows: number): void { if (t.p && (t.cols !== cols || t.rows !== rows)) { try { t.p.resize(cols, rows); t.cols = cols; t.rows = rows; if (t.screen) t.screen.resize(cols, rows); } catch {} } }
   return { load, start, reattach, stop, detach, resize, tmux, conpty };
 }

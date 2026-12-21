@@ -109,7 +109,7 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.type === "csrf") { sockCsrf = typeof m.token === "string" ? m.token : ""; net.setCsrf(m.token); }
       else if (m.type === "hello") { term.reset(); sendSize(); }
-      else if (m.type === "out") term.write(m.data, atBottom() ? () => term.scrollToBottom() : undefined);      // at the bottom, the last row stays in view; scrolled up, the view stays put
+      else if (m.type === "out") { const t = term; t.write(m.data, atBottom() ? () => t.scrollToBottom() : undefined); }      // at the bottom, the last row stays in view; scrolled up, the view stays put
       else if (m.type === "exit") term.write("\r\n\x1b[2m[terminal ended]\x1b[0m\r\n");
       else if (m.type === "gone") { msg.hidden = false; msg.textContent = "This terminal no longer exists."; }
     };
@@ -149,9 +149,9 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
         refit(); term.onData((d) => send({ type: "in", data: d })); term.onResize((s) => { sizes++; send({ type: "resize", cols: s.cols, rows: s.rows }); });
         // a size change refits once a frame, and not at all while a layout drag lasts (lib/frame.js): one refit when it ends, so the server and claude redraw once
         const onSize = perFrame(() => layoutDrag.after(() => resync(false))); ro = new ResizeObserver(() => onSize.push()); ro.observe(screen);
-        // Looking at this terminal again (the tab is shown, the phone wakes, the window gets the focus) tells the server our size again and shows the last row
+        // Looking at this terminal again (the tab is shown, the phone wakes, the window gets the focus) tells the server our size again; showing the tab or waking the page also shows the last row
         listen(document, "visibilitychange", () => { if (document.visibilityState === "visible") resync(true); });
-        listen(window, "pageshow", () => resync(true)); listen(window, "focus", () => resync(true));
+        listen(window, "pageshow", () => resync(true)); listen(window, "focus", () => resync(false));      // the window back in focus: the size again, but a view scrolled up stays where it is
         msg.textContent = "Connecting..."; connect(id, g);
       }).catch((e) => { if (g === gen) { msg.hidden = false; msg.textContent = "Could not load the terminal viewer: " + e.message; } });
     },

@@ -95,7 +95,7 @@ test("new output keeps the view at the bottom when it was there; scrolled up, it
   assert.equal(r.term.scrolls, 0, "left alone"); assert.equal(b.viewportY, 20);
 });
 
-test("a ResizeObserver refit scrolls only when the view was at the bottom; a visibility resync always does", async (t) => {
+test("a ResizeObserver refit and a window focus scroll only when the view was at the bottom; a pageshow resync always does", async (t) => {
   const r = await rig(t);
   const b = r.term.buffer.active;
   b.baseY = 100; b.viewportY = 40; r.term.scrolls = 0;
@@ -105,7 +105,9 @@ test("a ResizeObserver refit scrolls only when the view was at the bottom; a vis
   r.observers[0].f(); await tick(); await tick();
   assert.equal(r.term.scrolls, 1, "at the bottom: it stays there");
   b.viewportY = 40; r.fire("focus");
-  assert.equal(r.term.scrolls, 2, "coming back to the tab brings the last row into view");
+  assert.equal(r.term.scrolls, 1, "the window back in focus: a view scrolled up stays where it is");
+  r.fire("pageshow");
+  assert.equal(r.term.scrolls, 2, "coming back to the page brings the last row into view");
   r.raw.hide();
 });
 

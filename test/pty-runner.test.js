@@ -103,3 +103,16 @@ for (const platform of ["linux", "darwin"]) {
     assert.equal(p.kills, 0); assert.equal(exits.length, 1);
   });
 }
+
+test("resize: a new size resizes the PTY; the same size again does nothing (no repaint when a viewer re-sends its size)", () => {
+  const pty = { spawned: [], spawn() { const p = { pid: 4242, sizes: [], onData() {}, onExit() {}, write() {}, resize(c, r) { p.sizes.push([c, r]); }, kill() {} }; this.spawned.push(p); return p; } };
+  const r = createPtyRunner({ pty, platform: "linux", screen: fakeScreen, notify() {}, syncPid: () => true, exited() {} });
+  const t = { id: "t1", sid: "s1", p: null, pid: null, buf: "", screen: null, killed: false };
+  r.start(t, "claude", [], { cwd: "/", env: {}, label: "Claude Code" });
+  const p = pty.spawned[0], c0 = t.cols, r0 = t.rows;
+  r.resize(t, c0, r0);
+  assert.deepEqual(p.sizes, [], "same size as the PTY: no resize");
+  r.resize(t, 100, 30); r.resize(t, 100, 30); r.resize(t, 80, 24);
+  assert.deepEqual(p.sizes, [[100, 30], [80, 24]]);
+  assert.equal(t.cols, 80); assert.equal(t.rows, 24);
+});
