@@ -104,7 +104,7 @@ test("the split dividers, the details panel dividers and the terminal refit go t
   const mux = rd("web/src/ui/mux.js"), panel = rd("web/src/ui/panel.js"), raw = rd("web/src/ui/termRaw.js");
   assert.match(mux, /const step = perFrame\(/); assert.match(mux, /const up = \(\) => \{ step\.flush\(\);[^\n]*layoutDrag\.end\(\); \};/); assert.match(mux, /layoutDrag\.begin\(\)/);
   assert.match(panel, /const step = perFrame\(/); assert.match(panel, /step\.flush\(\); layoutDrag\.end\(\);/); assert.match(panel, /layoutDrag\.begin\(\)/);
-  assert.match(raw, /new ResizeObserver\(\(\) => onSize\.push\(\)\)/); assert.match(raw, /perFrame\(\(\) => layoutDrag\.after\(refit\)\)/);
+  assert.match(raw, /new ResizeObserver\(\(\) => onSize\.push\(\)\)/); assert.match(raw, /perFrame\(\(\) => layoutDrag\.after\(\(\) => resync\(false\)\)\)/);
   assert.doesNotMatch(raw, /new ResizeObserver\(refit\)/, "no refit on every size step");
 });
 

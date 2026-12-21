@@ -16,6 +16,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - The top of the sidebar is compact: the logo, search and New chat. The search button shows filter chips (All, Running, Needs you, one per project) above the search box. Fleet, Library and Memory are one row of icon tiles, and Fleet's tile shows a count.
 - A chat whose turn has ended but whose sub-agents, background jobs or monitors are still going counts as running, and says what runs ("Running · 1 sub-agent · 2 background jobs"). This shows in the chat list, the phone chat tabs and their Open chats list, the chat header, Fleet, the Details panel's Running now, and on Linked Server chats. The "Finished" notice, the done sound and Ready to view wait until that work is done and the chat has stayed idle for 3 seconds.
 
+### Fixed
+- The Terminal tab no longer hides its last row (such as Claude Code's status line) under the key dock. The terminal screen's padding was counted when fitting rows, so it fitted one row too many, on phones and on desktop. The size is also sent again when you come back to the tab, the page or the window, so a size another window set no longer sticks; new output keeps the view at the bottom when it was there; and on a phone the page fits above the on-screen keyboard.
+
 ## [2.2.1] - 2026-12-21
 
 ### Changed
