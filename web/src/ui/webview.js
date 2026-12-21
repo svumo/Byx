@@ -4,7 +4,7 @@
 // One persistent element (like the Files tab): the panel redraws on every store change, so this keeps its address field, focus and picture across those.
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { blank, reduceWeb, statusOf, mapPoint, keyMsg, mouseMsg, wheelMsg, hostOf } from "../lib/webView.js";
+import { blank, reduceWeb, statusOf, explainOf, mapPoint, keyMsg, mouseMsg, wheelMsg, hostOf } from "../lib/webView.js";
 
 /** opts: send(msg) over the /ws, on(type, fn) -> off (the message bus), onChange() when the open/busy/driving state changes (the tab's dot). */
 export function createWebView({ send, on, onChange } = {}) {
@@ -18,16 +18,16 @@ export function createWebView({ send, on, onChange } = {}) {
   const url = h("input", { class: "field web-url", type: "text", name: "web-address", placeholder: "Address, e.g. example.com", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", "aria-label": "Address" });
   const navBtn = (cls, label, action, glyph) => h("button", { type: "button", class: "iconbtn web-nav " + cls, "aria-label": label, title: label, onClick: () => send({ type: "v2_web_nav", id, action }) }, glyph);
   const back = navBtn("web-nav--back", "Back", "back", icon("chevron", 14)), fwd = navBtn("web-nav--fwd", "Forward", "forward", icon("chevron", 14)), reload = navBtn("", "Reload", "reload", icon("refresh", 14));
-  const bar = h("form", { class: "web-bar", onSubmit: (e) => { e.preventDefault(); go(); } }, back, fwd, reload, url);
+  const closeX = h("button", { type: "button", class: "iconbtn web-x", "aria-label": "Close the browser", title: "Close this chat's browser", onClick: () => send({ type: "v2_web_close", id }) }, icon("x", 16));
+  const bar = h("form", { class: "web-bar", onSubmit: (e) => { e.preventDefault(); go(); } }, back, fwd, reload, url, closeX);
   const dot = h("span", { class: "dot web-dot" }), statusText = h("span", { class: "web-st-t" });
   const status = h("div", { class: "web-status", role: "status" }, dot, statusText);
   const takeBtn = h("button", { type: "button", class: "btn", onClick: () => { send({ type: "v2_web_pause", id, paused: !st.paused }); if (!st.paused) setTimeout(() => stage.focus(), 60); } });
   const bigBtn = h("button", { type: "button", class: "btn btn--ghost", onClick: () => setBig(!big) });
-  const closeBtn = h("button", { type: "button", class: "btn btn--ghost", title: "Close this chat's browser", onClick: () => send({ type: "v2_web_close", id }) }, "Close");
-  const actions = h("div", { class: "web-actions" }, takeBtn, bigBtn, closeBtn);
+  const actions = h("div", { class: "web-actions" }, takeBtn, bigBtn);
   const hintEl = h("div", { class: "web-hint", role: "status", hidden: true });
-  // R10 (spec 6.3): the explanation line under the live view
-  const explain = h("p", { class: "empty-note web-explain" }, "Agents in this chat drive this browser. Take over hands you the mouse and keyboard; Hand back returns them.");
+  // the line under the live view: who drives now, and what Take over / Hand back does
+  const explain = h("p", { class: "empty-note web-explain" });
   const logEl = h("ul", { class: "web-log", "aria-label": "What has happened in the browser" });
   const empty = h("div", { class: "web-empty" });
   const el = h("div", { class: "web" }, empty, bar, status, actions, fit, hintEl, logEl);
@@ -53,7 +53,7 @@ export function createWebView({ send, on, onChange } = {}) {
   const input = (ev) => send({ type: "v2_web_input", id, ev });
   stage.addEventListener("pointerdown", (e) => {
     if (!st.open) return;
-    if (!st.paused) { say("The agent is driving. Press Take over to use the browser yourself."); return; }
+    if (!st.paused) { say(st.busy ? "The agent is driving. Press Take over to use the browser yourself." : "Press Take over to use the browser yourself."); return; }
     e.preventDefault(); stage.focus(); try { stage.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     input(mouseMsg("down", pt(e), e.button, e.detail));
   });
@@ -101,7 +101,8 @@ export function createWebView({ send, on, onChange } = {}) {
     el.classList.toggle("web--open", st.open); el.classList.toggle("web--you", !!st.paused); el.classList.toggle("web--agent", !!st.busy);
     bar.hidden = !st.open; status.hidden = !st.open; fit.hidden = !st.open; actions.hidden = !st.open; explain.hidden = !st.open; logEl.hidden = !st.open || !st.log.length; empty.hidden = st.open;
     dot.className = "dot web-dot web-dot--" + s.kind; statusText.textContent = s.text;
-    takeBtn.textContent = st.paused ? "Hand back to the agent" : "Take over"; takeBtn.className = "btn" + (st.paused ? " btn--primary" : ""); takeBtn.disabled = !open;
+    takeBtn.textContent = st.paused ? "Hand back" : "Take over"; takeBtn.className = "btn btn--primary"; closeX.disabled = !st.open;
+    explain.textContent = explainOf(st); takeBtn.disabled = !open;
     bigBtn.textContent = big ? "Smaller" : "Large view";
     back.disabled = fwd.disabled = reload.disabled = !open;
     stage.classList.toggle("web-stage--you", !!st.paused); stage.classList.toggle("web-stage--wait", !hasFrame);
@@ -111,11 +112,11 @@ export function createWebView({ send, on, onChange } = {}) {
   }
   // The start form is built once: the panel calls draw() on every store change (about once a second), and rebuilding the input would wipe what is being typed and its focus.
   const start = h("input", { class: "field", type: "text", name: "web-start-address", placeholder: "Address to open, e.g. example.com", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", "aria-label": "Address to open" });
-  const startForm = h("form", { class: "web-start", onSubmit: (e) => { e.preventDefault(); const v = start.value.trim(); url.value = v; go(); } }, start, h("button", { type: "submit", class: "btn btn--primary" }, "Open a browser"));
+  const startForm = h("form", { class: "web-start", onSubmit: (e) => { e.preventDefault(); const v = start.value.trim(); url.value = v; go(); } }, start, h("button", { type: "submit", class: "btn btn--primary" }, "Open"));
   const note = h("div", { class: "web-empty-note" });
-  empty.append(h("div", { class: "web-empty-i" }, icon("desktop", 22)), h("b", null, "A browser for this chat"),
-    h("p", { class: "empty-note" }, "Agents in this chat can open web pages in it, and you watch the page here as it happens. Ask Claude to look something up, or open a page yourself."),
-    startForm, h("p", { class: "empty-note" }, "It starts signed out every time. If a task needs a sign-in, use Take over and sign in yourself: the agent never types a password."), note);
+  // No page open (the DetailsTry mockup): one card with the address box and Open, then the sign-in rule on one line. Byx keeps no list of pages a chat opened, so there is no "Recent" section.
+  empty.append(h("div", { class: "web-card" }, h("div", { class: "web-card-h" }, h("span", { class: "web-empty-i" }, icon("desktop", 18)), h("div", null, h("b", null, "No browser open"), h("small", null, "Agents here can open pages you watch live"))), startForm),
+    h("p", { class: "web-signin" }, h("span", { class: "web-signin-i" }, icon("lock", 15)), h("span", null, "Starts signed out. For a sign-in, use Take over and sign in yourself. Agents never type passwords.")), note);
   let noteKey = null;
   function drawEmpty() {
     const key = (st.error || "") + "|" + (st.reason || ""); if (key === noteKey) return; noteKey = key;      // only the line under the form changes

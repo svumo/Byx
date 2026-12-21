@@ -1,6 +1,6 @@
 // The header of a terminal chat (ui/termView.js), spec 6.3. Desktop: the project square, the title and the project name, then the account chip
 // (its menu: "Carry on in a new chat on ..."), the status pill with its running clock, Stop with its Esc hint while a turn runs, Split, and at the far
-// right the details pane toggle (the left sidebar toggle's mirror). The model and mode are the composer's chips, not repeated here. The Chat | Terminal tab list sits under it (tabsBar). Context and cost are in the details panel's Context tab.
+// right the details pane toggle (the left sidebar toggle's mirror). The model and mode are the composer's chips, not repeated here. The Chat | Terminal tab list sits under it (tabsBar). Context and cost are in the details panel's Overview tab.
 // Three other layouts: a split window (compact: one slim row with the switch in it), a narrow window of 600 to 899 px (title, Stop, zoom, details, the switch in the
 // strip under the row) and a phone under 600 px (one row: title, Stop, the switch as icons, a ... menu with zoom and details; no strip).
 import { chatName } from "../lib/group.js";
@@ -117,7 +117,7 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
         : tag("account unknown", { title: "The server did not say which account this terminal runs on" });
       const splitBtn = onSplit ? h("button", { class: "btn chd-split", type: "button", title: "Split: open another chat beside this one", "aria-label": "Split", onClick: (e) => onSplit(e.currentTarget, v.id()) }, icon("layout", 14), h("span", { class: "btn-t" }, "Split")) : null;
       const detBtn = h("button", { class: "iconbtn chd-panel" + (det ? " on" : ""), type: "button", "aria-expanded": String(det), "aria-label": det ? "Hide details" : "Show details",
-        title: (det ? "Hide" : "Show") + " details: context, files, browser, terminals (Ctrl+Alt+B)", "aria-keyshortcuts": "Control+Alt+B", onClick: onTogglePanel }, icon("panel", 19));
+        title: (det ? "Hide" : "Show") + " details: overview, files, browser, chats (Ctrl+Alt+B)", "aria-keyshortcuts": "Control+Alt+B", onClick: onTogglePanel }, icon("panel", 19));
       put(head, menuBtn,
         h("span", { class: "chd-sq", "aria-hidden": "true", style: { background: proj ? projColor(s.cwd) : "var(--tx3)" } }),
         h("div", { class: "chat-title" }, h("b", { title }, title), h("span", { class: "chd-sub", title: s.cwd || null }, proj || baseName(s.cwd) || "Home")),

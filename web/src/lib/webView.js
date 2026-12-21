@@ -29,6 +29,13 @@ export function statusOf(st) {
   return { kind: "idle", text: "Watching. The agent can use this browser." };
 }
 
+/** The line under the live view: who drives now (only "The agent is driving" while it is), and what Take over / Hand back does. */
+export function explainOf(st) {
+  if (st.paused) return "You are driving. The agent waits until you hand back.";
+  if (st.busy) return "The agent is driving. Take over to sign in or click yourself.";
+  return "The agent uses this browser when it needs it. Take over to sign in or click yourself.";
+}
+
 /** The point on the page (`view`: its size in CSS pixels, which the server reports and can change) that a pointer over the picture means. `rect` is the picture's box on screen. Clamped to the page. */
 export function mapPoint(rect, clientX, clientY, view = VIEW) {
   if (!rect || !(rect.width > 0) || !(rect.height > 0)) return { x: 0, y: 0 };

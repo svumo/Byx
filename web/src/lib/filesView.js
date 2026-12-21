@@ -11,6 +11,8 @@ export function crumbs(p, rootName) {
 }
 
 export const listUrl = (id, p) => "/api/v2/term/" + encodeURIComponent(id) + "/files" + (p ? "?path=" + encodeURIComponent(p) : "");
+export const changesUrl = (id) => "/api/v2/term/" + encodeURIComponent(id) + "/changes";
+export const diffUrl = (id, p) => "/api/v2/term/" + encodeURIComponent(id) + "/diff?path=" + encodeURIComponent(p);
 export const fileUrl = (id, p, raw) => "/api/v2/term/" + encodeURIComponent(id) + "/file?path=" + encodeURIComponent(p) + (raw ? "&raw=1" : "");
 
 export function fmtSize(n) {

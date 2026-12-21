@@ -58,5 +58,5 @@ export function upFor(ms) {
 export function terminalPanelData(st, id) {
   const t = ((st && st.v2terms) || []).find((x) => x && x.id === id), session = termAsSession(t);
   if (!session) return null;
-  return { session, siblings: siblingTerminals(st.v2terms, session), folder: folderTerminals(st.v2terms, session), login: loginText(t) };
+  return { session, raw: t, siblings: siblingTerminals(st.v2terms, session), folder: folderTerminals(st.v2terms, session), login: loginText(t) };
 }

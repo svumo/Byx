@@ -1,5 +1,5 @@
-// Which panel tabs a chat shows (owner feedback on the Desktop test, 2026-11-29): the tab row of a chat (the details panel's Context, Files, Browser, Terminals,
-// Process, and a split window's Chat row) can hide tabs per chat, and Settings › General sets which tabs a new chat shows. Pure: no DOM, unit-tested in node
+// Which panel tabs a chat shows (owner feedback on the Desktop test, 2026-11-29): the tab row of a chat (the details panel's Overview, Files, Browser, Chats,
+// and a split window's Chat row) can hide tabs per chat, and Settings › General sets which tabs a new chat shows. Pure: no DOM, unit-tested in node
 // (test/v2-panel-tabs-hide.test.js). ui/panelTabsMenu.js draws the menu, ui/settingsPanelTabs.js the Settings card, app.js keeps the value.
 //
 // The value: { def: [hidden tab ids for new chats], chats: { chat id: [hidden tab ids] } }. A chat with no entry follows def; "Reset to default" removes the entry.
@@ -10,7 +10,7 @@
 // old default as its own entry), "all" puts every chat on the new default, its own choices too (build choice: the question says so).
 
 /** The tabs a chat can hide, in the split window's order (Chat comes first there and is never hideable). */
-export const HIDEABLE = Object.freeze([["context", "Context"], ["web", "Browser"], ["terminals", "Terminals"], ["files", "Files"], ["process", "Process"]]);
+export const HIDEABLE = Object.freeze([["context", "Overview"], ["web", "Browser"], ["terminals", "Chats"], ["files", "Files"]]);      // the old Process tab is the end of the Overview (a saved "process" is dropped by cleanHidden)
 export const HIDEABLE_IDS = Object.freeze(HIDEABLE.map((t) => t[0]));
 /** The most chats that keep their own choice (the oldest entries go first): the value is sent whole, and the settings POST takes 64 KB. */
 export const CHATS_MAX = 500;

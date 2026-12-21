@@ -3,6 +3,7 @@
 //   GET /api/v2/term/<id>/files[?path=<relative folder>]            { ok, root, path, entries: [{ name, type: "dir"|"file", size, mtime }], truncated }
 //   GET /api/v2/term/<id>/file?path=<relative file>                 { ok, kind: "text"|"binary"|"image", name, size, text?, truncated? }
 //   GET /api/v2/term/<id>/file?path=<relative file>&raw=1           the picture's own bytes (png / jpeg / gif / webp only, 5 MB at most)
+//   GET /api/v2/term/<id>/changes and /diff?path=<relative file>      what the chat changed against HEAD, and one file's diff (v2/file-changes.js)
 // The folder that is browsed is the SERVER's record of where that terminal runs (rootOf); the browser sends only a relative path and is never told an absolute one.
 // Everything here is a refusal first: a path with anything unusual in it is rejected before the disk is touched, the root and the target are both resolved
 // through real paths (so a link or junction cannot lead out, and a short 8.3 name or a different letter case cannot hide a secret), secrets are denied by name wherever they sit
@@ -74,6 +75,15 @@ const isProtected = (p, protect) => {
     if (typeof q === "string") return isInside(at, real(q));
     return !!q.dir && isInside(at, real(q.dir)) && !(q.except || []).some((e) => e && below(at, real(e)));
   });
+};
+
+/**
+ * isProtected for many paths inside one real folder (the Files tab's changed-file list): the protected folders' real paths are worked out once, and each path is
+ * compared as it is, with no realpath per path. Only for paths git lists under a real root: git does not walk into a linked folder, so their folders are real.
+ */
+const protectedCheck = (protect) => {
+  const rs = (protect || []).map((q) => (!q ? null : typeof q === "string" ? { dir: real(q), except: [] } : q.dir ? { dir: real(q.dir), except: (q.except || []).filter(Boolean).map(real) } : null)).filter(Boolean);
+  return (abs) => rs.some((r) => isInside(abs, r.dir) && !r.except.some((e) => below(abs, e)));
 };
 
 /** Below a folder that a { dir, except } entry makes an exception for (the folder itself is not). */
@@ -169,8 +179,9 @@ function readImage(root, rel, protect = []) {
   }, protect);
 }
 
-const ROUTE = /^\/api\/v2\/term\/(t\d{1,8})\/(files|file)$/;
-function createFiles({ rootOf, protect = [], log = () => {} }) {
+const ROUTE = /^\/api\/v2\/term\/(t\d{1,8})\/(files|file|changes|diff)$/;
+const changes = require("./file-changes");
+function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined }) {
   const protectNow = () => (typeof protect === "function" ? protect() : protect);
   const matches = (p) => ROUTE.test(p);
   async function handleApi(req, res, url, { sendJson }) {
@@ -182,6 +193,23 @@ function createFiles({ rootOf, protect = [], log = () => {} }) {
     try {
       res.setHeader("Cache-Control", "no-store");
       if (m[2] === "files") return sendJson(res, 200, { ok: true, ...browse(root, rel, protectNow()) });
+      if (m[2] === "changes" || m[2] === "diff") {      // the chat's changes against HEAD (v2/file-changes.js): a project folder only, as for reading a file
+        const protect = protectNow(), { real: rootReal } = resolve(root, "", { protect });
+        const inProtected = protect.length ? protectedCheck(protect) : null;      // worked out once for this request
+        const hidden = (p) => !!inProtected && inProtected(path.join(rootReal, ...p.split("/")));      // a protected folder inside the chat's folder: left out, as in the explorer
+        if (m[2] === "changes") {
+          const list = await changes.listChanges(rootReal, { denied, hidden, run: gitRun });
+          return sendJson(res, 200, { ok: true, ...list, files: list.files.map(({ untracked, ...f }) => f) });
+        }
+        const segs = cleanRel(rel); if (!segs.length) throw err("bad_path");
+        if (denied(segs)) throw err("denied");
+        const found = await changes.findChange(rootReal, segs.join("/"), { run: gitRun }), entry = found.entry;      // only a path git reports as changed (that path alone is asked)
+        if (!entry) throw err("not_found");
+        if (hidden(entry.path)) throw err("denied");
+        if (fs.existsSync(path.join(rootReal, ...segs))) resolve(root, entry.path, { protect });      // a file on the disk (new or changed): the same link and secret checks as the explorer
+        const d = await changes.fileDiff(rootReal, entry, { head: found.head, run: gitRun, pre: found.pre });
+        return sendJson(res, 200, { ok: true, path: entry.path, status: entry.status, ...d });
+      }
       if (url.searchParams.get("raw") === "1") {
         const img = readImage(root, rel, protectNow());
         res.statusCode = 200; res.setHeader("Content-Type", img.type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox");

@@ -81,6 +81,10 @@ The sidebar's right-click menus (New chat and the rest) also open with the conte
 - **Browse… for a project folder.** Byx Desktop opens the system's own folder dialog: File Explorer's on Windows, Finder's on macOS, a GTK dialog on
   Linux. A console in a browser has no dialog for the Server's disk, so it opens Byx's folder sheet (projects, folders recent chats ran in, a path box).
 
+- **Changed in this folder (Files tab).** Byx runs the `git` on the Server's PATH; with no git there the section is not shown. A new file's diff is
+  taken against `NUL` on Windows and `/dev/null` elsewhere. Starting a process is slower on Windows, so the list can take a moment longer there; each git
+  call stops after 8 s and the tab says the list may be incomplete.
+
 - **Custom colour… for a project or a space.** It opens the colour picker of the browser, or of the system's web view in Byx Desktop, so the picker looks different on
   each OS. The colour is saved and drawn the same way everywhere.
 

@@ -115,6 +115,7 @@ export function termAsSession(t) {
   return {
     id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", model: t.model || "", account: t.account || "", acc: t.account || "", accKnown: !!t.account,
     mode: t.permissionMode || "default", project: t.project || null, pid: t.pid || null, alive: t.status !== "stopped", running: t.status === "running", started: t.createdAt || 0, term: true, status: t.status || "idle",
+    activity: t.activity || null,      // what runs beside the main turn (sub-agents, background jobs, monitors) when the server reports it: lib/detailsView.js runningNow
   };
 }
 

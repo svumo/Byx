@@ -219,3 +219,10 @@ test("minSize: a window is 280 x 220, a row adds widths and the 6 px lines and t
   assert.deepEqual(M.minSize({ d: "c", k: [{ d: "r", k: ["a", "b", "c"], s: [1, 1, 1] }, "d"], s: [1, 1] }), { w: 3 * 280 + 2 * 6, h: 2 * 220 + 6 }, "the widest row sets a stack's width");
   assert.deepEqual(M.minSize(null), { w: 0, h: 0 });
 });
+
+test("a window saved on the old Process tab shows the Overview (the end of which Process now is)", async () => {
+  const M = await lib("mux.js");
+  assert.deepEqual(M.panelOf("t1:process"), { id: "t1", tab: "context" });
+  assert.equal(M.tabOf(M.emptyMux(), "t1:process"), "context"); assert.equal(M.chatOf("t1:process"), "t1");
+  assert.deepEqual(M.panelOf("t1:files"), { id: "t1", tab: "files" });
+});

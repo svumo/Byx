@@ -19,15 +19,15 @@ const isChatId = (id) => isTermId(id) || isRemoteId(id) || !!panelOf(id);
 const PANEL_RE = /^(t\d{1,8}):(context|web|terminals|files|process)$/;
 /** The ref of chat `id`'s panel `tab` as a window holds it, or "" when that chat has no such panel. */
 export const panelRef = (id, tab) => (PANEL_RE.test(id + ":" + tab) ? id + ":" + tab : "");
-/** A panel ref -> { id: its chat, tab }; anything else -> null. */
-export function panelOf(ref) { const x = typeof ref === "string" ? PANEL_RE.exec(ref) : null; return x ? { id: x[1], tab: x[2] } : null; }
+/** A panel ref -> { id: its chat, tab }; anything else -> null. A window saved on the old Process tab shows the Overview, whose end it now is. */
+export function panelOf(ref) { const x = typeof ref === "string" ? PANEL_RE.exec(ref) : null; return x ? { id: x[1], tab: x[2] === "process" ? "context" : x[2] } : null; }
 /** The chat a window entry stands for: a panel ref's chat, else the id itself (what the page's route names). */
 export const chatOf = (id) => { const p = panelOf(id); return p ? p.id : id; };
 
 export const MUX_MAX = 4;          // windows
 export const TAB_MAX = 8;          // chats in one window
 /** The tabs of one window: the chat itself, then what the side panel offers (each one a full tab here, not a cramped panel). */
-export const WIN_TABS = [["chat", "Chat"], ["context", "Context"], ["web", "Browser"], ["terminals", "Terminals"], ["files", "Files"], ["process", "Process"]];
+export const WIN_TABS = [["chat", "Chat"], ["context", "Overview"], ["web", "Browser"], ["terminals", "Chats"], ["files", "Files"]];      // the old Process tab is the end of the Overview
 const TAB_IDS = WIN_TABS.map((t) => t[0]);
 
 export const emptyMux = () => ({ ids: [], groups: [], focus: "", tree: null, tabs: {}, preview: "" });

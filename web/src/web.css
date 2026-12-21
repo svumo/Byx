@@ -38,3 +38,18 @@
 .web--big { position: fixed; inset: 4vh 4vw; z-index: 60; background: var(--bg1); border: 1px solid var(--line2); border-radius: 14px; padding: 14px; box-shadow: 0 0 0 200vmax var(--scrim), 0 24px 60px color-mix(in srgb, var(--shade) calc(55% * var(--sh)), transparent); overflow: auto; }      /* the first shadow is the backdrop */
 .web--big { display: flex; flex-direction: column; }
 @media (prefers-reduced-motion: reduce) { .web-dot--agent, .ptab--busy::after { animation: none; } }
+
+/* the redesign (DetailsTry): no page open is one card (address box and Open), then the sign-in rule on one line; an open page has an X in its address row */
+.web-card { display: flex; flex-direction: column; gap: 12px; width: 100%; box-sizing: border-box; padding: 16px; border-radius: var(--r-l); background: var(--bg3); }
+.web-card-h { display: flex; align-items: center; gap: 10px; }
+.web-card-h b { display: block; font-size: 15px; }
+.web-card-h small { display: block; font-size: 12.5px; color: var(--tx2); }
+.web-card .web-empty-i { width: 36px; height: 36px; border-radius: 10px; background: var(--bg1); flex: none; }
+.web-card .web-start { flex-direction: row; }
+.web-card .web-start .field { flex: 1 1 auto; min-width: 0; height: 44px; background: var(--bg1); }
+.web-card .web-start .btn { height: 44px; padding: 0 16px; font-size: 14px; }
+.web-signin { display: flex; gap: 10px; align-items: flex-start; margin: 0; font-size: 12.5px; color: var(--tx2); }
+.web-signin-i { flex: none; display: inline-flex; color: var(--tx3); padding-top: 1px; }
+.web-x { flex: none; width: 32px; height: 32px; margin-left: 12px; }      /* set apart from the address field, so a tap meant for the field does not close the browser */
+.web-actions .btn { height: 40px; padding: 0 14px; font-size: 13.5px; }
+@media (max-width: 899px) { .web-x, .web-nav { width: 44px; height: 44px; } .web-bar .web-url { height: 44px; } .web-actions .btn { height: 44px; } }
