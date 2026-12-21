@@ -103,8 +103,9 @@ async function pageSetup(route, w, h, theme, cdp, made) {
   const waitFor = async (expr, ms = 8000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await ev(expr); if (v) return v; await sleep(120); } return v; };
   const P = { ev, move, click, key, waitFor, reload: () => load(() => S("Page.reload")), close: () => cdp.send("Target.closeTarget", { targetId }) };
   P.park = async () => { await move(Math.round(w * 0.7), Math.round(h * 0.6)); await sleep(150); };
-  P.dots = async (name) => { const rc = await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.ph-name'))"); await move(rc.x, rc.y); const d = await until(() => ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.pl'))"), (v) => v && v.w, "the dots button shows"); await click(d); return d; };
-  P.rclick = async (name) => click(await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.ph-name'))"), "right");
+  P.show = (name) => ev("(() => { __h.row(" + JSON.stringify(name) + ").scrollIntoView({ block: 'center' }); return true; })()");      // the Spaces can sit below the fold of the sidebar's list (taller rows on another system), under the footer
+  P.dots = async (name) => { await P.show(name); const rc = await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.ph-name'))"); await move(rc.x, rc.y); const d = await until(() => ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.pl'))"), (v) => v && v.w, "the dots button shows"); await click(d); return d; };
+  P.rclick = async (name) => { await P.show(name); return click(await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.ph-name'))"), "right"); };
   P.menu = async () => { await waitFor("!!document.querySelector('.menu')", 5000); return ev("__h.menu()"); };
   P.pick = async (label) => { const it = await settle(() => ev("__h.item(" + JSON.stringify(label) + ")"), (v) => v, 5000); assert.ok(it, "no menu item " + label + ": " + JSON.stringify(await ev("__h.menu()"))); await click(it); };
   P.colour = async (name, label, how = "dots") => { if (how === "dots") await P.dots(name); else await P.rclick(name); await P.pick("Colour"); await waitFor("document.querySelector('.menu-title')"); await P.pick(label); };
@@ -188,7 +189,7 @@ test("a space's menu: New chat, Colour, Rename, Delete (dots and right-click); R
 
 test("a desktop with a mouse, the hover rules really in force (hover: hover, pointer: fine): the colour menu and the custom colour picker open beside the Space row, from the dots, a right-click and the keyboard", { skip: SKIP, timeout: 150000 }, async () => {
   fresh();
-  const p = await page("#/new", 1280, 900, "dark");
+  const p = await page("#/new", 1280, 850, "dark");
   try {
     assert.equal(await p.ev("matchMedia('(hover: hover)').matches"), true, "the page really has hover");
     assert.equal(await p.ev("matchMedia('(pointer: fine)').matches"), true, "the page really has a fine pointer");
@@ -196,7 +197,7 @@ test("a desktop with a mouse, the hover rules really in force (hover: hover, poi
     for (const n of ["Alpha", "Beta", "Client"]) await p.newSpace(n);
     await p.park();
     assert.equal(await p.ev("getComputedStyle(__h.row('Client').querySelector('.pl')).display"), "none", "the dots button is hidden unless its row is hovered or has focus");
-    const rc = (await p.rowRect("Client"));
+    await p.show("Client"); const rc = (await p.rowRect("Client"));
     for (const how of ["dots", "right-click", "keyboard"]) {
       await p.park();
       if (how === "dots") { await p.dots("Client"); await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); }
@@ -249,10 +250,11 @@ test("a redraw while the menu is open: the colour menu and the custom colour pic
     await until(async () => savedSpaces(), (s) => s.some((e) => e.startsWith("k\t")), "a colour was picked from the keyboard");
     await until(() => p.focused(), (f) => f.cls === "ph-name" && f.inRow === "Client", "a keyboard pick: the focus is on the row's name button, not the page");
     // the same for a project head's colour menu (right-click or the context-menu key)
-    const proj = await p.ev("(() => { const r = [...document.querySelectorAll('.ph:not(.ph--space)')].find((x) => x.querySelector('.ph-t')); return r ? { name: r.querySelector('.ph-t').textContent, c: __h.c(r.querySelector('.ph-name')) } : null; })()");
+    const proj = await p.ev("(() => { const r = [...document.querySelectorAll('.ph:not(.ph--space)')].find((x) => x.querySelector('.ph-t')); if (r) r.scrollIntoView({ block: 'center' }); return r ? { name: r.querySelector('.ph-t').textContent, c: __h.c(r.querySelector('.ph-name')) } : null; })()");      // the taller sidebar top can put the head below a 900 px window
     assert.ok(proj, "the fake server has a project head");
     {
-      await p.click(proj.c, "right"); const pm = await p.menu(); assert.equal(pm.title, proj.name + ": colour");
+      await p.click(proj.c, "right"); const first = await p.menu(); assert.equal(first.title, proj.name);      // the short menu (Colour opens the colours as their own menu)
+      await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title') && document.querySelector('.menu-title').textContent.endsWith(': colour')"); const pm = await p.menu(); assert.equal(pm.title, proj.name + ": colour");
       await p.key("Escape", 27);
       const f = await until(() => p.focused(), (x) => x.cls === "ph-name" && x.inRow === proj.name, "a project head's colour menu: Escape puts the focus on the head's name button");
       assert.equal(f.tag, "BUTTON");

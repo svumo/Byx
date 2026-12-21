@@ -37,7 +37,7 @@ import { perFrame, layoutDrag } from "../lib/frame.js";
  * tabPrefs: which panel tabs each chat shows (lib/panelTabs.js; app.js: { get(), toggle(id, tab, show), reset(id), openSettings() }). A right click or long press on
  * the panel tab row, or its "⋯" button, opens ui/panelTabsMenu.js. A hidden tab that was showing gives way to Chat.
  */
-export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {}, pairAgain = null, tabPrefs = null, sessionOf = null, actions = null, refreshAttach = undefined }) {
+export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {}, pairAgain = null, tabPrefs = null, sessionOf = null, actions = null, refreshAttach = undefined, onTogglePanel = null, panelOpen = () => false }) {
   const hiddenOf = (id) => (tabPrefs ? hiddenFor(tabPrefs.get(), id) : []);
   const statsById = new Map();                  // each window's chat has its own context/cost numbers (the single chat's store.termStats holds one chat's)
   const scoped = (wid) => {
@@ -174,8 +174,15 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   const countEl = h("span", { class: "sub mux-bar-n" });
   const attachBtn = h("button", { class: "btn mux-attach", type: "button", title: "Open another chat in the focused window, or beside it", "aria-haspopup": "dialog",
     onClick: (e) => { if (mux) cb.onTabAdd(e.currentTarget, mux.focus); } }, icon("plus", 14), "Attach a chat");
+  // the details panel (app.js draws it at the right of the split, for the focused window's chat): the single chat's toggle, pressed while it shows
+  const panelBtn = onTogglePanel ? h("button", { class: "iconbtn mux-panel", type: "button", "aria-pressed": "false", "aria-keyshortcuts": "Control+Alt+B", onClick: () => onTogglePanel() }, icon("panel", 19)) : null;
+  const drawPanelBtn = () => {
+    if (!panelBtn) return;
+    const on = !!panelOpen(), label = (on ? "Hide" : "Show") + " details for the focused window";
+    panelBtn.classList.toggle("on", on); panelBtn.setAttribute("aria-pressed", String(on)); panelBtn.setAttribute("aria-label", label); panelBtn.title = label + " (Ctrl+Alt+B)";
+  };
   const bar = h("div", { class: "mux-bar" }, sidebarToggle(), h("div", { class: "mux-bar-h" }, h("h2", { class: "mux-bar-t" }, "Split view"), countEl),
-    h("div", { class: "mux-acts" }, attachBtn, h("button", { class: "btn mux-exit", type: "button", title: "Back to one chat (the focused one)", onClick: () => cb.onExit() }, "Exit split")));
+    h("div", { class: "mux-acts" }, attachBtn, h("button", { class: "btn mux-exit", type: "button", title: "Back to one chat (the focused one)", onClick: () => cb.onExit() }, "Exit split"), panelBtn));
   const grid = h("div", { class: "mux-grid" });
   const el = h("section", { class: "mux", "aria-label": "Split view of chats" }, bar, grid);
 
@@ -325,7 +332,10 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
       drawLayout(layoutOf(m));
       countEl.textContent = gs.length + (gs.length === 1 ? " window" : " windows") + " · drag a tab or a window onto any side of another to rearrange";
       for (const g of gs) drawWin(wins.get(g.u), st, g.active === m.focus);
+      drawPanelBtn();
     },
+    /** The details panel's "use in chat" (Files): the focused window's chat box, or the window showing that panel window's chat. */
+    insertFocused(text) { const f = mux && winOf(mux.focus), to = f && panelOf(f.id) ? winOf(chatOf(f.id)) : f; if (!to || isRemoteId(to.id)) return false; to.view.composer.insertText(text); cb.onTab(to.id, "chat"); return true; },
     hide() { for (const w of [...wins.values()]) release(w); mux = null; treeSig = ""; sized = []; grid.replaceChildren(); },
     focusWindow(id) { const w = winOf(id); if (w) w.view.focus(); },
     openIds: () => [...wins.values()].map((w) => w.id),

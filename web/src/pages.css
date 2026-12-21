@@ -1,0 +1,99 @@
+/* The list-and-detail page family (Fleet, Library): a header slot, tabs with counts, project chips, a list card and, from 1100 px, the picked item's detail beside it
+   (460 px). Below 1100 px one pane shows at a time: the detail is its own page with Back. Each page adds its own classes (fleet.css, library.css). */
+.tk-dim { color: var(--tx3); }
+.tk-hint { font-size: 12.5px; color: var(--tx3); line-height: 1.5; }
+a.tk-hint { text-decoration: none; }
+.tk-headslot { flex: none; }
+.tk-headslot .hd { flex-wrap: nowrap; }
+.tk-headslot .hd-t { flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: 1px; }      /* the note on its own line under the title */
+.tk-headslot .hd .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tk-headslot .acts { flex-wrap: nowrap; }
+.tk-load { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--r-pill); background: var(--bg2); color: var(--tx2); font-size: 12.5px; white-space: nowrap; }
+.tk-load .dot { width: 7px; height: 7px; }
+.tk-new .tk-new-s { display: none; }
+.tk-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 460px; gap: 16px; padding: 8px 20px 20px; }
+.tk-listcard, .tk-detail { min-height: 0; overflow-y: auto; background: var(--bg1); border: 1px solid var(--line); border-radius: 16px; }
+.tk-listcard { padding: 4px 8px 12px; }
+.tk-detail { padding: 18px 20px; }
+.tk-empty { margin: 40px auto; }
+
+/* groups: a header that folds (remembered), then rows */
+.tk-ghead { width: 100%; box-sizing: border-box; border: 0; background: none; cursor: pointer; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 6px 2px; font: 700 12.5px var(--font); color: var(--tx2); text-align: left; }
+.tk-ghead--needs { color: var(--warn); }
+.tk-gn { font-weight: 500; color: var(--tx3); }
+.tk-chev { display: flex; transform: rotate(-90deg); transition: transform .15s; }
+.tk-chev.open { transform: none; }
+.tk-row { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 12px; border-radius: var(--r-m); color: var(--tx); text-decoration: none; box-sizing: border-box; }
+.tk-row:hover { background: var(--bg2); }
+.tk-row.on { background: var(--accbg); }
+.tk-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.tk-main .wf-bar { margin-top: 3px; }
+.tk-title { font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tk-sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--tx3); }
+.tk-sub-t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* detail: state pill, kind, the big title, where it comes from, the note, the actions */
+.tk-pick { padding: 60px 10px; text-align: center; font-size: 14px; color: var(--tx3); }
+.tk-back { display: none; align-items: center; gap: 2px; align-self: flex-start; min-height: 44px; margin: -6px 0 4px -6px; padding: 0 10px 0 2px; color: var(--tx2); text-decoration: none; font-size: 14px; font-weight: 600; }
+.tk-back svg { transform: rotate(90deg); }
+.tk-back svg { transform: rotate(90deg); }
+.tk-dbody { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.tk-dmeta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tk-spill { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: var(--r-pill); font-size: 12.5px; font-weight: 700; background: var(--bg2); color: var(--tx2); }
+.tk-spill--needs { background: var(--warnbg); color: var(--warn); }
+.tk-spill--running { background: color-mix(in srgb, var(--live) 14%, transparent); color: var(--live); }
+.tk-spill--review { background: var(--accbg); color: var(--accl); }
+.tk-spill--failed { background: var(--errbg); color: var(--err); }
+.tk-dkind { font-size: 12.5px; color: var(--tx3); }
+.tk-dtitle { margin: 0; font-size: 21px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.tk-dwhere { font-size: 13px; color: var(--tx2); overflow-wrap: anywhere; }
+.tk-why { border-radius: var(--r-l); background: var(--warnbg); color: var(--tx); padding: 12px 14px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.tk-why--err { background: var(--errbg); }
+.tk-why--review { background: var(--accbg); }
+.tk-why--run { background: var(--bg2); }
+.tk-dacts { display: flex; gap: 8px; flex-wrap: wrap; }
+.tk-dacts > .btn { flex: none; min-height: 44px; padding: 0 18px; border-radius: var(--r-m); font-size: 14px; font-weight: 600; }
+.tk-dacts > .tk-later { padding: 0 14px; border-color: transparent; background: none; color: var(--tx3); }
+.tk-dacts > .btn { flex: none; min-height: 44px; padding: 0 18px; border-radius: var(--r-m); font-size: 14px; font-weight: 600; }
+.tk-dsec { margin: 6px 0 0; font-size: 12.5px; font-weight: 700; color: var(--tx2); }
+a.btn { text-decoration: none; }
+
+/* tabs with counts, project chips, the new button */
+.wf-new { height: 40px; padding: 0 14px; border-radius: var(--r-m); font-size: 14px; }
+.wf-tabs .tab { min-height: 44px; }
+.wf-tabs .tab-n { font-size: 12.5px; font-weight: 500; color: var(--tx3); }
+.wf-tabs .tab-n--warn { min-width: 18px; height: 18px; box-sizing: border-box; padding: 0 5px; border-radius: var(--r-pill); background: var(--warn); color: var(--on-warn); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.wf-pdot { flex: none; width: 8px; height: 8px; border-radius: 2px; }
+.wf-chips { display: flex; gap: 6px; overflow-x: auto; margin: 0 -12px; padding: 4px 12px; scrollbar-width: none; }
+.wf-chips::-webkit-scrollbar { display: none; }
+.wf-chip { position: relative; flex: none; height: 36px; padding: 0 12px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--bg1); color: var(--tx); display: inline-flex; align-items: center; gap: 6px; font: 600 13.5px var(--font); cursor: pointer; }
+.wf-chip::after { content: ""; position: absolute; inset: -4px 0; }
+.wf-chip.on { background: var(--tx); border-color: var(--tx); color: var(--bg0); }
+.wf-chip.on .wf-chip-n { color: inherit; opacity: .75; }
+.wf-chip-n { color: var(--tx3); font-weight: 500; }
+.wf-chip.on .wf-chip-n { color: inherit; opacity: .75; }
+
+/* widths: at 1100 and up the list and the detail sit side by side; below that one pane shows at a time (the detail is a page with Back) */
+@media (max-width: 1299px) { .tk-cols { grid-template-columns: minmax(0, 1fr) 400px; } }
+@media (max-width: 1099px) {
+  .tk-cols { grid-template-columns: minmax(0, 1fr); padding: 8px 12px 16px; }
+  .tk-detail { display: none; }
+  .tk-back { display: inline-flex; }
+}
+@media (max-width: 899px) {
+  .tk-headslot .hd { padding: 4px 10px 4px 4px; gap: 6px; }
+  .tk-headslot .hd h2 { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+  .tk-headslot .hd .sub, .tk-load { display: none; }
+  .tk-new .tk-new-l { display: none; }
+  .tk-new .tk-new-s { display: inline; }
+  .tk-listcard { border: 0; border-radius: 0; background: none; padding: 4px 0 90px; }
+  .tk-cols { padding: 0 8px; }
+  .tk-dtitle { font-size: 19px; }
+  .tk-dacts > .btn:not(.tk-later):not(.btn--danger) { flex: 1 1 0; min-width: 0; }
+  .tk-back { min-height: 44px; }
+}
+@media (max-width: 599px) {
+  .wf-tabs { padding: 0 6px; gap: 0; }
+  .wf-tabs .tab { flex: 1 1 auto; justify-content: center; gap: 5px; padding: 0 6px; font-size: 14px; }
+  .wf-tabs .tab.on { font-weight: 700; }
+}

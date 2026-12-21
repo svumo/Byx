@@ -128,10 +128,46 @@ if (KINDS) {
     t33: { ...kb, id: "t33", name: "No Auto chat", title: "No Auto chat", account: "work", model: "claude-sonnet-5-5", pid: 4133, sid: "k33", noAuto: true },
   });
 }
+// BYX_FAKE_LIBRARY=big: the Library at a large Library (for screenshots of the page): 49 skills found in three accounts (most of
+// them a vendor's family, attached nowhere), three projects with 100+ chats each, skills on everywhere, on a project and on single chats. Neutral names.
+const BIG_LIB = process.env.BYX_FAKE_LIBRARY === "big";
+const BIG_PROJECTS = [{ name: "byx", path: "C:\\work\\byx", branch: "main" }, { name: "web-shop", path: "C:\\work\\web-shop", branch: "main" }, { name: "docs-site", path: "C:\\work\\docs-site", branch: "main" }];
+if (BIG_LIB) {
+  const words = ["Fix the cart totals", "Tidy the header", "Release notes for 2.3", "Check the sign-in copy", "Speed up the search", "Sort the order list", "Add the export button", "Review the pricing page"];
+  let n = 1000;
+  for (const [proj, count] of [["byx", 135], ["web-shop", 110], ["docs-site", 104]]) for (let i = 0; i < count; i++) {
+    const id = "t" + n++, path_ = BIG_PROJECTS.find((x) => x.name === proj).path;
+    T_[id] = { id, name: words[i % words.length] + " " + (i + 1), cwd: path_, project: proj, account: "default", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", status: i < 2 ? "idle" : "stopped", needs: null, failure: null, live: i < 2, pid: i < 2 ? 5000 + n : null, turns: 2, sid: "s" + id, title: words[i % words.length] + " " + (i + 1), createdAt: t0(600 + i * 7), lastActiveAt: t0(60 + i * 7), items: [] };
+  }
+  const ACC = [{ kind: "user", root: ".claude" }, { kind: "user", root: ".claude-work" }, { kind: "user", root: ".claude-spare" }];
+  const vendor = ["amazon-bedrock", "aws-ai-ml", "aws-amplify", "aws-app-monetization", "aws-auth", "aws-billing-and-cost-management", "aws-cdk", "aws-cdk-blocks", "aws-cloudformation", "aws-compute", "aws-containers", "aws-database", "aws-deployment", "aws-iam", "aws-investigation", "aws-messaging-and-streaming", "aws-networking", "aws-observability", "aws-sdk-js-v3-usage", "aws-serverless", "aws-storage", "launch-with-aws", "signing-in-to-aws"];
+  const general = ["codebase-design", "diagnosing-bugs", "domain-modeling", "write-docs", "grill-handoff", "grilling", "handoff", "tidy-imports", "lint-fix", "resolving-merge-conflicts", "reverse-engineer-anything", "threat-model", "tldr", "ui-check", "spec-to-pr", "prototype", "tdd", "research", "writing-for-agents", "release-notes", "frontend-review"];
+  const own = ["release-checklist", "test-helper", "web-shop-intake", "web-shop-triage", "docs-site-links"];
+  const about = (id) => id.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) + ": what it does, in one line, as its SKILL.md says it.";
+  FAKE_LIB["/api/v2/skills"] = { ok: true, skills: [...vendor, ...general, ...own].slice(0, 49).map((id) => ({ id, name: id, description: about(id), sources: ACC })) };
+  FAKE_LIB["/api/v2/attachments"] = { ok: true, data: {
+    everywhere: [{ type: "skill", id: "tldr", mode: "on" }, { type: "skill", id: "spec-to-pr", mode: "on" }, { type: "skill", id: "handoff", mode: "on" }, { type: "skill", id: "grilling", mode: "on" }],
+    "project:byx": [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "release-checklist", mode: "on" }, { type: "skill", id: "handoff", mode: "off" }],
+    "project:web-shop": [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "web-shop-intake", mode: "on" }],
+    "project:docs-site": [{ type: "skill", id: "ui-check", mode: "on" }],
+    "chat:t1003": [{ type: "skill", id: "release-notes", mode: "on" }], "chat:t1140": [{ type: "skill", id: "release-notes", mode: "on" }],
+  } };
+}
 const MAX = 4, capacity = () => ({ running: Object.values(T_).filter((t) => t.live).length, max: MAX, tmux: true });
 let orphans = CAP ? [{ name: "byx-t9", pid: 7001, id: "t9" }] : [];
 const GUARD = DEMO ? {} : { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour", percent: 94, resetsAt: "", at: now, compacted: true, error: null } };
 const accounts = DEMO ? D.accounts.map((a) => ({ name: a.id, loggedIn: true })) : [{ name: "default", loggedIn: true },{ name: "work", loggedIn: true }, { name: "spare", loggedIn: true }, ...(KINDS ? [{ name: "cop", loggedIn: true, modes: ["plan", "default"] }, { name: "rt", loggedIn: true, modes: ["plan", "acceptEdits", "default"] }] : [])];      // the real server lists each account's own modes (v2/terminal-bridge.js accountRows)
+// BYX_FAKE_SERVERS=fleet (for screenshots of the Fleet page): SSH hosts as GET /api/servers sends them after checks (online with the system it found, offline with
+// the reason, one never checked), sorted into two folders the way the machine tree saves them (lib/fleetTree.js: "f" a folder, "i" a machine placed in one).
+const FLEET_SERVERS = [
+  { alias: "studio-pc", status: { state: "offline", error: "Unreachable (timed out)", at: now - 180e3, since: now - 7200e3, fails: 4, lastOk: now - 9000e3 } },
+  { alias: "studio-mac", status: null },
+  { alias: "test-box", status: { state: "online", os: "linux", claude: { installed: true, version: "2.1.4" }, at: now - 180e3 } },
+  { alias: "vm-host", status: { state: "online", os: "linux", claude: { installed: false }, at: now - 180e3 } },
+  { alias: "build-box", status: { state: "online", os: "windows", claude: { installed: true, version: "2.1.4" }, at: now - 360e3 } },
+  { alias: "old-nas", status: { state: "error", error: "could not tell what this host runs", at: now - 3600e3, lastOk: 0 } },
+];
+const FLEET_TREE = ["f\tf1\t\tLab", "f\tf2\t\tServers", "i\tssh:studio-pc\tf1", "i\tssh:studio-mac\tf1", "i\tssh:test-box\tf1", "i\tssh:vm-host\tf1", "i\tssh:build-box\tf2"];
 const usageAll = DEMO ? [] : [{ id: "default", kind: "claude", name: "default", pct5h: 94, resetAt: now + 3600e3, pct7d: 40, meters: [], suggest: { from: "default", to: "work", fromPct: 94, toPct: 31, reason: "default is at 94% of its 5h limit; work has 69% free" } }, { id: "work", kind: "claude", name: "work", pct5h: 31, resetAt: now + 5 * 3600e3, pct7d: 20, meters: [] }, { id: "spare", kind: "claude", name: "spare", pct5h: 78, resetAt: now + 4 * 3600e3, pct7d: 55, meters: [] }];
 
 // Server usage (v2/server-usage.js, the shapes of src/sysstats/types.ts): a fixed 8-core, 16 GiB Linux box, built from the fixed clock so every run draws the same page.
@@ -284,11 +320,14 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true, path: rel, status: e.status, text: rel === "web/src/ui/phoneTabs.js" ? DIFF : "@@ -1,2 +1,3 @@\n line one\n+a new line\n line two\n", truncated: false });
   }
   if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", color: "#8b7bff", default: true, who: "you@example.com" }, { id: "work", kind: "claude", color: "#5db8ff", default: false, who: "work@example.com" }, { id: "spare", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(KINDS ? [{ id: "cop", kind: "copilot", color: "#44cc88", default: false, who: "someone" }, { id: "rt", kind: "claude", color: "#e0a050", default: false, route: { provider: "Z.ai GLM", models: ["glm-5.3"] } }] : []), ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
-  if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}) } });
+  if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}), ...(process.env.BYX_FAKE_SERVERS === "fleet" ? { sidebar: { machineTree: FLEET_TREE } } : {}) } });
+  if (BIG_LIB && p === "/api/projects") return json(res, 200, { projects: BIG_PROJECTS });
   if (p === "/api/projects") return json(res, 200, EMPTY ? { projects: [] } : { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });
-  if (p === "/api/servers") return json(res, 200, { servers: process.env.BYX_FAKE_SERVERS === "1" ? [{ alias: "build-box" }, { alias: "lab-a" }, { alias: "lab-b" }] : [] });      // BYX_FAKE_SERVERS=1: three SSH hosts (test/v2-drag-browser.test.js drags them)
+  if (p === "/api/servers") return json(res, 200, { servers: process.env.BYX_FAKE_SERVERS === "1" ? [{ alias: "build-box" }, { alias: "lab-a" }, { alias: "lab-b" }] : process.env.BYX_FAKE_SERVERS === "fleet" ? FLEET_SERVERS : [] });      // BYX_FAKE_SERVERS=1: three SSH hosts (test/v2-drag-browser.test.js drags them); =fleet: the Fleet page's hosts, checked and not
+  if (p === "/api/servers/detail") { const alias = new URL(req.url, "http://x").searchParams.get("alias"), sv = FLEET_SERVERS.find((x) => x.alias === alias); return json(res, sv ? 200 : 404, sv ? { ok: true, server: { host: alias + ".lan", user: "me" }, status: sv.status, history: [] } : { ok: false, error: "no such host" }); }
+  if (p === "/api/servers/check" && req.method === "POST") return json(res, 200, { ok: true });
   // BYX_FAKE_LIBRARY=1: a filled Library (R15 screenshots): skills, MCP servers, agents, commands and prompts with neutral names. Off by default (parity shots unchanged).
-  if (process.env.BYX_FAKE_LIBRARY === "1" && FAKE_LIB[p]) return json(res, 200, FAKE_LIB[p]);
+  if ((process.env.BYX_FAKE_LIBRARY === "1" || BIG_LIB) && FAKE_LIB[p]) return json(res, 200, FAKE_LIB[p]);
   if (p === "/api/v2/attachments") return json(res, 200, { ok: true, data: {} });
   if (p === "/api/v2/skills") return json(res, 200, { ok: true, skills: [] });
   // The usage guard (terminal-guard.js): t1's account is at 94%, the chat is compacted, and the guard waits in phase `choose`.

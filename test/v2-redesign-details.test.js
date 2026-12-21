@@ -212,7 +212,7 @@ test("default width 320 (spec 6.3); the server still accepts any saved width in 
 test("the drawer below 1100 px: Details opens it, Esc (not one a menu took), the scrim and its X close it; the focus goes in and back; Tab stays inside", () => {
   const app = src("app.js"), css = src("details.css");
   assert.match(app, /const narrowPanel = matchMedia\("\(max-width: 1099px\)"\)/);
-  assert.match(app, /onTogglePanel = \(\) => \{ if \(narrowPanel\.matches\) setSheet\(!sheet\); else togglePanel\(\); \}/, "the header's Details button opens and closes it");
+  assert.match(app, /onTogglePanel = \(\) => \{ if \(narrowPanel\.matches\) setSheet\(!sheet\); else if \(inSplit\(\)\) toggleSplitPanel\(\); else togglePanel\(\); \}/, "the header's Details button opens and closes it (the split view's own button: its own remembered switch)");
   assert.match(app, /e\.key === "Escape" && sheet && !e\.defaultPrevented\) \{ setSheet\(false\)/, "Esc closes it unless a menu or sheet on top took the key");
   assert.match(app, /if \(v\) \{ if \(!shownPanel\.focusTabs\(\)\)/, "opening moves the focus to the chosen tab (the panel on screen: this computer's chat, or a Linked Server's)");
   assert.match(app, /const back = sheetFrom && sheetFrom\.isConnected[^;]*: detailsButton\(\)/, "closing gives the focus back to the Details button");

@@ -9,6 +9,32 @@ export function setProjectColors(lay, list) { map = colorMap(lay || {}); project
 export const projColor = (pathOrName) => colorFor(map, projects, pathOrName) || "var(--proj)";
 /** The colour the person picked for the project (#rrggbb), or null when it has the default. */
 export const projColorSet = (pathOrName) => colorFor(map, projects, pathOrName);
+/** The project a Memory hub belongs to, or null. A hub is named after the folder its sessions started in (Claude Code's slug: every character that is
+ * not a letter or digit becomes "-"), often on another machine, so it is inferred, first match wins:
+ *   1. the project whose folder slugs to the hub's name (the same folder here)
+ *   2. a project whose folder name ends the hub's name after a "-" (another machine's path: ...-github-my-app), the longest such name
+ *   3. a project whose name is the hub's title (any case)
+ *   4. a project whose folder name equals the hub folder's last part, ignoring case and - _ . (sunny-side -> sunnyside)
+ *   5. a project whose name starts with the hub folder's last part and a "-" (inbox -> inbox-node)
+ *   6. a project whose folder name appears whole inside the hub's name (Local-Sites-shopsite-local-app -> shopsite), the longest such name
+ * General folders (a home, Desktop, Documents/github) match nothing: their last part is not a project's. */
+export function projectForHub(id, title) {
+  const slug = (s) => String(s || "").replace(/[^A-Za-z0-9]/g, "-"), flat = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const hid = String(id || ""), t = String(title || "").toLowerCase(), ps = projects.filter((p) => p && p.path);
+  const base = (p) => String(p.path).replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+  const exact = ps.find((p) => slug(p.path) === hid); if (exact) return exact;
+  const tail = (b) => { const s = slug(b).toLowerCase(); return s.length > 2 && hid.toLowerCase().endsWith("-" + s) ? s : ""; };
+  const byTail = ps.filter((p) => tail(base(p))).sort((x, y) => base(y).length - base(x).length)[0]; if (byTail) return byTail;
+  const byName = ps.find((p) => String(p.name || "").toLowerCase() === t); if (byName) return byName;
+  const last = hid.replace(/^.*-(?:github|Documents|projects|src|code|Desktop)-/i, "").toLowerCase();
+  const same = ps.find((p) => last.length > 2 && flat(base(p)) === flat(last)); if (same) return same;      // sunny-side -> sunnyside
+  const pre = ps.find((p) => last.length > 2 && flat(base(p)).startsWith(flat(last)) && slug(base(p)).toLowerCase().startsWith(last + "-")); if (pre) return pre;
+  const inside = ps.filter((p) => { const s = slug(base(p)).toLowerCase(); return s.length > 3 && ("-" + hid.toLowerCase() + "-").includes("-" + s + "-"); })
+    .sort((x, y) => base(y).length - base(x).length)[0];
+  return inside || null;
+}
+/** A project's folder by its name ("" when there is no project of that name): what its colour is saved under. */
+export function projPath(name) { const p = projects.find((x) => x && x.name === name && x.path); return p ? p.path : ""; }
 /** The name of the project a folder belongs to (the longest match), or "" when it is in none. */
 export function projName(pathOrName) {
   const v = String(pathOrName || ""), n = normPath(v); if (!n) return "";

@@ -236,3 +236,64 @@ test("a tab a build adds: only when featureOn(its gate) says so, with its own la
     } finally { p.bits.restore(); }
   }
 });
+
+test("memory: the note has an Edit | Preview toggle; Preview draws the markdown with its front matter apart, links to other notes open them, the choice is remembered", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "claudeMemory.js"), "utf8");
+  assert.match(src, /"byx\.v2\.mem\.view"/);
+  assert.match(src, /\["edit", "Edit"\], \["preview", "Preview"\]/);
+  assert.match(src, /renderMarkdown\(h, md,/);
+  assert.match(src, /canPreview = !note\.isNew && !conflict/);
+  assert.match(src, /pickNote\(hit\.file, false\)/);
+  const css = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "memory.css"), "utf8");
+  assert.match(css, /\.mm-vbtn \{ min-height: 44px; \}/);
+});
+
+test("memory: a project's colour is set from here too (right click a project, or the Colour button by its name), through the same menu as the sidebar", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "claudeMemory.js"), "utf8");
+  assert.match(src, /import \{ projectColourMenu \} from "\.\/projColourMenu\.js"/);
+  assert.match(src, /onContextmenu: \(e\) => \{ if \(colourPath\(x\)\)/);
+  assert.match(src, /class: "mm-colour"/);
+  const menuSrc = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "projColourMenu.js"), "utf8");
+  assert.match(menuSrc, /colourMenu\(anchor, \{ title: name \+ ": colour"/); assert.match(menuSrc, /setProjectColor\(lay, path, hex \|\| null\)/);
+  const app = fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
+  assert.match(app, /createClaudeMemory\(\{ layout: \(\) => store\.get\(\)\.sidebar, setLayout:/);
+});
+
+test("memory: every project hub can take a colour: a hub matched to a Byx project (by its folder's slug, the folder's last part or the name) shares the project's; any other keeps its own", async () => {
+  const m = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "projColor.js")).href);
+  m.setProjectColors({ projectColors: ["/home/u/projects/Byx=#158276", "memory-hub:inbox=#c2468f"] }, [{ name: "Byx", path: "/home/u/projects/Byx" }, { name: "my-app", path: "/home/u/projects/my-app" }]);
+  assert.equal(m.projectForHub("-home-u-projects-Byx", "Byx").path, "/home/u/projects/Byx", "the same folder");
+  assert.equal(m.projectForHub("C--Users-me-Documents-github-my-app", "my-app").path, "/home/u/projects/my-app", "another machine's copy of the folder");
+  assert.equal(m.projectForHub("x", "BYX").path, "/home/u/projects/Byx", "by name, any case");
+  assert.equal(m.projectForHub("inbox", "inbox"), null);
+  assert.equal(m.projColor("memory-hub:inbox"), "#c2468f", "a hub that is not a project keeps its own colour");
+  const src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "claudeMemory.js"), "utf8");
+  assert.match(src, /"memory-hub:" \+ x\.id/);
+});
+
+test("memory: a hub's project is inferred from another machine's folder names (renamed copies, prefixes, a project inside a longer path)", async () => {
+  const m = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "projColor.js")).href);
+  m.setProjectColors({}, ["Byx", "inbox-node", "shopsite", "sunnyside"].map((n) => ({ name: n, path: "/home/u/projects/" + n })));
+  const of = (id) => (m.projectForHub(id, id) || {}).name || "";
+  assert.equal(of("C--Users-me-Documents-github-inbox"), "inbox-node");
+  assert.equal(of("C--Users-me-Documents-github-sunny-side"), "sunnyside");
+  assert.equal(of("C--Users-me-Local-Sites-shopsite-local-app-public"), "shopsite");
+  assert.equal(of("C--Users-me-Documents-github"), "", "a general folder is no project");
+  assert.equal(of("C--Users-me-Desktop"), "");
+});
+
+test("memory preview: a link to another note in the folder opens that note; other links to files are plain text, and an address with a path, a scheme or .. is never a link", async () => {
+  const text = "# Index\n\nSee [the tone note](tone.md) and [a site](https://example.test/a).\n\n[up](../secret.md) [dir](sub/tone.md) [js](javascript:alert(1)) [data](data:text/html,x.md) [abs](/etc/x.md)\n";
+  const p = await page({ text }), raf = globalThis.requestAnimationFrame; globalThis.requestAnimationFrame = (f) => setTimeout(f, 0);
+  try {
+    await openInvoice(p);
+    globalThis.localStorage = { getItem: (k) => (k === "byx.v2.mem.view" ? "preview" : null), setItem() {}, removeItem() {} };      // the page remembers the choice here
+    click(btn(p.el, "Preview")); await settle();
+    const links = () => [...p.el.querySelectorAll(".mm-md a")];
+    assert.deepEqual(links().map((a) => a.getAttribute("href")), ["tone.md", "https://example.test/a"], "only the note link and the https link are links");
+    assert.equal(links()[0].getAttribute("target"), null, "a note link stays in the page");
+    assert.match(p.el.querySelector(".mm-md").textContent, /up.*dir.*js.*data.*abs/, "the others show as plain words");
+    click(links()[0]); await settle();
+    assert.equal(p.el.querySelector(".mm-edcard .det-h b").textContent, "Tone", "the linked note is open");
+  } finally { p.bits.restore(); if (raf) globalThis.requestAnimationFrame = raf; else delete globalThis.requestAnimationFrame; }
+});

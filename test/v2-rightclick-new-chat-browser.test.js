@@ -140,7 +140,7 @@ const spaceChip = async (p) => (await p.ev(CHIPS)).find((c) => c.startsWith("Spa
 const chipIs = async (p, want, why) => { await p.waitFor("(" + CHIPS + ").includes(" + JSON.stringify(want) + ")", 5000); assert.equal(await spaceChip(p), want, why); };
 const chooseSpace = async (p, label) => { await p.click(await p.ev(at(".hero-ctx button", "Space:")), 0); await pick(p, label); await chipIs(p, label === "No space" ? "Space: none" : "Space: " + label); };
 
-test("every right-click menu starts with New chat: a chat, a project, a Space and each section heading", { skip: SKIP, timeout: 120000 }, async () => {
+test("a chat and a Space start with New chat, a project with New chat here, and a section heading with its own actions then Collapse all and Expand all", { skip: SKIP, timeout: 120000 }, async () => {
   const p = await page("#/sessions/t6");
   try {
     const chat = await openMenu(p, ".sb-block--recent .srow", "Create probe");
@@ -149,19 +149,17 @@ test("every right-click menu starts with New chat: a chat, a project, a Space an
     assert.ok(await p.waitFor(at(workRow()), 5000), "a chat row shows in Work");
     assert.equal((await openMenu(p, workRow()))[0], "New chat");
     const head = await openMenu(p, ".sb-block--projects .ph .ph-t", "byx");
-    assert.equal(head[0], "New chat"); assert.ok(head.includes("Default") && head.includes("Teal"), "the colours stay below it: " + head);
+    assert.deepEqual(head, ["New chat here", "Colour"], "a project's menu is short; Colour opens the colours as their own menu");
     assert.deepEqual(await openMenu(p, ".ph--space .ph-t", "Work"), ["New chat", "Colour", "Rename", "Delete"]);
     const secs = await p.ev("[...document.querySelectorAll('.sb-sec:not(.sb-sec--bare)')].map((s) => s.className.split(' ').pop())");      // the chat list on top has no heading of its own (the redesign)
     assert.ok(secs.length >= 3, "several section headings: " + secs);
-    for (const s of secs) assert.deepEqual(await openMenu(p, "." + s + " .sec-title"), ["New chat", "Collapse all", "Expand all"], s);
+    for (const s of secs) { const m = await openMenu(p, "." + s + " .sec-title"); assert.deepEqual(m.slice(-2), ["Collapse all", "Expand all"], s); assert.ok(!m.includes("New chat"), s + ": " + m); }      // a head's own actions (New space, New project, Live only, Reorder) come first
     assert.ok(await p.ev(MENU_IN_VIEW), "the menu is on screen");
     // the old entries still work
     await pick(p, "Collapse all");
     assert.ok(await p.waitFor("(" + "[...document.querySelectorAll('.sb-sec .sec-toggle')].map((x) => x.getAttribute('aria-expanded'))" + ").every((v) => v === 'false')", 5000), "Collapse all folds every section");
     await openMenu(p, ".sb-sec--projects .sec-title"); await pick(p, "Expand all");
     assert.ok(await p.waitFor("(" + "[...document.querySelectorAll('.sb-sec .sec-toggle')].map((x) => x.getAttribute('aria-expanded'))" + ").every((v) => v === 'true')", 5000), "Expand all opens them");
-    await openMenu(p, ".sb-sec--projects .sec-title"); await pick(p, "New chat");
-    await hashIs(p, /^#\/new\?fresh=[^&]+$/, "a section heading's New chat is a fresh one");
   } finally { await p.close(); }
 });
 
@@ -195,11 +193,11 @@ test("a Space picked on one visit does not follow the next: the link's Space is 
   const p = await page("#/sessions/t6");
   try {
     // (1) a project's New chat, Work chosen on the chip, started; the project's New chat again reads none and saves nothing
-    await openMenu(p, ".sb-block--projects .ph .ph-t", "byx"); await pick(p, "New chat");
+    await openMenu(p, ".sb-block--projects .ph .ph-t", "byx"); await pick(p, "New chat here");
     await hashIs(p, /^#\/new\?project=/); await chipIs(p, "Space: none");
     await chooseSpace(p, "Work");
     const first = await send(p, "into Work by the chip"); assert.ok(first.hash.startsWith("#/sessions/"), first.hash);
-    await openMenu(p, ".sb-block--projects .ph .ph-t", "byx"); await pick(p, "New chat");
+    await openMenu(p, ".sb-block--projects .ph .ph-t", "byx"); await pick(p, "New chat here");
     await chipIs(p, "Space: none", "the second visit by the same link reads the link, which has no Space");
     const second = await send(p, "no Space asked for"); const id2 = (second.hash.match(/^#\/sessions\/([^?]+)/) || [])[1];
     assert.ok(id2 && !second.spaces.some((x) => x.startsWith("c|" + id2 + "|")), "the second chat is in no Space: " + second.spaces);

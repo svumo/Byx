@@ -90,7 +90,7 @@ export function start(root) {
     mux: readMux(ls.get("byx.v2.mux", "")),             // the split view: which chats are open side by side (lib/mux.js), kept per browser
     panelTabs: readPanelTabs(ls.get(PANEL_TABS_KEY, "")),   // which panel tabs each chat shows (lib/panelTabs.js): saved on the server per login like the sidebar, cached here for the first paint
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
-    account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", connLost: false, panel: ls.get("byx.v2.panel", "1") === "1",
+    account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", connLost: false, panel: ls.get("byx.v2.panel", "1") === "1", splitPanel: ls.get("byx.v2.splitPanel", "0") === "1",
     mode: transportMode() === "desktop" ? "desktop" : "server", linked: false, deviceName: "", features: [],      // Byx Desktop or a Server's Web console (spec 2); linked: Desktop has a Linked Server (the sidebar's Link card); features: the engine's private capabilities (spec 4, empty in public)
     updateRing: "",      // Byx Desktop: the newer version waiting that nobody has looked at (lib/updateNotice.js): the What's new bolt rings while it is set, "" otherwise
     linkRequests: [],      // a Server's Web console: Byx Desktops waiting to link (lib/linkRequests.js: the banner, the Settings badge)
@@ -261,13 +261,16 @@ export function start(root) {
   const openAttach = (session, tab, project) => openAttachPicker({ ws, getState: () => store.get(), session, tab, project, onApplied: refreshAttach });
   setAttachOpener(openAttach);      // the composer's "+ Attach" (R9)
   const panelActions = createPanelActions({ ws, bus, nav });      // the details panel's Compact now, Carry on, New chat in this folder and Copy path
-  const panel = createPanel({ openAttach, useFile: (rel) => views.term.composer.insertText(atPath(rel)), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, tabPrefs, actions: panelActions, refreshAttach });
+  const inSplit = () => app.classList.contains("app--mux");      // the panel follows the split view's focused window (its Files' "use in chat" goes there too)
+  const panel = createPanel({ openAttach, useFile: (rel) => { if (inSplit()) views.mux.insertFocused(atPath(rel)); else views.term.composer.insertText(atPath(rel)); }, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, tabPrefs, actions: panelActions, refreshAttach });
   const togglePanel = () => { const v = !store.get().panel; ls.set("byx.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
+  // the split view has its own switch for the panel (off until turned on there; remembered apart from the single chat's)
+  const toggleSplitPanel = () => { const v = !store.get().splitPanel; ls.set("byx.v2.splitPanel", v ? "1" : "0"); store.set({ splitPanel: v }); };
   // Below 1100px the details panel is a slide-over (not remembered: a narrow window must not open with the chat covered): the same button opens it, the scrim, Esc or X close it.
   const narrowPanel = matchMedia("(max-width: 1099px)"); let sheet = false, sheetFor = null;
   // R10: opening moves the focus into the drawer (its chosen tab); closing gives it back to the Details button that opened it (the header redraws it, so it is found again).
   let sheetFrom = null;
-  const detailsButton = () => main.querySelector('.chd-acts button[aria-expanded], button[aria-label^="Details"]');
+  const detailsButton = () => main.querySelector('.chd-acts button[aria-expanded], button[aria-label^="Details"], .mux-panel');
   const setSheet = (v) => {
     if (sheet === v) return;
     if (v) sheetFrom = document.activeElement;
@@ -276,17 +279,18 @@ export function start(root) {
     const back = sheetFrom && sheetFrom.isConnected && !shownPanel.el.contains(sheetFrom) ? sheetFrom : detailsButton(); sheetFrom = null;
     if (back && back.focus) back.focus();
   };
-  const onTogglePanel = () => { if (narrowPanel.matches) setSheet(!sheet); else togglePanel(); };
+  const onTogglePanel = () => { if (narrowPanel.matches) setSheet(!sheet); else if (inSplit()) toggleSplitPanel(); else togglePanel(); };
   let lastStats = "";
   const views = {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
     synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
     fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, sessionOf, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), onProjects: (list) => store.set({ projects: list }) }),
     term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
-    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs, actions: panelActions, refreshAttach }),      // the Context tab reads these; an update that changed nothing does not redraw the app
+    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs, actions: panelActions, refreshAttach,
+      onTogglePanel: () => onTogglePanel(), panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().splitPanel) }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced(), setLayout: (p) => setLayout(p), machines: machineActions }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), sessionOf }),
-    memory: createClaudeMemory(),
+    memory: createClaudeMemory({ layout: () => store.get().sidebar, setLayout: (p) => setLayout(p) }),      // layout: Memory sets a project's colour too
     changelog: createChangelog({ updates }),
     soon: createPlaceholder(),
     srv: createServerPage({ getState: () => store.get(), tokenFor, storage: localStorage, onChanged: (o) => srvPages.refresh(o), nav, theme: resolved }),      // a Linked Server's own page (Byx Desktop)
@@ -492,9 +496,12 @@ export function start(root) {
     sidebar.draw(viewState());
     // The right panel is the terminal chat's: drawn from its summary (termAsSession) and the server's terminal and browser status.
     const rp = key === "remote" ? views.remote.panel() : null;      // a chat on a Linked Server, open here: its panel is drawn from that Server's summaries
-    const tpanel = key === "term" ? terminalPanelData(st, r.id) : rp ? rp.td : null;
+    // the split view: the focused window's chat (a panel window counts as its chat; a chat on a Linked Server has no panel here)
+    const muxChat = key === "mux" ? muxChatOf(st.mux.focus) : "";
+    const tpanel = key === "term" ? terminalPanelData(st, r.id) : rp ? rp.td : muxChat ? terminalPanelData(st, muxChat) : null;
     usePanel(rp ? rpanel : panel);
-    const showPanel = !!tpanel && st.panel;
+    const showPanel = !!tpanel && (key === "mux" ? !!st.splitPanel : st.panel);
+    app.classList.toggle("app--mux", key === "mux");
     if (sheet && sheetFor == null) sheetFor = r.id;                             // opened on this chat
     if (sheet && (!tpanel || sheetFor !== r.id)) sheet = false;                  // another chat or another page: the slide-over closes
     if (!sheet) sheetFor = null;
@@ -503,7 +510,11 @@ export function start(root) {
     const lay = readLayout(st.sidebar);
     setWidthVar(app, "--sidebar-w", lay.width); setWidthVar(app, "--panel-w", lay.panelWidth);
     app.classList.toggle("app--sb-off", lay.hidden); rzSidebar.set(lay.width); rzPanel.set(lay.panelWidth);
-    if (showPanel || sheetOn) { if (rp) rpanel.draw(rp.st, rp.session, rp.td); else panel.draw(st, tpanel.session, tpanel); }
+    if (showPanel || sheetOn) {
+      if (rp) rpanel.draw(rp.st, rp.session, rp.td);
+      else if (muxChat) { const t = chatRow(st, muxChat).title; panel.draw(st, t ? { ...tpanel.session, name: t } : tpanel.session, tpanel); }      // the name the window's tab shows (a renamed chat too)
+      else panel.draw(st, tpanel.session, tpanel);
+    }
     const tsum = key === "term" || key === "mux" ? st.v2terms.find((t) => t.id === r.id) : null;
     const rsum = key === "remote" || key === "mux" ? findRemote(st.machines, r.id) : null;
     const earlier = key === "earlier" ? (st.earlierChats || []).find((c) => c.id === r.id) : null;

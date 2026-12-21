@@ -416,18 +416,19 @@ test("colours: a project head's menu and a space's offer the same colours, each 
     const NAMES = ["Teal", "Green", "Blue", "Violet", "Pink", "Red", "Orange", "Yellow", "Slate"];
     const items = () => document.body.querySelectorAll(".menu button"), text = (b, s) => (b.querySelector(s) || { textContent: "" }).textContent;
     const labels = () => items().map((b) => text(b, ".menu-l")), customs = () => items().filter((b) => text(b, ".menu-l") === "Custom").map((b) => text(b, "small"));
-    const openProject = () => r.el.querySelectorAll(".sb-block--projects .ph").find((x) => /demo-app/.test(x.textContent)).dispatchEvent(dom.makeEvent("contextmenu"));
+    const tick = () => new Promise((res) => setTimeout(res, 0));
+    const openProject = async () => { r.el.querySelectorAll(".sb-block--projects .ph").find((x) => /demo-app/.test(x.textContent)).dispatchEvent(dom.makeEvent("contextmenu")); click(menuItem("Colour")); await tick(); };
     const openSpaceColour = (name) => { click(spaceRow(r.el, name).querySelector(".pl")); click(menuItem("Colour")); };
     const picker = () => document.body.querySelector(".pc-pick");
     const choose = (hex) => { const inp = picker(); inp.value = hex; inp.dispatchEvent(dom.makeEvent("change")); };
     // a project head: the same list as a space, saved in projectColors only
-    openProject();
+    await openProject();
     assert.equal(document.body.querySelector(".menu-title").textContent, "demo-app: colour");
-    assert.deepEqual(labels(), ["New chat", ...NAMES, "Custom", "Custom", "Custom colour…", "Default"]);
+    assert.deepEqual(labels(), [...NAMES, "Custom", "Custom", "Custom colour…", "Default"]);
     assert.deepEqual(customs(), ["#654321", "#123abc"], "the projects' custom colours, then the spaces'");
     click(menuItem("Red"));
     assert.deepEqual(r.layoutCalls.at(-1), { projectColors: ["/w/notes=#654321", "/w/demo-app=#ef5b5b"] });
-    openProject(); click(menuItem("Default"));
+    await openProject(); click(menuItem("Default"));
     assert.deepEqual(r.layoutCalls.at(-1), { projectColors: ["/w/notes=#654321"] });
     // a space: the project's custom colour is offered, and the picker starts from the colour now (or the accent) and is gone after the choice
     openSpaceColour("Plain"); assert.deepEqual(customs(), ["#654321", "#123abc"]);
@@ -480,7 +481,7 @@ test("spaces: Fleet's folders never show as spaces, and placing a chat never wri
 const menuLabels = () => document.body.querySelectorAll(".menu button").map((b) => b.querySelector(".menu-l").textContent);
 const newChatCalls = () => { const calls = []; return { calls, f: (...a) => { calls.push(a); } }; };
 
-test("New chat menus: every section head lists New chat, Collapse all, Expand all; New chat opens a fresh one", async (t) => {
+test("Section menus: every section head lists its own actions first (Spaces: New space; Projects: New project, Live only, Reorder), then Collapse all, Expand all", async (t) => {
   const restore = dom.install(), nc = newChatCalls();
   const P = Object.getPrototypeOf(document.createElement("div"));
   if (!("closest" in P)) { P.closest = function (sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; }; t.after(() => { delete P.closest; }); }
@@ -492,12 +493,12 @@ test("New chat menus: every section head lists New chat, Collapse all, Expand al
     for (let i = 0; i < count; i++) {
       const head = heads()[i];      // the sidebar is drawn again after each pick
       head.dispatchEvent(dom.makeEvent("contextmenu", { bubbles: true }));
-      assert.deepEqual(menuLabels(), ["New chat", "Collapse all", "Expand all"], head.querySelector(".sec-title").textContent);
+      const title = head.querySelector(".sec-title").textContent;
+      const own = title === "Spaces" ? ["New space"] : title === "Projects" ? ["New project", "Live only", "Reorder"] : [];
+      assert.deepEqual(menuLabels(), [...own, "Collapse all", "Expand all"], title);
       click(menuItem("Expand all"));
     }
-    heads()[0].dispatchEvent(dom.makeEvent("contextmenu", { bubbles: true }));
-    click(menuItem("New chat"));
-    assert.deepEqual(nc.calls, [[""]], "a fresh New chat, in no project and no space");
+    assert.deepEqual(nc.calls, [], "no section menu starts a chat");
   } finally { r.bits.restore(); restore(); }
 });
 
@@ -515,14 +516,14 @@ test("New chat menus: a Space's menu (right click and the ... button) starts wit
   } finally { r.bits.restore(); restore(); }
 });
 
-test("New chat menus: a project head offers New chat above the colours", async () => {
+test("New chat menus: a project head offers New chat here, then Colour, which opens the colours as their own menu", async () => {
   const restore = dom.install(), nc = newChatCalls();
   const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [] }, newChat: nc.f }));
   try {
     const head = r.el.querySelectorAll(".sb-block--projects .ph").find((x) => x.querySelector(".ph-t").textContent === "demo-app");
     head.dispatchEvent(dom.makeEvent("contextmenu"));
-    assert.equal(menuLabels()[0], "New chat"); assert.ok(menuLabels().includes("Default"), "the colours stay");
-    click(menuItem("New chat"));
+    assert.deepEqual(menuLabels(), ["New chat here", "Colour"], "a short menu, not a long list of colours");
+    click(menuItem("New chat here"));
     assert.deepEqual(nc.calls, [["/w/demo-app"]]);
   } finally { r.bits.restore(); restore(); }
 });
@@ -536,7 +537,7 @@ test("New chat menus: a heading Byx has no folder for (a project that is not in 
     const head = r.el.querySelectorAll(".sb-block--projects .ph").find((x) => x.querySelector(".ph-t").textContent === "ghost");
     assert.ok(head, "the heading shows");
     head.dispatchEvent(dom.makeEvent("contextmenu"));
-    assert.equal(menuLabels().includes("New chat"), false);
+    assert.equal(menuLabels().includes("New chat here"), false, "no New chat here");
     assert.equal(head.querySelector(".pl"), null, "and no + either");
     assert.deepEqual(nc.calls, []);
   } finally { r.bits.restore(); restore(); }

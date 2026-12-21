@@ -6,13 +6,18 @@
 const INLINE = /(`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)|https?:\/\/[^\s<>()\[\]]*[^\s<>()\[\].,;:!?'"]|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|(?<![\w*])\*(?![\s*])[^*\n]*?[^\s*]\*(?![\w*])|(?<![\w_])_(?![\s_])[^_\n]*?[^\s_]_(?![\w_]))/;
 const SAFE_HREF = /^(https?:\/\/|mailto:)/i;
 
-export function parseInline(text) {
+// A link to another note in the same folder ([x](other.md), nothing else in the address: no path, no scheme, no "..") when the caller asks for them
+// (opts.noteLinks): the Memory preview opens those itself. Anywhere else such a link stays plain text.
+const NOTE_HREF = /^[A-Za-z0-9][\w.-]*\.md$/i;
+
+export function parseInline(text, opts) {
+  const notes = !!(opts && opts.noteLinks);
   return String(text).split(INLINE).filter((t) => t !== "" && t !== undefined).map((t) => {
     if (t.length > 2 && t.startsWith("`") && t.endsWith("`")) return { t: "code", v: t.slice(1, -1) };
     if (t.length > 4 && ((t.startsWith("**") && t.endsWith("**")) || (t.startsWith("__") && t.endsWith("__")))) return { t: "b", v: t.slice(2, -2) };
     if (t.length > 4 && t.startsWith("~~") && t.endsWith("~~")) return { t: "s", v: t.slice(2, -2) };
     const link = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(t);
-    if (link) return SAFE_HREF.test(link[2]) ? { t: "a", v: link[1], href: link[2] } : { t: "text", v: link[1] };
+    if (link) return SAFE_HREF.test(link[2]) || (notes && NOTE_HREF.test(link[2]) && !link[2].includes("..")) ? { t: "a", v: link[1], href: link[2] } : { t: "text", v: link[1] };
     if (/^https?:\/\//i.test(t)) return { t: "a", v: t, href: t };
     if (t.length > 2 && ((t[0] === "*" && t.endsWith("*")) || (t[0] === "_" && t.endsWith("_")))) return { t: "i", v: t.slice(1, -1) };
     return { t: "text", v: t };
@@ -28,10 +33,10 @@ const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const ITEM = /^(\s*)([-*+]|\d{1,4}[.)])\s+(.*)$/;
 
-export function parseMarkdown(text) {
+export function parseMarkdown(text, opts) {
   const lines = String(text).replace(/\r\n?/g, "\n").split("\n"), blocks = [];
   let buf = [];
-  const flush = () => { if (buf.length) { blocks.push({ type: "p", inlines: parseInline(buf.join("\n")) }); buf = []; } };
+  const flush = () => { if (buf.length) { blocks.push({ type: "p", inlines: parseInline(buf.join("\n"), opts) }); buf = []; } };
   for (let k = 0; k < lines.length;) {
     const l = lines[k], f = FENCE.exec(l);
     if (f) {                                       // a fence runs to its closing fence (or the end: an unclosed fence still renders as code)
@@ -44,18 +49,18 @@ export function parseMarkdown(text) {
     }
     if (!l.trim()) { flush(); k++; continue; }
     let m;
-    if ((m = HEAD.exec(l))) { flush(); blocks.push({ type: "h", level: m[1].length, inlines: parseInline(m[2]) }); k++; continue; }
+    if ((m = HEAD.exec(l))) { flush(); blocks.push({ type: "h", level: m[1].length, inlines: parseInline(m[2], opts) }); k++; continue; }
     if (RULE.test(l) && !buf.length) { blocks.push({ type: "hr" }); k++; continue; }
     if (isRow(l) && k + 1 < lines.length && isSep(lines[k + 1])) {
       flush();
       let e = k + 2; while (e < lines.length && isRow(lines[e])) e++;
-      blocks.push({ type: "table", head: cells(l).map(parseInline), rows: lines.slice(k + 2, e).map((r) => cells(r).map(parseInline)) });
+      blocks.push({ type: "table", head: cells(l).map((c) => parseInline(c, opts)), rows: lines.slice(k + 2, e).map((r) => cells(r).map((c) => parseInline(c, opts))) });
       k = e; continue;
     }
     if (QUOTE.test(l)) {
       flush(); const inner = [];
       while (k < lines.length && QUOTE.test(lines[k])) inner.push(QUOTE.exec(lines[k++])[1]);
-      blocks.push({ type: "quote", blocks: parseMarkdown(inner.join("\n")) });
+      blocks.push({ type: "quote", blocks: parseMarkdown(inner.join("\n"), opts) });
       continue;
     }
     if ((m = ITEM.exec(l))) {
@@ -71,7 +76,7 @@ export function parseMarkdown(text) {
         } else if (lines[k].trim() && /^\s{2,}\S/.test(lines[k]) && items.length) { items[items.length - 1].text += "\n" + lines[k].trim(); k++; }      // a continuation line of the item above
         else break;
       }
-      blocks.push({ type: ordered ? "ol" : "ul", start: ordered ? parseInt(m[2], 10) || 1 : undefined, items: items.map((i) => ({ depth: i.depth, task: i.task, inlines: parseInline(i.text) })) });
+      blocks.push({ type: ordered ? "ol" : "ul", start: ordered ? parseInt(m[2], 10) || 1 : undefined, items: items.map((i) => ({ depth: i.depth, task: i.task, inlines: parseInline(i.text, opts) })) });
       continue;
     }
     buf.push(l); k++;
@@ -82,7 +87,7 @@ export function parseMarkdown(text) {
 
 function inlineNodes(h, inlines) {
   return inlines.map((x) => x.t === "code" ? h("code", null, x.v) : x.t === "b" ? h("b", null, x.v) : x.t === "i" ? h("em", null, x.v) : x.t === "s" ? h("s", null, x.v)
-    : x.t === "a" ? h("a", { href: x.href, target: "_blank", rel: "noopener noreferrer" }, x.v) : x.v);
+    : x.t === "a" ? (SAFE_HREF.test(x.href) ? h("a", { href: x.href, target: "_blank", rel: "noopener noreferrer" }, x.v) : h("a", { href: x.href, class: "md-note" }, x.v)) : x.v);      // a note link stays in the page
 }
 
 function copyBtn(h, text) {
@@ -110,8 +115,8 @@ function renderBlocks(h, box, blocks) {
 }
 
 /** Renders `text` into `box` (replacing its content). `h` is the DOM helper from lib/dom.js. */
-export function renderMarkdown(h, box, text) {
+export function renderMarkdown(h, box, text, opts) {
   box.textContent = "";
-  renderBlocks(h, box, parseMarkdown(text));
+  renderBlocks(h, box, parseMarkdown(text, opts));
   return box;
 }

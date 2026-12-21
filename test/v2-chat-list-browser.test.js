@@ -79,8 +79,8 @@ for (const [label, w, phone] of [["1280 px, mouse", 1280, false], ["390 px, phon
       assert.ok(fleet && /^Fleet/.test(fleet.label), "a Fleet tile: " + JSON.stringify(fleet));
       if (phone) assert.ok(fleet.h >= 44, "the tile is easy to tap");
       assert.deepEqual(await p.ev(sideways), { page: false, sidebar: false }, "the chat list");
-      // the search button opens the chips; Running keeps only the running chats
-      await p.ev("document.querySelector('.sidebar .sb-searchbtn').click(), true");
+      // the search box in use shows the chips; Running keeps only the running chats
+      await p.ev("(() => { const s = document.querySelector('.sidebar .sb-search'); s.focus(); s.dispatchEvent(new FocusEvent('focus')); return true; })()");
       await p.until("document.querySelectorAll('.sidebar .sb-chip').length >= 3", "the search chips");
       const chips = await p.ev("[...document.querySelectorAll('.sidebar .sb-chip')].map((c) => c.textContent.trim())");
       assert.deepEqual(chips.slice(0, 3), ["All", "Running", "Needs you"]);

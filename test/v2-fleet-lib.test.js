@@ -177,7 +177,7 @@ test("the Fleet page offers Take over and Stop, never a plain Resume, for a sess
   assert.match(src, /a\.outsideInfo && !t\.live \? takeOverButton\(a, "ghost", "row"\)/, "the Terminals tab offers Take over, not a plain Resume, either");
   assert.match(src, /if \(t\) foot\.push\(h\("a"/, "Open chat is only for a session with a terminal row (an outside-only session has Stop and Take over, no Open chat)");
   assert.match(src, /killOutsideTerminal\(tg\.sid\)/, "an outside Stop goes to kill-outside by conversation id"); assert.match(src, /openStopAll/, "the header has Stop all live");
-  assert.match(src, /liveCount: agents\.filter\(\(a\) => a\.live && a\.source !== "linked"\)\.length/, "the This computer card counts this computer's live agents (a Linked Server's chats are on its own card)");
+  assert.match(src, /agents\.filter\(\(a\) => a\.live && agentMachineKey\(a\) === key\)/, "a machine's Running here lists only its own live chats (a Linked Server's chats are under that Server)");
   assert.match(src, /r\.ok === false\) say\(/, "a refused resume says why");
 });
 
@@ -284,24 +284,23 @@ test("remoteAgents: every Linked Server chat is a linked agent with a machine ta
   assert.equal(by("attic~t4").status, "stopped"); assert.equal(by("attic~t4").note, "not connected"); assert.equal(F.nowText(by("attic~t4")), "not connected");
   const local = F.buildAgents({ terminals: [], outside: [] });
   const all = F.markReady(local.concat(remote), (id) => id === "studio~t3");
-  const sum = F.fleetSummary(all);
-  assert.deepEqual(sum.slice(0, 3).map((c) => [c.label, c.n]), [["Needs you", "1"], ["Working", "1"], ["Ready to look at", "1"]], "the offline running chat is not counted");
+  const n = F.fleetTabCounts(all, 0);
+  assert.deepEqual([n.agents, n.needs, all.filter((x) => x.ready).length], [3, 1, 1], "the offline running chat is not counted");
   const ls = F.liveSet(all); assert.equal(ls.total, 0, "Stop all never reaches a Server");
   for (const a of all) assert.equal(F.stopTarget(a), null);
   assert.deepEqual(F.remoteAgents([]), []);
 });
 
-test("machineCards: a Linked Server says N live, adds N working only when that differs, and a card seen just now says \"just now\"", async () => {
+test("machineView: a connected Linked Server says what runs on it, an offline one when it was last seen; \"just now\" never reads \"now ago\"", async () => {
   const F = await lib("fleet.js"), G = await lib("group.js"), machines = await remoteMachines();
-  const c = F.machineCards({ mode: "desktop", linked: machines, now: REMOTE_NOW });
-  assert.deepEqual(c.cards[1].facts, ["3 live · 1 working", "just now"]);
-  assert.equal(c.cards[2].facts[0], "not connected");
-  assert.match(c.cards[2].facts[1], /^1h ago$/);
-  const same = F.machineCards({ mode: "desktop", linked: [{ id: "m1", name: "Box", status: "connected", chats: [{ status: "running" }, { status: "stopped" }] }], now: REMOTE_NOW });
-  assert.equal(same.cards[1].facts[0], "1 live");
+  const agents = F.remoteAgents(machines), view = (m) => F.machineView({ key: "srv:" + m.id, kind: "server", name: m.name, m }, { agents, now: REMOTE_NOW });
+  const up = view(machines[0]), down = view(machines[1]);
+  assert.deepEqual([up.state, up.note, up.live, up.checked], ["up", "1 needs you", 3, "Live"]);
+  assert.deepEqual([down.state, down.pill, down.note, down.checked], ["down", "Offline", "Offline", "Last seen 1h ago"]);
+  assert.match(down.error, /^Offline · last seen 1 h ago\.$/);
   assert.equal(G.ago(REMOTE_NOW - 5000, REMOTE_NOW), "just now"); assert.equal(G.ago(REMOTE_NOW - 5 * 60000, REMOTE_NOW), "5m ago"); assert.equal(G.ago(0, REMOTE_NOW), "");
-  const t = F.machineCards({ mode: "server", devices: [{ id: "d", name: "PC", paired: true, lastSync: REMOTE_NOW - 1000 }], servers: [{ alias: "a", status: { state: "online", at: REMOTE_NOW } }], now: REMOTE_NOW });
-  for (const card of t.cards) for (const f of card.facts) assert.doesNotMatch(f, /now ago/);
+  const ssh = F.machineView({ key: "ssh:a", kind: "ssh", name: "a", s: { alias: "a", status: { state: "online", at: REMOTE_NOW } } }, { now: REMOTE_NOW });
+  assert.doesNotMatch(ssh.sub + ssh.checked, /now ago/);
 });
 test("the chat column grows from 760 px to 1100 px with its pane, by percent (no container query, so rows do not lay out again with the window)", () => {
   const css = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "chat.css"), "utf8");

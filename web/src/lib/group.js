@@ -225,7 +225,7 @@ export function parseRoute(hash) {
   const dest = dests.includes(first) ? first : "sessions";
   if (dest === "earlier" || dest === "synced") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat, or a record a Byx Desktop synced (both read-only)
   if (dest === "settings" && SETTINGS_SUBS.includes(parts[1])) return { dest, id: null, draft: false, project: "", sub: parts[1] };      // a section of Settings (or the Server usage page); an unknown one is plain Settings
-  return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "", ...(dest === "sessions" && parts[1] && q.get("tab") === "term" ? { tab: "term" } : {}) };      // tab: "term" opens a chat on its Terminal tab (the sign-in chat of Settings > Accounts)
+  return { dest, id: (dest === "sessions" || dest === "fleet" || dest === "library") && parts[1] ? parts[1] : null, draft: false, project: "", ...(dest === "sessions" && parts[1] && q.get("tab") === "term" ? { tab: "term" } : {}) };      // tab: "term" opens a chat on its Terminal tab (the sign-in chat of Settings > Accounts)
 }
 export const routeHash = (r) => (r.draft ? "#/new" + [r.project ? "project=" + encodeURIComponent(r.project) : "", r.space ? "space=" + encodeURIComponent(r.space) : ""].filter(Boolean).map((p, i) => (i ? "&" : "?") + p).join("") : "#/" + r.dest + (r.id ? "/" + r.id : r.sub ? "/" + r.sub : ""));
 /**

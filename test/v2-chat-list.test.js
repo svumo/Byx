@@ -160,35 +160,34 @@ test("sidebar: Running (with a chat whose only work left is a monitor), Needs yo
     assert.equal(more.getAttribute("aria-expanded"), "false");
     click(more); assert.equal(more.getAttribute("aria-expanded"), "true", "open: the ... stays shown (sidebar.css)"); assert.ok(document.body.querySelector(".menu"));
     (await lib("components.js")).closeMenu(); assert.equal(more.getAttribute("aria-expanded"), "false", "closed again");
-    assert.equal(rows[2].querySelector(".srow-tab"), null, "not open in a tab: no tab icon");
+    assert.ok(!/in a tab/.test(rows[2].querySelector(".srow-sub").textContent), "not open in a tab: not said");
   } finally { r.bits.restore(); restore(); }
 });
 
-test("sidebar: a chat open in a tab shows the small tab icon (not the accent edge); a group folds and the fold is kept; a search shows folded groups' matches", async () => {
+test("sidebar: a chat open in a tab says so on its second line (not the accent edge); a group folds and the fold is kept; a search shows folded groups' matches", async () => {
   const restore = dom.install();
   const mux = { ids: ["t1", "t2"], groups: [{ u: "t1", chats: ["t1"], active: "t1" }, { u: "t2", chats: ["t2"], active: "t2" }], focus: "t1", tree: null, tabs: {} };
   const r = await build(baseState({ sessions: [chat(1), chat(2), chat(3)], mux }));
   try {
     const rows = r.el.querySelectorAll(".sb-block--recent .srow");
-    assert.ok(rows[0].querySelector(".srow-tab"), "t1 is open in a tab"); assert.equal(rows[0].querySelector(".srow-tab").getAttribute("aria-label"), "Open in a tab");
-    assert.equal(rows[2].querySelector(".srow-tab"), null);
-    assert.match(src("sidebar.css"), /\.srow--two\.srow--split \{ box-shadow: none; \}/, "the tab icon replaces the accent edge");
+    assert.match(rows[0].querySelector(".srow-sub").textContent, / · in a tab$/, "t1 is open in a tab: said on its second line"); assert.equal(rows[0].querySelector(".srow-tab"), null, "no tab icon by the title");
+    assert.ok(!/in a tab/.test(rows[2].querySelector(".srow-sub").textContent));
+    assert.match(src("sidebar.css"), /\.srow--two\.srow--split \{ box-shadow: none; \}/, "the words replace the accent edge");
     click(r.el.querySelector(".sb-ghead--recent"));
     assert.deepEqual(listed(r.el), []); assert.equal(r.bits.store["byx.v2.sidebar.chatGroupsClosed"], '["recent"]');
-    click(r.el.querySelector(".sb-searchbtn"));
-    const search = r.el.querySelector(".sb-search"); search.value = "Chat 3"; search.dispatchEvent(dom.makeEvent("input"));
+    const search = r.el.querySelector(".sb-search"); search.dispatchEvent(dom.makeEvent("focus")); search.value = "Chat 3"; search.dispatchEvent(dom.makeEvent("input"));
     assert.deepEqual(listed(r.el), ["Chat 3"], "searching opens the folded group's matches");
   } finally { r.bits.restore(); restore(); }
 });
 
-test("sidebar: the tab icon shows for a chat open in a tab also when it is the only tab left", async () => {
+test("sidebar: a chat open in a tab says so also when it is the only tab left", async () => {
   const restore = dom.install();
   const one = { ids: ["t1"], groups: [{ u: "t1", chats: ["t1"], active: "t1" }], focus: "t1", tree: null, tabs: {} };
   const r = await build(baseState({ sessions: [chat(1), chat(2)], mux: one }));
   try {
     const row = (n) => r.el.querySelectorAll(".sb-block--recent .srow").find((x) => x.querySelector(".srow-t").textContent === n);
-    assert.ok(row("Chat 1").querySelector(".srow-tab"), "the only tab"); assert.equal(row("Chat 1").classList.contains("srow--split"), false, "no split edge");
-    assert.equal(row("Chat 2").querySelector(".srow-tab"), null);
+    assert.match(row("Chat 1").querySelector(".srow-sub").textContent, / · in a tab$/, "the only tab"); assert.equal(row("Chat 1").querySelector(".srow-tab"), null, "no tab icon"); assert.equal(row("Chat 1").classList.contains("srow--split"), false, "no split edge");
+    assert.ok(!/in a tab/.test(row("Chat 2").querySelector(".srow-sub").textContent));
   } finally { r.bits.restore(); restore(); }
 });
 
@@ -196,7 +195,6 @@ test("sidebar: a search finds a chat by its folder's name too (a folder that is 
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2, { cwd: "/w/scratch-area" })] }));
   try {
-    click(r.el.querySelector(".sb-searchbtn"));
     const search = r.el.querySelector(".sb-search"), type = (v) => { search.value = v; search.dispatchEvent(dom.makeEvent("input")); };
     type("scratch-area"); assert.deepEqual(listed(r.el), ["Chat 2"], "the folder's name matches its chat");
     type("demo-app"); assert.deepEqual(listed(r.el), ["Chat 1"], "a project's name too");
@@ -206,15 +204,46 @@ test("sidebar: a search finds a chat by its folder's name too (a folder that is 
   } finally { r.bits.restore(); restore(); }
 });
 
-test("sidebar: the search button shows the chips (All, Running, Needs you, one per project) and the search box; a chip filters; closing clears both", async () => {
+test("sidebar: Escape clears the text first; Escape in the empty box puts the chip back to All and hides the chips", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true })] }));
+  try {
+    const area = r.el.querySelector(".sb-chips"), search = r.el.querySelector(".sb-search"), esc = () => { const e = dom.makeEvent("keydown"); e.key = "Escape"; search.dispatchEvent(e); };
+    search.focus(); search.dispatchEvent(dom.makeEvent("focus"));
+    click(r.el.querySelectorAll(".sb-chip")[1]); assert.deepEqual(listed(r.el), ["Chat 2"], "Running is on");
+    search.value = "chat"; search.dispatchEvent(dom.makeEvent("input"));
+    esc(); assert.equal(search.value, "", "the first Escape clears the text"); assert.equal(area.hidden, false, "the chips stay while a chip is on");
+    esc(); await new Promise((res) => setTimeout(res, 5));
+    assert.equal(area.hidden, true, "the second Escape hides the chips");
+    assert.deepEqual(listed(r.el), ["Chat 2", "Chat 1"], "every chat shows again: the chip is back to All");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("sidebar: Tab from the search box onto a chip keeps the chips up; they go when the focus leaves them (an empty box, All on)", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true })] }));
+  try {
+    const area = r.el.querySelector(".sb-chips"), search = r.el.querySelector(".sb-search"), wait = () => new Promise((res) => setTimeout(res, 5));
+    search.focus(); search.dispatchEvent(dom.makeEvent("focus")); assert.equal(area.hidden, false);
+    const chip = r.el.querySelectorAll(".sb-chip")[0]; chip.focus();      // the keyboard moves on to a chip
+    search.dispatchEvent(dom.makeEvent("blur")); await wait();
+    assert.equal(area.hidden, false, "the focus is on a chip: the chips stay");
+    r.el.querySelectorAll(".sb-chip")[0].blur(); area.dispatchEvent(dom.makeEvent("focusout", { bubbles: true })); await wait();
+    assert.equal(area.hidden, true, "the focus is gone from the chips and the box: they go");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("sidebar: the top keeps the lockup, New chat and the search box; the box in use shows the chips (All, Running, Needs you, one per project); a chip filters; leaving an empty box hides them", async () => {
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true }), chat(3, { cstatus: "needs_you" }), chat(4, { cwd: "/w/notes" })] }));
   try {
-    const btn = r.el.querySelector(".sb-searchbtn"), area = r.el.querySelector(".sb-searcharea");
-    assert.equal(area.hidden, true); assert.equal(btn.getAttribute("aria-expanded"), "false");
-    assert.ok(r.el.querySelector(".sb-top .sb-new"), "New chat in the top row"); assert.ok(r.el.querySelector(".sb-top .sb-brand"), "the lockup");
-    click(btn);
-    assert.equal(area.hidden, false); assert.equal(btn.getAttribute("aria-expanded"), "true"); assert.equal(document.activeElement, r.el.querySelector(".sb-search"), "the box takes the focus");
+    const area = r.el.querySelector(".sb-chips"), search = r.el.querySelector(".sb-search");
+    assert.equal(r.el.querySelector(".sb-searchbtn"), null, "no separate search button: the box is always there");
+    assert.ok(r.el.querySelector(".sb-top .sb-new"), "New chat across the top, under the lockup"); assert.equal(r.el.querySelector(".sb-toprow .sb-new"), null, "not squeezed into the lockup's row"); assert.ok(r.el.querySelector(".sb-top .sb-toprow .sb-brand"), "the lockup");
+    assert.ok(r.el.querySelector(".sb-top .sb-searchwrap .sb-search"), "the search box under New chat");
+    assert.equal(area.hidden, true);
+    search.dispatchEvent(dom.makeEvent("focus"));
+    assert.equal(area.hidden, false, "the box in use shows the chips");
     const chips = () => r.el.querySelectorAll(".sb-chip");
     assert.deepEqual(chips().map((c) => c.textContent), ["All", "Running", "Needs you", "demo-app", "notes"]);
     assert.equal(chips()[0].getAttribute("aria-pressed"), "true");
@@ -222,12 +251,15 @@ test("sidebar: the search button shows the chips (All, Running, Needs you, one p
     assert.equal(r.el.querySelector(".sb-block--projects"), null, "a chip on: Projects steps aside, the matches are the list");
     click(chips()[2]); assert.deepEqual(listed(r.el), ["Chat 3"]);
     click(chips()[4]); assert.deepEqual(listed(r.el), ["Chat 4"], "a project's chip");
-    const search = r.el.querySelector(".sb-search"); search.value = "nothing like it"; search.dispatchEvent(dom.makeEvent("input"));
+    search.value = "nothing like it"; search.dispatchEvent(dom.makeEvent("input"));
     assert.match(r.el.querySelector(".sb-block--recent").textContent, /No chats match this filter\./);
     assert.equal(r.el.textContent.split("No chats match").length - 1, 1, "said once"); assert.doesNotMatch(r.el.textContent, /Nothing matches/, "not twice in other words");
-    click(btn);
-    assert.ok(r.el.querySelector(".sb-block--projects"), "closed: Projects is back");
-    assert.equal(area.hidden, true); assert.equal(search.value, ""); assert.deepEqual(listed(r.el), ["Chat 2", "Chat 3", "Chat 1", "Chat 4"], "closed: every chat again");
+    search.value = ""; search.dispatchEvent(dom.makeEvent("input"));
+    click(chips()[0]);
+    search.dispatchEvent(dom.makeEvent("blur")); await new Promise((res) => setTimeout(res, 5));
+    assert.equal(area.hidden, true, "an empty box with All on: the chips go");
+    assert.ok(r.el.querySelector(".sb-block--projects"), "Projects is back");
+    assert.deepEqual(listed(r.el), ["Chat 2", "Chat 3", "Chat 1", "Chat 4"], "every chat again");
   } finally { r.bits.restore(); restore(); }
 });
 
@@ -263,4 +295,19 @@ test("phone tabs: the Open chats sheet and a tab's title say what runs; the chat
   const head = src("ui/termHead.js");
   assert.ok(head.includes("runningText(act)") && head.includes("liveStatus(s)"), "the header's pill: Running and what runs, for an idle chat with work left too");
   assert.ok(head.includes("activityText(activityOf(s))"), "and it is redrawn when the work changes");
+});
+
+test("sidebar: right click on a project offers New chat here (where a chat can start there), then its colours", () => {
+  const s = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "sidebarGroups.js"), "utf8");
+  assert.match(s, /\.\.\.\(startsHere\(g\) \? \[\{ label: "New chat here", value: "\+new", icon: "plus" \}\]/);
+  assert.match(s, /\{ label: "Colour", value: "\+colour"/, "the colours are one item that opens them");
+  assert.match(s, /it\.value === "\+new" \? sb\.newChat\(g\.path\)/);
+});
+
+test("sidebar: right click on the Spaces head offers New space (opens the same name box as its +)", () => {
+  const s = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "sidebarSpaces.js"), "utf8");
+  assert.match(s, /head\._menu = sb\.reorder\(\) \? \[\] : \[\{ label: "New space", icon: "plus", run: \(\) => \{ if \(!adding\) toggleAdding\(\); \} \}\]/);
+  const sbs = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "sidebar.js"), "utf8");
+  assert.match(sbs, /const own = Array\.isArray\(sec\._menu\) \? sec\._menu : \[\]/, "one section menu: the head's own actions, then Collapse all / Expand all");
+  assert.match(sbs, /pjHead\._menu = \[\{ label: "New project"/);
 });

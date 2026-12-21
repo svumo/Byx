@@ -85,41 +85,46 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
 
   const search = h("input", { class: "sb-search", type: "search", name: "q", placeholder: "Search", "aria-label": "Search chats and projects", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   search.addEventListener("input", () => { q = search.value; draw(store.get()); });
-  // Esc clears the search (a second Esc leaves the box); Ctrl/⌘K focuses it from anywhere (app.js opens the drawer or a folded sidebar first: byx:search-focus)
-  search.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (search.value) { e.preventDefault(); e.stopPropagation(); search.value = ""; q = ""; draw(store.get()); } else { search.blur(); setSearch(false); } });
+  // Esc clears the search (a second Esc clears the chip and leaves the box); Ctrl/⌘K focuses it from anywhere (app.js opens the drawer or a folded sidebar first: byx:search-focus)
+  search.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (search.value) { e.preventDefault(); e.stopPropagation(); search.value = ""; q = ""; draw(store.get()); } else { chip = "all"; search.blur(); setSearch(false); } });      // Esc in an empty box also puts the chip back to All and hides the chips
   addEventListener("keydown", (e) => { if (!isSearchKey(e)) return; e.preventDefault(); document.dispatchEvent(new CustomEvent("byx:search-focus")); if (!searchOpen) setSearch(true); search.focus(); search.select(); });
   const platform = (typeof navigator !== "undefined" && ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform)) || "";
 
   const hideBtn = h("button", { class: "iconbtn sb-hide", type: "button", "aria-label": "Hide the sidebar", title: "Hide the sidebar (Ctrl+\\)", hidden: true, onClick: () => setLayout({ hidden: true }) }, icon("sidebar", 19));
   // The lockup (mark + name) starts a fresh New chat; the hide button shows only where the page has no chat header with its own toggle
-  // The compact top (the redesign): the lockup, then the search button (it shows the filter chips and the search box) and New chat; the hide button on a desktop.
-  const searchBtn = h("button", { class: "iconbtn sb-searchbtn", type: "button", "aria-expanded": "false", "aria-controls": "sb-searcharea", "aria-label": "Search and filter chats", title: "Search and filter chats (" + searchKeyLabel(platform) + ")", onClick: () => setSearch(!searchOpen) }, icon("search", 18));
-  const chipsEl = h("div", { class: "sb-chips", role: "group", "aria-label": "Show these chats" });
-  const searchArea = h("div", { class: "sb-searcharea", id: "sb-searcharea", hidden: true }, chipsEl,
-    h("label", { class: "sb-searchwrap", title: "Search chats and projects" }, icon("search", 14), search, h("kbd", null, searchKeyLabel(platform))));
-  /** Show or hide the chips and the search box; hiding them clears the search and the chip. */
-  function setSearch(open) {
-    searchOpen = open; searchArea.hidden = !open; searchBtn.setAttribute("aria-expanded", String(open)); searchBtn.classList.toggle("on", open);
-    if (!open && (q || chip !== "all")) { q = ""; search.value = ""; chip = "all"; }
-    draw(store.get());
-    if (open) search.focus();
+  // The top (the earlier look, kept over the redesign's compact row): the lockup in the middle with the hide button, New chat across the
+  // width, the search box. The chat list's filter chips (All, Running, Needs you, a project) show under the box while it is in use or a chip is on.
+  const chipsEl = h("div", { class: "sb-chips", role: "group", "aria-label": "Show these chats", id: "sb-searcharea", hidden: true });
+  chipsEl.addEventListener("pointerdown", (e) => { if (e.target.closest && e.target.closest(".sb-chip")) e.preventDefault(); });      // a chip keeps the box's focus, so the chips stay up while one is picked
+  const searchWrap = h("label", { class: "sb-searchwrap", title: "Search chats and projects" }, icon("search", 14), search, h("kbd", null, searchKeyLabel(platform)));
+  function setSearch(open) {      // the chips show while the box is in use; leaving an empty box with no chip on hides them again
+    const want = open || !!q || chip !== "all";
+    if (want === searchOpen) return;
+    searchOpen = want; chipsEl.hidden = !want; draw(store.get());
   }
+  let boxFocused = false;
+  search.addEventListener("focus", () => { boxFocused = true; setSearch(true); });
+  const inChips = () => typeof document !== "undefined" && !!document.activeElement && chipsEl.contains(document.activeElement);      // Tab from the box moves on to a chip: the chips stay up
+  search.addEventListener("blur", () => { boxFocused = false; setTimeout(() => { if (!boxFocused && !inChips()) setSearch(false); }, 0); });
+  chipsEl.addEventListener("focusout", () => { setTimeout(() => { if (!boxFocused && !inChips()) setSearch(false); }, 0); });      // and they go when the focus leaves them too
   const top = h("div", { class: "sb-top" },
     h("div", { class: "sb-toprow" },
       h("a", { class: "sb-brand", href: "#/new", title: "Start a new chat", "aria-label": "Byx: start a new chat", onClick: freshNew }, mark(26, { tight: true }), h("span", { class: "sb-word", "aria-hidden": "true" }, ...byxText("Byx"))),
-      h("span", { class: "grow" }), searchBtn,
-      h("button", { class: "btn btn--primary sb-new", type: "button", "aria-label": "New chat", title: "New chat", onClick: () => newChat("") }, icon("plus", 15), h("span", { class: "btn-t" }, "New chat")),      // the concept's words (build choice): it was New session
       hideBtn),
-    searchArea);
+    h("button", { class: "btn sb-new", type: "button", onClick: () => newChat("") }, icon("plus", 15), "New chat"),      // the concept's words (build choice): it was New session
+    searchWrap, chipsEl);
   const { navEl, draw: drawNav } = createSidebarNav({ extra: extraNav });
   const foot = h("div", { class: "sb-foot" });
   const linkBox = h("div", { class: "sb-linkwrap" });
   const el = h("aside", { class: "sidebar", "aria-label": "Sidebar" }, top, navEl, scroll, linkBox, foot);      // the destinations are one short row of tiles: no handle under them
-  // right click on any section header (Chats, Spaces, Projects, Earlier chats, Archived): New chat, Collapse all, Expand all
+  // right click on any section header (Chats, Spaces, Projects, Earlier chats, Archived): the section's own actions first (a head's _menu: New space,
+  // New project, Live only, Reorder), then Collapse all / Expand all
   el.addEventListener("contextmenu", (e) => {
     const sec = e.target && e.target.closest ? e.target.closest(".sb-sec") : null; if (!sec) return;
     e.preventDefault();
-    menu(sec, [{ label: "New chat", value: "n" }, { label: "Collapse all", value: "c", disabled: !anyOpen() }, { label: "Expand all", value: "e" }], (it) => (it.value === "n" ? newChat("") : foldAll(it.value === "c")), { at: { x: e.clientX, y: e.clientY } });
+    const own = Array.isArray(sec._menu) ? sec._menu : [];
+    menu(sec, [...own.map((x, i) => ({ label: x.label, icon: x.icon, check: x.check, value: "own" + i })), { label: "Collapse all", value: "c", disabled: !anyOpen() }, { label: "Expand all", value: "e" }],
+      (it) => { const i = /^own(\d+)$/.exec(it.value || ""); if (i) return own[+i[1]].run(); foldAll(it.value === "c"); }, { at: { x: e.clientX, y: e.clientY } });
   });
   const hideLink = () => { linkHidden = true; dismissLink(); draw(store.get()); };
   try { globalThis.addEventListener(LINK_HIDE_EVENT, () => { if (!linkHidden) { linkHidden = true; draw(store.get()); } }); } catch { /* no window events */ }      // dismissed in Settings
@@ -182,7 +187,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
       const chips = chatChips(liveGroups.groups.filter((g) => g.sessions.length).map((g) => ({ key: g.key, name: g.name })));
       if (!chips.some((c) => c.key === chip)) chip = "all";
       clear(chipsEl);
-      for (const c of chips) chipsEl.append(h("button", { class: "chip sb-chip" + (chip === c.key ? " chip--on" : ""), type: "button", "aria-pressed": String(chip === c.key), onClick: () => { chip = c.key; recentAll = false; draw(store.get()); } }, c.label));
+      for (const c of chips) chipsEl.append(h("button", { class: "chip sb-chip" + (chip === c.key ? " chip--on" : ""), type: "button", "aria-pressed": String(chip === c.key), onClick: () => { chip = c.key; recentAll = false; draw(store.get()); search.focus({ preventScroll: true }); } }, c.label));
     }
     const needle = q.trim().toLowerCase(), keep = (s) => chipKeeps(searchOpen ? chip : "all", s, pkey) && (!needle || sessionTitle(s).toLowerCase().includes(needle) || (groupName.get(s.id) || "").includes(needle));
     const listPool = pool.filter((s) => flt === "all" || (flt === "local" ? !s.loc : !!s.loc && s.loc.id === flt));
@@ -223,11 +228,14 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
       return { g, model: m, heads: g.local ? applyOrder(projectItems(m), lay.order) : projectItems(m), keys: g.local ? applyOrder(projectItems(groupSessions(mine, projs)), lay.order).map((i) => i.key) : null };
     });
     const listed = (x) => x.heads.length + x.model.others.length;      // every project listed, with chats or not (counting only those with chats showed 0 on a fresh install)
-    pj.append(groups.dragSection(h("div", { class: "sb-sec sb-sec--projects" }, toggles.secToggle("projects", "Projects", projSecs.reduce((n, x) => n + listed(x), 0)),
+    const pjHead = h("div", { class: "sb-sec sb-sec--projects" }, toggles.secToggle("projects", "Projects", projSecs.reduce((n, x) => n + listed(x), 0)),
       h("span", { class: "sb-sec-tools" },
         reorder ? groups.secMove("projects", "Projects") : h("button", { class: "sb-add sb-live" + (liveOnly ? " on" : ""), type: "button", "aria-pressed": String(liveOnly), title: liveOnly ? "Showing live chats only. Show all chats" : "Show only live chats and their projects", onClick: () => toggles.setLiveOnly(!liveOnly) }, "Live only"),
         h("button", { class: "sb-add sb-reorder" + (reorder ? " on" : ""), type: "button", "aria-pressed": String(reorder), title: "Move projects and sections up and down (with a mouse, drag them)", onClick: () => { reorder = !reorder; draw(store.get()); } }, reorder ? "Done" : "Reorder"),
-        h("button", { class: "sb-plus", type: "button", "aria-label": "New project", title: "New project", onClick: () => { adding = !adding; addErr = ""; if (adding) toggles.unfold("projects"); draw(store.get()); if (adding) addInput.focus(); } }, icon("plus", 15)))), "projects"));
+        h("button", { class: "sb-plus", type: "button", "aria-label": "New project", title: "New project", onClick: () => { adding = !adding; addErr = ""; if (adding) toggles.unfold("projects"); draw(store.get()); if (adding) addInput.focus(); } }, icon("plus", 15))));
+    pjHead._menu = [{ label: "New project", icon: "plus", run: () => { if (!adding) { adding = true; addErr = ""; toggles.unfold("projects"); draw(store.get()); addInput.focus(); } } },
+      { label: "Live only", check: !!liveOnly, run: () => toggles.setLiveOnly(!liveOnly) }, { label: reorder ? "Done reordering" : "Reorder", run: () => { reorder = !reorder; draw(store.get()); } }];
+    pj.append(groups.dragSection(pjHead, "projects"));
     if (adding) pj.append(h("div", { class: "sb-newproj" }, h("div", { class: "sb-newproj-row" }, addInput,
         h("button", { class: "iconbtn sb-newproj-x", type: "button", "aria-label": "Cancel new project", title: "Cancel (Esc)", onClick: () => { adding = false; addErr = ""; addInput.value = ""; draw(store.get()); } }, icon("x", 14))),
       h("span", { class: "sb-newproj-m" }, addBusy ? "Creating…" : "Enter to create, Esc to cancel"),

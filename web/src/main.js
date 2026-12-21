@@ -7,6 +7,7 @@ import "./composer.css";
 import "./details.css";
 import "./split.css";
 import "./newchat.css";
+import "./pages.css";
 import "./fleet.css";
 import "./library.css";
 import "./memory.css";

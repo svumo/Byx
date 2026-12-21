@@ -4,10 +4,11 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
 const src = (f) => fs.readFileSync(path.join(__dirname, "..", "web", "src", f), "utf8");
 
-test("Fleet rows (R14): the agent title, a machine's name and the link buttons are 44px tap targets at 899px and below (the card Stop moved into the agent sheet)", () => {
+test("Fleet rows: every row is 56px tall, and Check all, the ... buttons, Details and the row buttons are 44px tap targets at 899px and below", () => {
   const c = src("fleet.css");
-  assert.match(c, /\.ag-t, button\.mach-n \{ min-height: 44px;/);
-  assert.match(c, /\.more \.linkbtn, \.mach \.r \.linkbtn \{ min-height: 44px; \}/);
+  assert.match(c, /\.fl-mrow, \.fl-run, \.fl-arow-main, \.fl-trow \{[^}]*min-height: 56px;/);
+  assert.match(c, /\.fl-checkall, \.fl-treemore, \.fl-gmore, \.fl-ainfo, \.fl-hmore \{ min-height: 44px; min-width: 44px; \}/);
+  assert.match(c, /\.fl-tacts \.btn, \.fl-abar-row \.btn \{ min-height: 44px; \}/);
 });
 
 test("Stop all live dialog: the \"also close the outside sessions\" label is a 44px tap target on touch screens", () => {

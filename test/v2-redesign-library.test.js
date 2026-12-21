@@ -61,8 +61,6 @@ test("the tick tree's keys and which chats a change reaches; Live now says what 
   const sessions = D.termRows(TERMS);
   const after = T.withMode(ATTACH, "project:web-shop", "skill", "ui-check", null);
   assert.deepEqual(T.changedChats(ATTACH, after, "skill", "ui-check", sessions, PROJECTS, G.projectOf), ["t1"]);
-  const rows = V.liveNow({ data: ATTACH, sessions, projects: PROJECTS, projectOf: G.projectOf, waiting: new Map([["t1", 1], ["t2", 2]]) });
-  assert.deepEqual(rows.map((r) => [r.id, r.project, V.liveText(r)]), [["t1", "web-shop", "grilling, ui-check · 1 change waits for its next pause"], ["t2", "docs-site", "grilling, release-notes, ui-check"]], "only a working chat has something waiting");
 });
 
 // ---- the page in the mini DOM
@@ -88,201 +86,201 @@ const state = (o = {}) => ({ route: { dest: "library" }, mode: "server", feature
 async function page(st, over) {
   const bits = browserBits(over);
   const { createLibrary } = await lib("ui/library.js");
+  const G = await lib("lib/group.js");
   let cur = st;
   const lib_ = createLibrary({ getState: () => cur, setState: (p) => { cur = { ...cur, ...p }; lib_.update(cur); }, refreshAttach() {}, setLayout() {} });
   lib_.update(cur); await settle();
-  return { lib: lib_, bits, get st() { return cur; } };
+  // the app's hashchange: an item's address (#/library/<key>) reaches the page as its route
+  const sync = () => { const r = G.parseRoute(globalThis.location.hash); if (r.dest === "library" && (r.id || null) !== ((cur.route && cur.route.id) || null)) { cur = { ...cur, route: r }; lib_.update(cur); } };
+  return { lib: lib_, bits, sync, get st() { return cur; } };
 }
 
-test("the page: header with Add, the tabs with counts, each section's rows with name, where it applies and the source", async () => {
+const tabBtn = (el, label) => el.querySelectorAll(".lb-tabs [role=tab]").find((b) => b.firstChild && String(b.firstChild.textContent) === label);
+const tabsOf = (el) => el.querySelectorAll(".lb-tabs [role=tab]").map((b) => [b.firstChild.textContent, b.querySelector(".tab-n").textContent]);
+const rowOf = (el, name) => el.querySelectorAll(".lb-row").find((r) => r.querySelector(".lb-name").textContent === name);
+const pick = (p, name) => { click(rowOf(p.lib.el, name)); p.sync(); };
+const btn = (root, text) => root.querySelectorAll("button").find((b) => b.textContent === text);
+
+test("the page: header with search and Add, tabs with counts, the Overview shows only what is in use with where it applies and how many live chats have it", async () => {
   const p = await page(state());
   try {
     const el = p.lib.el;
-    assert.match(el.querySelector(".hd h2").textContent, /^Library$/); assert.match(el.querySelector(".hd .sub").textContent, /closest level wins/);
-    assert.ok(el.querySelectorAll(".hd .acts button").some((b) => b.textContent === "Add"));
-    assert.deepEqual(el.querySelectorAll(".lib-tabs [role=tab]").map((b) => b.textContent), ["All", "Skills · 3", "MCP servers · 2", "Credentials · 0", "Agents · 1", "Prompts and instructions · 2"]);
-    assert.deepEqual(el.querySelectorAll(".lsh h3").map((n) => n.textContent), ["Skills", "MCP servers", "Credentials", "Agents", "Prompts and instructions"]);
-    const row = (name) => el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === name);
-    assert.equal(row("grilling").querySelector(".lscope").textContent, "Everywhere");
-    assert.deepEqual(row("ui-check").querySelectorAll(".lscope .ptag .tag-l").map((n) => n.textContent), ["docs-site", "web-shop"]);
-    assert.equal(row("release-notes").querySelector(".lscope").textContent, "1 chat");
-    assert.equal(row("ui-check").querySelector(".lsrc").textContent, "work");
-    assert.equal(row("tickets").querySelector(".lscope .tag.pick").textContent, "Missing TICKETS_TOKEN");
-    click(el.querySelectorAll(".lib-tabs [role=tab]").find((b) => /^MCP/.test(b.textContent)));
-    assert.deepEqual(el.querySelectorAll(".lsh h3").map((n) => n.textContent), ["MCP servers"], "a tab shows its section only");
-    assert.equal(p.bits.store["byx.v2.lib.tab"], "mcp");
-    assert.match(el.querySelector(".lib-side .det-h b").textContent, /^files$/, "the right column follows the tab: the first MCP server");
+    assert.match(el.querySelector(".hd h2").textContent, /^Library$/); assert.match(el.querySelector(".hd .sub").textContent, /where each one applies/);
+    assert.ok(el.querySelector(".hd .acts .lb-q"), "the search box sits in the header on a wide screen");
+    assert.ok(el.querySelector(".hd .acts .lb-add"), "+ Add");
+    assert.deepEqual(tabsOf(el), [["Overview", "8"], ["Skills", "3"], ["MCP servers", "2"], ["Credentials", "0"], ["Agents", "1"], ["Prompts", "2"]]);
+    assert.deepEqual(el.querySelectorAll(".lb-ghead .lb-gt").map((n) => n.textContent), ["Skills", "MCP servers", "Credentials", "Agents", "Prompts"]);
+    assert.equal(rowOf(el, "grilling").querySelector(".lb-tags").textContent, "Everywhere");
+    assert.deepEqual(rowOf(el, "ui-check").querySelectorAll(".lb-tags .ptag .tag-l").map((n) => n.textContent), ["docs-site", "web-shop"]);
+    assert.equal(rowOf(el, "release-notes").querySelector(".lb-tags").textContent, "1 chat");
+    assert.equal(rowOf(el, "grilling").querySelector(".lb-live").textContent, "2 live", "both live chats have it");
+    assert.equal(rowOf(el, "release-notes").querySelector(".lb-live").textContent, "1 live");
+    assert.ok(!rowOf(el, "tickets"), "an MCP server that cannot start is not in use: not on the Overview");
+    assert.deepEqual(el.querySelectorAll(".lb-more").map((b) => b.textContent), ["See all 2 MCP servers", "See all 1 agents", "See all 2 prompts"]);
+    assert.ok(!el.textContent.includes("3 accounts") && !el.querySelector(".lsrc"), "the source is in the detail, not on the rows");
+    click(el.querySelectorAll(".lb-more")[0]);
+    assert.equal(p.bits.store["byx.v2.lib.tab"], "mcp", "See all switches to that tab");
+    assert.ok(rowOf(el, "tickets"), "the kind's tab lists it");
+    assert.match(el.querySelector(".lb-detail .tk-dtitle").textContent, /^files$/, "beside the list: the first item in use of the tab");
     const r = await gate.render(() => p.lib.el, gate.CTX.publicServer);
     await gate.assertNoTrace(r, "Library, public");
   } finally { p.bits.restore(); }
 });
 
-test("the tick tree: Space ticks the focused row, arrows move, nothing is sent until Save; Live now lists each live chat", async () => {
+test("the detail: kind and source, live line, Where it applies as switches; nothing is sent until Save; Undo drops it", async () => {
   const p = await page(state());
   try {
     const el = p.lib.el;
-    click(el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === "ui-check"));
-    const card = el.querySelector(".lib-side .det");
-    assert.match(card.querySelector("b").textContent, /^Where “ui-check” applies$/);
-    let items = el.querySelectorAll(".ltree [role=treeitem]");
-    assert.deepEqual(items.map((i) => i.getAttribute("tabindex")), items.map((_, i) => (i === 0 ? "0" : "-1")), "one row in the tab order");
-    assert.match(items[0].textContent, /Everywhere/);
-    key(items[0], "ArrowDown");
-    items = el.querySelectorAll(".ltree [role=treeitem]");
-    assert.equal(items[1].getAttribute("tabindex"), "0"); assert.equal(items[0].getAttribute("tabindex"), "-1");
-    assert.match(items[1].textContent, /web-shop/); assert.equal(items[1].getAttribute("aria-checked"), "true");
-    const e = key(items[1], " ");
-    assert.ok(e.defaultPrevented !== false, "Space is taken by the tree");
-    items = el.querySelectorAll(".ltree [role=treeitem]");
-    assert.equal(items[1].getAttribute("aria-checked"), "false", "Space unticks web-shop");
+    pick(p, "ui-check");
+    assert.equal(p.st.route.id, encodeURIComponent("skill:ui-check"), "the item has its own address");
+    const d = () => el.querySelector(".lb-detail");
+    assert.equal(d().querySelector(".tk-spill").textContent, "Skill"); assert.equal(d().querySelector(".tk-dkind").textContent, "From work");
+    assert.match(d().querySelector(".lb-liveline").textContent, /^Live now in 2 chats/);
+    const sw = () => d().querySelectorAll(".lb-swrow").map((b) => [b.querySelector(".lb-swn").textContent, b.querySelector(".lb-sws").textContent, b.getAttribute("aria-checked")]);
+    assert.deepEqual(sw(), [["Everywhere", "Every project and chat", "false"], ["web-shop", "1 chat", "true"], ["docs-site", "1 chat", "true"]]);
+    click(d().querySelectorAll(".lb-swrow")[1]);
+    assert.equal(d().querySelectorAll(".lb-swrow")[1].getAttribute("aria-checked"), "false");
     assert.equal(p.bits.posts.length, 0, "nothing is sent before Save");
-    const save = el.querySelectorAll(".lib-side button").find((b) => b.textContent === "Save");
-    assert.ok(save && !save.disabled);
-    click(save); await settle();
+    click(btn(d(), "Undo"));
+    assert.equal(d().querySelectorAll(".lb-swrow")[1].getAttribute("aria-checked"), "true", "Undo puts it back");
+    click(d().querySelectorAll(".lb-swrow")[1]);
+    click(btn(d(), "Save")); await settle();
     assert.deepEqual(p.bits.posts.map((x) => x.body), [{ scope: "project:web-shop", type: "skill", id: "ui-check", mode: null }]);
-    const live = el.querySelector(".live-now");
-    assert.match(live.textContent, /Live now/); assert.match(live.textContent, /t1/); assert.match(live.textContent, /1 change waits for its next pause/, "the working chat in web-shop gets it at its next pause");
+    assert.match(d().textContent, /Saved\. Running chats pick it up at their next pause\./);
+    assert.match(d().querySelector(".lb-liveline").textContent, /1 change waits for a chat's next pause/, "the running chat in web-shop gets it at its next pause");
+    // Everywhere on: the projects are dimmed (they have it through Everywhere); a tap there turns it off for that project (the closest level wins)
+    pick(p, "grilling");
+    const rows = d().querySelectorAll(".lb-swrow");
+    assert.equal(rows[0].getAttribute("aria-checked"), "true");
+    assert.ok(rows.slice(1).every((r) => r.classList.contains("dim") && r.getAttribute("aria-checked") === "true"));
+    click(rows[1]); click(btn(d(), "Save")); await settle();
+    assert.deepEqual(p.bits.posts.at(-1).body, { scope: "project:web-shop", type: "skill", id: "grilling", mode: "off" });
+    assert.match(d().querySelectorAll(".lb-swrow")[1].textContent, /off here/);
   } finally { p.bits.restore(); }
 });
 
-test("an item's own view: your prompt has Edit and a two-step Delete, a command has Copy to my prompts; Add opens the sheet", async () => {
-  const p = await page(state());
+test("single chats: one line, never a list of every chat; Pick chats lists only the ticked ones, a search finds the rest, a tick joins the same Save", async () => {
+  const many = [...TERMS, ...Array.from({ length: 120 }, (_, i) => ({ id: "t" + (100 + i), title: "Shop chat " + i, cwd: "/w/web-shop", status: "stopped", pid: null }))];
+  const p = await page(state({ v2terms: many }));
+  try {
+    const el = p.lib.el, d = () => el.querySelector(".lb-detail");
+    pick(p, "release-notes");
+    assert.equal(d().querySelector(".lb-chatst").textContent, "On in 1 single chat: “Fix links”");
+    assert.ok(!/Shop chat/.test(d().textContent), "the detail never lists a project's chats");
+    assert.match(d().querySelectorAll(".lb-swrow")[1].textContent, /121 chats/, "a project says how many chats it has");
+    click(btn(d(), "Pick chats"));
+    const sh = document.body.querySelector(".lb-picker");
+    assert.ok(sh, "a sheet");
+    const names = () => sh.querySelectorAll(".lb-prow .lb-pname").map((n) => n.textContent);
+    assert.deepEqual(names(), ["Fix links"], "only the chat with its own setting");
+    const q = sh.querySelector("input[name=chat-q]");
+    q.value = "shop chat 11"; q.dispatchEvent(dom.makeEvent("input"));
+    assert.deepEqual(names(), ["Shop chat 11", ...Array.from({ length: 10 }, (_, i) => "Shop chat " + (110 + i))]);
+    click(sh.querySelectorAll(".lb-prow")[0]);
+    assert.equal(sh.querySelectorAll(".lb-prow")[0].getAttribute("aria-checked"), "true");
+    q.value = ""; q.dispatchEvent(dom.makeEvent("input"));
+    assert.deepEqual(names().sort(), ["Fix links", "Shop chat 11"], "the new tick is listed with the old one");
+    click(btn(sh, "Done"));
+    assert.match(d().querySelector(".lb-chatst").textContent, /^On in 2 single chats: (“Fix links”, “Shop chat 11”|“Shop chat 11”, “Fix links”)$/);
+    assert.equal(p.bits.posts.length, 0);
+    click(btn(d(), "Save")); await settle();
+    assert.deepEqual(p.bits.posts.map((x) => x.body), [{ scope: "chat:t111", type: "skill", id: "release-notes", mode: "on" }]);
+  } finally { p.bits.restore(); }
+});
+
+test("a kind's tab: in use first, the rest in one folded Not attached group (fold remembered); Skills has family chips that filter it", async () => {
+  const fam = ["aws-cdk", "aws-iam", "aws-lambda", "amazon-bedrock", "launch-with-aws", "web-shop-deploy", "tdd", "prototype"].map((id) => ({ id, name: id, description: "About " + id + ".", sources: [{ kind: "user", root: ".claude" }] }));
+  const p = await page(state(), { "/api/v2/skills": { ok: true, skills: [...SKILLS, ...fam] } });
   try {
     const el = p.lib.el;
-    click(el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === "Summarise"));
-    const view = el.querySelectorAll(".lib-side .det").at(-1);
-    assert.match(view.textContent, /Your prompt/); assert.match(view.querySelector(".editor").textContent, /three lines/);
-    assert.deepEqual(view.querySelectorAll(".chipsrow button").map((b) => b.textContent), ["Edit", "Delete"]);
-    click(el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === "review")); await settle();
-    assert.ok(el.querySelectorAll(".lib-side button").some((b) => b.textContent === "Copy to my prompts"));
-    assert.match(el.querySelectorAll(".lib-side .det").at(-1).querySelector(".editor").textContent, /The text/);
-    click(el.querySelectorAll(".hd .acts button").find((b) => b.textContent === "Add"));
+    click(tabBtn(el, "Skills"));
+    const names = () => el.querySelectorAll(".lb-row .lb-name").map((n) => n.textContent);
+    assert.deepEqual(names(), ["grilling", "ui-check", "release-notes"], "the rest is folded away at first");
+    const off = el.querySelectorAll(".lb-ghead").find((b) => /Not attached/.test(b.textContent));
+    assert.equal(off.querySelector(".tk-gn").textContent, "8"); assert.equal(off.getAttribute("aria-expanded"), "false");
+    click(off);
+    assert.equal(JSON.parse(p.bits.store["byx.v2.lib.folds"])["off:skills"], false, "the fold is remembered");
+    assert.equal(names().length, 11);
+    const chips = el.querySelectorAll(".lb-chips .wf-chip").map((c) => [c.firstChild.textContent, c.querySelector(".wf-chip-n").textContent]);
+    assert.deepEqual(chips, [["All", "8"], ["AWS", "5"], ["web-shop", "1"], ["Other", "2"]], "families: a word starting 3+ names (amazon counts as aws), a project's own skills, Other last");
+    click(el.querySelectorAll(".lb-chips .wf-chip").find((c) => c.firstChild.textContent === "AWS"));
+    assert.deepEqual(names(), ["grilling", "ui-check", "release-notes", "aws-cdk", "aws-iam", "aws-lambda", "amazon-bedrock", "launch-with-aws"], "the chip filters the Not attached group only");
+  } finally { p.bits.restore(); }
+});
+
+test("an item's own view: your prompt has Edit and a two-step Delete, a command has Copy to my prompts and Open; a skill has Open SKILL.md and Archive (tap again); Add opens the sheet", async () => {
+  let layout = null;
+  const p = await page(state());
+  try {
+    const el = p.lib.el, d = () => el.querySelector(".lb-detail");
+    click(tabBtn(el, "Prompts"));
+    pick(p, "Summarise");
+    assert.equal(d().querySelector(".tk-spill").textContent, "Your prompt"); assert.match(d().querySelector(".editor").textContent, /three lines/);
+    assert.deepEqual(d().querySelectorAll(".tk-dacts button").map((b) => b.textContent), ["Edit", "Delete"]);
+    pick(p, "review"); await settle();
+    assert.ok(btn(d(), "Copy to my prompts"));
+    click(btn(d(), "Open")); await settle();
+    assert.match(d().querySelector(".editor").textContent, /The text/);
+    click(tabBtn(el, "Skills")); p.sync(); pick(p, "grilling");
+    assert.ok(btn(d(), "Open SKILL.md")); assert.match(d().textContent, /~\/\.claude\/skills\/grilling/);
+    const arch = btn(d(), "Archive"); click(arch);
+    assert.ok(btn(d(), "Tap again to archive"), "Archive asks for a second tap");
+    click(el.querySelector(".hd .acts .lb-add"));
     const sh = document.body.querySelector(".sheet");
     assert.ok(sh, "Add opens a sheet"); assert.match(sh.textContent, /Add to the Library/);
     assert.deepEqual(sh.querySelectorAll(".seg button").map((b) => b.textContent), ["Skill", "MCP server", "Credential", "Agent", "Prompt"]);
-    assert.match(sh.textContent, /\.claude\/skills/, "from All it opens on Skill: where the folder goes");
+    assert.match(sh.textContent, /\.claude\/skills/, "from Skills it opens on Skill: where the folder goes");
     click(sh.querySelectorAll(".seg button").find((b) => b.textContent === "Prompt"));
     assert.ok(sh.querySelector('input[name="title"]'), "Prompt: the name and text form");
     sh.querySelector(".sheet-x").dispatchEvent(dom.makeEvent("click"));
+    void layout;
   } finally { p.bits.restore(); }
 });
 
-test("the empty Library says so in today's words", async () => {
+test("the empty Library: each kind is its one-line heading on the Overview; its tab says so in today's words", async () => {
   const p = await page(state({ attach: {} }), { "/api/v2/skills": { ok: true, skills: [] }, "/api/v2/mcp": { ok: true, file: "/home/u/mcp.json", servers: [] }, "/api/library": { ok: true, exists: false, items: [], counts: {} }, "/api/v2/prompts": { ok: true, prompts: [] } });
   try {
-    const t = p.lib.el.textContent;
-    assert.match(t, /No skills found on this machine\./); assert.match(t, /The prompt library is empty or not installed\./);
-    assert.match(t, /No MCP servers are listed\. The list is read from \/home\/u\/mcp\.json\./);
-    assert.deepEqual(p.lib.el.querySelectorAll(".lib-tabs [role=tab]").map((b) => b.textContent), ["All", "Skills · 0", "MCP servers · 0", "Credentials · 0", "Agents · 0", "Prompts and instructions · 0"]);
+    const el = p.lib.el;
+    assert.deepEqual(tabsOf(el), [["Overview", "0"], ["Skills", "0"], ["MCP servers", "0"], ["Credentials", "0"], ["Agents", "0"], ["Prompts", "0"]]);
+    assert.equal(el.querySelectorAll(".lb-row").length, 0); assert.equal(el.querySelectorAll(".lb-more").length, 0);
+    click(tabBtn(el, "Skills")); assert.match(el.textContent, /No skills found on this machine\./);
+    click(tabBtn(el, "Prompts")); assert.match(el.textContent, /The prompt library is empty or not installed\./);
+    click(tabBtn(el, "MCP servers")); assert.match(el.textContent, /No MCP servers are listed\. The list is read from \/home\/u\/mcp\.json\./);
   } finally { p.bits.restore(); }
 });
 
 test("the tab of a kind a build adds shows only when featureOn allows it", async () => {
   (await lib("lib/ticks.js")).addKind({ type: "widget", gate: "workflows", section: "widgets", label: "Widgets" });
-  const attach = { ...ATTACH, "project:web-shop": [...ATTACH["project:web-shop"], { type: "widget", id: "pr-review", mode: "on" }] };
+  const attach = { ...ATTACH, "project:web-shop": [...ATTACH["project:web-shop"], { type: "widget", id: "widget-a", mode: "on" }] };
   for (const [name, ctx] of Object.entries(gate.CTX)) {
     const { featureOn } = await gate.features();
     const p = await page(state({ attach, features: ctx.features, mode: ctx.mode, gate: ctx }));
     try {
-      const tabs = p.lib.el.querySelectorAll(".lib-tabs [role=tab]").map((b) => b.textContent);
+      const tabs = tabsOf(p.lib.el);
       const on = featureOn("workflows", ctx);
-      assert.equal(tabs.some((t) => /^Widgets · 1$/.test(t)), on, name + ": tab " + (on ? "shown" : "hidden"));
-      if (!on) assert.doesNotMatch(p.lib.el.textContent, /Widgets|pr-review/, name + ": nothing of the added kind");
+      assert.equal(tabs.some(([l, n]) => l === "Widgets" && n === "1"), on, name + ": tab " + (on ? "shown" : "hidden"));
+      if (!on) assert.doesNotMatch(p.lib.el.textContent, /Widgets|widget-a/, name + ": nothing of the added kind");
       const r = await gate.render(() => p.lib.el, ctx);
       await gate.assertNoTrace(r, "Library " + name, ctx);
     } finally { p.bits.restore(); }
   }
 });
 
-test("the tick tree folds each project's chats: folded at first, open when a chat has its own tick; chevron, Left/Right, counts; a folded project still ticks its chats", async () => {
-  const terms = [...TERMS, { id: "t3", title: "Cart totals", cwd: "/w/web-shop", status: "idle", pid: 13 }, { id: "t4", title: "Search box", cwd: "/w/web-shop", status: "idle", pid: 14 }];
-  const p = await page(state({ v2terms: terms }));
-  try {
-    const el = p.lib.el;
-    const items = () => el.querySelectorAll(".ltree [role=treeitem]");
-    const proj = (name) => items().find((i) => i.classList.contains("lt-p") && i.querySelector(".tag-l").textContent === name);
-    const chatsShown = () => items().filter((i) => i.classList.contains("lt-c")).map((i) => i.querySelector(".lt-l").textContent);
-    click(el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === "release-notes"));
-    assert.deepEqual(chatsShown(), ["This chat: Fix links"], "docs-site has a ticked chat so it starts open; web-shop starts folded");
-    assert.equal(proj("web-shop").getAttribute("aria-expanded"), "false"); assert.equal(proj("docs-site").getAttribute("aria-expanded"), "true");
-    assert.equal(proj("web-shop").querySelector(".lt-n").textContent, "3", "the count of its chats");
-    assert.equal(proj("docs-site").querySelector(".lt-n").textContent, "1/1", "how many are ticked when some are");
-    assert.equal(proj("docs-site").querySelector(".lt-n").getAttribute("aria-label"), "1 of 1 chats ticked");
-    // the chevron folds and unfolds without ticking
-    const chev = proj("web-shop").querySelector(".lt-fold");
-    assert.equal(chev.getAttribute("aria-expanded"), "false");
-    click(chev);
-    assert.deepEqual(chatsShown(), ["This chat: Checkout copy", "This chat: Cart totals", "This chat: Search box", "This chat: Fix links"]);
-    assert.equal(proj("web-shop").getAttribute("aria-checked"), "false", "the chevron does not tick the project");
-    assert.ok(el.querySelectorAll(".lib-side button").some((b) => b.textContent === "Saved"), "nothing changed");
-    click(proj("web-shop").querySelector(".lt-fold"));
-    assert.deepEqual(chatsShown(), ["This chat: Fix links"]);
-    // keyboard: Right unfolds, Left folds, on the focused project row; the focus stays on it
-    key(items()[0], "ArrowDown");
-    let ws = proj("web-shop");
-    assert.equal(document.activeElement, ws, "arrows still move to the next row");
-    key(ws, "ArrowRight");
-    ws = proj("web-shop");
-    assert.equal(ws.getAttribute("aria-expanded"), "true"); assert.equal(chatsShown().length, 4);
-    assert.equal(document.activeElement, ws, "the focus stays on the project row");
-    assert.equal(ws.getAttribute("tabindex"), "0");
-    key(ws, "ArrowLeft");
-    ws = proj("web-shop");
-    assert.equal(ws.getAttribute("aria-expanded"), "false"); assert.equal(chatsShown().length, 1);
-    assert.equal(document.activeElement, ws);
-    // Space on the folded project ticks it, and its chats with it
-    key(ws, " ");
-    ws = proj("web-shop");
-    assert.equal(ws.getAttribute("aria-checked"), "true"); assert.equal(ws.getAttribute("aria-expanded"), "false", "ticking does not unfold");
-    click(ws.querySelector(".lt-fold"));
-    const shop = items().filter((i) => i.classList.contains("lt-c") && /Checkout copy|Cart totals|Search box/.test(i.textContent));
-    assert.equal(shop.length, 3); assert.ok(shop.every((i) => i.getAttribute("aria-checked") === "true"), "its chats are ticked through the project");
-    click(el.querySelectorAll(".lib-side button").find((b) => b.textContent === "Save")); await settle();
-    assert.deepEqual(p.bits.posts.map((x) => x.body), [{ scope: "project:web-shop", type: "skill", id: "release-notes", mode: "on" }]);
-  } finally { p.bits.restore(); }
-});
-
-test("the tick tree: a project with a partly ticked set of chats starts open; a project with no chats has no chevron", async () => {
-  const attach = { "chat:t3": [{ type: "skill", id: "ui-check", mode: "on" }] };
-  const terms = [...TERMS, { id: "t3", title: "Cart totals", cwd: "/w/web-shop", status: "idle", pid: 13 }];
-  const p = await page(state({ attach, v2terms: terms, projects: [...PROJECTS, { name: "empty-one", path: "/w/empty-one" }] }));
-  try {
-    const el = p.lib.el;
-    click(el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === "ui-check"));
-    const items = el.querySelectorAll(".ltree [role=treeitem]");
-    const ws = items.find((i) => i.classList.contains("lt-p") && /web-shop/.test(i.textContent));
-    assert.equal(ws.getAttribute("aria-checked"), "mixed"); assert.equal(ws.getAttribute("aria-expanded"), "true");
-    assert.equal(ws.querySelector(".lt-n").textContent, "1/2");
-    const ds = items.find((i) => i.classList.contains("lt-p") && /docs-site/.test(i.textContent));
-    assert.equal(ds.getAttribute("aria-expanded"), "false");
-    const next = items[items.indexOf(ds) + 1];
-    assert.ok(!next || !next.classList.contains("lt-c"), "docs-site's chat is folded away");
-    const none = items.find((i) => i.classList.contains("lt-p") && /empty-one/.test(i.textContent));
-    assert.equal(none.getAttribute("aria-expanded"), null); assert.equal(none.querySelector("button.lt-fold"), null);
-    assert.equal(none.querySelector(".lt-n").textContent, "0");
-    const before = el.querySelector('[data-fk="tree:' + items.indexOf(none) + '"]');
-    assert.equal(before, none);
-    key(none, "ArrowRight");
-    assert.equal(el.querySelector('[data-fk="tree:' + items.indexOf(none) + '"]'), none, "Right on a project with no chats does nothing (no redraw)");
-  } finally { p.bits.restore(); }
-});
-
-test("Credentials: the section, an entry's card (reference, read command, status, the transcript caveat), Add on its tab opens the credential sheet; a Linked Server's list is a read-only group", async () => {
+test("Credentials: the tab, an entry's detail (reference, read command, status, the transcript caveat), switches like a skill, Add on its tab opens the credential sheet; a Linked Server's list is a read-only group", async () => {
   const CREDS = { ok: true, entries: [{ name: "gh", manager: "1password", ref: "op://Dev/GitHub/token", envVar: "GH_TOKEN", load: true, read: "op read op://Dev/GitHub/token" }], managers: [] };
   const p = await page(state({ attach: { ...ATTACH, "project:web-shop": [...(ATTACH["project:web-shop"] || []), { type: "credential", id: "gh", mode: "on" }] } }),
     { "/api/v2/credentials": CREDS, "/api/v2/credentials/status": { ok: true, status: { "1password": { state: "signed_in", text: "Signed in" }, doppler: { state: "missing", text: "Not installed" } } } });
   try {
     const el = p.lib.el;
-    click(el.querySelectorAll(".lib-tabs [role=tab]").find((b) => /^Credentials/.test(b.textContent))); await settle();
-    assert.deepEqual(el.querySelectorAll(".lsh h3").map((n) => n.textContent), ["Credentials"]);
-    const row = el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === "gh");
+    click(tabBtn(el, "Credentials")); await settle();
+    const row = rowOf(el, "gh");
     assert.ok(row, "the entry is a row"); assert.match(row.textContent, /1Password · op:\/\/Dev\/GitHub\/token · loaded as GH_TOKEN/);
-    click(row); await settle();
-    const side = el.querySelector(".lib-side").textContent;
-    assert.match(side, /Where “gh” applies/, "ticked like a skill");
+    pick(p, "gh"); await settle();
+    const side = el.querySelector(".lb-detail").textContent;
+    assert.match(side, /Where it applies/); assert.ok(el.querySelectorAll(".lb-detail .lb-swrow").some((b) => /web-shop/.test(b.textContent) && b.getAttribute("aria-checked") === "true"), "switched on like a skill");
     assert.match(side, /op read op:\/\/Dev\/GitHub\/token/); assert.match(side, /Signed in/); assert.match(side, /transcript file on this machine's disk may still hold a value/);
     assert.match(side, /Password managers on this machine/); assert.match(side, /OP_SERVICE_ACCOUNT_TOKEN/);
-    click(el.querySelectorAll(".hd .acts button").find((b) => b.textContent === "Add"));
+    click(el.querySelector(".hd .acts .lb-add"));
     const sh = document.body.querySelector(".sheet");
     assert.match(sh.textContent, /Add a credential/);
     assert.deepEqual(sh.querySelectorAll("input").map((i) => i.getAttribute("name")), ["cred-name", "cred-ref", "cred-note", "cred-env", "cred-load"], "no field for a value");
@@ -295,6 +293,21 @@ test("Credentials: the section, an entry's card (reference, read command, status
   const s = V.librarySections({ skills: [], credentials: [], remoteCredentials: [{ id: "m1", name: "box", rows }] });
   const grp = s.find((x) => x.key === "credentials@m1");
   assert.equal(grp.title, "Credentials on box"); assert.equal(grp.group, "credentials");
-  assert.ok(!V.libraryTabs(s).some((t) => t.value === "credentials@m1"), "no tab of its own: it shows under Credentials");
+  assert.ok(!V.pageTabs(s).some((t) => t.value === "credentials@m1"), "no tab of its own: it shows under Credentials");
+  assert.equal(V.pageTabs(s).find((t) => t.value === "credentials").n, 1, "and counts there");
   assert.equal(V.inTab(grp, "credentials"), true);
+});
+
+test("typing in the Library search keeps the focus and the caret in the box (the header is not drawn again for each key)", async () => {
+  const p = await page(state());
+  try {
+    const q = p.lib.el.querySelector("input.lb-q");
+    q.focus(); assert.equal(document.activeElement, q);
+    for (const v of ["u", "ui", "ui-"]) {
+      q.value = v; q.dispatchEvent(dom.makeEvent("input"));
+      assert.equal(document.activeElement, q, "after typing " + JSON.stringify(v) + " the search box still has the focus");
+      assert.equal(p.lib.el.querySelector("input.lb-q"), q, "and it is the same box");
+    }
+    assert.ok(p.lib.el.contains(q), "the box is still on the page");
+  } finally { p.bits.restore(); }
 });

@@ -55,7 +55,7 @@ export function createFiles({ useFile, net = localNet } = {}) {
     if (chRun === tid) chRun = "";
     if (g !== chGen || tid !== id) return;           // another chat came on screen (or a newer read started): this answer is old
     ch = j && j.ok ? { loading: false, files: j.files || [], branch: j.branch || "", git: !!j.git, truncated: !!j.truncated, error: "", partial: GIT_TROUBLE[j.error] || "" }
-      : { loading: false, files: [], branch: "", git: false, error: j && (j.code === "no_route" || j.code === "too_broad") ? "" : errorText(j) };      // an older server, or a wide folder: no list, no error
+      : { loading: false, files: [], branch: "", git: false, quiet: !!(j && (j.code === "no_route" || j.code === "too_broad")), error: j && (j.code === "no_route" || j.code === "too_broad") ? "" : errorText(j) };      // an older server, or a wide folder: no list, no error
     draw();
     if (chAgain) { chAgain = false; loadChanges(); }
   }
@@ -121,7 +121,9 @@ export function createFiles({ useFile, net = localNet } = {}) {
   }
   const badge = (s) => h("span", { class: "fst fst--" + (/^[MADT]$/.test(s) ? s : "M"), title: { M: "Modified", A: "Added", D: "Deleted", T: "Type changed" }[s] || s }, s);
   function changedRows() {
-    if (!ch || (ch.loading && !ch.files) || (!ch.loading && !ch.files.length && !ch.error && !ch.partial)) return [];      // nothing changed (or not known yet): no section, no jump
+    if (!ch || (ch.loading && !ch.files) || ch.quiet) return [];      // not known yet: no section, no jump
+    if (!ch.loading && !ch.error && !ch.partial && !(ch.files || []).length) return [h("div", { class: "ov-h" }, h("span", null, "Changed in this folder")),
+      h("div", { class: "empty-note" }, ch.git === false ? "This folder is not a git repository, so there are no changes to compare." : "Nothing changed since the last commit. Edits made by this chat show up here with a diff.")];
     const shown = (ch.files || []).filter((f) => matchesFind(f.path, q));
     const out = [h("div", { class: "ov-h" }, h("span", null, "Changed in this folder"), ch.files && ch.files.length ? h("span", { class: "ov-h-n" }, String(ch.files.length)) : null)];
     if (ch.error) { out.push(h("div", { class: "empty-note" }, ch.error)); return out; }
@@ -179,7 +181,8 @@ export function createFiles({ useFile, net = localNet } = {}) {
     clear(body); clear(crumb);
     if (!id) { top.hidden = true; crumb.hidden = true; body.append(h("div", { class: "empty-note" }, "Open a chat to browse its folder.")); return; }
     const inView = !!(sel || diff); top.hidden = inView; crumb.hidden = inView;
-    crumb.append(h("b", { title: root }, root || "Folder"), ch && ch.branch ? h("span", { class: "fcrumb-b" }, " · " + ch.branch) : null);
+    crumb.append(h("b", { title: root }, root || "Folder"));      // append() writes a null as the text "null", so the branch is added only when there is one
+    if (ch && ch.branch) crumb.append(h("span", { class: "fcrumb-b" }, " · " + ch.branch));
     if (diff) { body.append(...diffOf()); return; }
     if (sel) { body.append(...previewOf()); return; }
     body.append(...changedRows());

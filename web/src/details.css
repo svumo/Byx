@@ -211,6 +211,11 @@ button.ov-cost:focus-visible { outline: 2px solid var(--accl); outline-offset: 2
 .fcrumb2 { font-size: 12.5px; color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fcrumb2 b { color: var(--tx); }
 .fcrumb-b { color: var(--tx3); }
+/* the Files tab's sections breathe: a gap above each heading, the "nothing changed" note set apart from the next heading */
+.fbody > .ov-h { margin-top: 18px; margin-bottom: 8px; }
+.fbody > .ov-h:first-child { margin-top: 4px; }
+.fbody > .ov-h + .empty-note { padding: 10px 12px; border-radius: 12px; background: var(--bg2); }
+.fcrumb2 { margin: 2px 2px 0; }
 .fchg { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 12px; border: 0; background: none; color: var(--tx); font: 13.5px var(--font); text-align: left; cursor: pointer; }
 .fchg:hover { background: var(--bg2); }
 .fchg:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
