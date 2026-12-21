@@ -1,7 +1,7 @@
 // A chat's background work (the server's summary.activity, src/terminals/bridge/activity.ts): sub-agents, background shell jobs and monitors that still run,
 // also after the main turn ended. Such a chat counts as running everywhere its status shows (sidebar rows, phone tabs, the chat header, Fleet), and the
 // words say what runs: "Running · 1 sub-agent", "Running · 2 background jobs · 1 monitor". The shape { subagents, background, monitors } is the server's,
-// kept as it is so other screens (a "Running now" card) can read it. Pure; test/v2-activity-ui.test.js.
+// kept as it is so other screens (a "Running now" card) can read it. Pure; test/v2-chat-list.test.js (the server side: test/v2-activity.test.js).
 
 /** @typedef {{ subagents: number, background: number, monitors: number }} Activity */
 /** @typedef {"subagents" | "background" | "monitors"} Kind */
@@ -28,6 +28,13 @@ export function activityText(a) {
 }
 /** "Running", or "Running · 1 monitor" when background work runs. @param {Partial<Activity> | null | undefined} a */
 export const runningText = (a) => { const t = activityText(a); return "Running" + (t ? " \u00b7 " + t : ""); };
+
+/**
+ * How long a chat must stay stopped (no turn, no background work) before the done sound plays or it is "Ready to view" (lib/doneSound.js, lib/seen.js).
+ * The next turn often starts a moment after the last background job ends (a median of about 0.14 s in real session files), so a status read in that gap
+ * would ding twice or flash Ready. Build choice: 3 s, the same as the hold on the server's Finished notice (src/terminals/bridge/status.ts).
+ */
+export const SETTLE_MS = 3000;
 
 /** The bridge's status (idle, running, needs_you, failed, starting, stopped) with background work taken in: an idle chat with work still running is "running". @param {any} t @returns {string} */
 export function liveStatus(t) {

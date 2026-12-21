@@ -77,7 +77,7 @@ for (const [label, w, phone] of [["1280 px, mouse", 1280, false], ["390 px, phon
       // Overview: the context card (BYX_FAKE_FULL: the red full state), cost line, Running now with what runs beside the main turn, project, Process and Stop chat
       await p.until(bodyText + ".includes('Running now')", "the Overview");
       const ov = await p.ev(bodyText);
-      for (const k of ["Context is full", "Carry on in a new chat", "Compact now", "Running now", "Main turn", "Project", "Attach to this chat", "Process", "PID", "Stop chat"]) assert.ok(ov.includes(k), "the Overview has " + k);
+      for (const k of ["Context is full", "Carry on in a new chat", "Compact now", "Running now", "Main turn", "Sub-agents", "Project", "Attach to this chat", "Process", "PID", "Stop chat"]) assert.ok(ov.includes(k), "the Overview has " + k);
       assert.deepEqual(await p.ev(sideways), { page: false, panel: false }, "the Overview");
       // Files: Changed in this folder (the fake server's four files), a changed file opens a coloured diff with Back, Use in chat and Open file
       await p.ev(tab("Files"));

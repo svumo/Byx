@@ -84,6 +84,10 @@ _Avoid_: Non-git project, plain folder
 A file or folder that marks a project: `package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `*.sln`, `*.csproj`, `CLAUDE.md`, `AGENTS.md` or `.claude/`. Only its name is looked at.
 _Avoid_: Marker, manifest
 
+**Background work (activity)**:
+What a Claude Code chat still has going after its turn: sub-agents, background shell jobs and monitors, read from its session file (`src/terminals/bridge/activity.ts`; the summary's `activity`). A chat with background work counts as running everywhere its status shows ("Running · 1 sub-agent"), and its done sound, Ready and Finished notice wait until the work has ended and the chat has stayed idle a moment.
+_Avoid_: Background tasks, jobs (a job is one kind of it)
+
 **Demo data**:
 The made-up projects, accounts and chats the fake server serves with `BYX_FAKE_DEMO=1` (`test/fixtures/v2-term/demo-data.js`), which the README pictures are taken from. It has no failures, usage or limit data, and only placeholder names.
 _Avoid_: Sample data, mock data (those are the fake server's other fixtures)

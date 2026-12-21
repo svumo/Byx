@@ -451,7 +451,6 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .srow--two > .srow-ic { grid-area: ic; display: inline-flex; align-items: center; gap: 4px; }
 .srow--two > .srow-ic:empty { display: none; }
 .srow--two > .srow-m { grid-area: m; }
-.srow--two > .srow-more { grid-area: more; }
 @media (hover: hover) and (pointer: fine) {
   /* a mouse: the time sits on the title's line, the second line gets the width, and the ... button takes the time's place while the row is hovered or focused */
   .srow.srow--two { position: relative; grid-template-columns: 10px minmax(0, 1fr) auto auto; grid-template-areas: "dot t ic m" "dot s s s"; column-gap: 6px; }

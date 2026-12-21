@@ -71,28 +71,29 @@ export function createSidebarRows(sb) {
   /**
    * A row of the chat list (the redesign's Running / Needs you / Recent groups): the status dot in the project's colour, two lines (the title; the project, the
    * status and what runs: "demo · Running · 1 sub-agent", lib/chatList.js rowSub), a small tab icon while the chat is open in a tab, and the time. Archive and
-   * the rest are in its menu (right click, a long press, or the ... button). opts.project: the project's name ("" for none); opts.machine: a Linked Server's tag.
+   * the rest are in its menu (right click, a long press, or the ... button). opts.project: the project's name ("" for none).
    */
   function listRow(s, route, opts = {}) {
     const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s), loc = s.loc || null;
-    const mx = sb.store.get().mux, inSplit = isMulti(mx) && muxAll(mx).some((c) => chatOf(c) === s.id);
+    const mx = sb.store.get().mux, inTab = muxAll(mx).some((c) => chatOf(c) === s.id), inSplit = isMulti(mx) && inTab;      // inTab: open in a tab, also the only one
     const subCls = st === "running" ? " run" : st === "needs" ? " needs" : st === "failed" ? " failed" : st === "ready" ? " ready" : "";
     const more = h("button", { class: "srow-x srow-more", type: "button", "aria-haspopup": "menu", title: "More: archive, rename, move", "aria-label": "More for " + sessionTitle(s),
-      onClick: (e) => { e.preventDefault(); e.stopPropagation(); const r = more.getBoundingClientRect(); chatMenu(more, s, { x: r.left, y: r.bottom }, { loc, inSplit, st }); } }, icon("dots", 16));
+      "aria-expanded": "false",
+      onClick: (e) => { e.preventDefault(); e.stopPropagation(); const r = more.getBoundingClientRect(); more.setAttribute("aria-expanded", "true"); chatMenu(more, s, { x: r.left, y: r.bottom }, { loc, inSplit, st, onClose: () => more.setAttribute("aria-expanded", "false") }); } }, icon("dots", 16));      // shown while its menu is open (sidebar.css)
     const row = h("a", { class: "srow srow--two" + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
       title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : null,
       onDragstart: (e) => { e.stopPropagation(); setDragChat(s.id); try { e.dataTransfer.setData("application/x-byx-chat", s.id); e.dataTransfer.effectAllowed = "copyMove"; } catch { /* ignore */ } },
       onDragend: () => setDragChat("") },
       chatDot(st, s),
       h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-sub" + subCls }, rowSub(s, opts.project || "")),
-      h("span", { class: "srow-ic" }, loc ? oneTag(loc) : null, inSplit ? h("span", { class: "srow-tab", title: "Open in a tab", "aria-label": "Open in a tab", role: "img" }, icon("tab", 14)) : null),
+      h("span", { class: "srow-ic" }, loc ? oneTag(loc) : null, inTab ? h("span", { class: "srow-tab", title: "Open in a tab", "aria-label": "Open in a tab", role: "img" }, icon("tab", 14)) : null),
       h("span", { class: "srow-m" }, relTime(s.lastAt || s.started)),
       more);      // a grid (sidebar.css): the dot, the title over the second line, the icons, the time, the ... button
     wire(row, s, { loc, inSplit, st });
     return row;
   }
   /** A chat's menu: New chat, Open beside, Keep, Rename, Move to project, Move to space, Archive (or Restore), Copy session id. */
-  function chatMenu(anchor, s, at, { loc, inSplit, st }) {
+  function chatMenu(anchor, s, at, { loc, inSplit, st, onClose }) {
     const store = sb.store.get(), r = store.route || {}, cur = r.dest === "sessions" ? r.id : "", inPreview = previewOf(store.mux, cur) === s.id;
     const key = termKey(s.id), archived = (sb.layout().archived || []).includes(key), busy = st === "running" || st === "needs";
     const sid = s.sid || s.id;
@@ -118,7 +119,7 @@ export function createSidebarRows(sb) {
       else if (it.value === "space") spaceAsk(anchor, s, at);
       else if (it.value === "archive" || it.value === "restore") sb.setLayout({ archived: setArchived(sb.layout().archived || [], [key], it.value === "archive") });
       else if (it.value === "copy") { try { navigator.clipboard.writeText(sid).catch(() => {}); } catch { /* no clipboard */ } }
-    }, { at });
+    }, { at, onClose });
   }
   /** "Move to space": the spaces, No space, New space. A Linked Server's chat too: the choice is saved on this engine only. */
   function spaceAsk(anchor, s, at) {

@@ -108,7 +108,8 @@ test("chatRow: a Linked Server chat that is idle and ready has the ready dot, as
   seen.observe(M.remoteSeenTerms(machines("connected", "running", "idle")), [], true);
   assert.equal(dot(machines("connected", "running", "idle"), "box~t1"), statusInfo("running").dot, "running: as before");
   const done = machines("connected", "idle", "idle");
-  seen.observe(M.remoteSeenTerms(done), [], true);
+  const realNow = Date.now, t0 = realNow();      // the shared tracker holds a finish SETTLE_MS (lib/activity.js) on the real clock
+  try { Date.now = () => t0; seen.observe(M.remoteSeenTerms(done), [], true); Date.now = () => t0 + 3000; seen.observe(M.remoteSeenTerms(done), [], true); } finally { Date.now = realNow; }
   assert.equal(dot(done, "box~t1"), "ready");
   assert.equal(dot(done, "box~t2"), statusInfo("idle").dot, "idle but not ready: as before");
   assert.equal(dot(machines("offline", "idle", "idle"), "box~t1"), "stopped", "a Server that is not connected");

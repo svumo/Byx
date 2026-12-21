@@ -44,6 +44,7 @@ import { composerFiles, setAttachOpener } from "./ui/composer.js";
 import { filesOf } from "./lib/fileAttach.js";
 import { seen } from "./lib/seen.js";
 import { createDoneSound, sharedSoundPrefs } from "./lib/doneSound.js";
+import { SETTLE_MS } from "./lib/activity.js";
 import { playChime, unlockAudio, canPlayNow, releaseAudio } from "./lib/chime.js";
 import { transportMode } from "./lib/transport.js";
 import { createUpdateNotice } from "./lib/updateNotice.js";
@@ -432,7 +433,7 @@ export function start(root) {
 
   // byx.dev.soundTrace = "1" (set by the browser test): what the sound decided and why is kept in window.__byxSoundTrace, with the claim path in use, so two tabs that disagree can be read afterwards
   const traceSound = (() => { try { return localStorage.getItem("byx.dev.soundTrace") === "1"; } catch { return false; } })();
-  const doneSound = createDoneSound(traceSound ? { trace: (e) => { const a = window.__byxSoundTrace || (window.__byxSoundTrace = []); a.push(e); if (a.length > 300) a.shift(); } } : {}), soundPrefs = sharedSoundPrefs();      // the prefs are kept in memory (they change on a switch or a "storage" event), never parsed on a key or a render
+  const doneSound = createDoneSound(traceSound ? { settleMs: SETTLE_MS, trace: (e) => { const a = window.__byxSoundTrace || (window.__byxSoundTrace = []); a.push(e); if (a.length > 300) a.shift(); } } : { settleMs: SETTLE_MS }), soundPrefs = sharedSoundPrefs();      // the prefs are kept in memory (they change on a switch or a "storage" event), never parsed on a key or a render
   // The chats this tab shows while someone is looking at it, told to the other tabs of the browser (so only the tab that is looked at keeps a chat quiet): on every draw, and when the window gains or loses focus
   // or is hidden. It is a Web Locks state held for as long as it is true (no heartbeat, no expiry), so it does not depend on when a message reaches which tab.
   let shownNow = [];
@@ -441,6 +442,7 @@ export function start(root) {
   soundPrefs.subscribe((p) => { if (!p.on) { releaseAudio(); publishView(); } });      // the switch went off (here or in another tab): the audio context is closed
   unlockAudio(document, () => soundPrefs.get().on);      // audio is only made when the setting is on (the test button and the switch make it themselves)
 
+  let settleTimer = 0;
   function render(st) {
     connBar.update(st); paintPreview(st); linkBar.update(st);
     const r = st.route;
@@ -478,6 +480,9 @@ export function start(root) {
     shownNow = onScreen; publishView();
     if (!sndNow || !sndNow.on) doneSound.prime(seenTerms);
     else doneSound.observe(seenTerms, onScreen, lookedAt, { alsoViewed: sndNow.alsoViewed, canPlay: canPlayNow }).then((ids) => { if (ids.length) playChime(); }, () => {});
+    // a chat that stopped a moment ago dings and shows Ready only once it has stayed stopped (SETTLE_MS): draw again when the next one is due, as no update may come
+    const due = [seen.nextDue(), sndNow && sndNow.on ? doneSound.nextDue() : null].filter((d) => d !== null);
+    clearTimeout(settleTimer); settleTimer = due.length ? setTimeout(() => render(store.get()), Math.min(...due) + 50) : 0;
     if (st.switching) toasts.prune((id) => { const x = findRemote(st.machines, id); return !!x && x.chat.status === "needs_you" && x.machine.status === "connected" && !onScreen.includes(id); });
     show(key);
     if (muxOff.matches && (key === "term" || key === "remote") && isMulti(st.mux)) phoneTabs.update(st, r.id); else phoneTabs.hide();

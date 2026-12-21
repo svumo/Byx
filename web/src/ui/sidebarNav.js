@@ -13,8 +13,7 @@ export const NAV = [
   { dest: "memory", label: "Memory", icon: "brain" },
 ];
 
-export const NAV_H_KEY = "byx.v2.sidebar.navH";                  // the destinations list's height, kept in this browser
-export const FLEET_STATE_KEY = "byx.v2.fleet.state";             // Fleet's own state filter (ui/fleet.js reads it): the live badge sets it
+export const FLEET_STATE_KEY = "byx.v2.fleet.state";             // Fleet's own state filter (ui/fleet.js reads and sets it)
 
 /** The Fleet badge's words: amber "N need you" when any chat waits on you (build choice: Tasks is private, so Fleet says it), else "N live · M working". */
 /** st: the sidebar's state (st.sessions: the chat rows). */
@@ -43,10 +42,8 @@ export const badgeCount = (text) => { const m = /^\s*(\d+)(?=\s|$)/.exec(String(
 
 /** extra: [{ dest, label, icon, gate, before?, also?, count? }] private destinations, each drawn only when featureOn(gate, st.gate); count(st): the entry's own badge. */
 export function createSidebarNav({ extra = [] } = {}) {
-  // One row of icon tiles (Fleet, Library, Memory), each with its count badge. The row is short, so the old handle
-  // that tucked a long list away is gone (navGrip stays null; NAV_H_KEY is left unread).
+  // One row of icon tiles (Fleet, Library, Memory), each with its count badge. The row is short, so it has no handle to tuck it away.
   const navEl = h("nav", { class: "sb-nav sb-nav--tiles", "aria-label": "Destinations" });
-  const navGrip = null;
   const badge = (c) => (c && c.n ? h("span", { class: "nav-n", "data-kind": c.kind || null, "aria-hidden": "true" }, c.n > 99 ? "99+" : String(c.n)) : null);
   function navItem(n, st, route) {
     const c = navCount(n, st), on = route.dest === n.dest || (n.also || []).includes(route.dest);
@@ -71,5 +68,5 @@ export function createSidebarNav({ extra = [] } = {}) {
   function draw(st, route) {
     clear(navEl); entries(st).forEach((n) => navEl.append(navItem(n, st, route))); (st.serverNav || []).forEach((x) => navEl.append(serverItem(x, route)));
   }
-  return { navEl, navGrip, draw };
+  return { navEl, draw };
 }

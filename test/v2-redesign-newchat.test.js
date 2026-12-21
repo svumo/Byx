@@ -53,7 +53,11 @@ async function renderNewChat(t, { desktop = false, sessions = [], clis = CLIS_SO
 test("pickUpChats: only running, needs you and ready chats; needs you first, then working, then ready, newest first in each; at most 5", async () => {
   const { pickUpChats, PICKUP_MAX } = await imp("lib/newChatModels.js");
   const { seen } = await imp("lib/seen.js");
-  seen.observe([{ id: "r1", status: "running" }], [], true); seen.observe([{ id: "r1", status: "idle", lastActiveAt: NOW }], [], true);      // r1 finished off screen: ready
+  const realNow = Date.now, t0 = realNow();      // r1 finished off screen and stayed idle for SETTLE_MS (the shared tracker's real clock): ready
+  try {
+    Date.now = () => t0; seen.observe([{ id: "r1", status: "running" }], [], true); seen.observe([{ id: "r1", status: "idle", lastActiveAt: NOW }], [], true);
+    Date.now = () => t0 + 3000; seen.observe([{ id: "r1", status: "idle", lastActiveAt: NOW }], [], true);
+  } finally { Date.now = realNow; }
   const list = [row("i1", "idle", 1), row("s1", "stopped", 2), row("r1", "idle", 3), row("w1", "running", 9), row("w2", "running", 4), row("n1", "needs_you", 30), row("f1", "failed", 0)];
   const out = pickUpChats(list, { projects: PROJECTS, now: NOW });
   assert.deepEqual(out.map((r) => [r.id, r.status, r.pill, r.word]), [["n1", "needs", "need", "Needs you"], ["w2", "running", "run", "Working"], ["w1", "running", "run", "Working"], ["r1", "ready", "info", "Ready"]]);

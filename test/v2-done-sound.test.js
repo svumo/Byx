@@ -390,3 +390,20 @@ test("a chat whose turn ended but whose sub-agent or background job still runs i
   clock.t += 5000;
   assert.deepEqual(await d.observe([{ id: "a", status: "idle", activity: null }], [], false), ["a"], "the work ended: now it dings, once");
 });
+
+test("settleMs: a chat dings only once it has stayed stopped that long; the next turn starting in the gap after its last job means no ding (and no second one)", async () => {
+  const { clock, mk } = await setup(), d = mk(store(), { settleMs: 3000 });
+  const work = { id: "a", status: "idle", activity: { subagents: 0, background: 1, monitors: 0 } }, quiet = T("a", "idle");
+  await d.observe([T("a", "running")], [], false); clock.t += 5000;
+  await d.observe([work], [], false); clock.t += 5000;
+  assert.equal(d.nextDue(), null, "nothing waits while it runs");
+  assert.deepEqual(await d.observe([quiet], [], false), [], "the last job ended: held");
+  assert.equal(d.nextDue(), 3000, "due in 3 s");
+  clock.t += 140; assert.deepEqual(await d.observe([T("a", "running")], [], false), [], "the next turn started 0.14 s later");
+  assert.equal(d.nextDue(), null, "nothing waits");
+  clock.t += 20000; assert.deepEqual(await d.observe([quiet], [], false), [], "that turn ended: held again");
+  clock.t += 2000; assert.deepEqual(await d.observe([quiet], [], false), [], "2 s: still held"); assert.equal(d.nextDue(), 1000);
+  clock.t += 1000; assert.deepEqual(await d.observe([quiet], [], false), ["a"], "3 s stopped: one ding");
+  assert.equal(d.nextDue(), null); clock.t += 5000; assert.deepEqual(await d.observe([quiet], [], false), [], "once");
+  d.prime([T("a", "running")]); d.prime([quiet]); assert.equal(d.nextDue(), null, "with the sound off nothing is held");
+});

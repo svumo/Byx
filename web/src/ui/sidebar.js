@@ -30,7 +30,7 @@ import { machineGrouping, machineList, foldMemory, machineHead, machineNone, LOC
 // The logo starts a new chat in the default folder, as New session does (#/new?fresh=...: the remembered folder is reset).
 const freshNew = (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); };
 
-export { NAV_H_KEY, FLEET_STATE_KEY } from "./sidebarNav.js";      // the destinations list's height; Fleet's own state filter (ui/fleet.js reads it)
+export { FLEET_STATE_KEY } from "./sidebarNav.js";      // Fleet's own state filter (ui/fleet.js reads it)
 export { CLOSED_KEY, LIVE_ONLY_KEY } from "./sidebarToggles.js";   // which sections are folded; Live only. All four are kept in this browser
 export const SERVER_CHATS_CLOSED_KEY = "byx.v2.sidebar.serverChatsClosed";      // the Chats section's folded machine groups (This computer "local", Server ids), kept in this browser
 export const CHATS_FILTER_KEY = "byx.v2.sidebar.chatsFilter";      // Chats' machine filter: "all", "local" (This computer) or a Linked Server's id, kept in this browser
@@ -111,10 +111,10 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
       h("button", { class: "btn btn--primary sb-new", type: "button", "aria-label": "New chat", title: "New chat", onClick: () => newChat("") }, icon("plus", 15), h("span", { class: "btn-t" }, "New chat")),      // the concept's words (build choice): it was New session
       hideBtn),
     searchArea);
-  const { navEl, navGrip, draw: drawNav } = createSidebarNav({ extra: extraNav });
+  const { navEl, draw: drawNav } = createSidebarNav({ extra: extraNav });
   const foot = h("div", { class: "sb-foot" });
   const linkBox = h("div", { class: "sb-linkwrap" });
-  const el = h("aside", { class: "sidebar", "aria-label": "Sidebar" }, top, navEl, scroll, linkBox, foot);      // the destinations are one short row of tiles: no handle under them (navGrip is null)
+  const el = h("aside", { class: "sidebar", "aria-label": "Sidebar" }, top, navEl, scroll, linkBox, foot);      // the destinations are one short row of tiles: no handle under them
   // right click on any section header (Chats, Spaces, Projects, Earlier chats, Archived): New chat, Collapse all, Expand all
   el.addEventListener("contextmenu", (e) => {
     const sec = e.target && e.target.closest ? e.target.closest(".sb-sec") : null; if (!sec) return;
@@ -165,6 +165,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     // and a Server's chat carries its machine tag (a chat on this computer has none: build choice, the tag marks the exception).
     const grouped = machineGrouping(st), mlist = grouped ? machineList(st.machines, lay.machineOrder) : [], pcName = typeof st.deviceName === "string" ? st.deviceName : "";
     const rec = blocks.recent;
+    let saidNone = false;      // the chat list already said "No chats match this filter.": the sidebar's own "Nothing matches" note would say it twice
     const flt = grouped && (chatsFilter === "local" || mlist.some((m) => !m.local && m.id === chatsFilter)) ? chatsFilter : "all";
     const allChats = model.groups.flatMap((g) => g.sessions).concat(model.others.flatMap((g) => g.sessions));
     const pool = grouped ? (liveOn ? live.filter(isLive) : live).filter((s) => !s.loc || mlist.some((m) => m.id === s.loc.id)) : allChats.filter((s) => !s.loc);
@@ -176,13 +177,14 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     // filter and the section tools) only shows where it has a job: with a Linked Server (the filter) or while reordering the sections.
     const projOf = new Map(); for (const g of liveGroups.groups) for (const s of g.sessions) projOf.set(s.id, g);
     const pkey = (s) => (projOf.get(s.id) || {}).key || "";
+    const groupName = new Map(); for (const g of [...liveGroups.groups, ...liveGroups.others]) for (const s of g.sessions) groupName.set(s.id, (g.name || "").toLowerCase());      // a search matches the project or the folder a chat is in
     if (searchOpen) {
       const chips = chatChips(liveGroups.groups.filter((g) => g.sessions.length).map((g) => ({ key: g.key, name: g.name })));
       if (!chips.some((c) => c.key === chip)) chip = "all";
       clear(chipsEl);
       for (const c of chips) chipsEl.append(h("button", { class: "chip sb-chip" + (chip === c.key ? " chip--on" : ""), type: "button", "aria-pressed": String(chip === c.key), onClick: () => { chip = c.key; recentAll = false; draw(store.get()); } }, c.label));
     }
-    const needle = q.trim().toLowerCase(), keep = (s) => chipKeeps(searchOpen ? chip : "all", s, pkey) && (!needle || sessionTitle(s).toLowerCase().includes(needle) || ((projOf.get(s.id) || {}).name || "").toLowerCase().includes(needle));
+    const needle = q.trim().toLowerCase(), keep = (s) => chipKeeps(searchOpen ? chip : "all", s, pkey) && (!needle || sessionTitle(s).toLowerCase().includes(needle) || (groupName.get(s.id) || "").includes(needle));
     const listPool = pool.filter((s) => flt === "all" || (flt === "local" ? !s.loc : !!s.loc && s.loc.id === flt));
     const gs = chatGroups(listPool, { keep, max: RECENT_MAX, all: recentAll });
     if (recCount || grouped || !liveOn || needle) {
@@ -204,7 +206,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
           g.chats.forEach((s) => rec.append(rows.listRow(s, route, { project: s.loc ? s.project || "" : (projOf.get(s.id) || {}).name || "" })));
           if (g.key === "recent" && (g.more || recentAll) && g.count > RECENT_MAX) rec.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(recentAll), onClick: () => { recentAll = !recentAll; draw(store.get()); } }, recentAll ? "Show fewer" : "Show " + g.more + " more"));
         }
-        if (!gs.length && (needle || (searchOpen && chip !== "all"))) rec.append(h("p", { class: "sbe" }, "No chats match this filter."));
+        if (!gs.length && (needle || (searchOpen && chip !== "all"))) { rec.append(h("p", { class: "sbe" }, "No chats match this filter.")); saidNone = true; }
         else if (!recList.all.length && grouped) rec.append(h("p", { class: "sbe" }, flt === "all" ? "No chats yet" : fltOff ? fltName + " is offline" : "No chats on " + fltName + (liveOn ? " are live" : " yet")));
       }
     }
@@ -276,11 +278,12 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     if (!toggles.open("projects")) while (pj.childNodes.length > 1) pj.lastChild.remove();      // folded: the title stays, the projects and their chats go
     // a chip or a search narrows the chat list, which already matches project names: Spaces and Projects step aside so the matches are the list (build choice)
     const narrowed = !!needle || (searchOpen && chip !== "all");
-    const ord = groups.secOrder(); visibleSecs = ord.filter((id) => blocks[id].childNodes.length && !(narrowed && (id === "spaces" || id === "projects")));
+    const emptyMatch = !!needle && (!searchOpen || chip === "all") && ((model.empty || []).length > 0 || model.groups.some((g) => !g.sessions.length));      // a project with no chats yet that the search names: Projects stays to show it
+    const ord = groups.secOrder(); visibleSecs = ord.filter((id) => blocks[id].childNodes.length && !(narrowed && (id === "spaces" || (id === "projects" && !emptyMatch))));
     for (const id of visibleSecs) scroll.append(id === "recent" ? blocks[id] : grips.wrap(id, blocks[id], !!q));      // the chat list has its own group folds, no grip
     if (typingSpace) spacesSec.refocus();
     if (headAt) { const again = [...scroll.querySelectorAll(".ph")].find((r) => r.getAttribute(headAt[0]) === headAt[1]), nb = again && again.querySelector(".ph-name"); if (nb) nb.focus({ preventScroll: true }); }
-    if (emptyText) (!q && blocks.recent.parentNode ? blocks.recent : scroll).append(h("p", { class: "empty-note sbe" }, emptyText));      // no chats yet: the note sits in the Chats section (concept #states)
+    if (emptyText && !saidNone) (!q && blocks.recent.parentNode ? blocks.recent : scroll).append(h("p", { class: "empty-note sbe" }, emptyText));      // no chats yet: the note sits in the Chats section (concept #states)
     if (noneLive) scroll.append(h("div", { class: "empty-note empty-note--live", role: "status" }, h("span", null, q ? "No live chats match " + q : "No chats are live right now."), h("button", { class: "sb-more sb-showall", type: "button", onClick: () => toggles.setLiveOnly(false) }, "Show all")));
     visibleSecs.forEach((id, i) => { const up = blocks[id].querySelector(".sec-up"), dn = blocks[id].querySelector(".sec-dn"); if (up) up.disabled = i === 0; if (dn) dn.disabled = i === visibleSecs.length - 1; });
 

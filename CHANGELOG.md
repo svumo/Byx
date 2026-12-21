@@ -14,7 +14,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Chats: the other chats in the same folder as whole rows (a stopped one resumes and opens in one press), and New chat in this folder.
 - The chat list is grouped into Running, Needs you and Recent, each folding from its head. Rows have two lines: the title, then the project, the status and what runs. A small tab icon marks a chat that is open in a tab, and a ... menu (or a long press, or a right click) has Archive, Rename and Move.
 - The top of the sidebar is compact: the logo, search and New chat. The search button shows filter chips (All, Running, Needs you, one per project) above the search box. Fleet, Library and Memory are one row of icon tiles, and Fleet's tile shows a count.
-- A chat whose turn has ended but whose sub-agents, background jobs or monitors are still going counts as running, and says what runs ("Running · 1 sub-agent · 2 background jobs"). This shows in the chat list, the phone chat tabs and their Open chats list, the chat header, Fleet, the Details panel's Running now, and on Linked Server chats. The "Finished" notice waits until that work is done too.
+- A chat whose turn has ended but whose sub-agents, background jobs or monitors are still going counts as running, and says what runs ("Running · 1 sub-agent · 2 background jobs"). This shows in the chat list, the phone chat tabs and their Open chats list, the chat header, Fleet, the Details panel's Running now, and on Linked Server chats. The "Finished" notice, the done sound and Ready to view wait until that work is done and the chat has stayed idle for 3 seconds.
 
 ## [2.2.1] - 2026-12-21
 

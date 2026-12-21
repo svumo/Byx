@@ -157,6 +157,9 @@ test("sidebar: Running (with a chat whose only work left is a monitor), Needs yo
     assert.ok(rows.every((x) => x.classList.contains("srow--two") && x.querySelector(".dot") && /\d/.test(x.querySelector(".srow-m").textContent)), "a dot and the time on each");
     const more = rows[2].querySelector(".srow-more");
     assert.equal(more.getAttribute("aria-haspopup"), "menu"); assert.equal(more.getAttribute("aria-label"), "More for Chat 1");
+    assert.equal(more.getAttribute("aria-expanded"), "false");
+    click(more); assert.equal(more.getAttribute("aria-expanded"), "true", "open: the ... stays shown (sidebar.css)"); assert.ok(document.body.querySelector(".menu"));
+    (await lib("components.js")).closeMenu(); assert.equal(more.getAttribute("aria-expanded"), "false", "closed again");
     assert.equal(rows[2].querySelector(".srow-tab"), null, "not open in a tab: no tab icon");
   } finally { r.bits.restore(); restore(); }
 });
@@ -178,6 +181,31 @@ test("sidebar: a chat open in a tab shows the small tab icon (not the accent edg
   } finally { r.bits.restore(); restore(); }
 });
 
+test("sidebar: the tab icon shows for a chat open in a tab also when it is the only tab left", async () => {
+  const restore = dom.install();
+  const one = { ids: ["t1"], groups: [{ u: "t1", chats: ["t1"], active: "t1" }], focus: "t1", tree: null, tabs: {} };
+  const r = await build(baseState({ sessions: [chat(1), chat(2)], mux: one }));
+  try {
+    const row = (n) => r.el.querySelectorAll(".sb-block--recent .srow").find((x) => x.querySelector(".srow-t").textContent === n);
+    assert.ok(row("Chat 1").querySelector(".srow-tab"), "the only tab"); assert.equal(row("Chat 1").classList.contains("srow--split"), false, "no split edge");
+    assert.equal(row("Chat 2").querySelector(".srow-tab"), null);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("sidebar: a search finds a chat by its folder's name too (a folder that is not a project), and a project with no chats yet keeps Projects on screen", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2, { cwd: "/w/scratch-area" })] }));
+  try {
+    click(r.el.querySelector(".sb-searchbtn"));
+    const search = r.el.querySelector(".sb-search"), type = (v) => { search.value = v; search.dispatchEvent(dom.makeEvent("input")); };
+    type("scratch-area"); assert.deepEqual(listed(r.el), ["Chat 2"], "the folder's name matches its chat");
+    type("demo-app"); assert.deepEqual(listed(r.el), ["Chat 1"], "a project's name too");
+    assert.equal(r.el.querySelector(".sb-block--projects"), null, "Projects steps aside: the matches are the list");
+    type("notes"); assert.deepEqual(listed(r.el), []);
+    const pj = r.el.querySelector(".sb-block--projects"); assert.ok(pj, "a project with no chats that the search names: Projects stays"); assert.match(pj.textContent, /notes/);
+  } finally { r.bits.restore(); restore(); }
+});
+
 test("sidebar: the search button shows the chips (All, Running, Needs you, one per project) and the search box; a chip filters; closing clears both", async () => {
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true }), chat(3, { cstatus: "needs_you" }), chat(4, { cwd: "/w/notes" })] }));
@@ -196,6 +224,7 @@ test("sidebar: the search button shows the chips (All, Running, Needs you, one p
     click(chips()[4]); assert.deepEqual(listed(r.el), ["Chat 4"], "a project's chip");
     const search = r.el.querySelector(".sb-search"); search.value = "nothing like it"; search.dispatchEvent(dom.makeEvent("input"));
     assert.match(r.el.querySelector(".sb-block--recent").textContent, /No chats match this filter\./);
+    assert.equal(r.el.textContent.split("No chats match").length - 1, 1, "said once"); assert.doesNotMatch(r.el.textContent, /Nothing matches/, "not twice in other words");
     click(btn);
     assert.ok(r.el.querySelector(".sb-block--projects"), "closed: Projects is back");
     assert.equal(area.hidden, true); assert.equal(search.value, ""); assert.deepEqual(listed(r.el), ["Chat 2", "Chat 3", "Chat 1", "Chat 4"], "closed: every chat again");
