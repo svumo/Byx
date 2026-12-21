@@ -61,7 +61,7 @@ const TABS = "[...document.querySelectorAll('.panel .pane--tl [role=tab]')]";
 const BODY = "document.querySelector('.panel .pane--tl .panel-body')";
 const tab = (name) => TABS + ".find((b) => b.textContent.trim() === " + JSON.stringify(name) + ").click(), true";
 const bodyText = BODY + ".innerText";
-const sideways = "(() => { const p = document.querySelector('.panel'); return { page: document.documentElement.scrollWidth > innerWidth + 1, panel: [...p.querySelectorAll('.panel-body')].some((b) => b.scrollWidth > b.clientWidth + 1) }; })()";
+const sideways = "(() => { const p = document.querySelector('.panel'), out = { page: document.documentElement.scrollWidth > innerWidth + 1, panel: false }; for (const b of p.querySelectorAll('.panel-body')) if (b.scrollWidth > b.clientWidth + 1) { const r = b.getBoundingClientRect(), wide = [...b.querySelectorAll('*')].find((x) => x.getBoundingClientRect().right > r.right + 1); out.panel = wide ? (wide.className || wide.tagName) + ': ' + wide.textContent.slice(0, 60) : true; } return out; })()";
 
 for (const [label, w, phone] of [["1280 px, mouse", 1280, false], ["390 px, phone drawer", 390, true]]) {
   test("details panel at " + label + ": four tabs, the Overview's cards, Files with its diff, Browser and Chats, nothing overflowing", { skip: SKIP, timeout: 120000 }, async () => {

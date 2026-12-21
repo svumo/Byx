@@ -76,7 +76,7 @@ test("Overview: chips, folder with Copy and uptime, context card, cost line, Run
   const s = text(body());
   for (const k of ["Idle", "Claude Code · Opus", "alice", "Asks first", "/home/demo/projects/demo-app", "up 3h 0m", "Context", "82k of 200k", "Plenty of room.", "~$1.20", "Running now", "Main turn", "Project", "Not a saved project", "Attach to this chat", "Process", "PID", "4242", "Sign-in", "Signed in"]) assert.ok(s.includes(k), "has " + k);
   assert.ok(body().querySelector(".pill"), "the status is a pill");
-  assert.doesNotMatch(s, /Sub-agents|Background jobs|Monitors/, "only the rows it can fill");
+  assert.match(s, /Sub-agents\s*None/, "the server always tracks background work: an idle chat says None");
   assert.doesNotMatch(s, /5 ?h|7 ?d|limit/i, "no account limit tiles (spec 4)");
   body().querySelector(".ov-copy").click(); await tick(); assert.deepEqual(acts[0], ["copy", "/home/demo/projects/demo-app"]);
   btn("+ Skill").click(); btn("+ Memory").click(); assert.deepEqual(opened, ["skill", "memory"]);
@@ -114,6 +114,13 @@ test("Overview: Compact now and Carry on wait per chat: a chat whose answer is s
   p.draw(st2, td2.session, td2);
   assert.equal(btn("Compact now").disabled, false, "t2's button is free"); btn("Compact now").click(); await tick();
   assert.deepEqual(acts, ["t1", "t2"]); release(); await tick();
+});
+
+test("Overview: Running now fills sub-agents, background jobs and monitors when the summary carries them; the status chip counts sub-agents", async (t) => {
+  const st = state(); st.v2terms[0] = { ...T1, status: "running", activity: { subagents: 2, background: 0, monitors: 1 } };
+  const { body } = await panelOf(t, st);
+  const s = text(body());
+  for (const k of ["Running · 2 sub-agents", "Working", "Sub-agents", "2 running", "Background jobs", "None", "Monitors", "1 watching"]) assert.ok(s.includes(k), "has " + k);
 });
 
 test("Overview: what is attached to this chat is a filled chip with remove; what comes from further up says where from", async (t) => {

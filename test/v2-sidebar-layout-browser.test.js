@@ -90,7 +90,7 @@ test("machine group heads (Projects): counts share a right edge, tags line up wi
   }
 });
 
-/** The destinations' rows with a badge, measured at sidebar width w in a window view px wide. */
+/** The destination tiles (the redesign's one row of icon tiles), measured at sidebar width w in a window view px wide. */
 async function measureNav(w, { srv = "studio", view = 1200 } = {}) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
@@ -99,31 +99,31 @@ async function measureNav(w, { srv = "studio", view = 1200 } = {}) {
     await S("Runtime.enable"); await S("Emulation.setDeviceMetricsOverride", { width: view, height: 1400, deviceScaleFactor: 1, mobile: false });
     await S("Page.navigate", { url: origin + "/h.html?" + new URLSearchParams({ w: String(w), srv, pc: "DESK-01", serverNav: "1" }) });
     const ev = async (expression) => { const r = await S("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
-    for (let i = 0; i < 100 && !(await ev("!!window.__ready && document.querySelectorAll('.sb-nav .nbadge').length >= 3")); i++) await sleep(100);
+    for (let i = 0; i < 100 && !(await ev("!!window.__ready && document.querySelectorAll('.sb-nav .nav-item--srv').length >= 2")); i++) await sleep(100);
     await ev("document.fonts.ready.then(() => true)");
-    return await ev(`(() => { const R = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, w: b.width, h: b.height }; }, cut = (e) => e.scrollWidth > e.clientWidth;
-      return { sidebar: R(document.querySelector(".sidebar")), fleet: getComputedStyle(document.querySelector('.nbadge[href="#/fleet"]')).position,
-        rows: [...document.querySelectorAll(".sb-nav .nav-item--srv")].map((a) => { const n = a.querySelector(".nav-label"), s = a.querySelector(".nav-sub"), b = a.parentNode.querySelector(".nbadge");
-          return { row: R(a.parentNode), link: R(a), name: R(n), nameCut: cut(n), sub: R(s), subCut: cut(s), subEnds: getComputedStyle(s).textOverflow, badge: R(b) }; }) }; })()`);
+    return await ev(`(() => { const R = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height }; }, cut = (e) => e.scrollWidth > e.clientWidth + 1;
+      return { sidebar: R(document.querySelector(".sidebar")),
+        tiles: [...document.querySelectorAll(".sb-nav .nav-tile")].map((a) => { const n = a.querySelector(".nav-label"), b = a.querySelector(".nav-n");
+          return { srv: a.classList.contains("nav-item--srv"), say: a.getAttribute("aria-label"), tile: R(a), label: R(n), labelCut: cut(n), badge: b ? R(b) : null, badgeText: b ? b.textContent : "" }; }) }; })()`);
   } finally { await cdp.send("Target.closeTarget", { targetId }); }
 }
 
-test("a Linked Server's page row: its name, the Server's name and the badge side by side, never over each other", { skip: SKIP, timeout: 120000 }, async () => {
+test("a Linked Server's pages are tiles like the rest: inside the sidebar, never over each other, the badge on its own tile, the Server's name in the label", { skip: SKIP, timeout: 120000 }, async () => {
   const long = "a-very-long-server-name-on-the-tailnet";
   for (const w of [200, 248, 264]) for (const srv of ["studio", long]) {
     const m = await measureNav(w, { srv }), say = w + "px " + srv + ": ";
-    assert.equal(m.rows.length, 2, say + "Tasks and Usage");
-    assert.equal(m.fleet, "absolute", say + "Fleet's badge keeps its own rules");
-    for (const r of m.rows) {
-      const at = say + JSON.stringify(r);
-      assert.ok(r.name.r <= r.badge.l + .5 && r.sub.r <= r.badge.l + .5 && r.link.r <= r.badge.l + .5, "the badge is after the label: " + at);
-      assert.ok(r.name.r <= r.sub.l + .5, "the page's name, then the Server's: " + at);
-      assert.ok(r.badge.r <= m.sidebar.r + .5 && r.badge.r <= r.row.r + .5, "the badge ends inside the sidebar: " + at);
-      assert.ok(!r.nameCut, "the page's name stays whole: " + at);
-      if (srv === long) assert.ok(r.subCut && r.subEnds === "ellipsis", "a long Server name ends in an ellipsis: " + at);
-      else if (w >= 248) assert.ok(!r.subCut, "a short Server name shows whole: " + at);
-    }
+    const mine = m.tiles.filter((t) => t.srv);
+    assert.equal(mine.length, 2, say + "Tasks and Usage");
+    for (const t of mine) assert.ok(t.say.includes(srv), say + "the Server's name is in the tile's label: " + t.say);
+    assert.ok(mine.some((t) => t.badge && t.badgeText), say + "a Server page's badge shows its number");
+    m.tiles.forEach((t, k) => {
+      const at = say + JSON.stringify(t);
+      assert.ok(t.tile.l >= m.sidebar.l - .5 && t.tile.r <= m.sidebar.r + .5, "the tile is inside the sidebar: " + at);
+      if (t.badge) assert.ok(t.badge.l >= t.tile.l - .5 && t.badge.r <= t.tile.r + .5 && t.badge.t >= t.tile.t - .5, "the badge sits on its own tile: " + at);
+      for (const o of m.tiles.slice(k + 1)) assert.ok(o.tile.l >= t.tile.r - .5 || o.tile.t >= t.tile.b - .5, "tiles never overlap: " + at + " / " + JSON.stringify(o));
+      if (w >= 248) assert.ok(!t.labelCut, "the label shows whole at " + w + " px: " + at);
+    });
   }
   const phone = await measureNav(320, { view: 800 });
-  for (const r of phone.rows) assert.ok(r.link.h >= 44 && r.badge.h >= 44, "both links are 44px high below 900px: " + JSON.stringify(r));
+  for (const t of phone.tiles) assert.ok(t.tile.h >= 44 && t.tile.w >= 44, "44 px tap targets below 900px: " + JSON.stringify(t));
 });

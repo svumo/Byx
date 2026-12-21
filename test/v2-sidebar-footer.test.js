@@ -17,14 +17,12 @@ test("the chat header shows only the local transcript estimate (context and cost
   assert.ok(!t.includes("usageRefreshButton") && !t.includes("staleBadge") && t.includes("usageBits"));
 });
 
-test("sidebar: the \"N live\" badge is its own link that sets Fleet's state to live, then goes to #/fleet", () => {
+test("sidebar: Fleet's tile carries its count (need you, else working) and says \"N live · M working\" in its label (the redesign's one row of tiles)", () => {
   const s = viewSource("sidebar");
-  assert.match(s, /FLEET_STATE_KEY = "byx\.v2\.fleet\.state"/, "the key Fleet reads for its state filter");
-  assert.match(s, /h\("a", \{ class: "nbadge nbadge--live", href: "#\/fleet"/, "a real link, not a span or a link inside a link");
-  assert.match(s, /localStorage\.setItem\(FLEET_STATE_KEY, "live"\)/);
-  assert.match(s, /"aria-label": text \+ "\. Show live agents in Fleet"/);
-  assert.ok(src("ui/fleet.js").includes('ls.get("byx.v2.fleet.state"'), "Fleet still reads the key the badge writes");
-  assert.ok(src("lib/fleet.js").includes('["live", "Live"]'), "and it has a \"live\" state");
+  assert.match(s, /FLEET_STATE_KEY = "byx\.v2\.fleet\.state"/, "the key Fleet reads for its state filter (still exported)");
+  assert.match(s, /class: "nav-item nav-tile"/, "each destination is one tile, one link");
+  assert.match(s, /h\("span", \{ class: "nav-n", "data-kind"/, "the count badge on the tile");
+  assert.ok(src("ui/fleet.js").includes('ls.get("byx.v2.fleet.state"'), "Fleet still reads its state key");
   assert.ok(s.includes("filter(isLive)") && !s.includes("s.alive !== false"), "the badge count uses the shared isLive test");
 });
 

@@ -1,6 +1,7 @@
 // The details panel's pure parts (ui/overview.js, ui/files.js, ui/tabContent.js): what the Overview tab's chips, context card, limit tiles, cost line and
 // "Running now" card say, the Chats tab's rows, and the Files tab's changed-file rows and diff lines. No DOM; tested in node (test/v2-details-view.test.js).
 import { statusInfo } from "./termData.js";
+import { activityOf, liveStatus, runningText } from "./activity.js";
 import { modeLabel } from "./termControls.js";
 import { accountKind, toolFull, toolWord } from "./accounts.js";
 import { ROWS } from "./slashCatalog.js";
@@ -29,18 +30,30 @@ export const limitTiles = (rows) => (rows || []).map((r) => ({
   pct: Math.max(0, Math.min(100, Math.round(+r.pct || 0))), sub: String(r.text || "").replace(/^\d+%( · )?/, ""), hint: r.title || "",
 }));
 
-/** What the chat has running now, for the Overview's "Running now" card: [{ key, label, value }]. The main turn, from the status. */
+const count = (v) => (Array.isArray(v) ? v.length : Number.isFinite(+v) && v !== null && v !== "" ? Math.max(0, Math.round(+v)) : null);
+/**
+ * What the chat has running now, for the Overview's "Running now" card: [{ key, label, value }]. The main turn (from the status), then sub-agents,
+ * background jobs and monitors from the server's activity counts (summary.activity = { subagents, background, monitors }, src/terminals/bridge/activity.ts;
+ * absent when nothing runs, so each row says "None"). Older names (jobs / bgJobs / subAgents, a number or a list) still read.
+ */
 export function runningNow(t) {
   if (!t) return [];
-  const st = t.status || "idle";
+  const st = t.status || "idle", a = (t.activity && typeof t.activity === "object") ? t.activity : t;
   const main = st === "stopped" || t.alive === false ? "Stopped" : st === "running" ? "Working" : st === "needs_you" ? "Waiting for you" : st === "failed" || st === "error" ? "Failed" : st === "starting" ? "Starting" : "Idle";
-  return [{ key: "main", label: "Main turn", value: main }];
+  const rows = [{ key: "main", label: "Main turn", value: main }];
+  if (st === "stopped" || t.alive === false) return rows;
+  const pick = (...ks) => { for (const k of ks) if (a[k] != null) return count(a[k]) || 0; return 0; };
+  const sub = pick("subagents", "subAgents"), jobs = pick("background", "jobs", "bgJobs"), mon = pick("monitors");
+  rows.push({ key: "subagents", label: "Sub-agents", value: sub ? sub + " running" : "None" });
+  rows.push({ key: "jobs", label: "Background jobs", value: jobs ? jobs + " running" : "None" });
+  rows.push({ key: "monitors", label: "Monitors", value: mon ? mon + " watching" : "None" });
+  return rows;
 }
-/** The status chip: { kind: run|need|err|idle, text }. */
+/** The status chip: { kind: run|need|err|idle, text }. Background work counts as running ("Running · 1 sub-agent · 2 background jobs", lib/activity.js). */
 export function statusChip(t) {
   if (!t || t.status === "stopped" || t.alive === false) return { kind: "idle", text: "Stopped" };
-  const s = t.status, k = s === "running" ? "run" : s === "needs_you" ? "need" : s === "failed" || s === "error" ? "err" : "idle";
-  return { kind: k, text: s === "running" ? "Running" : statusInfo(s).label };
+  const s = liveStatus(t), k = s === "running" ? "run" : s === "needs_you" ? "need" : s === "failed" || s === "error" ? "err" : "idle";
+  return { kind: k, text: s === "running" ? runningText(activityOf(t)) : statusInfo(s).label };
 }
 /** The chip row under the tabs: status, kind · model, account, mode ([{ key, text, tone? }]); the mode chip is red when nothing asks first. */
 export function overviewChips(session) {

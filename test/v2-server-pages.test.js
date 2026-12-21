@@ -151,17 +151,14 @@ test("sidebar (ui/sidebarNav.js): no trace when unlinked, linked to a public Ser
     assert.deepEqual([...r.traces].sort(), ["tasks", "workflows"], "on: the Server's Tasks and Workflows show");
     assert.deepEqual(r.el.querySelectorAll(".nav-item--srv").map((a) => a.getAttribute("href")), ["#/srv/home/tasks", "#/srv/home/workflows", "#/srv/home/usage"]);
     const cur = r.el.querySelectorAll(".nav-item--srv")[0];
-    assert.equal(cur.getAttribute("aria-current"), "page"); assert.match(text(cur), /Tasks home/, "with the Server's name");
-    const badge = r.el.querySelector('.nbadge[data-kind="need"]');
-    assert.ok(badge, "the needs-you badge"); assert.equal(text(badge), "2 need you"); assert.equal(badge.getAttribute("href"), "#/srv/home/tasks?to=%23%2Fneeds");
-    // a Server's row with a badge has its own wrapper (sidebar.css puts the badge beside the label, not over it): the row's link, then the badge's own link
-    const row = cur.parentNode;
-    assert.ok(row.classList.contains("nav-wrap--srv"), "the Server row's wrapper");
-    assert.deepEqual([...row.childNodes].map((a) => a.getAttribute("href")), ["#/srv/home/tasks", "#/srv/home/tasks?to=%23%2Fneeds"]);
+    assert.equal(cur.getAttribute("aria-current"), "page"); assert.match(cur.getAttribute("aria-label"), /^Tasks \(home\)/, "with the Server's name");
+    // the redesign's tiles: one link per destination, its count in a badge on the tile (amber for need), the words in its label
+    const badge = cur.querySelector('.nav-n[data-kind="need"]');
+    assert.ok(badge, "the needs-you badge"); assert.equal(badge.textContent, "2"); assert.match(cur.getAttribute("aria-label"), /2 need you$/);
   }
-  const live = await gate.render(() => navFor(CASES.privateOn, [{ id: "t1", name: "a chat", alive: true, cstatus: "idle" }]), gate.CTX.publicDesktop);
-  const fleet = live.el.querySelector('.nbadge[href="#/fleet"]').parentNode;
-  assert.ok(fleet.classList.contains("nav-wrap") && !fleet.classList.contains("nav-wrap--srv"), "Fleet's row keeps its own badge rules");
+  const live = await gate.render(() => navFor(CASES.privateOn, [{ id: "t1", name: "a chat", alive: true, cstatus: "running", running: true }]), gate.CTX.publicDesktop);
+  const fleet = live.el.querySelector('.nav-tile[data-dest="fleet"]');
+  assert.equal(fleet.querySelector(".nav-n").textContent, "1", "Fleet's tile counts the chat working"); assert.equal(fleet.querySelector(".nav-n").getAttribute("data-kind"), "live");
 });
 
 test("the page (ui/serverPage.js): nothing of it without the switch; on, the Server's page in a sandboxed frame on its origin", async (t) => {
