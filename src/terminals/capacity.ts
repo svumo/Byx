@@ -43,8 +43,18 @@ export function keepReason(t: Term, queued: (id: string) => boolean, now: number
   return null;
 }
 
-/** Since when it has been idle (ms). */
-export const idleSince = (t: Term): number => Math.max(t.idleSince || t.lastActiveAt || t.launchedAt || 0, t.bgActiveAt || 0);
+/** Since when it has been idle (ms). The end of its background work counts too: the idle clock starts again then (bgEndedAt). */
+export const idleSince = (t: Term): number => Math.max(t.idleSince || t.lastActiveAt || t.launchedAt || 0, t.bgActiveAt || 0, t.bgEndedAt || 0);
+
+/**
+ * The bridge's count of a chat's background work. When it drops to 0 the idle clock starts again: the end note usually starts the turn that reports the
+ * result, so a chat held open by its work is not closed or recycled the moment the work ends.
+ */
+export function noteBgWork(t: Term, n: number, now: number = Date.now()): void {
+  const was = t.bgWork || 0, next = n > 0 ? n : 0;
+  t.bgWork = next;
+  if (was > 0 && next === 0) t.bgEndedAt = now;
+}
 
 /** Someone has it open now, or had it open (or typed into it) in the last 5 minutes. */
 export const recentlyViewed = (t: Term, now: number): boolean => (t.viewers || 0) > 0 || now - Math.max(t.viewedAt || 0, t.lastInputAt || 0) < VIEWED_MS;

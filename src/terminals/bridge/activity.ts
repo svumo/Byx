@@ -114,6 +114,8 @@ export function createActivity() {
     },
     /** The footer says nothing runs in the background: forget the background ones (a foreground sub-agent is part of the turn, not the footer's). */
     clearBackground() { open.clear(); },
+    /** The main turn is over: a foreground sub-agent still waiting for its result lost it (interrupted, the result never written); it runs no more. */
+    dropForeground() { for (const [k, p] of pend) if (p.kind === "subagents" && p.fg) pend.delete(k); },
     /** for tests */ get size() { return pend.size + open.size; },
   };
 }
@@ -159,12 +161,13 @@ export function followActivity(w: ActState, file: string | null, o: { now: numbe
     try { fd = fs.openSync(file, "r"); const len = Math.min(st.size - (w.actOff || 0), READ_MAX), b = Buffer.alloc(len), n = fs.readSync(fd, b, 0, len, w.actOff || 0); w.actOff = (w.actOff || 0) + n; w.act.push(b.slice(0, n).toString("utf8")); }
     catch { /* read again next time */ } finally { if (fd >= 0) fs.closeSync(fd); }
   }
+  if (o.calm === true) w.act.dropForeground();      // idle: the main turn ended, and a foreground sub-agent is part of it
   let c = w.act.counts({ now: o.now, since: o.since });
   const foot = o.calm === false ? null : footerWork(o.rows || null);
   if (foot === true) { w.actFootSeen = true; w.actQuiet = 0; }
   else if (foot === false && w.actFootSeen && c.background + c.monitors + c.subagents > 0) {      // this Claude Code shows its background work in the footer, and now shows none
     if (!w.actQuiet) w.actQuiet = o.now;
-    else if (o.now - w.actQuiet >= (o.quietMs != null ? o.quietMs : FOOTER_QUIET_MS)) { w.act.clearBackground(); w.actQuiet = 0; c = w.act.counts({ now: o.now, since: o.since }); }
+    else if (o.now - w.actQuiet >= (o.quietMs != null ? o.quietMs : FOOTER_QUIET_MS)) { w.act.clearBackground(); w.act.dropForeground(); w.actQuiet = 0; c = w.act.counts({ now: o.now, since: o.since }); }
   } else w.actQuiet = 0;
   return total(c) > 0 ? c : null;
 }

@@ -46,7 +46,7 @@ export interface Term {
   p: Pty | null; pid: number | null; buf: string; subs: Set<(m: Msg) => unknown>; launchedAt: number; lastOutAt: number; outTotal?: number; killed: boolean; exitCode: number | null;
   screen?: Screen | null; cols?: number; rows?: number;
   // ---- status (status.ts)
-  status: Status; needsInput: NeedsInput | null; sessionStarted: boolean; ready: boolean; idleSince?: number; bgActiveAt?: number; bgWork?: number; turnStart?: number; lastEventAt: number;
+  status: Status; needsInput: NeedsInput | null; sessionStarted: boolean; ready: boolean; idleSince?: number; bgActiveAt?: number; bgWork?: number; bgEndedAt?: number; turnStart?: number; lastEventAt: number;
   promptId: string | null; lastPrompt: string; lastText: string; lastError: string | null; needsLogin: boolean; needsChk: number; needsChkAt?: number;
   perm?: PermBroker | null; permReq?: PermReq | null; /** when the turn last moved on (Stop, a new prompt, ...): a held request older than this is over (status.ts) */ permMarkAt?: number; interruptedAt?: number; changing?: boolean; lastInputAt?: number;
   // ---- the cap and idle closing (capacity.ts): prompts being typed now, who has it open, and why it was last closed by Byx

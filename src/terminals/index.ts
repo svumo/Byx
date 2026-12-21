@@ -31,7 +31,7 @@ import type { OutsideSource } from "./outside.ts";
 import { createPtyRunner } from "./pty-runner.ts";
 import { createSessionStore } from "./session-store.ts";
 import { createStatus } from "./status.ts";
-import { counts, fullMessage, idleSince, idleToClose, memState, memoryVerdict, MEM_SAMPLE_MS, pickRecycle, pressureMessage, readLimits, readMemLimits, sizeText } from "./capacity.ts";
+import { counts, fullMessage, idleSince, idleToClose, memState, memoryVerdict, MEM_SAMPLE_MS, noteBgWork, pickRecycle, pressureMessage, readLimits, readMemLimits, sizeText } from "./capacity.ts";
 import type { MemSample } from "./capacity.ts";
 import { ptyMembers } from "../platform/posix-kill.ts";
 import { createTmux, instanceLock, serverProfile, tmuxWanted } from "./tmux.ts";
@@ -457,7 +457,7 @@ export function createTerminals(o: TerminalsOpts) {
   const write = (id: unknown, data: unknown, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds) t.needsInput = null; if (person) t.lastInputAt = Date.now(); t.p.write(String(data).slice(0, 65536)); return true; };
   const resize = (id: unknown, cols: number, rows: number) => { const t = get(id); cols = Math.max(20, Math.min(400, cols | 0)); rows = Math.max(5, Math.min(200, rows | 0)); if (t && t.p) runner.resize(t, cols, rows); };
   /** The bridge's count of a Claude chat's background work (sub-agents, background jobs, monitors: src/terminals/bridge/activity.ts): keepReason holds such a chat open. */
-  const noteWork = (id: unknown, n: number) => { const t = get(id); if (t) t.bgWork = n > 0 ? n : 0; };
+  const noteWork = (id: unknown, n: number) => { const t = get(id); if (t) noteBgWork(t, n); };      // its end restarts the idle clock (capacity.ts)
   const screenLines = (id: unknown) => { const t = get(id); return t && t.screen ? t.screen.lines() : null; };      // null: no emulator (not running, or @xterm/headless missing)
   // The raw Terminal tab: a viewer while it is open (so idle closing leaves the terminal alone, and for 5 minutes after).
   function attach(id: unknown, send: (m: Msg) => unknown) { const t = get(id); if (!t) return null; if (t.p) status.syncPid(t); t.subs.add(send); t.viewers = (t.viewers || 0) + 1; t.viewedAt = Date.now(); send({ type: "hello", info: info(t) }); if (t.buf) send({ type: "out", data: t.buf }); let on = true; return () => { if (on) { on = false; t.viewers = Math.max(0, (t.viewers || 1) - 1); t.viewedAt = Date.now(); } return t.subs.delete(send); }; }

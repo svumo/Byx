@@ -106,6 +106,21 @@ test("keepReason holds a chat with background work open", () => {
   t.bgWork = 0; assert.equal(keepReason(t, () => false), null);
 });
 
+test("background work that ends restarts the idle clock: a chat held past idleCloseMs is not closed or recycled the moment its count goes to 0", () => {
+  const C = require("../src/terminals/capacity.ts"), t0 = 10_000_000, idleCloseMs = 600e3;
+  const t = { id: "t1", p: { pid: 1 }, killed: false, status: "idle", sessionStarted: true, needsInput: null, idleSince: t0, viewedAt: 0, lastInputAt: 0 };
+  C.noteBgWork(t, 1, t0 + 1000);
+  const late = t0 + 2 * idleCloseMs;      // the job ran far past the idle limit
+  assert.deepEqual(C.idleToClose([t], { now: late, idleCloseMs, queued: () => false }), [], "held while it runs");
+  C.noteBgWork(t, 0, late);
+  assert.equal(t.bgEndedAt, late);
+  assert.deepEqual(C.idleToClose([t], { now: late + 15e3, idleCloseMs, queued: () => false }), [], "the next idle check, 15 s later: not closed");
+  const fresh = { ...t, id: "t2", bgWork: 0, bgEndedAt: undefined };
+  assert.equal(C.pickRecycle([t, fresh], () => false).id, "t2", "the cap recycles the chat idle longest, not the one whose work just ended");
+  assert.deepEqual(C.idleToClose([t], { now: late + idleCloseMs, idleCloseMs, queued: () => false }).map((x) => x.id), ["t1"], "a whole idle period after the end: closed as usual");
+  C.noteBgWork(t, 0, late + 5e6); assert.equal(t.bgEndedAt, late, "0 -> 0 does not move the clock");
+});
+
 test("background work holds a chat against idle closing and the cap, not against memory trouble (a stuck count or a persistent monitor never keeps it through that)", () => {
   const C = require("../src/terminals/capacity.ts"), now = 10_000_000;
   const mk = (id, bgWork) => ({ id, p: { pid: 1 }, killed: false, status: "idle", sessionStarted: true, needsInput: null, bgWork, idleSince: now - 3600e3, viewedAt: 0, lastInputAt: 0 });
@@ -240,4 +255,18 @@ test("Finished: the turn that only answered a Byx note stays quiet also when it 
   sums.pushFor(w, at("running", 2), at("idle", 3, work)); assert.equal(w.owedFinish, 3);
   sums.pushFor(w, at("idle", 3, work), at("idle", 3)); r.clock += 5000; sums.settleFinish(w, at("idle", 3));
   assert.deepEqual(pushed.map((p) => p.tag), ["t1:finished:3"]);
+});
+
+test("a foreground sub-agent whose result never came is dropped when the main turn is over (the chat is idle), so it does not say Running · 1 sub-agent for good", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "actfg-")), f = path.join(dir, "s.jsonl"); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(f, J({ type: "assistant", timestamp: T(1), message: { content: [{ type: "tool_use", id: "toolu_fg1", name: "Agent", input: { prompt: "look around" } }] } }));
+  const w = {}, o = { now: AT(2), since: 0, live: true };
+  assert.deepEqual(A.followActivity(w, f, { ...o, calm: false }), { subagents: 1, background: 0, monitors: 0 }, "the turn runs: it counts");
+  assert.equal(A.followActivity(w, f, { ...o, calm: true }), null, "idle: the turn ended without its result, it runs no more");
+  assert.equal(w.act.size, 0);
+  // a background Agent is not touched by it
+  fs.appendFileSync(f, J({ type: "assistant", timestamp: T(3), message: { content: [{ type: "tool_use", id: "toolu_bg1", name: "Agent", input: { prompt: "x", run_in_background: true } }] } })
+    + J({ type: "user", timestamp: T(3), message: { content: [{ type: "tool_result", tool_use_id: "toolu_bg1", content: "Async agent launched" }] }, toolUseResult: { status: "async_launched", agentId: "ag1" } }));
+  const c = A.followActivity(w, f, { ...o, now: AT(4), calm: true });
+  assert.equal(c && c.subagents, 1, "an async agent still runs after the turn");
 });
