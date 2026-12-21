@@ -69,7 +69,7 @@ test("each window keeps its own panel tab: a tab chosen in one window leaves the
   const back = M.readMux(M.saveMux(m)); assert.deepEqual(back.tabs, { t3: "files", t2: "web" }, "saved per browser");
   const r = M.closeTab(m, "t1").mux; assert.equal(M.tabOf(r, "t2"), "web"); assert.equal(M.tabOf(r, "t3"), "files");
   assert.equal(M.setTab(m, "t2", "nonsense"), m, "only the six tabs");
-  assert.deepEqual(M.WIN_TABS.map((t) => t[1]), ["Chat", "Context", "Browser", "Terminals", "Files", "Process"]);
+  assert.deepEqual(M.WIN_TABS.map((t) => t[1]), ["Chat", "Overview", "Browser", "Chats", "Files"]);
 });
 
 test("winMeta: the window's project tag and account chip (a chat outside every project shows its folder)", async () => {

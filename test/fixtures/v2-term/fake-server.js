@@ -64,6 +64,15 @@ const T_ = {
       asst("p5", t0(6), [tool("pk6", "ExitPlanMode", "", { plan: "# Plan" }, "running")])] },
   t6: { id: "t6", name: "Working", cwd: "C:\\Users\\you\\byx", project: "byx", account: "default", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", status: "running", needs: null, failure: null, live: true, pid: 4106, turns: 1, sid: "ee", title: "Check the layout", createdAt: t0(5), lastActiveAt: t0(0), items: [user("w1", t0(2), "Check the layout at 1280."), asst("w2", t0(1), [tool("wk1", "Read", "fleet.js", { file_path: "fleet.js" }, "running")])] },
 };
+// BYX_FAKE_FULL=1: t4's context window is nearly full and it reports what runs beside its main turn (the details panel's red "Context is full" card and its
+// "Running now" rows: lib/detailsView.js). Off by default (parity shots unchanged).
+if (process.env.BYX_FAKE_FULL === "1") Object.assign(T_.t4, { status: "running", stats: { ...T_.t4.stats, tokens: 188000, pct: 94 }, activity: { subagents: 1, background: 2, monitors: 1 } });
+// BYX_FAKE_ACTIVITY=1: chats whose main turn ended but whose background work still runs (src/terminals/bridge/activity.ts), for the chat list pictures
+// (scripts/parity/shots-chats.js): a monitor, two background jobs, and a working chat with a sub-agent. Off by default.
+if (process.env.BYX_FAKE_ACTIVITY === "1") {
+  T_.t6.activity = { subagents: 1, background: 0, monitors: 0 };  T_.t8 = { ...T_.t4, id: "t8", name: "Release watch", title: "Watch the release run", status: "idle", turns: 3, sid: "s8", pid: 4108, createdAt: t0(40), lastActiveAt: t0(1), activity: { subagents: 0, background: 0, monitors: 1 }, items: T_.t6.items.slice(0, 1) };
+  T_.t9 = { ...T_.t4, id: "t9", name: "Rollback", title: "Roll back the voice brain", cwd: "C:\\Users\\you\\notes", project: null, status: "idle", turns: 2, sid: "s9", pid: 4109, createdAt: t0(50), lastActiveAt: t0(4), activity: { subagents: 0, background: 2, monitors: 0 }, items: T_.t6.items.slice(0, 1) };
+}
 if (CAP) {
   Object.assign(T_.t1, { status: "stopped", live: false, pid: null, closedIdle: { why: "recycled", at: t0(4) } });
   Object.assign(T_.t5, { closedIdle: { why: "idle", at: t0(1500) } });
@@ -259,6 +268,21 @@ const server = http.createServer(async (req, res) => {
     return answer();
   }
   if (p === "/api/v2/term-files/remove") return json(res, 200, { ok: true });
+  // The Files tab (v2/files.js, v2/file-changes.js): the same small made-up project for every chat, a few changed files and their diffs, so the tab and its diff view draw real rows.
+  const FT = /^\/api\/v2\/term\/(t\d{1,8})\/(files|file|changes|diff)$/.exec(p);
+  if (FT) {
+    const D_ = (name) => ({ name, type: "dir", size: 0, mtime: t0(60) }), F_ = (name, size) => ({ name, type: "file", size, mtime: t0(30) });
+    const TREE = { "": [D_("docs"), D_("server"), D_("web"), F_("AGENTS.md", 1180), F_("package.json", 4210), F_("README.md", 3020)], docs: [D_("adr"), F_("GLOSSARY.md", 2400)], "docs/adr": [F_("0001-tabs.md", 900)], server: [F_("server.js", 8800)],
+      web: [D_("src"), F_("index.html", 640), F_("vite.config.js", 410)], "web/src": [D_("ui"), D_("lib"), F_("chat.css", 41200), F_("app.js", 30100)], "web/src/ui": [F_("phoneTabs.js", 9300), F_("panel.js", 12100)], "web/src/lib": [F_("icons.js", 7100)] };
+    const CH = [{ path: "test/v2-phone-tabs.test.js", status: "A", add: 48, del: 0 }, { path: "web/src/chat.css", status: "M", add: 64, del: 31 }, { path: "web/src/lib/icons.js", status: "M", add: 6, del: 0 }, { path: "web/src/ui/phoneTabs.js", status: "M", add: 212, del: 88 }];
+    const DIFF = "diff --git a/web/src/ui/phoneTabs.js b/web/src/ui/phoneTabs.js\nindex 1a2b3c4..5d6e7f8 100644\n--- a/web/src/ui/phoneTabs.js\n+++ b/web/src/ui/phoneTabs.js\n@@ -12,9 +12,14 @@ export function phoneTabs(v) {\n   const list = h(\"div\", {\n     class: \"ptabs-list\",\n     role: \"tablist\",\n   });\n-  const more = h(\"button\", { class: \"ptabs-more\" }, \"More\");\n-  row.append(list, more);\n+  const pin = h(\"div\", { class: \"ptabs-pin\" },\n+    allBtn, addBtn);\n+  row.append(list, pin);\n+  // the pinned count opens the Open chats sheet\n+  allBtn.addEventListener(\"click\", openAll);\n+  addBtn.title = \"Open another chat\";\n   return row;\n }\n \n@@ -40,6 +45,6 @@ function drawTab(t) {\n   const b = h(\"button\", { class: \"ptab\" });\n-  b.style.maxWidth = \"120px\";\n+  b.style.maxWidth = \"136px\";\n   return b;\n }\n";
+    const rel = u.searchParams.get("path") || "";
+    if (FT[2] === "files") return TREE[rel] ? json(res, 200, { ok: true, root: "byx", path: rel, entries: TREE[rel], truncated: false, broad: false }) : json(res, 404, { ok: false, error: "not found", code: "not_found" });
+    if (FT[2] === "file") return json(res, 200, { ok: true, kind: "text", name: rel.split("/").pop(), size: 640, text: "// " + rel + "\nexport const example = true;\n" });
+    if (FT[2] === "changes") return json(res, 200, { ok: true, git: true, branch: "feat/phone-tabs-redesign", head: true, files: CH, truncated: false });
+    const e = CH.find((f) => f.path === rel); if (!e) return json(res, 404, { ok: false, error: "not found", code: "not_found" });
+    return json(res, 200, { ok: true, path: rel, status: e.status, text: rel === "web/src/ui/phoneTabs.js" ? DIFF : "@@ -1,2 +1,3 @@\n line one\n+a new line\n line two\n", truncated: false });
+  }
   if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", color: "#8b7bff", default: true, who: "you@example.com" }, { id: "work", kind: "claude", color: "#5db8ff", default: false, who: "work@example.com" }, { id: "spare", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(KINDS ? [{ id: "cop", kind: "copilot", color: "#44cc88", default: false, who: "someone" }, { id: "rt", kind: "claude", color: "#e0a050", default: false, route: { provider: "Z.ai GLM", models: ["glm-5.3"] } }] : []), ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
   if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}) } });
   if (p === "/api/projects") return json(res, 200, EMPTY ? { projects: [] } : { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });

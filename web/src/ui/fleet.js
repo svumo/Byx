@@ -8,7 +8,7 @@ import { h, clear, put } from "../lib/dom.js";
 import { armedButton, button, statusDot, modal, switchEl, segmented, topbar, pill, tag, ptag, acct, card, item, kv, sec, meter, empty, banner } from "../components.js";
 import { createArms } from "../lib/armed.js";
 import { relTime, ago, duration, projectOf, sessionProject, baseName, accountColor } from "../lib/group.js";
-import { buildAgents, remoteAgents, filterAgents, syncFleetFilters, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, closedWhy, markReady, pillState, PILL_LABEL, fleetSummary, groupFleet, GROUPINGS, nowText, fleetSub, fleetSubTitle, machineCards, outsideOf, killOutsideMessage } from "../lib/fleet.js";
+import { buildAgents, remoteAgents, filterAgents, syncFleetFilters, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, closedWhy, markReady, pillState, PILL_LABEL, fleetSummary, groupFleet, GROUPINGS, nowText, fleetSub, fleetSubTitle, machineCards, outsideOf, killOutsideMessage, withActivity } from "../lib/fleet.js";
 import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, killOrphan, checkServer, loadServerDetail } from "../lib/data.js";
 import { serverState } from "../lib/servers.js";
 import { openAddServer } from "./addServer.js";
@@ -280,7 +280,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
   }
 
   // this computer's agents, then (Server switching) the Linked Servers' chats; Stop, Stop all and the Terminals and Browsers tabs only ever read the local ones
-  const agentsOf = (st) => markReady([...buildAgents({ terminals: st.terms.terminals || [], outside: st.terms.outside || [] }), ...(st.switching ? remoteAgents(st.machines) : [])], (id) => seen.isReady(id));
+  const agentsOf = (st) => markReady([...buildAgents({ terminals: withActivity(st.terms.terminals, st.v2terms), outside: st.terms.outside || [] }), ...(st.switching ? remoteAgents(st.machines) : [])], (id) => seen.isReady(id));
   function render() {
     if (!last || dragging("fleet")) return;      // a tree row is being dragged: drawn again when it is let go
     const st = last, agents = agentsOf(st);

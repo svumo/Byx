@@ -1,6 +1,6 @@
 // The header of a terminal chat (ui/termView.js), spec 6.3. Desktop: the project square, the title and the project name, then the account chip
 // (its menu: "Carry on in a new chat on ..."), the status pill with its running clock, Stop with its Esc hint while a turn runs, Split, and at the far
-// right the details pane toggle (the left sidebar toggle's mirror). The model and mode are the composer's chips, not repeated here. The Chat | Terminal tab list sits under it (tabsBar). Context and cost are in the details panel's Context tab.
+// right the details pane toggle (the left sidebar toggle's mirror). The model and mode are the composer's chips, not repeated here. The Chat | Terminal tab list sits under it (tabsBar). Context and cost are in the details panel's Overview tab.
 // Three other layouts: a split window (compact: one slim row with the switch in it), a narrow window of 600 to 899 px (title, Stop, zoom, details, the switch in the
 // strip under the row) and a phone under 600 px (one row: title, Stop, the switch as icons, a ... menu with zoom and details; no strip).
 import { chatName } from "../lib/group.js";
@@ -10,6 +10,7 @@ import { icon } from "../lib/icons.js";
 import { chip, meter, sidebarToggle, tag, acct as acctTag, menu } from "../components.js";
 import { baseName, duration, accountColor } from "../lib/group.js";
 import { statusInfo, runningSince } from "../lib/termData.js";
+import { activityOf, activityText, runningText, liveStatus } from "../lib/activity.js";
 import { carryOnItems, carryOnMessage } from "../lib/termControls.js";
 import { accountList } from "../lib/accounts.js";
 import { MIN, MAX, pct } from "../lib/chatZoom.js";
@@ -69,12 +70,12 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     since = s.status === "running" ? runningSince(v.doc().items) || since || Date.now() : null;
     if (since && !timer) timer = setInterval(tick, 1000);     // the clock ticks only while a turn runs: an idle window has no timer waking it every second
     const wide = !compact && !v.narrow.matches, phone = !compact && !!(v.phone && v.phone.matches);
-    if (!v.changed("head", [v.narrow.matches, phone, s.status, s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, v.zoomLevel(), v.zoomTab(), compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
+    if (!v.changed("head", [v.narrow.matches, phone, s.status, activityText(activityOf(s)), s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, v.zoomLevel(), v.zoomTab(), compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
     clear(head); runText = null;
     head.classList.toggle("chd", wide);
     head.classList.toggle("chd-phone", phone);      // the phone row (under 600 px): its Chat | Terminal switch shows icons (chat.css)
-    const info = statusInfo(s.status);
-    const label = s.status === "running" ? "Running" : info.label;
+    const act = activityOf(s), info = statusInfo(liveStatus(s));      // a sub-agent, background job or monitor still running: the pill says Running and what runs (lib/activity.js); Stop stays the main turn's
+    const label = liveStatus(s) === "running" ? runningText(act) : info.label;
     const pill = h("span", { class: "pill pill--" + info.pill, "aria-live": "polite" }, h("span", { class: "dot dot--" + info.dot }), (runText = h("span", null, label)));
     const proj = s.project;
     const title = chatName(s.id) || s.title || s.name || v.who(s) + " terminal";
@@ -117,7 +118,7 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
         : tag("account unknown", { title: "The server did not say which account this terminal runs on" });
       const splitBtn = onSplit ? h("button", { class: "btn chd-split", type: "button", title: "Split: open another chat beside this one", "aria-label": "Split", onClick: (e) => onSplit(e.currentTarget, v.id()) }, icon("layout", 14), h("span", { class: "btn-t" }, "Split")) : null;
       const detBtn = h("button", { class: "iconbtn chd-panel" + (det ? " on" : ""), type: "button", "aria-expanded": String(det), "aria-label": det ? "Hide details" : "Show details",
-        title: (det ? "Hide" : "Show") + " details: context, files, browser, terminals (Ctrl+Alt+B)", "aria-keyshortcuts": "Control+Alt+B", onClick: onTogglePanel }, icon("panel", 19));
+        title: (det ? "Hide" : "Show") + " details: overview, files, browser, chats (Ctrl+Alt+B)", "aria-keyshortcuts": "Control+Alt+B", onClick: onTogglePanel }, icon("panel", 19));
       put(head, menuBtn,
         h("span", { class: "chd-sq", "aria-hidden": "true", style: { background: proj ? projColor(s.cwd) : "var(--tx3)" } }),
         h("div", { class: "chat-title" }, h("b", { title }, title), h("span", { class: "chd-sub", title: s.cwd || null }, proj || baseName(s.cwd) || "Home")),
@@ -128,11 +129,11 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     tick();
   }
   function tick() {
-    const s = v.summary(), running = !!s && s.status === "running";
+    const s = v.summary(), running = !!s && s.status === "running", work = activityText(activityOf(s));
     if (running) { const rs = runningSince(v.doc().items); if (rs) since = rs; }      // the transcript may arrive after the header was drawn (a phone draws it first): use its start once known
     if (timer && (!running || !since)) { clearInterval(timer); timer = 0; }
     if (!runText || (timer && document.hidden)) return;       // a hidden page is not drawn: the next tick after it shows again catches up
-    const t = running ? (since ? (v.narrow.matches ? "" : "Running · ") + duration(Date.now() - since) : "Running") : statusInfo(s && s.status).label;
+    const t = running ? (since ? (v.narrow.matches ? "" : "Running · ") + duration(Date.now() - since) : "Running") + (work ? " · " + work : "") : work ? runningText(activityOf(s)) : statusInfo(s && s.status).label;
     if (runText.textContent !== t) runText.textContent = t;    // the same text again would still restyle and repaint the header
   }
   return { draw, reset() { since = null; } };

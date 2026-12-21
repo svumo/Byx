@@ -69,11 +69,11 @@ test("sidebar: projects move by drag and the order survives a reload; a click st
     await p.click(await p.ev(at(".ph--movable .ph-name", moved[0])));
     assert.equal(await p.ev("document.querySelector('.ph--movable .ph-name').getAttribute('aria-expanded')"), "false", "a plain click (no move) still folds the project");
     assert.equal(await p.ev("getComputedStyle(document.querySelector('.sb-reorder')).display"), "none", "a desktop with a mouse has no Reorder button");
-    // sections: Projects dragged above Chats
+    // sections: Projects dragged above Spaces (the chat list stays on top: it has no head of its own in the redesign)
     const blocks = () => p.ev("[...document.querySelectorAll('.sb-scroll > *')].map((b) => (b.className.match(/sb-block--(\\w+)/) || [])[1]).filter(Boolean)");
     const before = await blocks();
-    await p.drag(await p.ev(at(".sb-sec--projects .sec-title", "Projects")), await p.ev(at(".sb-sec--recent", "", 4)));
-    const after = await blocks(); assert.equal(after[0], "projects", "Projects is now the first section: " + before + " -> " + after);
+    await p.drag(await p.ev(at(".sb-sec--projects .sec-title", "Projects")), await p.ev(at(".sb-sec--spaces", "", 4)));
+    const after = await blocks(); assert.deepEqual(after.slice(0, 3), ["recent", "projects", "spaces"], "Projects is now above Spaces, under the chat list: " + before + " -> " + after);
     assert.equal(await p.ev("document.querySelectorAll('.sb-block--servers .srv-row').length"), 0, "no machines in the sidebar");
   } finally { await p.close(); }
 });

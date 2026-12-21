@@ -4,7 +4,8 @@
 // box (archiving is this computer's).
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { isMulti, allIds as muxAll, previewOf } from "../lib/mux.js";
+import { isMulti, allIds as muxAll, previewOf, chatOf } from "../lib/mux.js";
+import { rowSub } from "../lib/chatList.js";
 import { termKey, setArchived } from "../lib/archive.js";
 import { statusOf, sessionTitle, relTime, statusWord, chatName, renameChat, sessionProject } from "../lib/group.js";
 import { menu, modal, button } from "../components.js";
@@ -42,6 +43,11 @@ export function createSidebarRows(sb) {
       opts.square ? h("span", { class: "psq", "aria-hidden": "true", style: { background: opts.square } }) : chatDot(st, s), h("span", { class: "srow-t" }, sessionTitle(s)), loc && !opts.inServer ? (opts.oneList ? oneTag(loc) : locTag(loc)) : null, meta === "" ? null : h("span", { class: "srow-m" + (w ? " " + w.cls : "") }, meta),
       inSplit ? null : h("button", { class: "srow-x srow-split", type: "button", title: "Open beside the current chat", "aria-label": "Open " + sessionTitle(s) + " beside the current chat", onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.openBeside(s.id); } }, icon("layout", 14)),
       st === "running" || st === "needs" || loc ? null : sb.archBtn([termKey(s.id)], true, sessionTitle(s)));
+    wire(row, s, { loc, inSplit, st });
+    return row;
+  }
+  /** What every chat row does (sessionRow and listRow): one click previews, a double click keeps, right click or a long press opens its menu. */
+  function wire(row, s, { loc, inSplit, st }) {
     // One click opens it in preview (lib/preview.js; the next one click replaces it), a double click keeps it. Ctrl or Shift click is the browser's own.
     row.addEventListener("click", (e) => { if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || (e.target && e.target.closest && e.target.closest(".srow-x"))) return; markPreview(s.id); });
     row.addEventListener("dblclick", (e) => { if (e.target && e.target.closest && e.target.closest(".srow-x")) return; e.preventDefault(); dropPreview(); if (sb.keepChat) sb.keepChat(s.id); });
@@ -61,10 +67,33 @@ export function createSidebarRows(sb) {
     row.addEventListener("touchmove", stopHold, { passive: true });
     row.addEventListener("touchend", (e) => { stopHold(); if (held && Date.now() - held < 2000) { e.preventDefault(); held = 0; } });
     row.addEventListener("touchcancel", stopHold, { passive: true });
+  }
+  /**
+   * A row of the chat list (the redesign's Running / Needs you / Recent groups): the status dot in the project's colour, two lines (the title; the project, the
+   * status and what runs: "demo · Running · 1 sub-agent", lib/chatList.js rowSub), a small tab icon while the chat is open in a tab, and the time. Archive and
+   * the rest are in its menu (right click, a long press, or the ... button). opts.project: the project's name ("" for none).
+   */
+  function listRow(s, route, opts = {}) {
+    const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s), loc = s.loc || null;
+    const mx = sb.store.get().mux, inTab = muxAll(mx).some((c) => chatOf(c) === s.id), inSplit = isMulti(mx) && inTab;      // inTab: open in a tab, also the only one
+    const subCls = st === "running" ? " run" : st === "needs" ? " needs" : st === "failed" ? " failed" : st === "ready" ? " ready" : "";
+    const more = h("button", { class: "srow-x srow-more", type: "button", "aria-haspopup": "menu", title: "More: archive, rename, move", "aria-label": "More for " + sessionTitle(s),
+      "aria-expanded": "false",
+      onClick: (e) => { e.preventDefault(); e.stopPropagation(); const r = more.getBoundingClientRect(); more.setAttribute("aria-expanded", "true"); chatMenu(more, s, { x: r.left, y: r.bottom }, { loc, inSplit, st, onClose: () => more.setAttribute("aria-expanded", "false") }); } }, icon("dots", 16));      // shown while its menu is open (sidebar.css)
+    const row = h("a", { class: "srow srow--two" + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
+      title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : null,
+      onDragstart: (e) => { e.stopPropagation(); setDragChat(s.id); try { e.dataTransfer.setData("application/x-byx-chat", s.id); e.dataTransfer.effectAllowed = "copyMove"; } catch { /* ignore */ } },
+      onDragend: () => setDragChat("") },
+      chatDot(st, s),
+      h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-sub" + subCls }, rowSub(s, opts.project || "")),
+      h("span", { class: "srow-ic" }, loc ? oneTag(loc) : null, inTab ? h("span", { class: "srow-tab", title: "Open in a tab", "aria-label": "Open in a tab", role: "img" }, icon("tab", 14)) : null),
+      h("span", { class: "srow-m" }, relTime(s.lastAt || s.started)),
+      more);      // a grid (sidebar.css): the dot, the title over the second line, the icons, the time, the ... button
+    wire(row, s, { loc, inSplit, st });
     return row;
   }
   /** A chat's menu: New chat, Open beside, Keep, Rename, Move to project, Move to space, Archive (or Restore), Copy session id. */
-  function chatMenu(anchor, s, at, { loc, inSplit, st }) {
+  function chatMenu(anchor, s, at, { loc, inSplit, st, onClose }) {
     const store = sb.store.get(), r = store.route || {}, cur = r.dest === "sessions" ? r.id : "", inPreview = previewOf(store.mux, cur) === s.id;
     const key = termKey(s.id), archived = (sb.layout().archived || []).includes(key), busy = st === "running" || st === "needs";
     const sid = s.sid || s.id;
@@ -90,7 +119,7 @@ export function createSidebarRows(sb) {
       else if (it.value === "space") spaceAsk(anchor, s, at);
       else if (it.value === "archive" || it.value === "restore") sb.setLayout({ archived: setArchived(sb.layout().archived || [], [key], it.value === "archive") });
       else if (it.value === "copy") { try { navigator.clipboard.writeText(sid).catch(() => {}); } catch { /* no clipboard */ } }
-    }, { at });
+    }, { at, onClose });
   }
   /** "Move to space": the spaces, No space, New space. A Linked Server's chat too: the choice is saved on this engine only. */
   function spaceAsk(anchor, s, at) {
@@ -118,5 +147,5 @@ export function createSidebarRows(sb) {
     const dlg = modal({ title: "Rename chat", body: h("div", { class: "ft-ask" }, input, h("p", { class: "ft-hint" }, "Empty puts back its own name.")), foot: [button("Cancel", { onClick: () => dlg.close() }), button("Save", { variant: "primary", onClick: go })] });
     setTimeout(() => { input.focus(); input.select(); }, 0);
   }
-  return { archBtn, sessionRow, askSpaceName };
+  return { archBtn, sessionRow, listRow, askSpaceName };
 }

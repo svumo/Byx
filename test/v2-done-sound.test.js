@@ -382,3 +382,38 @@ test("chime.js: a context that never leaves 'suspended' (no GStreamer plugins, n
     assert.equal(await playChime(), false); assert.equal(canPlayNow(), false); assert.deepEqual(made.starts, []);
   } finally { delete globalThis.AudioContext; }
 });
+
+test("a chat whose turn ended but whose sub-agent or background job still runs is still running: the ding waits for the work to end", async () => {
+  const { clock, mk } = await setup(), d = mk();
+  await d.observe([T("a", "running")], [], false); clock.t += 5000;
+  assert.deepEqual(await d.observe([{ id: "a", status: "idle", activity: { subagents: 0, background: 1, monitors: 0 } }], [], false), [], "Running · 1 background job: no ding");
+  clock.t += 5000;
+  assert.deepEqual(await d.observe([{ id: "a", status: "idle", activity: null }], [], false), ["a"], "the work ended: now it dings, once");
+});
+
+test("settleMs: a finish after background work dings only once the chat has stayed stopped that long; the next turn starting in the gap means no ding; a plain finish or a question dings at once", async () => {
+  const { clock, mk } = await setup(), d = mk(store(), { settleMs: 3000 });
+  const work = { id: "a", status: "idle", activity: { subagents: 0, background: 1, monitors: 0 } }, quiet = T("a", "idle");
+  await d.observe([T("a", "running")], [], false); clock.t += 5000;
+  await d.observe([work], [], false); clock.t += 5000;
+  assert.equal(d.nextDue(), null, "nothing waits while it runs");
+  assert.deepEqual(await d.observe([quiet], [], false), [], "the last job ended: held");
+  assert.equal(d.nextDue(), 3000, "due in 3 s");
+  clock.t += 140; assert.deepEqual(await d.observe([T("a", "running")], [], false), [], "the next turn started 0.14 s later");
+  assert.equal(d.nextDue(), null, "nothing waits");
+  clock.t += 20000; assert.deepEqual(await d.observe([quiet], [], false), ["a"], "that turn had no background work: it dings at once");
+  // work again: held, then one ding after 3 s
+  await d.observe([T("a", "running")], [], false); clock.t += 5000; await d.observe([work], [], false); clock.t += 5000;
+  assert.deepEqual(await d.observe([quiet], [], false), []);
+  clock.t += 2000; assert.deepEqual(await d.observe([quiet], [], false), [], "2 s: still held"); assert.equal(d.nextDue(), 1000);
+  clock.t += 1000; assert.deepEqual(await d.observe([quiet], [], false), ["a"], "3 s stopped: one ding");
+  assert.equal(d.nextDue(), null); clock.t += 5000; assert.deepEqual(await d.observe([quiet], [], false), [], "once");
+  // a question is never held, even after background work
+  await d.observe([T("a", "running")], [], false); clock.t += 5000; await d.observe([work], [], false); clock.t += 5000;
+  assert.deepEqual(await d.observe([T("a", "needs_you")], [], false), ["a"], "needs you: at once");
+  d.prime([T("a", "running")]); d.prime([quiet]); assert.equal(d.nextDue(), null, "with the sound off nothing is held");
+  // a foreground sub-agent during the turn is not background work: the plain finish dings at once
+  clock.t += 20000; await d.observe([T("a", "running")], [], false);
+  clock.t += 2000; await d.observe([{ id: "a", status: "running", activity: { subagents: 1, background: 0, monitors: 0 } }], [], false);
+  clock.t += 2000; assert.deepEqual(await d.observe([quiet], [], false), ["a"], "a foreground sub-agent in the turn: no hold");
+});

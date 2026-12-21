@@ -31,14 +31,14 @@ test("per chat: hiding a tab is that chat's own choice, other chats keep the def
   let p = P.readPanelTabs(null);
   assert.deepEqual(p, { def: [], chats: {} });
   p = P.setChatTab(p, "t1", "files", false);
-  p = P.setChatTab(p, "t1", "process", false);
-  assert.deepEqual(P.hiddenFor(p, "t1"), ["files", "process"], "in the tab order");
+  p = P.setChatTab(p, "t1", "terminals", false);
+  assert.deepEqual(P.hiddenFor(p, "t1"), ["terminals", "files"], "in the tab order");
   assert.deepEqual(P.hiddenFor(p, "t2"), [], "another chat is untouched");
   assert.equal(P.hasOwn(p, "t1"), true); assert.equal(P.hasOwn(p, "t2"), false);
   const back = P.readPanelTabs(P.savePanelTabs(p));
   assert.deepEqual(back, p, "the browser copy reads back the same");
   p = P.setChatTab(p, "t1", "files", true);
-  assert.deepEqual(P.hiddenFor(p, "t1"), ["process"], "shown again");
+  assert.deepEqual(P.hiddenFor(p, "t1"), ["terminals"], "shown again");
   p = P.resetChat(p, "t1");
   assert.equal(P.hasOwn(p, "t1"), false, "Reset to default drops the chat's own choice");
   p = P.showAll(P.setChatTab(p, "t3", "web", false), "t3");
@@ -59,7 +59,7 @@ test("Chat can never be hidden: not in the list, refused by setChatTab and by th
   const items = M.panelTabsItems(P.setChatTab(p, "t1", "web", false), "t1", { withChat: true });
   const chat = items.find((i) => i.value === "chat");
   assert.equal(chat.check, true); assert.equal(chat.disabled, true);
-  assert.deepEqual(items.filter((i) => i.act === "toggle").map((i) => [i.label, i.check]), [["Context", true], ["Browser", false], ["Terminals", true], ["Files", true], ["Process", true]]);
+  assert.deepEqual(items.filter((i) => i.act === "toggle").map((i) => [i.label, i.check]), [["Overview", true], ["Browser", false], ["Chats", true], ["Files", true]]);
   assert.equal(items.find((i) => i.act === "reset").disabled, false, "the chat has its own choice: Reset to default is offered");
   assert.equal(M.panelTabsItems(p, "t1").find((i) => i.act === "reset").disabled, true, "following the default: nothing to reset");
   assert.ok(!M.panelTabsItems(p, "t1").some((i) => i.value === "chat"), "the details panel has no Chat tab to list");
@@ -89,14 +89,14 @@ test("fallback: a hidden tab that was open gives way (split window: to Chat; det
   tabs()[1].click();      // Files
   assert.equal(tabs()[1].getAttribute("aria-selected"), "true");
   box.toggle("t1", "files", false); pn.draw(st, td.session, td);
-  assert.deepEqual(tabs().map(text), ["Context", "Browser", "Terminals", "Process"], "Files is gone from this chat's row");
+  assert.deepEqual(tabs().map(text), ["Overview", "Browser", "Chats"], "Files is gone from this chat's row");
   assert.equal(tabs()[0].getAttribute("aria-selected"), "true", "the open tab was hidden: the first one left shows");
-  for (const id of ["context", "web", "terminals", "process"]) box.toggle("t1", id, false);
+  for (const id of ["context", "web", "terminals"]) box.toggle("t1", id, false);
   pn.draw(st, td.session, td);
   const none = pn.el.querySelector(".panel-none");
   assert.equal(none.hidden, false, "every tab hidden: the note shows"); assert.equal(tabs().length, 0);
   none.querySelector("button").click(); pn.draw(st, td.session, td);
-  assert.equal(tabs().length, 5, "Show all tabs brings them back"); assert.equal(none.hidden, true);
+  assert.equal(tabs().length, 4, "Show all tabs brings them back"); assert.equal(none.hidden, true);
 });
 
 test("the tab row's own menu: a right click opens it (the WebView menu is prevented there only), checks flip in place, Reset and Change default", async (t) => {
@@ -115,7 +115,7 @@ test("the tab row's own menu: a right click opens it (the WebView menu is preven
   const m = document.body.querySelector(".menu");
   assert.ok(m, "the app menu opened");
   const cks = m.querySelectorAll('[role="menuitemcheckbox"]');
-  assert.deepEqual(cks.map((b) => [text(b), b.getAttribute("aria-checked")]), [["Context", "true"], ["Browser", "true"], ["Terminals", "true"], ["Files", "true"], ["Process", "true"]]);
+  assert.deepEqual(cks.map((b) => [text(b), b.getAttribute("aria-checked")]), [["Overview", "true"], ["Browser", "true"], ["Chats", "true"], ["Files", "true"]]);
   assert.ok(cks[3].querySelector(".menu-ck svg"), "the picker's check mark");
   cks[3].click();
   assert.deepEqual(box.calls.at(-1), ["toggle", "t1", "files", false]);
@@ -141,11 +141,11 @@ test("the tab row's own menu: a right click opens it (the WebView menu is preven
 
 test("the default for new chats: a chat with no choice of its own follows it", async () => {
   const P = await imp("lib/panelTabs.js");
-  let p = P.setDefault(P.readPanelTabs(null), ["web", "process"], "new", []);
-  assert.deepEqual(P.hiddenFor(p, "t50"), ["web", "process"], "a new chat");
-  assert.deepEqual(P.visibleTabs((await imp("lib/mux.js")).WIN_TABS, P.hiddenFor(p, "t50")).map((x) => x[1]), ["Chat", "Context", "Terminals", "Files"]);
+  let p = P.setDefault(P.readPanelTabs(null), ["web", "terminals"], "new", []);
+  assert.deepEqual(P.hiddenFor(p, "t50"), ["web", "terminals"], "a new chat");
+  assert.deepEqual(P.visibleTabs((await imp("lib/mux.js")).WIN_TABS, P.hiddenFor(p, "t50")).map((x) => x[1]), ["Chat", "Overview", "Files"]);
   p = P.setChatTab(p, "t50", "web", true);
-  assert.deepEqual(P.hiddenFor(p, "t50"), ["process"], "its own change starts from the default");
+  assert.deepEqual(P.hiddenFor(p, "t50"), ["terminals"], "its own change starts from the default");
 });
 
 test("apply to existing chats: Only new chats keeps every chat as it was, All chats moves every chat (own choices too); asked only when it matters", async () => {
@@ -177,7 +177,7 @@ test("Settings › General › Panel tabs: switches make a draft, Save asks once
   document.body.append(s.el); s.update();
   assert.ok(text(s.el).includes("Panel tabs"));
   const sws = () => s.el.querySelectorAll(".switch");
-  assert.equal(sws().length, 6, "Chat and the five tabs");
+  assert.equal(sws().length, 5, "Chat and the four tabs");
   assert.equal(sws()[0].disabled, true, "Chat's switch is on and cannot be turned off"); assert.equal(sws()[0].getAttribute("aria-checked"), "true");
   const acts = s.el.querySelector(".set-ptabs-acts");
   assert.equal(acts.hidden, true, "nothing changed yet");
@@ -207,7 +207,8 @@ test("Settings › General › Panel tabs: switches make a draft, Save asks once
 test("server: panelTabs is checked strictly, kept per login and read back from the file; its tab list matches the web's", async () => {
   const P = await imp("lib/panelTabs.js");
   assert.deepEqual(S.PANEL_TAB_IDS, [...P.HIDEABLE_IDS]);
-  assert.deepEqual(S.validate({ panelTabs: { def: ["files", "web"], chats: { t1: ["process"] } } }), { ok: true, value: { panelTabs: { def: ["web", "files"], chats: { t1: ["process"] } } } });
+  assert.deepEqual(S.validate({ panelTabs: { def: ["files", "web"], chats: { t1: ["terminals"] } } }), { ok: true, value: { panelTabs: { def: ["web", "files"], chats: { t1: ["terminals"] } } } });
+  assert.deepEqual(S.validate({ panelTabs: { def: ["process", "web"] } }), { ok: true, value: { panelTabs: { def: ["web"], chats: {} } } }, "a saved Process tab (now the end of the Overview) is dropped, not refused");
   for (const bad of [{ panelTabs: [] }, { panelTabs: { def: "web" } }, { panelTabs: { extra: 1 } }, { panelTabs: { chats: { "a b": [] } } }, { panelTabs: { chats: JSON.parse('{"__proto__":["web"]}') } }, { panelTabs: { chats: { t1: ["chat"] } } }])
     assert.equal(S.validate(bad).ok, false, JSON.stringify(bad));
   const many = {}; for (let i = 0; i < 501; i++) many["t" + i] = [];
@@ -216,16 +217,16 @@ test("server: panelTabs is checked strictly, kept per login and read back from t
   try {
     const s = S.createSettings({ file });
     assert.equal(s.get("demo@example.com").panelTabs, undefined, "nothing until set");
-    assert.equal(s.set("demo@example.com", { panelTabs: { def: ["process"], chats: { t4: ["web"] } } }).ok, true);
-    assert.deepEqual(S.createSettings({ file }).get("demo@example.com").panelTabs, { def: ["process"], chats: { t4: ["web"] } });
+    assert.equal(s.set("demo@example.com", { panelTabs: { def: ["terminals"], chats: { t4: ["web"] } } }).ok, true);
+    assert.deepEqual(S.createSettings({ file }).get("demo@example.com").panelTabs, { def: ["terminals"], chats: { t4: ["web"] } });
     assert.equal(S.createSettings({ file }).get("other@example.com").panelTabs, undefined, "another login is unaffected");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("wiring: the panel, the split windows and Settings get the same prefs; saved on the server like the sidebar, cached for the first paint", () => {
   const app = src("app.js");
-  assert.match(app, /createPanel\(\{[^\n]*tabPrefs \}\)/);
-  assert.match(app, /createMux\(\{[^\n]*tabPrefs \}\)/);
+  assert.match(app, /createPanel\(\{[^\n]*tabPrefs, actions: panelActions, refreshAttach \}\)/);
+  assert.match(app, /createMux\(\{[^\n]*tabPrefs, actions: panelActions, refreshAttach \}\)/);
   assert.match(app, /panelTabs: \{ tp: tabPrefs, existing:/);
   assert.match(app, /postJson\("\/api\/v2\/settings", \{ panelTabs:/);
   assert.match(app, /s\.panelTabs\) setPanelTabs\(readPanelTabs\(s\.panelTabs\), false\)/, "loaded from the server");

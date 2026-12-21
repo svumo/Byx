@@ -1,6 +1,7 @@
 // Pure logic for the Claude-terminal chat (no DOM, unit-tested in node): the terminal list, the normalised stream
 // (v2/terminal-bridge.README.md), and the permission dialog. Shapes follow that contract exactly.
 import { statusText, reachable } from "./machines.js";
+import { activityOf, liveStatus } from "./activity.js";
 
 export const isTermId = (id) => /^t\d{1,8}$/.test(String(id || ""));
 
@@ -84,11 +85,11 @@ export function reduceTerms(terms, m) {
   const put = (s) => { if (!s || !s.id) return list; const i = list.findIndex((t) => t.id === s.id); const next = list.slice(); if (i < 0) next.push(s); else next[i] = { ...list[i], ...s }; return next; };
   switch (m.type) {
     case "v2_term_list": return Array.isArray(m.terminals) ? m.terminals.slice() : list;
-    case "v2_term_status": case "v2_term_snapshot": return put(m.summary);
+    case "v2_term_status": case "v2_term_snapshot": return put(m.summary && { activity: null, ...m.summary });      // a summary with no activity: none runs (the field is left out then)
     case "v2_term_created": return put(m.terminal);
     case "v2_term_state": {
       if (!m.id) return list;
-      const patch = { id: m.id, status: m.status, needs: m.needs || null, failure: m.failure || null };
+      const patch = { id: m.id, status: m.status, needs: m.needs || null, failure: m.failure || null, activity: m.activity || null };
       if (typeof m.turns === "number") patch.turns = m.turns;      // which turn this status belongs to (lib/doneSound.js names a finish by it)
       if (m.name) patch.name = m.name;
       if (m.project !== undefined) patch.project = m.project;
@@ -98,11 +99,12 @@ export function reduceTerms(terms, m) {
   }
 }
 
-/** Terminals as rows the sidebar already knows how to draw (its session rows), with `cstatus` carrying the real status. */
+/** Terminals as rows the sidebar already knows how to draw (its session rows), with `cstatus` carrying the real status. Background work (lib/activity.js): an idle chat
+ *  with a sub-agent, job or monitor still going is running, and `activity` says what runs. */
 export function termRows(terms) {
   return (terms || []).filter((t) => t && isTermId(t.id)).map((t) => ({
-    id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", running: t.status === "running", alive: t.status !== "stopped",
-    cstatus: t.status || "idle", lastAt: t.lastActiveAt || t.createdAt || 0, started: t.createdAt || 0, acc: t.account || "", kind: "claude", pid: t.pid || null, project: t.project || null,
+    id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", running: liveStatus(t) === "running", alive: t.status !== "stopped",
+    cstatus: liveStatus(t) || "idle", activity: activityOf(t), lastAt: t.lastActiveAt || t.createdAt || 0, started: t.createdAt || 0, acc: t.account || "", kind: "claude", pid: t.pid || null, project: t.project || null,
   }));
 }
 
@@ -114,7 +116,8 @@ export function termAsSession(t) {
   if (!t || !isTermId(t.id)) return null;
   return {
     id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", model: t.model || "", account: t.account || "", acc: t.account || "", accKnown: !!t.account,
-    mode: t.permissionMode || "default", project: t.project || null, pid: t.pid || null, alive: t.status !== "stopped", running: t.status === "running", started: t.createdAt || 0, term: true, status: t.status || "idle",
+    mode: t.permissionMode || "default", project: t.project || null, pid: t.pid || null, alive: t.status !== "stopped", running: liveStatus(t) === "running", started: t.createdAt || 0, term: true, status: t.status || "idle",
+    activity: activityOf(t),      // what runs beside the main turn (sub-agents, background jobs, monitors; lib/activity.js): lib/detailsView.js runningNow
   };
 }
 

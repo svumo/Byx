@@ -3,7 +3,14 @@
 // screens say so instead of showing a number.
 import { groupSessions, baseName, ago } from "./group.js";
 import { remoteRows } from "./machines.js";
+import { activityOf, runningText } from "./activity.js";
 import { summarizeScope, find, EXTRA_KINDS } from "./ticks.js";
+
+/** A terminal row of GET /api/terminals with the background work the live summaries (st.v2terms) say it has: the list itself does not carry it. */
+export function withActivity(terminals, summaries) {
+  const by = new Map((summaries || []).filter((s) => s && s.id && s.activity).map((s) => [s.id, s.activity]));
+  return by.size ? (terminals || []).map((t) => (t && by.has(t.id) ? { ...t, activity: by.get(t.id) } : t)) : terminals || [];
+}
 
 /** Claude Code terminal status (from terminals.js) -> the status language used everywhere. */
 export function terminalStatus(t) {
@@ -11,6 +18,7 @@ export function terminalStatus(t) {
   if (t.needsInput || t.status === "needs_you") return "needs";      // needs_you, running, failed: the terminal bridge's words (src/terminals/bridge/status.ts), accepted too
   if (t.status === "failed") return "failed";
   if (t.status === "running") return "running";
+  if (t.status === "idle" && activityOf(t)) return "running";      // the main turn ended, a sub-agent, background job or monitor still runs (lib/activity.js)
   if (t.outside && !t.live) return "running";          // the conversation is open in a Claude Code terminal outside Byx: it is running, just not here
   if (t.status === "busy") return "running";
   if (t.status === "starting") return "running";
@@ -61,7 +69,7 @@ export function buildAgents({ terminals, outside }) {
       key: "t" + t.id, kind: "claude", source: "terminal", id: t.id, title: t.name || baseName(t.cwd) || "claude", cwd: t.cwd || "",
       status: terminalStatus(t), model: t.model || "default", pid: t.pid || (t.outside && t.outside.pid) || null, account: t.account || "", accountKnown: !!t.account, mode: t.permissionMode || "default",
       started: t.createdAt || 0, lastAt: t.lastActiveAt || t.createdAt || 0, file: null, terminal: t, needsInput: t.needsInput || null, turns: t.turns || 0, error: t.error || null,
-      live: !!t.live || !!t.outside, outsideInfo: t.outside || null, closedNote: closedIdleText(t), memNote: memWarnText(t),
+      live: !!t.live || !!t.outside, outsideInfo: t.outside || null, closedNote: closedIdleText(t), memNote: memWarnText(t), activity: activityOf(t),
     });
   }
   for (const x of outside || []) {
@@ -211,6 +219,7 @@ export function nowText(a, now = Date.now()) {
   if (a.status === "failed") return a.error ? "Failed: " + String(a.error).slice(0, 120) : "Failed";
   if (a.source === "outside" || (a.outsideInfo && !(a.terminal && a.terminal.live))) return "Running in its own terminal, started outside";
   if (a.closedNote) return a.closedNote;
+  if (a.status === "running" && a.activity) return runningText(a.activity);      // "Running · 1 monitor": what still runs (lib/activity.js)
   if (a.status === "running") return "Working" + (a.turns ? " · turn " + a.turns : "");
   if (a.ready) return "Finished, not looked at yet";
   if (a.status === "idle") return "Waiting for your next message";

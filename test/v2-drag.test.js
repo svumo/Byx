@@ -133,12 +133,14 @@ test("chats are never reordered by hand: their rows follow the filter (by recent
 test("sections: a section's head is dragged onto another head (mouse), above or below; buttons inside the head stay buttons", async (t) => {
   const r = await build(t, baseState());
   const head = (id) => r.el.querySelector(".sb-sec--" + id);
-  drag(head("projects"), head("recent"));
-  assert.deepEqual(r.calls.at(-1).sectionOrder.filter((x) => x === "projects" || x === "recent"), ["projects", "recent"]);
-  drag(head("projects"), head("recent"), { after: true });
-  assert.deepEqual(r.calls.at(-1).sectionOrder.filter((x) => x === "projects" || x === "recent"), ["recent", "projects"]);
+  // the chat list (Chats) has no head of its own in the redesign: the heads under it move (Spaces, Projects ...)
+  const two = (c) => c.sectionOrder.filter((x) => x === "projects" || x === "spaces");
+  drag(head("projects"), head("spaces"));
+  assert.deepEqual(two(r.calls.at(-1)), ["projects", "spaces"]);
+  drag(head("projects"), head("spaces"), { after: true });
+  assert.deepEqual(two(r.calls.at(-1)), ["spaces", "projects"]);
   const n = r.calls.length;
-  drag(r.el.querySelector(".sb-sec--projects .sb-live"), head("recent"));
+  drag(r.el.querySelector(".sb-sec--projects .sb-live"), head("spaces"));
   assert.equal(r.calls.length, n, "a press on Live only never moves the section");
 });
 
@@ -166,9 +168,9 @@ test("details panel: a tab is dragged onto one of the four places; the zones sho
   drag(files, zones()[2], { release: false });
   assert.ok(zones().every((z) => !z.hidden), "four zones while dragging");
   assert.ok(zones()[2].classList.contains("on"), "the zone under the pointer lights up");
-  p.draw(st, td.session, td); assert.deepEqual(tabsIn("tl"), ["Context", "Files", "Browser", "Terminals", "Process"], "a redraw waits for the drop");
+  p.draw(st, td.session, td); assert.deepEqual(tabsIn("tl"), ["Overview", "Files", "Browser", "Chats"], "a redraw waits for the drop");
   zones()[2].dispatchEvent(pe("pointerup"));
-  assert.deepEqual(tabsIn("tl"), ["Context", "Browser", "Terminals", "Process"]); assert.deepEqual(tabsIn("bl"), ["Files"], "Files now has the bottom left pane");
+  assert.deepEqual(tabsIn("tl"), ["Overview", "Browser", "Chats"]); assert.deepEqual(tabsIn("bl"), ["Files"], "Files now has the bottom left pane");
   assert.ok(zones().every((z) => z.hidden), "the zones go away");
   assert.equal(JSON.parse(bits.store["byx.v2.panelSplit"]).place.files, "bl", "the split is kept in this browser");
 });

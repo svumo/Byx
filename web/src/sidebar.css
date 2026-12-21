@@ -403,3 +403,86 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .hd-backchat-t { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 599px) { .hd-backchat { max-width: 80vw; height: 44px; } }
 .hd-backchat[hidden] { display: none; }
+
+/* ---- the chat list redesign (ui/sidebar.js, sidebarNav.js, sidebarRows.js listRow): a compact top, one row of destination tiles, Running / Needs you / Recent */
+.sb-top { padding: 12px 12px 10px 14px; gap: 10px; }
+.sb-toprow { gap: 6px; }
+.sb-toprow .grow { flex: 1 1 auto; min-width: 0; }
+.sb-toprow .sb-brand { width: auto; gap: 8px; padding: 0 4px 0 2px; }
+.sb-toprow:has(> .sb-hide:not([hidden])) .sb-new .btn-t { display: none; }      /* a page with no chat header shows the hide button too: New chat keeps its + (and its label) and gives it the room */
+.sb-toprow:has(> .sb-hide:not([hidden])) .sb-new { width: 38px; padding: 0; justify-content: center; }
+.sb-top .sb-toprow .sb-hide { position: static; transform: none; flex: none; width: 38px; height: 38px; }      /* in the compact top it is one more button of the row, after New chat */
+.sb-top .sb-new { width: auto; flex: none; height: 38px; padding: 0 13px; gap: 6px; border-radius: 11px; font-weight: 600; }
+.sb-top .sb-new.btn--primary { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+.sb-top .sb-new.btn--primary:hover { filter: brightness(1.06); }
+.sb-searchbtn { flex: none; width: 38px; height: 38px; border-radius: 11px; color: var(--tx2); }
+.sb-searchbtn.on { background: var(--accbg); color: var(--accl); }
+.sb-searcharea { display: flex; flex-direction: column; gap: 8px; }
+.sb-searcharea[hidden] { display: none; }
+.sb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sb-chip { height: 30px; padding: 0 12px; border-radius: 999px; background: var(--bg1); box-shadow: inset 0 0 0 1px var(--line2); color: var(--tx2); font-weight: 600; cursor: pointer; }
+.sb-chip:hover { color: var(--tx); }
+.sb-chip.chip--on { background: var(--accbg); box-shadow: inset 0 0 0 1px var(--accl); color: var(--accl); }
+.sb-chip:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
+.sb-nav.sb-nav--tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 0; padding: 0 4px 10px; border-bottom: 1px solid var(--line); overflow: visible; }
+.nav-item.nav-tile { position: relative; flex-direction: column; justify-content: center; gap: 3px; height: 54px; padding: 0 2px; border-radius: 12px; color: var(--tx2); font-weight: 600; }
+.nav-tile .nav-ic { display: flex; color: var(--tx2); }
+.nav-tile .nav-label { flex: none; white-space: nowrap; font-size: 10px; font-weight: 500; letter-spacing: -.02em; }      /* a long word ("Library") may reach a little past its tile in a narrow sidebar: whole, not cut */
+.nav-tile:hover .nav-ic, .nav-tile.on .nav-ic { color: var(--tx); }
+.nav-tile:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+.nav-n { position: absolute; top: 3px; right: calc(50% - 22px); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: var(--tx3); color: var(--on-acc); font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.nav-n[data-kind="need"] { background: var(--warn); }
+.nav-n[data-kind="live"] { background: var(--live); }
+.sidebar .sb-scroll { border-top: 0; padding-top: 2px; }
+.sb-sec--bare[hidden] { display: none; }
+.sb-ghead { display: flex; align-items: center; gap: 6px; width: 100%; padding: 12px 8px 4px; border: 0; background: none; color: var(--tx2); font: 700 12.5px var(--font); text-align: left; cursor: pointer; border-radius: 8px; }
+.sb-ghead:hover { color: var(--tx); }
+.sb-ghead:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+.sb-ghead svg { flex: none; transition: transform .15s; }
+.sb-ghead[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.sb-ghead-n { font-weight: 500; color: var(--tx3); font-variant-numeric: tabular-nums; }
+/* a row is a grid: the dot | the title over the second line | the icons (machine, open in a tab) | the time | ... (a mouse only: touch has the long press).
+   With a mouse the time sits on the title's line, so the icons and ... keep the right edge and the second line gets the width (build choice). */
+.srow.srow--two { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; grid-template-areas: "dot t ic m" "dot s ic m"; align-items: center; column-gap: 10px; row-gap: 1px; min-height: 52px; padding: 6px 8px 6px 10px; border-radius: 12px; color: var(--tx); }
+.srow--two.on { background: var(--accbg); }
+.srow--two > .dot { grid-area: dot; justify-self: center; }
+.srow--two > .srow-t { grid-area: t; }
+.srow--two > .srow-sub { grid-area: s; }
+.srow--two > .srow-ic { grid-area: ic; display: inline-flex; align-items: center; gap: 4px; }
+.srow--two > .srow-ic:empty { display: none; }
+.srow--two > .srow-m { grid-area: m; }
+@media (hover: hover) and (pointer: fine) {
+  /* a mouse: the time sits on the title's line, the second line gets the width, and the ... button takes the time's place while the row is hovered or focused */
+  .srow.srow--two { position: relative; grid-template-columns: 10px minmax(0, 1fr) auto auto; grid-template-areas: "dot t ic m" "dot s s s"; column-gap: 6px; }
+  .srow--two > .dot { margin-right: 4px; }
+  .srow--two > .srow-m { justify-self: end; }
+  .srow--two > .srow-more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); opacity: 0; pointer-events: none; }
+  .srow--two:hover > .srow-more, .srow--two:focus-within > .srow-more, .srow--two > .srow-more[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
+  .srow--two:hover > .srow-m, .srow--two:focus-within > .srow-m { visibility: hidden; }
+}
+.srow--two .srow-t { font-size: 13.5px; font-weight: 600; color: var(--tx); }
+.srow-sub { font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow-sub.run { color: color-mix(in srgb, var(--live) 70%, var(--tx)); }
+.srow-sub.needs { color: color-mix(in srgb, var(--warn) 80%, var(--tx)); }
+.srow-sub.failed { color: var(--err); }
+.srow-sub.ready { color: var(--info); }
+.srow-tab { flex: none; display: flex; color: var(--tx3); }
+.srow--two.srow--split { box-shadow: none; }      /* open in a tab: the small tab icon says so (the redesign), not the accent edge of split.css */
+.srow--two .srow-m { flex: none; font-size: 11.5px; }
+.srow--two .srow-more { width: 26px; height: 26px; margin: 0; }
+@media not ((hover: hover) and (pointer: fine)) { .srow--two .srow-more { display: none; } }      /* touch: the long press opens the same menu */
+.sb-top .sb-new svg { color: inherit; }
+.sb-foot .acct-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 899px) {
+  .sb-top { padding: 8px 12px 10px 16px; }
+  .sb-top .sb-new { height: 44px; min-height: 44px; padding: 0 14px; border-radius: 12px; font-size: 14px; }
+  .sb-searchbtn { width: 44px; height: 44px; border-radius: 12px; }
+  .sb-word { font-size: 22px; }
+  .sb-chip { min-height: 44px; }
+  .nav-item.nav-tile { height: 56px; min-height: 56px; }
+  .nav-tile .nav-label { font-size: 11px; }
+  .sb-ghead { min-height: 44px; padding-top: 8px; padding-bottom: 4px; }
+  .srow.srow--two { min-height: 56px; }
+  .srow--two .srow-t { font-size: 14.5px; }
+  .srow-sub { font-size: 12.5px; }
+}

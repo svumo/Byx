@@ -48,7 +48,7 @@ const titles = (el) => el.querySelectorAll(".sec-title").map((n) => n.textConten
 const rowsIn = (el, block) => el.querySelectorAll(".sb-block--" + block + " .srow");
 const click = (n) => n.dispatchEvent(dom.makeEvent("click"));
 
-test("section order: Chats, Spaces, Projects, Earlier chats, Archived (Machines moved to Fleet; its id stays for saved orders); a saved order from before Chats gets it above Projects", async () => {
+test("section order: the chat list, Spaces, Projects, Earlier chats, Archived (Machines moved to Fleet; its id stays for saved orders); a saved order from before Chats gets it above Projects", async () => {
   const L = await lib("lib/layout.js");
   assert.deepEqual(L.SECTIONS, ["servers", "recent", "spaces", "projects", "earlier", "archive"]);
   assert.deepEqual(L.sectionOrder(["servers", "projects", "earlier", "archive"]), L.SECTIONS);
@@ -57,8 +57,9 @@ test("section order: Chats, Spaces, Projects, Earlier chats, Archived (Machines 
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "stopped", alive: false, lastAt: NOW - 30 * 86400000 })], earlierChats: [{ id: "e1", name: "Old plan", at: NOW - 40 * 86400000, cwd: "/w/notes" }] }));
   try {
-    assert.deepEqual(titles(r.el), ["Chats", "Spaces", "Projects", "Earlier chats", "Archived"]);
-    const heads = r.el.querySelectorAll(".sb-sec");
+    assert.deepEqual(titles(r.el), ["Spaces", "Projects", "Earlier chats", "Archived"], "the chat list on top has no head of its own (the redesign)");
+    assert.equal(r.el.querySelector(".sb-sec").getAttribute("class"), "sb-sec sb-sec--recent sb-sec--bare", "its place comes first, empty and hidden");
+    const heads = r.el.querySelectorAll(".sb-sec").filter((x) => !x.classList.contains("sb-sec--bare"));
     assert.ok(heads.every((h) => h.querySelector(".sec-toggle")), "every head's label is the fold button");
     assert.doesNotMatch(r.el.querySelector(".sb-sec--recent").textContent, /by recent/, "no by recent note: the list says it");
     assert.match(r.el.querySelector(".sb-sec--earlier").textContent, /read only/);
@@ -72,20 +73,22 @@ test("fold: each section folds from its head (aria-expanded, a count bubble), th
   assert.ok(!P.readFolds(null, "1").has("earlier"), "the old Earlier chats flag still opens it");
   const round = P.readFolds(P.saveFolds(new Set(["recent"])));
   assert.deepEqual([...round].sort(), ["recent"], "a kept choice wins over the default, also for Earlier chats and Archived");
+  // The chat list (the redesign): no Chats head of its own; its groups (Running, Needs you, Recent) fold from their heads, kept in this browser.
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2), chat(3)] }));
   try {
-    const t = r.el.querySelector(".sb-sec--recent .sec-toggle");
+    assert.equal(r.el.querySelector(".sb-sec--recent .sec-toggle"), null, "no Chats head over the groups");
+    const t = r.el.querySelector(".sb-ghead--recent");
     assert.equal(t.getAttribute("aria-expanded"), "true"); assert.equal(rowsIn(r.el, "recent").length, 3);
     click(t);
-    const t2 = r.el.querySelector(".sb-sec--recent .sec-toggle");
+    const t2 = r.el.querySelector(".sb-ghead--recent");
     assert.equal(t2.getAttribute("aria-expanded"), "false"); assert.equal(rowsIn(r.el, "recent").length, 0, "folded: the rows go");
-    assert.equal(t2.querySelector(".shc").textContent, "3", "folded: the count shows in a bubble");
-    assert.equal(JSON.parse(r.bits.store["byx.v2.sidebar.closed"]).recent, true, "kept in this browser");
+    assert.equal(t2.querySelector(".sb-ghead-n").textContent, "3", "folded: the count stays on the head");
+    assert.deepEqual(JSON.parse(r.bits.store["byx.v2.sidebar.chatGroupsClosed"]), ["recent"], "kept in this browser");
     const saved = { ...r.bits.store };
     r.bits.restore();
     const again = await build(baseState({ sessions: [chat(1), chat(2), chat(3)] }), saved);
-    assert.equal(again.el.querySelector(".sb-sec--recent .sec-toggle").getAttribute("aria-expanded"), "false", "a new page keeps it folded");
+    assert.equal(again.el.querySelector(".sb-ghead--recent").getAttribute("aria-expanded"), "false", "a new page keeps it folded");
     again.bits.restore();
   } finally { restore(); }
 });
@@ -120,7 +123,7 @@ test("cut-offs: Chats shows the 8 newest with \"Show N more\", each project its 
     assert.equal(rowsIn(r.el, "projects").length, 3);
     const pm = r.el.querySelector(".sb-block--projects .sb-fold");
     assert.equal(pm.textContent, "8 more"); assert.equal(pm.getAttribute("aria-expanded"), "false");
-    assert.equal(r.el.querySelector(".sb-block--recent .srow .psq") ? "square" : "dot", "square", "recent rows carry their project's square");
+    assert.equal(r.el.querySelector(".sb-block--recent .srow .srow-sub").textContent, "demo-app \u00b7 Idle", "a chat list row's second line: its project and status");
   } finally { r.bits.restore(); restore(); }
 });
 
@@ -133,10 +136,14 @@ test("status words: running (green), needs you (amber), ready (blue), else the t
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1, { cstatus: "running", running: true }), chat(2, { cstatus: "needs_you" }), chat(3)] }));
   try {
-    const metas = rowsIn(r.el, "recent").map((row) => [row.querySelector(".srow-t").textContent, row.querySelector(".srow-m").textContent, row.querySelector(".srow-m").getAttribute("class")]);
-    assert.deepEqual(metas[0], ["Chat 1", "running", "srow-m run"]);
-    assert.deepEqual(metas[1], ["Chat 2", "needs you", "srow-m needs"]);
-    assert.equal(metas[2][2], "srow-m", "an idle chat shows its time"); assert.match(metas[2][1], /\d/);
+    // The chat list's rows (the redesign) say the status on their second line, after the project; the time always shows on the right. Projects' rows keep the words.
+    const metas = rowsIn(r.el, "recent").map((row) => [row.querySelector(".srow-t").textContent, row.querySelector(".srow-sub").textContent, row.querySelector(".srow-sub").getAttribute("class")]);
+    assert.deepEqual(metas[0], ["Chat 1", "demo-app \u00b7 Running", "srow-sub run"]);
+    assert.deepEqual(metas[1], ["Chat 2", "demo-app \u00b7 Needs you", "srow-sub needs"]);
+    assert.deepEqual(metas[2], ["Chat 3", "demo-app \u00b7 Idle", "srow-sub"]);
+    assert.ok(rowsIn(r.el, "recent").every((row) => /\d/.test(row.querySelector(".srow-m").textContent)), "the time on every row");
+    const pm = rowsIn(r.el, "projects").map((row) => row.querySelector(".srow-m").textContent);
+    assert.deepEqual(pm.slice(0, 2), ["running", "needs you"], "Projects' rows keep the status words");
     const css = rd("web/src/sidebar.css");
     assert.match(css, /\.srow-m\.run \{ color: var\(--live\); \}/); assert.match(css, /\.srow-m\.needs \{ color: var\(--warn\); font-weight: 600; \}/); assert.match(css, /\.srow-m\.ready \{ color: var\(--info\); \}/);
   } finally { r.bits.restore(); restore(); }
@@ -200,7 +207,7 @@ test("private gate: no Tasks, Workflows, Automated or Security entry without the
     assert.ok(!r.nav.some((n) => /workflow|automated/i.test(n)), r.name + ": no Workflows or Automated");
     assert.equal(r.nav.includes("Tasks"), r.allowed.includes("tasks"), r.name + ": Tasks only through featureOn");
   }
-  assert.ok(results.find((r) => r.name === "publicServer").nav.includes("Fleet"));
+  assert.ok(results.find((r) => r.name === "publicServer").nav.some((n) => /^Fleet\b/.test(n)), "Fleet's tile (its label may carry its count: \"Fleet: 1 live\")");
   const src = rd("web/src/ui/sidebarNav.js") + rd("web/src/ui/sidebar.js");
   assert.ok(!/"(Tasks|Workflows|Automated)"/.test(src), "public code names no private destination");
 });
@@ -220,7 +227,7 @@ test("Ctrl/⌘K focuses the search from anywhere (the kbd says which), Esc clear
     assert.equal(document.activeElement, search, "focused"); assert.ok(prevented, "the browser's own Ctrl+K is held back"); assert.equal(asked, 1, "app.js is asked to open the drawer or a folded sidebar");
     assert.match(r.el.querySelector(".sb-searchwrap kbd").textContent, /^(Ctrl K|\u2318K)$/);
     search.value = "Chat 1"; search.dispatchEvent(dom.makeEvent("input"));
-    assert.equal(r.el.querySelector(".sb-block--recent"), null, "searching: the Projects section lists the matches");
+    assert.deepEqual(rowsIn(r.el, "recent").map((n) => n.querySelector(".srow-t").textContent), ["Chat 1"], "searching filters the chat list");
     dom.key(search, "Escape");
     assert.equal(search.value, ""); assert.equal(rowsIn(r.el, "recent").length, 2, "Esc cleared the search");
   } finally { r.bits.restore(); restore(); }
@@ -287,7 +294,7 @@ test("spaces: a section of their own under Chats; a row folds open to its chats,
   const sidebar = { collapsed: [], order: [], spaces: ["s\ta\tClient", "s\tb\tEmpty", "c\tt1\ta", "c\tt2\ta", "c\tt3\ta", "c\tt4\ta"] };
   const r = await build(baseState({ sessions, sidebar }));
   try {
-    assert.deepEqual(titles(r.el).slice(0, 3), ["Chats", "Spaces", "Projects"]);
+    assert.deepEqual(titles(r.el).slice(0, 2), ["Spaces", "Projects"], "the chat list on top has no head of its own (the redesign), Spaces right under it");
     assert.equal(r.el.querySelector(".sb-space"), null, "no switcher by the Chats heading");
     assert.deepEqual(counts(r.el), ["Client 4", "Empty 0"]);
     assert.equal(spaceRow(r.el, "Client").querySelector(".dot--sq"), null, "not a project: no colour square");
@@ -479,15 +486,16 @@ test("New chat menus: every section head lists New chat, Collapse all, Expand al
   if (!("closest" in P)) { P.closest = function (sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; }; t.after(() => { delete P.closest; }); }
   const r = await build(baseState({ sessions: [chat(1)], earlierChats: [{ id: "e1", title: "Old", at: NOW - 9e6, cwd: "/w/demo-app" }], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient"], archived: ["t:t9"] }, newChat: nc.f }));
   try {
-    const count = r.el.querySelectorAll(".sb-sec").length;
+    const heads = () => r.el.querySelectorAll(".sb-sec").filter((x) => !x.classList.contains("sb-sec--bare"));      // the chat list has no head of its own (the redesign)
+    const count = heads().length;
     assert.ok(count >= 3, "several section heads");
     for (let i = 0; i < count; i++) {
-      const head = r.el.querySelectorAll(".sb-sec")[i];      // the sidebar is drawn again after each pick
+      const head = heads()[i];      // the sidebar is drawn again after each pick
       head.dispatchEvent(dom.makeEvent("contextmenu", { bubbles: true }));
       assert.deepEqual(menuLabels(), ["New chat", "Collapse all", "Expand all"], head.querySelector(".sec-title").textContent);
       click(menuItem("Expand all"));
     }
-    r.el.querySelectorAll(".sb-sec")[0].dispatchEvent(dom.makeEvent("contextmenu", { bubbles: true }));
+    heads()[0].dispatchEvent(dom.makeEvent("contextmenu", { bubbles: true }));
     click(menuItem("New chat"));
     assert.deepEqual(nc.calls, [[""]], "a fresh New chat, in no project and no space");
   } finally { r.bits.restore(); restore(); }

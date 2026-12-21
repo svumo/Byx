@@ -28,6 +28,7 @@ import { createEarlierChatView } from "./ui/earlierChat.js";
 import { createSyncedChatView } from "./ui/syncedChat.js";
 import { cleanSynced, SYNCED_ROUTE, syncedTitle, parseSyncedId } from "./lib/syncedChats.js";
 import { createNewChat } from "./ui/newChat.js";
+import { createPanelActions } from "./lib/panelActions.js";
 import { createPanel } from "./ui/panel.js";
 import { atPath } from "./lib/filesView.js";
 import { createPlaceholder, createChangelog } from "./ui/pages.js";
@@ -44,6 +45,7 @@ import { composerFiles, setAttachOpener } from "./ui/composer.js";
 import { filesOf } from "./lib/fileAttach.js";
 import { seen } from "./lib/seen.js";
 import { createDoneSound, sharedSoundPrefs } from "./lib/doneSound.js";
+import { SETTLE_MS } from "./lib/activity.js";
 import { playChime, unlockAudio, canPlayNow, releaseAudio } from "./lib/chime.js";
 import { transportMode } from "./lib/transport.js";
 import { createUpdateNotice } from "./lib/updateNotice.js";
@@ -258,7 +260,8 @@ export function start(root) {
   const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, openBeside, keepChat, machines: machineActions, setChatProject, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
   const openAttach = (session, tab, project) => openAttachPicker({ ws, getState: () => store.get(), session, tab, project, onApplied: refreshAttach });
   setAttachOpener(openAttach);      // the composer's "+ Attach" (R9)
-  const panel = createPanel({ openAttach, useFile: (rel) => views.term.composer.insertText(atPath(rel)), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, tabPrefs });
+  const panelActions = createPanelActions({ ws, bus, nav });      // the details panel's Compact now, Carry on, New chat in this folder and Copy path
+  const panel = createPanel({ openAttach, useFile: (rel) => views.term.composer.insertText(atPath(rel)), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, tabPrefs, actions: panelActions, refreshAttach });
   const togglePanel = () => { const v = !store.get().panel; ls.set("byx.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
   // Below 1100px the details panel is a slide-over (not remembered: a narrow window must not open with the chat covered): the same button opens it, the scrim, Esc or X close it.
   const narrowPanel = matchMedia("(max-width: 1099px)"); let sheet = false, sheetFor = null;
@@ -280,7 +283,7 @@ export function start(root) {
     synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
     fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, sessionOf, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), onProjects: (list) => store.set({ projects: list }) }),
     term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
-    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs }),      // the Context tab reads these; an update that changed nothing does not redraw the app
+    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs, actions: panelActions, refreshAttach }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced(), setLayout: (p) => setLayout(p), machines: machineActions }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), sessionOf }),
     memory: createClaudeMemory(),
@@ -432,7 +435,7 @@ export function start(root) {
 
   // byx.dev.soundTrace = "1" (set by the browser test): what the sound decided and why is kept in window.__byxSoundTrace, with the claim path in use, so two tabs that disagree can be read afterwards
   const traceSound = (() => { try { return localStorage.getItem("byx.dev.soundTrace") === "1"; } catch { return false; } })();
-  const doneSound = createDoneSound(traceSound ? { trace: (e) => { const a = window.__byxSoundTrace || (window.__byxSoundTrace = []); a.push(e); if (a.length > 300) a.shift(); } } : {}), soundPrefs = sharedSoundPrefs();      // the prefs are kept in memory (they change on a switch or a "storage" event), never parsed on a key or a render
+  const doneSound = createDoneSound(traceSound ? { settleMs: SETTLE_MS, trace: (e) => { const a = window.__byxSoundTrace || (window.__byxSoundTrace = []); a.push(e); if (a.length > 300) a.shift(); } } : { settleMs: SETTLE_MS }), soundPrefs = sharedSoundPrefs();      // the prefs are kept in memory (they change on a switch or a "storage" event), never parsed on a key or a render
   // The chats this tab shows while someone is looking at it, told to the other tabs of the browser (so only the tab that is looked at keeps a chat quiet): on every draw, and when the window gains or loses focus
   // or is hidden. It is a Web Locks state held for as long as it is true (no heartbeat, no expiry), so it does not depend on when a message reaches which tab.
   let shownNow = [];
@@ -441,6 +444,7 @@ export function start(root) {
   soundPrefs.subscribe((p) => { if (!p.on) { releaseAudio(); publishView(); } });      // the switch went off (here or in another tab): the audio context is closed
   unlockAudio(document, () => soundPrefs.get().on);      // audio is only made when the setting is on (the test button and the switch make it themselves)
 
+  let settleTimer = 0;
   function render(st) {
     connBar.update(st); paintPreview(st); linkBar.update(st);
     const r = st.route;
@@ -478,6 +482,9 @@ export function start(root) {
     shownNow = onScreen; publishView();
     if (!sndNow || !sndNow.on) doneSound.prime(seenTerms);
     else doneSound.observe(seenTerms, onScreen, lookedAt, { alsoViewed: sndNow.alsoViewed, canPlay: canPlayNow }).then((ids) => { if (ids.length) playChime(); }, () => {});
+    // a chat whose background work just ended dings and shows Ready only once it has stayed stopped (SETTLE_MS): draw again when the next one is due, as no update may come
+    const due = [seen.nextDue(), sndNow && sndNow.on ? doneSound.nextDue() : null].filter((d) => d !== null);
+    clearTimeout(settleTimer); settleTimer = due.length ? setTimeout(() => render(store.get()), Math.min(...due) + 50) : 0;
     if (st.switching) toasts.prune((id) => { const x = findRemote(st.machines, id); return !!x && x.chat.status === "needs_you" && x.machine.status === "connected" && !onScreen.includes(id); });
     show(key);
     if (muxOff.matches && (key === "term" || key === "remote") && isMulti(st.mux)) phoneTabs.update(st, r.id); else phoneTabs.hide();

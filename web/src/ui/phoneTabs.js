@@ -8,9 +8,11 @@ import { chatDot } from "../lib/projColor.js";
 import { chatRow } from "../lib/chatRow.js";
 import { tabsOf } from "../lib/phoneTabs.js";
 import { sheet } from "../components.js";
+import { runningText, activityText } from "../lib/activity.js";
 
 const WORDS = { running: "Running", needs: "Needs you", ready: "Ready", stopped: "Stopped", failed: "Failed", idle: "Idle" };
-const word = (dot) => WORDS[dot] || "Idle";
+/** The status words of a tab: "Running · 1 monitor" while background work runs (lib/activity.js), else the dot's word. */
+const word = (dot, act) => (act ? runningText(act) : WORDS[dot] || "Idle");
 
 /** createPhoneTabs({ onSelect(id), onClose(id), onAdd(anchor) }) -> { el, update(st, routeId), hide() } */
 export function createPhoneTabs({ onSelect, onClose, onAdd }) {
@@ -26,7 +28,7 @@ export function createPhoneTabs({ onSelect, onClose, onAdd }) {
     clear(body);
     for (const r of rows) {
       const pickBtn = h("button", { class: "pts-pick", type: "button", "aria-current": r.active ? "true" : null, onClick: () => { pick(r); } },
-        chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "pts-t" }, h("b", null, r.title), h("span", { class: "pts-s" }, [r.proj, word(r.dot)].filter(Boolean).join(" \u00b7 "))));
+        chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "pts-t" }, h("b", null, r.title), h("span", { class: "pts-s" }, [r.proj, word(r.dot, r.act)].filter(Boolean).join(" \u00b7 "))));
       body.append(h("div", { class: "pts-row" + (r.active ? " on" : "") }, pickBtn,
         h("button", { class: "iconbtn pts-x", type: "button", "aria-label": "Close " + r.title, title: "Close this chat", onClick: () => { if (open) open.close(); onClose(r.id); } }, icon("x", 16))));
     }
@@ -58,7 +60,7 @@ export function createPhoneTabs({ onSelect, onClose, onAdd }) {
     if (tabs.length < 2) { hide(); return; }
     el.hidden = false;
     rows = tabs.map((t) => ({ ...t, ...chatRow(st, t.id) }));
-    const next = rows.map((r) => [r.id, r.active ? 1 : 0, r.title, r.dot, r.pc, r.proj].join("|")).join("\n");
+    const next = rows.map((r) => [r.id, r.active ? 1 : 0, r.title, r.dot, r.pc, r.proj, activityText(r.act)].join("|")).join("\n");
     if (next === sig) return;      // nothing changed: no rebuild (a rebuild between a press and a release would lose the tap)
     if (el.contains(document.activeElement)) refocus = true;      // a rebuild under the focus (a tap on a tab, the X): it goes to the showing tab
     sig = next; clear(el); clear(list); clear(pin); el.append(list, pin);
@@ -66,6 +68,7 @@ export function createPhoneTabs({ onSelect, onClose, onAdd }) {
     for (const r of rows) {
       const tab = h("button", { class: "ptab" + (r.active ? " on" : ""), type: "button", role: "tab", "aria-selected": String(r.active), "data-id": r.id, title: r.title, onClick: () => onSelect(r.id) },
         chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "ptab-t" }, r.title));
+      if (r.act) tab.setAttribute("title", r.title + " \u00b7 " + runningText(r.act));      // what still runs, on a long press or a hover
       tab.style.setProperty("--tc", r.pc);      // the active pill's outline is its project's colour, as a window's chat tab
       list.append(tab);
       if (r.active) list.append(h("button", { class: "ptab-x", type: "button", "aria-label": "Close " + r.title, title: "Close this chat", onClick: () => onClose(r.id) }, icon("x", 14)));
