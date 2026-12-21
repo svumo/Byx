@@ -1,5 +1,5 @@
-// Fleet (spec 6.6, concept #fleet): the machines Byx knows and the agents, terminals and browsers on them. Same family as Tasks and Workflows: topbar header with a
-// summary pill and + Add machine, tabs with counts (Machines / Agents / Terminals / Browsers; an amber badge on Agents when chats need you), the account pills, then
+// Fleet (spec 6.6, concept #fleet): the machines Byx knows and the agents, terminals and browsers on them. Same family as the Library: topbar header with a
+// summary pill and + Add machine, tabs with counts (Machines / Agents / Terminals / Browsers; an amber badge on Agents when chats need you), then
 // the list card with the picked machine's detail beside it from 1100 px (#/fleet/<machine key>; below that the detail is its own page with Back).
 // Real sources only: GET /api/terminals (Claude Code terminals and the sessions running outside Byx), GET /api/servers (SSH hosts and their last check), the Linked
 // Servers (Desktop, lib/machines.js), and, on a Server's Web console, the records paired devices synced here. Nothing reports CPU,

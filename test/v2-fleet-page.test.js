@@ -1,4 +1,4 @@
-// The Fleet page redesign (Tasks and Workflows family): the pure shaping in web/src/lib/fleet.js. A machine in words (machineView: state, dot, the row's two lines,
+// The Fleet page redesign (the list-and-detail page family): the pure shaping in web/src/lib/fleet.js. A machine in words (machineView: state, dot, the row's two lines,
 // the detail's pill, last check and red note, all from real data only), the Machines groups (machineGroups: This machine first, then the folders, a Linked Server
 // with its hosts, the rest), "x of y up", the header pill, the account pills, the Agents fold defaults, and #/fleet/<machine key> as a route. Neutral data only.
 "use strict";

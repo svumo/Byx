@@ -1,5 +1,5 @@
-/* Fleet (spec 6.6, concept #fleet). The Tasks and Workflows family: header via topbar() (tasks.css .tk-headslot), tabs with counts (.wf-tabs), the account pills,
-   then the list card and, from 1100 px, the picked machine's detail beside it (tasks.css .tk-cols, .tk-listcard, .tk-detail and the detail's .tk-* parts). */
+/* Fleet (spec 6.6, concept #fleet). The list-and-detail family (pages.css): header via topbar() (.tk-headslot), tabs with counts (.wf-tabs),
+   then the list card and, from 1100 px, the picked machine's detail beside it (.tk-cols, .tk-listcard, .tk-detail and the detail's .tk-* parts). */
 /* status words (also used by Settings' account rows and the provider list: they move with R17) */
 .st { font-weight: 500; }
 .st--idle { color: var(--tx3); }
@@ -69,7 +69,7 @@
 .ft-in { width: 100%; height: 36px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg); color: var(--tx); font: 14px var(--font); box-sizing: border-box; }
 .ft-in:focus { outline: 2px solid var(--accl); outline-offset: 0; }
 
-/* ---- the page (ui/fleet.js): a column like Tasks; the list card scrolls, nothing else does */
+/* ---- the page (ui/fleet.js): a column; the list card scrolls, nothing else does */
 .page.fleet { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .fl-headslot .acts { align-items: center; }
 .fl-hmore { width: 40px; height: 40px; color: var(--tx2); }
@@ -117,7 +117,7 @@
 .fl-mnote--warn { color: var(--warn); }
 .fl-mnote--err { color: var(--err); }
 
-/* the detail: tasks.css parts (.tk-spill, .tk-dtitle, .tk-why, .tk-dacts), then Running here as a bordered list and Stop all here */
+/* the detail: pages.css parts (.tk-spill, .tk-dtitle, .tk-why, .tk-dacts), then Running here as a bordered list and Stop all here */
 .fl-dbody .tk-dacts { align-items: center; }
 .fl-dkind { margin-top: -8px; }
 .fl-dbody .tk-dacts > .btn--ghost { padding: 0 14px; border-color: transparent; background: none; color: var(--tx2); }
@@ -150,7 +150,7 @@
 .fl-tacts .btn { min-height: 36px; }
 .fl-brow { cursor: pointer; }
 
-/* ---- widths: the Tasks page's (tasks.css), with Fleet's own classes */
+/* ---- widths: pages.css's, with Fleet's own classes */
 @media (max-width: 1099px) {
   .fl-detail { display: none; }
   .fleet--sel .fl-detail { display: block; border: 0; border-radius: 0; padding: 6px 16px 90px; }
