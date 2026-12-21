@@ -142,12 +142,12 @@ if (BIG_LIB) {
   const ACC = [{ kind: "user", root: ".claude" }, { kind: "user", root: ".claude-work" }, { kind: "user", root: ".claude-spare" }];
   const vendor = ["amazon-bedrock", "aws-ai-ml", "aws-amplify", "aws-app-monetization", "aws-auth", "aws-billing-and-cost-management", "aws-cdk", "aws-cdk-blocks", "aws-cloudformation", "aws-compute", "aws-containers", "aws-database", "aws-deployment", "aws-iam", "aws-investigation", "aws-messaging-and-streaming", "aws-networking", "aws-observability", "aws-sdk-js-v3-usage", "aws-serverless", "aws-storage", "launch-with-aws", "signing-in-to-aws"];
   const general = ["codebase-design", "diagnosing-bugs", "domain-modeling", "graph-notes", "grill-handoff", "grilling", "handoff", "move-chat", "my-browser", "resolving-merge-conflicts", "reverse-engineer-anything", "threat-model", "tldr", "ui-check", "spec-to-pr", "prototype", "tdd", "research", "writing-for-agents", "release-notes", "frontend-review"];
-  const own = ["byx-idea", "byx-pr-review", "web-shop-intake", "web-shop-trace-review", "docs-site-links"];
+  const own = ["idea-intake", "pr-review", "web-shop-intake", "web-shop-triage", "docs-site-links"];
   const about = (id) => id.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) + ": what it does, in one line, as its SKILL.md says it.";
   FAKE_LIB["/api/v2/skills"] = { ok: true, skills: [...vendor, ...general, ...own].slice(0, 49).map((id) => ({ id, name: id, description: about(id), sources: ACC })) };
   FAKE_LIB["/api/v2/attachments"] = { ok: true, data: {
     everywhere: [{ type: "skill", id: "tldr", mode: "on" }, { type: "skill", id: "spec-to-pr", mode: "on" }, { type: "skill", id: "handoff", mode: "on" }, { type: "skill", id: "grilling", mode: "on" }],
-    "project:byx": [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "byx-idea", mode: "on" }, { type: "skill", id: "handoff", mode: "off" }],
+    "project:byx": [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "idea-intake", mode: "on" }, { type: "skill", id: "handoff", mode: "off" }],
     "project:web-shop": [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "web-shop-intake", mode: "on" }],
     "project:docs-site": [{ type: "skill", id: "ui-check", mode: "on" }],
     "chat:t1003": [{ type: "skill", id: "release-notes", mode: "on" }], "chat:t1140": [{ type: "skill", id: "release-notes", mode: "on" }],
@@ -160,14 +160,14 @@ const accounts = DEMO ? D.accounts.map((a) => ({ name: a.id, loggedIn: true })) 
 // BYX_FAKE_SERVERS=fleet (the Fleet screenshots, scripts/parity/shots-wf.js): SSH hosts as GET /api/servers sends them after checks (online with the system it found, offline with
 // the reason, one never checked), sorted into two folders the way the machine tree saves them (lib/fleetTree.js: "f" a folder, "i" a machine placed in one).
 const FLEET_SERVERS = [
-  { alias: "lab-win", status: { state: "offline", error: "Unreachable (timed out)", at: now - 180e3, since: now - 7200e3, fails: 4, lastOk: now - 9000e3 } },
-  { alias: "lab-mac", status: null },
-  { alias: "lab-test", status: { state: "online", os: "linux", claude: { installed: true, version: "2.1.4" }, at: now - 180e3 } },
-  { alias: "lab-pve", status: { state: "online", os: "linux", claude: { installed: false }, at: now - 180e3 } },
+  { alias: "studio-pc", status: { state: "offline", error: "Unreachable (timed out)", at: now - 180e3, since: now - 7200e3, fails: 4, lastOk: now - 9000e3 } },
+  { alias: "studio-mac", status: null },
+  { alias: "test-box", status: { state: "online", os: "linux", claude: { installed: true, version: "2.1.4" }, at: now - 180e3 } },
+  { alias: "vm-host", status: { state: "online", os: "linux", claude: { installed: false }, at: now - 180e3 } },
   { alias: "build-box", status: { state: "online", os: "windows", claude: { installed: true, version: "2.1.4" }, at: now - 360e3 } },
   { alias: "old-nas", status: { state: "error", error: "could not tell what this host runs", at: now - 3600e3, lastOk: 0 } },
 ];
-const FLEET_TREE = ["f\tf1\t\tLab", "f\tf2\t\tServers", "i\tssh:lab-win\tf1", "i\tssh:lab-mac\tf1", "i\tssh:lab-test\tf1", "i\tssh:lab-pve\tf1", "i\tssh:build-box\tf2"];
+const FLEET_TREE = ["f\tf1\t\tLab", "f\tf2\t\tServers", "i\tssh:studio-pc\tf1", "i\tssh:studio-mac\tf1", "i\tssh:test-box\tf1", "i\tssh:vm-host\tf1", "i\tssh:build-box\tf2"];
 const usageAll = DEMO ? [] : [{ id: "default", kind: "claude", name: "default", pct5h: 94, resetAt: now + 3600e3, pct7d: 40, meters: [], suggest: { from: "default", to: "work", fromPct: 94, toPct: 31, reason: "default is at 94% of its 5h limit; work has 69% free" } }, { id: "work", kind: "claude", name: "work", pct5h: 31, resetAt: now + 5 * 3600e3, pct7d: 20, meters: [] }, { id: "spare", kind: "claude", name: "spare", pct5h: 78, resetAt: now + 4 * 3600e3, pct7d: 55, meters: [] }];
 
 // Server usage (v2/server-usage.js, the shapes of src/sysstats/types.ts): a fixed 8-core, 16 GiB Linux box, built from the fixed clock so every run draws the same page.

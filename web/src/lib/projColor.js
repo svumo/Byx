@@ -12,10 +12,10 @@ export const projColorSet = (pathOrName) => colorFor(map, projects, pathOrName);
 /** The project a Memory hub belongs to, or null. A hub is named after the folder its sessions started in (Claude Code's slug: every character that is
  * not a letter or digit becomes "-"), often on another machine, so it is inferred, first match wins:
  *   1. the project whose folder slugs to the hub's name (the same folder here)
- *   2. a project whose folder's last part is the hub folder's last part, ignoring case and - _ . (another machine's copy: ...-github-pi-web)
+ *   2. a project whose folder's last part is the hub folder's last part, ignoring case and - _ . (another machine's copy: ...-github-my-app)
  *   3. a project whose name is the hub's title (any case)
- *   4. a project whose name starts with the hub folder's last part and a "-" (cc-inbox -> cc-inbox-node)
- *   5. a project whose folder name appears whole inside the hub's name (Local-Sites-coolcontours-local-app -> coolcontours), the longest such name
+ *   4. a project whose name starts with the hub folder's last part and a "-" (inbox -> inbox-node)
+ *   5. a project whose folder name appears whole inside the hub's name (Local-Sites-shopsite-local-app -> shopsite), the longest such name
  * General folders (a home, Desktop, Documents/github) match nothing: their last part is not a project's. */
 export function projectForHub(id, title) {
   const slug = (s) => String(s || "").replace(/[^A-Za-z0-9]/g, "-"), flat = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -26,7 +26,7 @@ export function projectForHub(id, title) {
   const byTail = ps.filter((p) => tail(base(p))).sort((x, y) => base(y).length - base(x).length)[0]; if (byTail) return byTail;
   const byName = ps.find((p) => String(p.name || "").toLowerCase() === t); if (byName) return byName;
   const last = hid.replace(/^.*-(?:github|Documents|projects|src|code|Desktop)-/i, "").toLowerCase();
-  const same = ps.find((p) => last.length > 2 && flat(base(p)) === flat(last)); if (same) return same;      // diagnos-ly -> diagnosly
+  const same = ps.find((p) => last.length > 2 && flat(base(p)) === flat(last)); if (same) return same;      // sunny-side -> sunnyside
   const pre = ps.find((p) => last.length > 2 && flat(base(p)).startsWith(flat(last)) && slug(base(p)).toLowerCase().startsWith(last + "-")); if (pre) return pre;
   const inside = ps.filter((p) => { const s = slug(base(p)).toLowerCase(); return s.length > 3 && ("-" + hid.toLowerCase() + "-").includes("-" + s + "-"); })
     .sort((x, y) => base(y).length - base(x).length)[0];

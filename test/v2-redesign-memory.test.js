@@ -261,23 +261,23 @@ test("memory: a project's colour is set from here too (right click a project, or
 
 test("memory: every project hub can take a colour: a hub matched to a Byx project (by its folder's slug, the folder's last part or the name) shares the project's; any other keeps its own", async () => {
   const m = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "projColor.js")).href);
-  m.setProjectColors({ projectColors: ["/home/u/projects/Byx=#158276", "memory-hub:cc-inbox=#c2468f"] }, [{ name: "Byx", path: "/home/u/projects/Byx" }, { name: "pi-web", path: "/home/u/projects/pi-web" }]);
+  m.setProjectColors({ projectColors: ["/home/u/projects/Byx=#158276", "memory-hub:inbox=#c2468f"] }, [{ name: "Byx", path: "/home/u/projects/Byx" }, { name: "my-app", path: "/home/u/projects/my-app" }]);
   assert.equal(m.projectForHub("-home-u-projects-Byx", "Byx").path, "/home/u/projects/Byx", "the same folder");
-  assert.equal(m.projectForHub("C--Users-me-Documents-github-pi-web", "pi-web").path, "/home/u/projects/pi-web", "another machine's copy of the folder");
+  assert.equal(m.projectForHub("C--Users-me-Documents-github-my-app", "my-app").path, "/home/u/projects/my-app", "another machine's copy of the folder");
   assert.equal(m.projectForHub("x", "BYX").path, "/home/u/projects/Byx", "by name, any case");
-  assert.equal(m.projectForHub("cc-inbox", "cc-inbox"), null);
-  assert.equal(m.projColor("memory-hub:cc-inbox"), "#c2468f", "a hub that is not a project keeps its own colour");
+  assert.equal(m.projectForHub("inbox", "inbox"), null);
+  assert.equal(m.projColor("memory-hub:inbox"), "#c2468f", "a hub that is not a project keeps its own colour");
   const src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "claudeMemory.js"), "utf8");
   assert.match(src, /"memory-hub:" \+ x\.id/);
 });
 
 test("memory: a hub's project is inferred from another machine's folder names (renamed copies, prefixes, a project inside a longer path)", async () => {
   const m = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "projColor.js")).href);
-  m.setProjectColors({}, ["Byx", "cc-inbox-node", "coolcontours", "diagnosly"].map((n) => ({ name: n, path: "/home/u/projects/" + n })));
+  m.setProjectColors({}, ["Byx", "inbox-node", "shopsite", "sunnyside"].map((n) => ({ name: n, path: "/home/u/projects/" + n })));
   const of = (id) => (m.projectForHub(id, id) || {}).name || "";
-  assert.equal(of("C--Users-me-Documents-github-cc-inbox"), "cc-inbox-node");
-  assert.equal(of("C--Users-me-Documents-github-diagnos-ly"), "diagnosly");
-  assert.equal(of("C--Users-me-Local-Sites-coolcontours-local-app-public"), "coolcontours");
+  assert.equal(of("C--Users-me-Documents-github-inbox"), "inbox-node");
+  assert.equal(of("C--Users-me-Documents-github-sunny-side"), "sunnyside");
+  assert.equal(of("C--Users-me-Local-Sites-shopsite-local-app-public"), "shopsite");
   assert.equal(of("C--Users-me-Documents-github"), "", "a general folder is no project");
   assert.equal(of("C--Users-me-Desktop"), "");
 });
