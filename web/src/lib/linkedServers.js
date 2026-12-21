@@ -22,8 +22,10 @@ import { serverRequest, serverHello, serverSocket, serverUpload, isServerOrigin 
 import { reduceTerms } from "./termData.js";
 import { colorMap, colorFor } from "./sidebarPrefs.js";
 import { MAX_PROJECTS } from "./machines.js";
+import { serverModes } from "./termControls.js";
+import { sweepRemotePicks, forgetRemotePicks } from "./remoteChoices.js";      // New chat's remembered picks per Server (by its address): gone with the link
 
-export const CLIENT_LEVEL = 8;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
+export const CLIENT_LEVEL = 10;         // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
 export const POLL_MS = 2000;            // how often "waiting for approval" asks the Server
 export const WAIT_MS = 11 * 60 * 1000;  // and for how long: the Server's request lasts 10 minutes (devices.js PENDING_MS), so a Server unreachable past that has let it expire
@@ -400,7 +402,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   /**
    * The socket to each connected Server and what it told: chats by terminal id, ssh hosts, projects. Kept while the Server is offline (the last copies).
    * @typedef {{ sock: WebSocket | null, open: boolean, connecting: Promise<void> | null, csrf: string, chats: Map<string, any>, ssh: string[], projects: string[],
-   *   tries: number, gaveUp: boolean, timer: any, rid: number, waits: Map<string, { done: (m: any) => void }>, problem: string,
+   *   tries: number, gaveUp: boolean, lost: boolean, timer: any, rid: number, waits: Map<string, { done: (m: any) => void }>, problem: string,
    *   terms: any[], accounts: any[], modes: string[], access: string, calls: Map<string, (m: any) => void>, archived: string[],
    *   pcolors: unknown[], pprojects: { name: string, path: string }[], colors: Record<string, string> }} Live
    * (problem: the socket's own hello refused this app's level; kept until Retry, so a refresh does not open a socket the Server refuses again;
@@ -415,7 +417,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   const idOf = (/** @type {string} */ origin) => { let id = ids.get(origin); if (!id) { id = machineId(origin, new Set(ids.values())); ids.set(origin, id); } return id; };
   const liveOf = (/** @type {string} */ origin) => {
     let l = lives.get(origin);
-    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, timer: null, rid: 0, waits: new Map(), problem: "", terms: [], accounts: [], modes: [], access: "full", calls: new Map(), archived: [], pcolors: [], pprojects: [], colors: {} }; lives.set(origin, l); }
+    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, lost: false, timer: null, rid: 0, waits: new Map(), problem: "", terms: [], accounts: [], modes: [], access: "full", calls: new Map(), archived: [], pcolors: [], pprojects: [], colors: {} }; lives.set(origin, l); }
     return l;
   };
   const machines = () => {
@@ -429,7 +431,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       return { id: idOf(e.origin), name: s.name || e.name || serverName(e.origin), baseUrl: e.origin, origin: e.origin, state: e.state, status, level: s.level, minLevel: s.minLevel, version: s.version,
         features: s.features, lastSeen: s.lastSeen, reconfirm: status !== "revoked" && s.reconfirm, problem: status === "revoked" ? "" : s.problem, note: s.note,
         sync: { on: p.on, images: p.images, backfill: !!p.backfill, ready: p.ready !== false, state: p.state || (p.on ? "pending" : "off"), reason: p.reason || "", waiting: p.waiting || 0, records: p.records || 0, lastAt: p.lastAt || 0 },      // the engine's Sync (sync-desktop.js) through prefs
-        sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], colors: l ? l.colors : {}, chats: l ? [...l.chats.values()] : [], archived: l ? l.archived : [] };
+        sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], colors: l ? l.colors : {}, chats: l ? [...l.chats.values()] : [], archived: l ? l.archived : [], tree: l ? l.tree || null : null };
     });
   };
   const send = () => { if (push) push(machines()); for (const w of watchers) w(entries); };
@@ -441,6 +443,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   /** @param {string} origin @param {Live} l @param {WebSocket | null} sock */
   function closeLive(origin, l, sock) {
     if (sock && l.sock !== sock) return;
+    if (l.open) l.lost = true;      // it was connected and the socket went: "not connected" (session.dropped), not "still connecting"
     l.sock = null; l.open = false; l.csrf = "";
     failWaits(l, "Lost the connection to that Server before it answered. Check its chats before trying again: the chat may have been started.");
     for (const f of [...l.calls.values()]) f({ ok: false, error: "Lost the connection to that Server before it answered." }); l.calls.clear();
@@ -481,7 +484,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     // each row's status, name and recency (lastActiveAt) are the ones its own sidebar draws. A state change does not touch the recency there, nor here.
     if (m.type === "v2_term_list" && Array.isArray(m.terminals)) {
       l.chats = chatsOf(l.terms);
-      if (!l.open) { l.open = true; l.tries = 0; l.gaveUp = false; }
+      if (!l.open) { l.open = true; l.tries = 0; l.gaveUp = false; l.lost = false; }
       send(); return;
     }
     if (m.type === "v2_term_status" || m.type === "v2_term_created" || m.type === "v2_term_snapshot") { l.chats = chatsOf(l.terms); send(); return; }      // one chat's whole summary
@@ -512,6 +515,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
         if (lives.get(e.origin) === l && st.status === 200) {
           const sb = st.json && st.json.settings && st.json.settings.sidebar;
           l.archived = archivedTerms(sb && sb.archived); l.pcolors = sb && Array.isArray(sb.projectColors) ? sb.projectColors : [];
+          l.tree = sb && Array.isArray(sb.fleetTree) ? sb.fleetTree : null;      // Fleet's machine tree, shared by every device linked to this Server (not the Server's own machineTree: its "home" is itself)
         }
       } catch { /* none read: the last copy stays */ }
       /** @type {WebSocket | null} */ let sock = null;
@@ -606,6 +610,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     }
     for (const o of [...lives.keys()]) if (!entries.some((e) => e.origin === o && e.state === "linked")) forget(o);      // unlinked or revoked here: nothing of it is kept
     for (const e of entries) if (e.state !== "linked") prefs.drop(e.origin);      // nor its Sync choice: a new link starts with Sync off
+    sweepRemotePicks(entries.filter((e) => e.state === "linked").map((e) => e.origin));      // nor the account, model and mode it picked for new chats there (and the keys an older version made by machine id)
     for (const e of entries) if (e.state === "linked" && (!origin || e.origin === origin) && seen.has(e.origin) && !(lives.get(e.origin) || {}).open) seen.set(e.origin, { ...(/** @type {Seen} */ (seen.get(e.origin))), status: "reconnecting" });
     send();
     await Promise.all(entries.filter((e) => e.state === "linked" && (!origin || e.origin === origin)).map(check));
@@ -645,6 +650,10 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       /** @param {(m: any) => void} fn */
       on(fn) { if (!subs.has(origin)) subs.set(origin, new Set()); /** @type {Set<(m: any) => void>} */ (subs.get(origin)).add(fn); return () => { const s = subs.get(origin); if (s) { s.delete(fn); if (!s.size) subs.delete(origin); } }; },
       terms: () => { const l = lives.get(origin); return l ? l.terms : []; },
+      /** That Server's v2_term_list has arrived on the open socket (an empty accounts() then means it listed none, not that it has not answered yet). */
+      listed: () => !!cur(),
+      /** No socket to that Server now, after one was open or after it gave up (not just a first connection still being made: that is "waiting" for its list). */
+      dropped: () => { const l = lives.get(origin); return !!l && !cur() && !l.sock && (l.lost || l.gaveUp); },
       accounts: () => { const l = lives.get(origin); return l ? l.accounts : []; },
       modes: () => { const l = lives.get(origin); return l ? l.modes : []; },
       access: () => { const l = lives.get(origin); return l && l.access === "read" ? "read" : "full"; },
@@ -661,11 +670,22 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     setSync(id, on, o = {}) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), on: !!on, backfill: !!o.backfill }); send(); },
     /** Try Sync again after a pause or a failure (quota, revoked, offline). @param {string} id */
     resumeSync(id) { const m = byId(id); if (m && prefs.resume) prefs.resume(m.origin); },
+    /** Fleet's machine tree saved in this login's settings on that Server (the device's login is its owner's), so every linked device draws the same tree. @param {string} id @param {string[]} entries */
+    async saveTree(id, entries) {
+      const m = byId(id); if (!m) return false;
+      try {
+        const r = await client(m.origin).request("/api/v2/settings", { method: "POST", headers: { "content-type": "application/json", "x-byx": "1" }, body: JSON.stringify({ sidebar: { fleetTree: entries } }) });
+        if (!r.ok) return false;
+        const l = lives.get(m.origin); if (l) { l.tree = entries; send(); }
+        return true;
+      } catch { return false; }
+    },
     /** @param {string} id @param {boolean} on */
     setImages(id, on) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), images: !!on }); send(); },
     /**
      * A new chat on a connected Server, in its home folder or one of its projects (by name: a path is never sent). The Server checks everything again.
-     * @param {string} id @param {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[] }} o
+     * account: one of that Server's own account names (anything else is dropped: its default); model: sent as given; permission: one of the modes it offers (for that account, when it lists them), else 'default'; plan wins.
+     * @param {string} id @param {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[], account?: string, model?: string, permission?: string }} o
      * @returns {Promise<{ ok: true, term: string } | { ok: false, error: string }>}
      */
     async startChat(id, o = {}) {
@@ -673,8 +693,11 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       if (!m || !l || !l.open || !l.sock || m.status !== "connected") return { ok: false, error: (m ? m.name : "That Server") + " is not connected, so a chat can't start there." };
       const project = typeof o.project === "string" && o.project && o.project !== "~" ? o.project : "~";
       if (project !== "~" && !l.projects.includes(project)) return { ok: false, error: project + " is not a project on " + m.name + " (any more). Pick another folder." };
+      const offered = serverModes(l.accounts, o.account, l.modes);
       const rid = "lsc" + ++l.rid + "-" + now().toString(36);
-      /** @type {Record<string, unknown>} */ const msg = { type: "v2_term_create", rid, csrf: l.csrf, project, permissionMode: o.plan ? "plan" : "default", name: String(o.name || "New chat").slice(0, 40) };
+      /** @type {Record<string, unknown>} */ const msg = { type: "v2_term_create", rid, csrf: l.csrf, project, permissionMode: o.plan ? "plan" : typeof o.permission === "string" && offered.includes(o.permission) ? o.permission : "default", name: String(o.name || "New chat").slice(0, 40) };
+      if (typeof o.account === "string" && l.accounts.some((a) => a && a.name === o.account)) msg.account = o.account;
+      if (typeof o.model === "string" && o.model) msg.model = o.model;
       if (o.text) msg.text = String(o.text);
       if (Array.isArray(o.images) && o.images.length) msg.images = o.images;
       const sock = l.sock;
@@ -699,7 +722,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     /** The 30-day re-confirm: a fresh code from that Server's authenticator, sent by the shell with a signed proof. @param {string} origin @param {string} code */
     async reconfirm(origin, code) { await shell.reconfirm(origin, code); await refresh(origin); },
     /** Forget a Server here (key, token, entry). @param {string} origin */
-    async unlink(origin) { await shell.unlink(origin); seen.delete(origin); forget(origin); prefs.drop(origin); await refresh(); },
+    async unlink(origin) { await shell.unlink(origin); seen.delete(origin); forget(origin); prefs.drop(origin); forgetRemotePicks(origin); await refresh(); },
     /** A client for one Linked Server's API. @param {string} origin */
     client,
     session,

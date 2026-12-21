@@ -227,6 +227,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     const patch = await readJson(req, 65536), r = settings.set(loginOf(req), patch);
     // the archived chats changed: that login's other sockets are told at once (a Byx Desktop linked here mirrors this console's Chats, web/src/lib/linkedServers.js)
     if (r.ok && patch && patch.sidebar && Array.isArray(patch.sidebar.archived)) bcastLogin(loginOf(req), { type: "v2_sidebar_archived", archived: archivedTerms(r.settings) });
+    if (r.ok && patch && patch.tabs) bcastLogin(loginOf(req), { type: "v2_tabs", tabs: r.settings.tabs });      // the open chat tabs changed on one device: the others follow (web/src/app.js)
     return sendJson(res, r.ok ? 200 : 400, r);
   });
   // Custom prompts (v2/prompts.js): per login, pasted into a chat from the @ menu.

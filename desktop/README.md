@@ -19,7 +19,7 @@ console the engine's address and per-launch secret; the shell keeps a connection
 | `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart; the running-chat count for Quit |
 | `src-tauri/src/linked.rs` | Linked Servers: the six window commands, the device keys in the OS keychain, the challenge-response and the 15-minute tokens in memory, the list in `<app data>/linked-servers.json` |
 | `src-tauri/src/device.rs` | pure rules with unit tests: the `*.ts.net` address, the Ed25519 key and its proof, the token cache, the Server's answers, the list file |
-| `src-tauri/src/update.rs` | "Check for updates" in the tray: the Tauri updater against the fixed `desktop-updates` feed, signature and signed version checked, never a downgrade |
+| `src-tauri/src/update.rs` | The automatic check, the banner's install and "Check for updates" in the tray: the Tauri updater against the fixed `desktop-updates` feed, signature and signed version checked, never a downgrade |
 | `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the external-link check, the command allow-list, the hand-off script, the ticket request and answer, `v2_notify`, the running-chat count and Quit's question, the no-downgrade rule, the interface scale for a screen's size |
 | `isolation/` | the isolation app (Tauri's isolation pattern): every IPC message of the window passes its hook first, which lets only the allow-listed commands with their exact arguments through |
 | `RELEASING.md` | the release runbook: build hosts, signing, the smoke test, promote, the update key (rotation, loss) |
@@ -180,6 +180,8 @@ dpkg-deb --root-owner-group -Zxz -z9 --build repack <out.deb>
   on a Mac yet. Clicking the Dock icon with no window open builds one.
 - Start at login, in the tray: off by default; the tray's check item and Settings > This app turn it on or off (the official autostart plugin:
   the HKCU Run key on Windows, a LaunchAgent on macOS, an XDG autostart entry on Linux, each starting Byx with `--tray`).
+- `pick_folder` is "Browse…" for a project folder: the OS's own folder dialog (File Explorer, Finder, GTK on Linux), shown from Rust with the dialog
+  plugin, so the window gets no `dialog:*` permission. It takes nothing and answers the chosen path or nothing.
 - The window may call three of the shell's commands and nothing else (`build.rs` lists them, `capabilities/default.json` grants them):
   `start_at_login`, `set_start_at_login`, `quit_app` (`web/src/lib/shell.js`). No plugin permission is granted.
 
@@ -195,7 +197,7 @@ dpkg-deb --root-owner-group -Zxz -z9 --build repack <out.deb>
 - First run (desktop only): New chat shows which of claude, codex and copilot are installed (`GET /api/v2/clis`, `src/desktop/clis.ts`), with the
   official install command and link for a missing one and "Check again"; nothing is installed. The first chat needs a folder picked on purpose.
   A Server answers the same route, and its Web console's New chat shows the short "CLIs on this Server" list (no first-run cards).
-- Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the `desktop-updates` release of the public repo
+- Updates: Byx Desktop looks for a newer version by itself (at start, then at most every 6 hours; Settings > Updates has the off switch) and rings What's new; Download and install is in the banner there, and "Check for updates" in the tray also works (the M3 posture, with a per-user NSIS install). The feed is the `desktop-updates` release of the public repo
   `svumo/Byx`. The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
   is the owner's real update key (id `03C39B35976FDC11`). Releases: `RELEASING.md` and `scripts/release/`.
 - Linked Servers (Settings > Linked Servers): the console checks the Server's `GET /api/hello`, the shell makes a key pair (OS keychain,

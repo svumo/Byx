@@ -4,6 +4,66 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-16
+
+### Added
+- Byx Desktop looks for a new version by itself (at start, then at most every 6 hours; a switch in Settings > Updates). A ring on What's new, and a banner there with Download and install.
+- New chat on a Linked Server shows that Server's own accounts, models and permission modes to pick before Start (remembered per Server by its address, and forgotten when you unlink it). Every account a Server lists is treated as its own Claude login, so a login on this computer with the same name never changes its model list or modes. The split view's quick start form has the same pickers and sends the same picks. It always starts with the model the chip shows, even when you did not pick one. It says "Waiting for <Server>…" while the Server's list loads and "<Server> is not connected" when the connection dropped, and a long Server name is cut inside its chip instead of running off a phone screen.
+- New chat is the first item in the right-click menus of a chat, a project, a Space and every section heading in the sidebar. From a chat or a project it starts in the same folder, and from a chat that is in a Space it starts in that Space too. A chat that is in none of your listed projects keeps its own folder when that folder is inside one of them, and otherwise starts in the default folder.
+- New chat from a Space opens the folder list at once, and the chat shows up inside that Space once it has started, on this computer or on a Linked Server.
+- New chat from the menu of a chat that lives on a Linked Server starts on that Server, in the same project there. If Server switching is off, the chat stays on that Server and says "Server switching is off". If that Server is offline or not listed yet, it says it is not connected. Start never falls back to this computer for these. If it is no longer linked, the chat starts on This computer in the default folder and the screen says so, and the folder you last used is not forgotten. The Space picked on the New chat screen is not kept for the next visit: each New chat starts from its own link.
+- The New chat screen has a Space chip beside the folder chip (shown once you have a Space), to start any chat straight into a Space. The split view's quick start form has the same choice as a Space picker, and puts the chat in that Space once it has started.
+- Auto is in the permission picker for Claude chats, in New chat and on a running chat's mode chip. If the account or Claude Code version has no Auto, the chip shows the mode the chat is really in and says so. A chat on a Linked Server is offered only the modes that Server lists for its account.
+- Settings › Notifications › Sound: an optional soft chime in the open Byx window when a chat finishes, needs you or fails. Off by default, kept per device. A chat you are looking at stays quiet unless you also turn on "Also for the chat I'm viewing", and "Play test sound" lets you hear it. With Byx open in two tabs of one browser, a finished chat chimes once (an old browser may chime in each tab), and a browser tab you have not clicked yet stays silent. Byx Desktop on a Mac keeps running when its window is minimised or hidden, with the sound on or off.
+- Each space can have its own colour: open its menu, pick Colour, and its folder icon takes that colour. If a device is still on an older version, changing a space there (rename, or moving a chat) saves the list without the colours, so update every device.
+
+### Fixed
+- Edits allowed or Auto asked for through the API on a Copilot or Codex account now starts in Asks first.
+
+## [2.1.1] - 2026-12-15
+
+### Fixed
+- Every project in your project folders is listed, however big or slow the disk. A time and size limit could drop some without saying, and new chats in them failed as "unknown project". The first-run and Settings found list keeps the limit and says when it is reached.
+- The compliance, Codex and Copilot pages now say exactly what is read from the login folders, including the first 16 KB of Claude Code and Codex session files, only to find each chat's folder.
+
+## [2.1.0] - 2026-12-14
+
+### Added
+- Local folders can be projects: a folder with a project file (`package.json`, `CLAUDE.md` and the like) but no git.
+- Byx Desktop's first run shows the projects on this computer, from your project folders and from your Claude Code and Codex chat history, with the ones used in the last 30 days ticked.
+- Settings › Project folders lists Git repos and Local folders apart, offers what else it finds, and can turn on Git for a local folder.
+- "Browse…" picks a project folder: the system's folder window on Byx Desktop, Byx's folder list in a browser.
+- Projects are one line each, in cards that use the width of the window; a long group shows 8 until you ask for more.
+- Spaces: your own groups of chats, from any folder or none, in a sidebar section of their own. Press + to make one, then right-click a chat and choose Move to space. Deleting a space keeps its chats. The machine choices by Chats now have icons.
+- Move to project starts with "+ New project". Pick it, or type a name no project has and press Enter, name it, and the chat moves into the new project.
+
+### Fixed
+- The Projects count in the sidebar counts every project listed, not only those with chats, so a fresh install no longer shows 0.
+- "Close it and take over" in Fleet keeps its red when you hover it in dark mode, instead of turning black on black.
+- On macOS, the sidebar and panel resize handles move with the edge after a drag, so you grab them where the edge is.
+
+### Security
+- A loaded credential stays hidden when the terminal redraws in the middle of it. See [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md#a-credential-split-by-a-redraw) for the one case that can still show in the Terminal tab.
+
+## [2.0.2] - 2026-12-13
+
+### Added
+- Fleet has a machine tree: This computer, SSH hosts, Linked Servers and the machines each one reaches, in folders you make. Drag a machine into a folder or between rows, fold folders, and click one to see only its agents. The layout is saved on your Linked Server, or on this computer when none is linked.
+- Right-click menus on chats, machines, folders and section headers (open beside, keep, rename, move to project, archive, copy session id, new chat or terminal on a machine, and more).
+- One click on a chat opens it in preview, with an italic title, and the next click replaces it. Double-click, type in it, or choose Keep to keep it.
+- A small "← chat" link on Fleet, Library and other pages takes you back to the chat you were in. In Byx Desktop Alt+Left does the same.
+- Chats can be renamed.
+- A chat started in a terminal outside Byx and taken over keeps its Claude account, so it resumes after Byx restarts.
+
+### Changed
+- The details pane opens and closes from an icon at the right of the chat header, like the sidebar. Ctrl+Alt+B toggles it.
+- The chat column grows to about 1100 px when the side panes are closed.
+- The chat header no longer shows the model and mode.
+- The sidebar is New chat, Search, pages, Chats, Projects and Archived. Machines moved to Fleet.
+- Chats is one list across this computer and your Linked Servers, newest first, with a filter for one machine.
+- Archived says it in one line, with the full rules behind an (i). Collapse all and Expand all fold every section.
+- In Byx Desktop the logo sits at the other end of the title bar from the window buttons.
+
 ## [2.0.1] - 2026-12-09
 
 ### Added

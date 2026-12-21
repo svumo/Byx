@@ -52,6 +52,13 @@ test("sidebar layout: the server order, folders, filing and project colours are 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("sidebar spaces: up to 3000 short entries; the other lists keep their 500", () => {
+  const list = (n) => Array.from({ length: n }, (_, i) => "c\tt" + i + "\ta");
+  assert.equal(S.validate({ sidebar: { spaces: list(3000) } }).ok, true);
+  assert.equal(S.validate({ sidebar: { spaces: list(3001) } }).ok, false);
+  assert.equal(S.validate({ sidebar: { names: list(501) } }).ok, false);
+});
+
 test("loginKey strips anything odd and is never empty", () => {
   assert.equal(S.loginKey("Me@example.com"), "me@example.com"); assert.equal(S.loginKey("a b/c"), "a_b_c"); assert.equal(S.loginKey(""), "local"); assert.equal(S.loginKey(null), "local");
   assert.equal(S.loginKey("x".repeat(500)).length, 120);

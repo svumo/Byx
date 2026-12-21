@@ -1,4 +1,4 @@
-// The Linked Servers in the sidebar's Servers section (Server switching, layout A; ui/sidebarServers.js draws This computer and its ssh hosts first).
+// Linked Server helpers shared by Fleet's machine tree (ui/fleetTree.js): their order, the details dialog and the Sync switch. The sidebar no longer lists machines.
 // Each Server row: its status dot, the "needs you" count (amber) or its live chats, the sync state, and the (i) with its details and the Sync switch.
 // Its ssh hosts (the ones that Server's engine reaches) sit under it; clicking one asks for a new chat on that host through that Server (lib/machines.js
 // startRefusal says why that can't happen yet). Nothing here contacts a Server: the rows draw what lib/machines.js holds.
@@ -9,7 +9,7 @@ import { dragSource, dropZone } from "../lib/pointerDrag.js";
 import { placeKey } from "../lib/group.js";
 import { reachable, needsCount, liveCount, statusText, statusDotClass, syncText, syncMark, machineOf, syncNeedsConfirm, syncConfirm } from "../lib/machines.js";
 
-export const LINKED_TITLE = "Machines";      // the section's title (ui/sidebarServers.js, spec 6.1): This computer (This machine on a Server), its SSH hosts and, on Byx Desktop, the Linked Servers
+export const LINKED_TITLE = "Machines";      // what the machines are called (Fleet's tree heading)
 export const LINK_ITEM = { label: "Link a Server", value: "link", hint: "in Settings" };      // under + Add
 
 /** The Linked Servers in the person's order (the ids they dragged into, sidebar layout machineOrder); ones not in it follow, as they came. */

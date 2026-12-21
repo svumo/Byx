@@ -395,6 +395,10 @@
    "accounts": [
     "array of",
     {
+     "modes": [
+      "array of",
+      "string"
+     ],
      "name": "string"
     }
    ],

@@ -28,7 +28,15 @@ export function statusOf(s) {
   return s.running ? "running" : "idle";
 }
 
-export const sessionTitle = (s) => (s && (s.name || baseName(s.cwd))) || "Chat";
+// Names the person gave chats (Rename in a chat's menu): sidebar.names, "id\tname" each, kept per login on the engine (app.js setChatNames on every change).
+let chatNames = new Map();
+/** The saved names -> the lookup sessionTitle and the chat headers use. */
+export function setChatNames(list) { const m = new Map(); for (const e of Array.isArray(list) ? list : []) { const i = typeof e === "string" ? e.indexOf("\t") : -1; if (i > 0) m.set(e.slice(0, i), e.slice(i + 1)); } chatNames = m; }
+/** The name the person gave chat `id`, or "". */
+export const chatName = (id) => chatNames.get(id) || "";
+/** The saved names with chat `id` named `name` ("" = back to its own name). */
+export function renameChat(list, id, name) { const rest = (Array.isArray(list) ? list : []).filter((e) => typeof e === "string" && !e.startsWith(id + "\t")); const v = String(name || "").trim().slice(0, 120); return (v ? [...rest, id + "\t" + v] : rest).slice(-500); }
+export const sessionTitle = (s) => (s && (chatNames.get(s.id) || s.name || baseName(s.cwd))) || "Chat";
 
 /**
  * The project of a chat: the one the server recorded for a terminal chat (`session.project`, a name: a chat made in a git worktree runs in a folder that is not
@@ -206,7 +214,7 @@ export function parseRoute(hash) {
   const raw = String(hash || "").replace(/^#\/?/, ""), [pathPart, query = ""] = raw.split("?");
   const parts = pathPart.split("/").filter(Boolean), q = new URLSearchParams(query);
   const first = parts[0] || "sessions";
-  if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "", ...(q.get("fresh") ? { fresh: q.get("fresh") } : {}) };
+  if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "", ...(q.get("fresh") ? { fresh: q.get("fresh") } : {}), ...(q.get("on") ? { on: q.get("on") } : {}), ...(q.get("space") ? { space: q.get("space") } : {}), ...(q.get("tab") === "term" ? { tab: "term" } : {}) };      // space: a Space the new chat goes into once it starts; on: start it on that machine (Fleet's New chat here); tab: open it on its Terminal tab (New terminal here)
   const sub = Object.prototype.hasOwnProperty.call(MOVED_TO_SETTINGS, first) ? /** @type {Record<string, string>} */ (MOVED_TO_SETTINGS)[first] : "";
   if (sub) { return { dest: "settings", id: null, draft: false, project: "", sub, redirect: "#/settings/" + sub }; }      // #/security: Approvals and audit (spec 6.9)
   if (first === "srv") {      // a Linked Server's own page in Byx Desktop (lib/serverPages.js): #/srv/<machine>/<page>, ?to=<that page's route> for its badge's target
@@ -219,4 +227,9 @@ export function parseRoute(hash) {
   if (dest === "settings" && SETTINGS_SUBS.includes(parts[1])) return { dest, id: null, draft: false, project: "", sub: parts[1] };      // a section of Settings (or the Server usage page); an unknown one is plain Settings
   return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "", ...(dest === "sessions" && parts[1] && q.get("tab") === "term" ? { tab: "term" } : {}) };      // tab: "term" opens a chat on its Terminal tab (the sign-in chat of Settings > Accounts)
 }
-export const routeHash = (r) => (r.draft ? "#/new" + (r.project ? "?project=" + encodeURIComponent(r.project) : "") : "#/" + r.dest + (r.id ? "/" + r.id : r.sub ? "/" + r.sub : ""));
+export const routeHash = (r) => (r.draft ? "#/new" + [r.project ? "project=" + encodeURIComponent(r.project) : "", r.space ? "space=" + encodeURIComponent(r.space) : ""].filter(Boolean).map((p, i) => (i ? "&" : "?") + p).join("") : "#/" + r.dest + (r.id ? "/" + r.id : r.sub ? "/" + r.sub : ""));
+/**
+ * The link of a New chat: in that folder (projectPath), else a fresh one in the default folder (fresh is what makes each press a new route). space: a Space
+ * the chat goes into once it has started (ui/newChat.js). on: a Linked Server's id, the chat starts there and projectPath is that Server's own project name.
+ */
+export const newChatHash = (projectPath, { space = "", fresh = "", on = "" } = {}) => "#/new" + (projectPath ? "?project=" + encodeURIComponent(projectPath) : "?fresh=" + (fresh || Date.now().toString(36))) + (on ? "&on=" + encodeURIComponent(on) : "") + (space ? "&space=" + encodeURIComponent(space) : "");

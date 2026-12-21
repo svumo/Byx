@@ -1,10 +1,11 @@
 // Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs), the shell's own
-// engine connection for native notifications (notify.rs), updates when the person asks for them (update.rs) and the Linked Servers: device keys
+// engine connection for native notifications (notify.rs), updates (update.rs: an automatic look for a newer version, the banner's install and the tray's Check for updates) and the Linked Servers: device keys
 // in the OS keychain and access tokens (linked.rs). On Windows it is also the chats' BROWSER: a copy started with one address hands it to the
 // running shell, which opens it outside the engine's job object (policy::start_kind, on_second_launch).
 // Closing the window destroys the webview (the app stays in the tray, the engine and chats keep running); Quit stops the engine.
 // Hardening (spec 6): the window shows only the bundled console (navigation lock, no new windows), every IPC message passes the isolation app (desktop/isolation),
-// and it may call only the commands in policy::COMMANDS: open_external (a checked https link in the system browser) and Settings' start at login and Quit.
+// and it may call only the commands in policy::COMMANDS: open_external (a checked https link in the system browser), pick_folder (the OS's folder dialog)
+// and Settings' start at login and Quit, and the three update commands (update_status, install_update, set_update_check: no argument can name a version or an address).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod device;
 mod engine;
@@ -19,6 +20,7 @@ use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
+use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -69,6 +71,9 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         // the page handles drag and drop itself (a chat row dragged into the split view, files dragged from Explorer / Finder onto the composer). Tauri's own drop handler
         // would take those drags from the page on Windows; the console never asks for Tauri's drop events.
         .disable_drag_drop_handler()
+        // WKWebView on macOS 14 and later suspends a minimised or hidden view after a few minutes, which would stop the page and so the done sound (web/src/lib/doneSound.js) exactly
+        // when it is wanted. Disabled keeps the page running. It changes nothing on Windows and Linux, where Tauri documents the option as unsupported.
+        .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .build()
         .ok()?;
     // a new webview starts at zoom 1, whatever the last one had
@@ -192,6 +197,39 @@ fn on_second_launch(app: &AppHandle, args: &[String]) {
     }
     let _ = args;
     open_window(app);
+}
+
+/// Browse… next to a folder path (policy::COMMANDS): the OS's own folder dialog, one folder, over the window. Answers the chosen path, None when it was
+/// cancelled; the window passes nothing in, and the engine checks the path like a typed one. Off the main thread: the dialog blocks until it is closed.
+/// The dialog plugin is used from Rust only, so the window gets no dialog:* permission.
+#[tauri::command]
+async fn pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        window.dialog().file().set_parent(&window).blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// What the shell knows about updates, for What's new and Settings > Updates (update.rs): the switch, the newer version found, the notes and what an install
+/// is doing. Local: it makes no network request.
+#[tauri::command]
+fn update_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    app.try_state::<Arc<update::UpdateState>>().map(|s| s.status()).ok_or_else(|| "Updates are not available.".to_string())
+}
+
+/// The banner's "Download and install": takes no version or address (the shell reads the fixed update channel again and decides), answers at once, and refuses
+/// when there is nothing to install or an update is already in progress.
+#[tauri::command]
+fn install_update(app: AppHandle) -> Result<(), String> {
+    update::install_from_window(&app)
+}
+
+/// Settings > Updates' switch for the automatic check: saves it and answers the saved value.
+#[tauri::command]
+fn set_update_check(app: AppHandle, on: bool) -> Result<bool, String> {
+    let st = app.try_state::<Arc<update::UpdateState>>().ok_or_else(|| "Updates are not available.".to_string())?;
+    st.set_auto(on)
 }
 
 /// Opens a link in the system browser, after policy::external_url's check (https to a web site only). One of the window's commands (policy::COMMANDS).
@@ -417,12 +455,16 @@ fn main() {
             quit_app,
             window_control,
             open_notify_settings,
+            pick_folder,
             linked::server_links,
             linked::server_link_start,
             linked::server_link_status,
             linked::server_access_token,
             linked::server_reconfirm,
-            linked::server_unlink
+            linked::server_unlink,
+            update_status,
+            install_update,
+            set_update_check
         ])
         .setup(move |app| {
             // started with an address and no running copy to hand it to (the hand-off above did not exit): open it and stop before anything else
@@ -435,6 +477,8 @@ fn main() {
             // the Linked Servers' list sits beside the engine's data folder, not in it: the engine never reads it
             let links = Arc::new(linked::Linked::open(layout.root().to_path_buf()));
             app.manage(Arc::clone(&links));
+            // the update switch is saved beside it (update-check.json): the shell reads it before any window exists
+            app.manage(Arc::new(update::UpdateState::open(layout.root().to_path_buf())));
             let eng = Arc::new(engine::Engine::new(layout)?);
             app.manage(Arc::clone(&eng));
             let open = MenuItem::with_id(app, "open", "Open Byx", true, None::<&str>)?;
@@ -464,6 +508,8 @@ fn main() {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev { open_window(tray.app_handle()); }
                 })
                 .build(app)?;
+            // the automatic look for a newer version (not in a debug build): a first one 30 seconds after start, then when it is due (every 6 hours at most)
+            update::start_auto(app.handle());
             let h = app.handle().clone();
             // a debug build only: BYX_DESKTOP_DEMO_PORT shows the console over a fake server, with no engine of its own (README pictures; policy::demo_port). A release build has no such line.
             #[cfg(debug_assertions)]

@@ -2,8 +2,9 @@
 // and the two folders at the bottom: Earlier chats (read-only history) and Archived (with one-tap clean-up of old stopped chats).
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { statusDot, menu, tag } from "../components.js";
-import { PROJECT_COLORS, setProjectColor, colorMap, normPath, customColors } from "../lib/sidebarPrefs.js";
+import { statusDot, tag } from "../components.js";
+import { setProjectColor, colorMap, normPath, customColors } from "../lib/sidebarPrefs.js";
+import { colourMenu, rowBy } from "./colourMenu.js";
 import { projColor } from "../lib/projColor.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats } from "../lib/earlierChats.js";
 import { RULES, termKey, earlierKey, setArchived, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
@@ -12,18 +13,6 @@ import { baseName, sessionTitle, relTime, shiftKey, placeKey, startsHere } from 
 import { dragSource, dropZone } from "../lib/pointerDrag.js";
 
 /** sb: the sidebar's state and actions (createSidebar in sidebar.js). */
-// "Custom colour…": the browser's own colour picker, opened beside the project's row. The colour is kept when the picker closes on a choice.
-function pickColor(anchor, start, onPick) {
-  const r = anchor.getBoundingClientRect();
-  const inp = h("input", { type: "color", value: start, class: "pc-pick", "aria-label": "Custom colour", tabindex: "-1", style: { left: Math.round(r.left + 24) + "px", top: Math.round(r.bottom) + "px" } });
-  const done = () => { inp.remove(); };
-  inp.addEventListener("change", () => { onPick(inp.value); done(); });
-  inp.addEventListener("blur", () => setTimeout(done, 0));
-  document.body.append(inp);
-  if (typeof inp.showPicker === "function") { try { inp.showPicker(); return; } catch { /* not allowed here: fall back to a click */ } }
-  inp.click();
-}
-
 export function createSidebarGroups(sb) {
   let earlierAll = false;                                                           // Earlier chats past the first 12. Earlier chats and Archived fold like every section (sidebarToggles.js), folded by default
 
@@ -53,7 +42,7 @@ export function createSidebarGroups(sb) {
   /** opts.inMachine: the head sits in a machine's group (ui/sidebarMachineGroups.js), whose head already says where, so it has no Server tag. */
   function projectHead(g, count, open, orderKeys, opts = {}) {
     const move = (keys) => sb.setLayout({ order: keys });
-    const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : "") },
+    const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : ""), "data-key": g.key },
       h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { const c = new Set(sb.layout().collapsed); if (c.has(g.key)) c.delete(g.key); else c.add(g.key); sb.setLayout({ collapsed: [...c] }); } },
         h("span", { class: "dot dot--sq", title: g.name, style: { background: headColour(g) } }), h("span", { class: "ph-t" }, g.name),
         sb.store.get().mode === "desktop" && !opts.inMachine && g.sessions.some((s) => s.loc) ? tag("Server", { title: "Has chats on a Linked Server" }) : null),      // Byx Desktop: this project has chats on a Linked Server
@@ -63,14 +52,11 @@ export function createSidebarGroups(sb) {
           h("button", { class: "pm", type: "button", "aria-label": "Move " + g.name + " down", disabled: orderKeys[orderKeys.length - 1] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, 1)) }, icon("chevron", 15)))
         : [h("span", { class: "pc" }, String(count)),
           startsHere(g) ? h("button", { class: "pl", type: "button", "aria-label": "New chat in " + g.name, title: "New chat in " + g.name, onClick: () => sb.newChat(g.path) }, icon("plus", 14)) : null]);
-    // right click (or the context-menu key): pick the project's colour. It is used wherever the project shows (projColor), and fills the dot of its running chats.
+    // right click (or the context-menu key): New chat here, and pick the project's colour. It is used wherever the project shows (projColor), and fills the dot of its running chats.
     if (g.project && g.path) ph.addEventListener("contextmenu", (e) => {
       e.preventDefault(); const cur = colorMap(sb.layout()).get(normPath(g.path)) || "";
       const set = (hex) => sb.setLayout(setProjectColor(sb.layout(), g.path, hex || null));
-      menu(ph, [{ title: g.name + ": colour" }, ...PROJECT_COLORS.map((c) => ({ label: c.name, value: c.hex, dot: c.hex, selected: cur === c.hex })),
-        ...customColors(sb.layout()).map((c) => ({ label: "Custom", hint: c, value: c, dot: c, selected: cur === c })),
-        { label: "Custom colour…", value: "?", hint: "any colour" }, { label: "Default", value: "", hint: "the theme colour", selected: !cur }],
-        (it) => (it.value === "?" ? pickColor(ph, cur || "#46d6c8", set) : set(it.value)));
+      colourMenu(ph, { title: g.name + ": colour", lead: startsHere(g) ? [{ label: "New chat", run: () => sb.newChat(g.path) }] : [], current: cur, customs: customColors(sb.layout()), onSet: set, live: () => rowBy("data-key", g.key) });
     });
     if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there (above it from its top half, below it from its bottom half); touch uses Reorder
       dropZone(ph, "project", g.key);
@@ -109,7 +95,7 @@ export function createSidebarGroups(sb) {
     if (!open) return;
     if (sweep) box.append(h("button", { class: "sb-more sb-sweep", type: "button", title: "Stopped chats nobody has touched for " + OLD_DAYS + " days. They are hidden, not deleted.", onClick: () => sb.setLayout({ archived: setArchived(sb.layout().archived || [], [...sweepT, ...sweepP], true) }) },
       "Archive " + sweep + " old chat" + (sweep === 1 ? "" : "s") + " (stopped, over " + OLD_DAYS + " days)"));
-    box.append(h("p", { class: "sb-rule" }, RULES.chats));
+    box.append(h("p", { class: "sb-rule sb-rule--one" }, "Hidden, never deleted", h("span", { class: "sb-rule-i", tabindex: "0", role: "img", "aria-label": RULES.chats, title: RULES.chats }, icon("info", 13))));      // one line; the full rules on hover or focus
     // by project: the folder each chat worked in, so a project's old chats sit together (earlier chats carry their folder too)
     const proj = (cwd) => baseName(cwd || "") || "No folder", byProj = new Map();
     for (const r of aT) { const k = proj(r.cwd); (byProj.get(k) || byProj.set(k, { t: [], p: [] }).get(k)).t.push(r); }

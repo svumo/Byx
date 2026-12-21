@@ -64,6 +64,8 @@ test("collect: checks every signature, then writes the installers, SHA256SUMS ma
   for (const n of [...UPDATERS, DMG, BYX_SETUP]) assert.ok(sums.includes(sha(b.data[n]) + "  " + n + "\n"), n);
   const m = JSON.parse(fs.readFileSync(path.join(b.out, "latest.json"), "utf8"));
   assert.equal(m.version, V);
+  assert.equal(m.notes, L.changelogNotes(V), "the What's new line of this version (2.0.0 has one), not the old link text");
+  assert.ok(m.notes && !m.notes.includes("https://"));
   assert.deepEqual(L.manifestProblems(m, { cfg: CI.CI_CONFIG, current: "1.5.0" }), []);
 });
 

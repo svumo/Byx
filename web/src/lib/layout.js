@@ -39,14 +39,15 @@ export function navHeight(saved, min, full) {
 export const dragNav = (startH, dy, min, full) => navHeight(Math.min(full, Math.max(min, Math.round(startH + dy))), min, full);
 
 /** The sidebar's movable sections, in their default order. The server's validator (v2/settings.js SECTION_IDS) accepts exactly these. */
-export const SECTIONS = ["servers", "recent", "projects", "earlier", "archive"];
-/** Sections added after people had saved an order: a saved order without one gets it just before this neighbour (Chats by recent sits above Projects). */
-const NEWER = { recent: "projects" };
+export const SECTIONS = ["servers", "recent", "spaces", "projects", "earlier", "archive"];
+/** Sections added after people had saved an order: a saved order without one gets it beside this neighbour (Chats by recent sits above Projects, Spaces
+ *  just under Chats). In the order they were added: Spaces needs Chats in place. */
+const NEWER = { recent: { before: "projects" }, spaces: { after: "recent" } };
 /** A saved order made whole: unknown and repeated ids dropped, any missing section added back in the default order (a newer one beside its neighbour). */
 export function sectionOrder(saved) {
   const keep = Array.isArray(saved) ? saved.filter((k, i) => SECTIONS.includes(k) && saved.indexOf(k) === i) : [];
   const out = [...keep, ...SECTIONS.filter((k) => !keep.includes(k) && !(k in NEWER))];
-  for (const [k, before] of Object.entries(NEWER)) if (!out.includes(k)) { const at = out.indexOf(before); out.splice(at < 0 ? out.length : at, 0, k); }
+  for (const [k, { before, after }] of Object.entries(NEWER)) if (!out.includes(k)) { const at = out.indexOf(before || after); out.splice(at < 0 ? out.length : at + (after ? 1 : 0), 0, k); }
   return out;
 }
 /** One step up (-1) or down (+1) among the sections that are showing (`visible`); a hidden section in between is stepped over. Same order back when it cannot move. */

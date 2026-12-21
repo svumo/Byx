@@ -1,4 +1,7 @@
 // App wiring: one store, one /ws connection, a hash router, and the views for the Sessions destination.
+import { chatRow } from "./lib/chatRow.js";
+import { setBackChat, refreshBackChat, refreshUpdateRing } from "./components.js";
+import { setChatNames } from "./lib/group.js";
 import { h } from "./lib/dom.js";
 import { setProjectColors } from "./lib/projColor.js";
 import { icon } from "./lib/icons.js";
@@ -6,17 +9,19 @@ import { createStore } from "./lib/store.js";
 import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
+import { createTabsSync } from "./lib/tabsSync.js";
 import { loadAttach, loadTerminals } from "./lib/data.js";
-import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder } from "./lib/group.js";
+import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder, newChatHash } from "./lib/group.js";
 import { trapTab } from "./components.js";
 import { createMux } from "./ui/mux.js";
 import { openAttachPopover } from "./ui/quickNew.js";
-import { tabOf as muxTabOf, readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, moveWin as muxMoveWin, openAt as muxOpenAt, moveTab as muxMoveTab, splitTabAt as muxSplitTab, mergeWindow as muxMerge, follow as muxFollow, prune as muxPrune, setTab as muxSetTab, groupsOf as muxGroups, openTab as muxOpenTab, openPanel as muxOpenPanel, chatOf as muxChatOf, popRecent } from "./lib/mux.js";
+import { tabOf as muxTabOf, readMux, saveMux, shareMux, adoptShared, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, moveWin as muxMoveWin, openAt as muxOpenAt, moveTab as muxMoveTab, splitTabAt as muxSplitTab, mergeWindow as muxMerge, follow as muxFollow, prune as muxPrune, setTab as muxSetTab, groupsOf as muxGroups, openTab as muxOpenTab, openPanel as muxOpenPanel, chatOf as muxChatOf, popRecent, keep as muxKeep, previewOf, soloPreview } from "./lib/mux.js";
+import { takePreview } from "./lib/preview.js";
 import { cleanEarlierChats, EARLIER_ROUTE } from "./lib/earlierChats.js";
 import { loadAccent, saveAccent, applyAccent } from "./lib/accent.js";
 import * as Theme from "./lib/theme.js";
 import { readLayout, sectionOrder } from "./lib/layout.js";
-import { createResizer } from "./ui/resizer.js";
+import { createResizer, setWidthVar } from "./ui/resizer.js";
 import { createSidebar } from "./ui/sidebar.js";
 import { createEarlierChatView } from "./ui/earlierChat.js";
 import { createSyncedChatView } from "./ui/syncedChat.js";
@@ -37,7 +42,11 @@ import { setMentionSource } from "./ui/mention.js";
 import { composerFiles, setAttachOpener } from "./ui/composer.js";
 import { filesOf } from "./lib/fileAttach.js";
 import { seen } from "./lib/seen.js";
+import { createDoneSound, sharedSoundPrefs } from "./lib/doneSound.js";
+import { playChime, unlockAudio, canPlayNow, releaseAudio } from "./lib/chime.js";
 import { transportMode } from "./lib/transport.js";
+import { createUpdateNotice } from "./lib/updateNotice.js";
+import { updateShell } from "./lib/shell.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteSeenTerms, remoteKeep, remoteKeepBase, remoteCounts, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
 import { desktopLinks, engineSyncPrefs, OLD_SYNC_KEY } from "./lib/linkedServers.js";
@@ -59,7 +68,7 @@ const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { re
 function readSidebar(s) {
   const v = readJson(s), list = (x) => (Array.isArray(x) ? x.filter((k) => typeof k === "string") : []);
   const lay = readLayout(v);          // widths and the folded flag: only kept when they are real values
-  return { collapsed: list(v.collapsed), order: list(v.order), archived: list(v.archived), archivedSkills: list(v.archivedSkills), serverOrder: list(v.serverOrder), serverFolders: list(v.serverFolders), serverIn: list(v.serverIn), projectColors: list(v.projectColors), machineOrder: list(v.machineOrder), ...(Array.isArray(v.sectionOrder) ? { sectionOrder: sectionOrder(v.sectionOrder) } : {}),
+  return { collapsed: list(v.collapsed), order: list(v.order), archived: list(v.archived), archivedSkills: list(v.archivedSkills), serverOrder: list(v.serverOrder), serverFolders: list(v.serverFolders), serverIn: list(v.serverIn), projectColors: list(v.projectColors), machineOrder: list(v.machineOrder), spaces: list(v.spaces), ...(Array.isArray(v.sectionOrder) ? { sectionOrder: sectionOrder(v.sectionOrder) } : {}),
     ...(typeof v.width === "number" ? { width: lay.width } : {}), ...(typeof v.panelWidth === "number" ? { panelWidth: lay.panelWidth } : {}), ...(v.hidden === true ? { hidden: true } : {}) };
 }
 
@@ -80,6 +89,7 @@ export function start(root) {
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
     account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", connLost: false, panel: ls.get("byx.v2.panel", "1") === "1",
     mode: transportMode() === "desktop" ? "desktop" : "server", linked: false, deviceName: "", features: [],      // Byx Desktop or a Server's Web console (spec 2); linked: Desktop has a Linked Server (the sidebar's Link card); features: the engine's private capabilities (spec 4, empty in public)
+    updateRing: "",      // Byx Desktop: the newer version waiting that nobody has looked at (lib/updateNotice.js): the What's new bolt rings while it is set, "" otherwise
     linkRequests: [],      // a Server's Web console: Byx Desktops waiting to link (lib/linkRequests.js: the banner, the Settings badge)
     switching: false, machines: [], machinesLoaded: false,      // machinesLoaded: the provider's first push has arrived (or there is no provider). Server switching (Byx Desktop, behind a setting): the Linked Servers and their chats (lib/machines.js); off = none of it shows
   });
@@ -111,6 +121,9 @@ export function start(root) {
         if (m.settings && m.settings.theme && Theme.normalize(m.settings.theme) !== theme) setTheme(m.settings.theme, false);
         if (m.settings && m.settings.sidebar) setSidebar({ ...store.get().sidebar, ...m.settings.sidebar }, false);
         if (m.settings && m.settings.panelTabs) setPanelTabs(readPanelTabs(m.settings.panelTabs), false);
+        if (m.settings) tabsSync.heard(m.settings.tabs || null);
+      } else if (m.type === "v2_tabs") {
+        tabsSync.heard(m.tabs || null);
       } else if (m.type === "attach_note" || m.type === "attach_pending") {
         if (m.type === "attach_note") refreshAttach();
         for (const n of m.type === "attach_pending" ? m.pending || [] : [m]) if (isTermId(String(n.chat))) { views.term.attachNote(n); views.mux.attachNote(n); }     // a terminal chat's chips are drawn by its own view
@@ -122,11 +135,15 @@ export function start(root) {
 
   const nav = (hash) => { location.hash = hash; };
   // newChat(path): a new chat in that folder. newChat("") (the sidebar's New session): a fresh one in the default folder, never the folder picked last time (that one is easy to miss).
-  const newChat = (projectPath) => nav("#/new" + (projectPath ? "?project=" + encodeURIComponent(projectPath) : "?fresh=" + Date.now().toString(36)));
+  // newChat(path, { space, on }): the chat goes into that Space once it has started (New chat in a Space's or a chat's menu); on: a Linked Server, then path is its project name.
+  const newChat = (projectPath, { space = "", on = "" } = {}) => nav(newChatHash(projectPath, { space, on }));
 
   // ---- the multiplexer: several chats open at once, one window each. State and rules in lib/mux.js (saved per browser); the windows are drawn by ui/mux.js.
   const hashOf = (id) => "#/sessions/" + encodeURIComponent(muxChatOf(id));      // a panel window (lib/mux.js panelRef) routes to its chat
-  const setMux = (next, extra) => { if (next === store.get().mux && !extra) return; ls.set("byx.v2.mux", saveMux(next)); store.set({ mux: next, ...(extra || {}) }); };
+  const setMux = (next, extra) => { if (next === store.get().mux && !extra) return; const before = shareMux(store.get().mux), now = shareMux(next); ls.set("byx.v2.mux", saveMux(next)); store.set({ mux: next, ...(extra || {}) }); if (now !== before) tabsSync.changed(); };
+  // The open tabs are shared through the server (v2/settings.js tabs): every browser of this login, phone and desktop, shows the same chats open. The phone reads the
+  // same state as one row of tabs (lib/phoneTabs.js). Window sizes stay per browser (lib/mux.js shareMux leaves them out, adoptShared keeps ours). Nothing is sent before the server's copy was heard, so a stale page cannot overwrite it.
+  const tabsSync = createTabsSync({ read: () => shareMux(store.get().mux), apply: (raw) => setMux(adoptShared(store.get().mux, raw)), post: (tabs) => postJson("/api/v2/settings", { tabs }) });
   // Moves the page to a chat and changes the windows in one step (the route is set with them, so nothing draws a half-changed state while the hash event is on its way).
   const go = (hash, next) => { location.hash = hash; setMux(next, { route: parseRoute(hash) }); };
   // ---- which panel tabs each chat shows (lib/panelTabs.js): the details panel, each split window and Settings › General share these
@@ -160,7 +177,8 @@ export function start(root) {
     const st = store.get(), taken = isMulti(st.mux) ? muxAll(st.mux) : [curChat()];
     const near = (st.v2terms || []).find((t) => t.id === (into || curChat())), cwd = near ? near.cwd || "" : "";
     openAttachPopover(anchor, { ws, bus, getState: () => store.get(), rows: popRecent(chatRows(st), taken), project: cwd, account: near ? near.account || "" : "",
-      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)), remoteStart: store.get().switching ? remoteStart : null });
+      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)), remoteStart: store.get().switching ? remoteStart : null, sessionOf,
+      setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) });
   }
   const muxCb = {
     onFocus: (id) => { const m = store.get().mux; if (isMulti(m) && m.focus !== id) go(hashOf(id), { ...m, focus: id }); },
@@ -189,6 +207,7 @@ export function start(root) {
     setImages: (id, on) => { if (machines) machines.setImages(id, on); }, resumeSync: (id) => { if (machines) machines.resumeSync(id); },
     // an ssh host under a Linked Server: a new chat on it through that Server (lib/machines.js startRefusal says why not), a refusal said in the toast corner
     startChat: (id, ssh) => { if (!machines) return; const m = machineOf(store.get().machines, id); machines.startChat(id, { ssh }).then((r) => { if (r.ok) nav(hashOf(r.id)); else toasts.notice({ key: "start:" + id + ":" + ssh, from: m ? m.name : "Server", title: "Can't start a chat on " + ssh, text: r.error }); }); },
+    saveTree: (id, list) => (machines && machines.saveTree ? machines.saveTree(id, list) : Promise.resolve(false)),      // Fleet's machine tree, kept on that Server (ui/fleetTree.js)
     link: () => nav("#/settings/servers") };      // Link a Server lives in Settings (ui/linkedServers.js)
   // New session's "where" chip on a Linked Server (ui/newChat.js): the chat starts there
   // One connected Server's chats for a chat view on it (lib/linkedServers.js session); null while switching is off or for the dev flag's made-up Servers
@@ -228,7 +247,14 @@ export function start(root) {
     if (!r || r.type !== "v2_term_ack" || r.ok === false) { flashAny(id, "err", "Could not move the chat: " + ((r && r.error) || "the server did not answer")); return; }
     ws.send({ type: "v2_term_list" });
   };
-  const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, openBeside, machines: machineActions, setChatProject, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
+  // The polls. An idle window should not wake up for nothing: each one skips while the page is hidden and they all run once when it shows again,
+  // and an answer that changed nothing does not redraw. loadLists still redraws every time, so the sidebar's "5m" times stay current to the minute.
+  let missed = false;
+  const poll = (/** @type {() => unknown} */ fn) => () => { if (document.visibilityState === "hidden") missed = true; else fn(); };
+  // Byx Desktop's update notice (lib/updateNotice.js): asks the shell what it knows (no network request), nothing at all in a Server's browser console. The ring is the store's updateRing.
+  const updates = createUpdateNotice({ shell: updateShell, storage: { getItem: (k) => ls.get(k, null), setItem: (k, v) => ls.set(k, v) }, poll, viewing: () => store.get().route.dest === "changelog" && document.visibilityState !== "hidden" });
+  updates.subscribe(() => { const v = updates.ring() ? updates.ringVersion() : ""; if (v !== store.get().updateRing) store.set({ updateRing: v }); });
+  const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, openBeside, keepChat, machines: machineActions, setChatProject, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
   const openAttach = (session, tab, project) => openAttachPicker({ ws, getState: () => store.get(), session, tab, project, onApplied: refreshAttach });
   setAttachOpener(openAttach);      // the composer's "+ Attach" (R9)
   const panel = createPanel({ openAttach, useFile: (rel) => views.term.composer.insertText(atPath(rel)), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, tabPrefs });
@@ -251,20 +277,20 @@ export function start(root) {
   const views = {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
     synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
-    fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, onProjects: (list) => store.set({ projects: list }) }),
+    fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, sessionOf, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), onProjects: (list) => store.set({ projects: list }) }),
     term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs }),      // the Context tab reads these; an update that changed nothing does not redraw the app
-    fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced() }),
+    fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced(), setLayout: (p) => setLayout(p), machines: machineActions }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), sessionOf }),
     memory: createClaudeMemory(),
-    changelog: createChangelog(),
+    changelog: createChangelog({ updates }),
     soon: createPlaceholder(),
     srv: createServerPage({ getState: () => store.get(), tokenFor, storage: localStorage, onChanged: (o) => srvPages.refresh(o), nav, theme: resolved }),      // a Linked Server's own page (Byx Desktop)
     // a chat on a Linked Server (Server switching): connected, the same chat view as a chat here, pointed at that Server through the paired device's token and tickets
     remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
       setStats: (id, stats) => { const k = "remote|" + id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ remoteStatsAt: Date.now() }); } },
       chatActions: (mid) => { const st = store.get(), m = machineOf(st.machines, mid); return m ? chatActions(m, st.serverPages, localStorage).map((a) => ({ id: a.id, label: a.label, run: serverSheet(m, a) })) : []; } }),
-    settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }), onProjects: (list) => store.set({ projects: list }),
+    settings: createSettings({ updates, getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }), onProjects: (list) => store.set({ projects: list }),
       panelTabs: { tp: tabPrefs, existing: () => store.get().v2terms.map((t) => t.id) },
       switching: switchingAvailable(transportMode()) ? { get: () => ls.get(SWITCH_KEY, "") === "1", set: (v) => { ls.set(SWITCH_KEY, v ? "1" : "0"); applySwitching(); } } : null,
       extras: switchingAvailable(transportMode()) ? { storage: localStorage, sidebarOn: () => ls.get(SWITCH_KEY, "") === "1",
@@ -277,7 +303,10 @@ export function start(root) {
     if (JSON.stringify(next) === JSON.stringify(cur)) return;
     ls.set("byx.v2.sidebar", JSON.stringify(next));
     store.set({ sidebar: next });
-    if (save) postJson("/api/v2/settings", { sidebar: next });
+    if (!save) return;
+    // only the keys that changed: the store merges per key, and another device may have written one this page still holds an old copy of (Fleet's shared tree)
+    const changed = {}; for (const k of Object.keys(next || {})) if (JSON.stringify(next[k]) !== JSON.stringify((cur || {})[k])) changed[k] = next[k];
+    if (Object.keys(changed).length) postJson("/api/v2/settings", { sidebar: changed });
   }
   // "+" on Projects: the server makes the folder under the projects root and git-inits it. The new project goes to the top so it is not folded away.
   async function createProject(name) {
@@ -349,9 +378,17 @@ export function start(root) {
   // The menu button: on a phone it opens the drawer; on a desktop it brings back a sidebar that was folded away.
   const phone = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === "\\" && !(e.target.closest && e.target.closest(".raw-screen"))) { e.preventDefault(); document.dispatchEvent(new CustomEvent("byx:sidebar")); } });      // Ctrl+\ : more room, and back
+  addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && (e.code === "KeyB" || e.key === "b" || e.key === "B") && !(e.getModifierState && e.getModifierState("AltGraph") && e.key.length === 1 && !/^b$/i.test(e.key)) && !(e.target.closest && e.target.closest(".raw-screen"))) { e.preventDefault(); onTogglePanel(); } });      // Ctrl+Alt+B : the details pane, the right side's Ctrl+\\ (not when AltGr+B types a character, as on a Hungarian keyboard)
   // The drawer (899 px and below, spec 6.1): the menu button opens it with a scrim; navigation, the scrim and Esc close it, and focus goes back to the menu button.
   let drawerFrom = null;
-  const syncInert = () => { sidebar.el.inert = !!phone.matches && !app.classList.contains("app--drawer"); };      // a closed drawer is off screen: Tab skips it
+  // The update ring moves to the button that opens the sidebar while the sidebar is out of sight: folded (a wide window) or a closed drawer (a narrow one). Never the bolt and a button together.
+  const syncRing = () => {
+    const closed = phone.matches ? !app.classList.contains("app--drawer") : readLayout(store.get().sidebar).hidden;
+    const v = store.get().updateRing, on = !!v && closed;
+    app.classList.toggle("app--ring-btn", on);
+    refreshUpdateRing(app, on ? "version " + v + " is ready" : "");
+  };
+  const syncInert = () => { sidebar.el.inert = !!phone.matches && !app.classList.contains("app--drawer"); syncRing(); };      // a closed drawer is off screen: Tab skips it
   const setDrawer = (on) => {
     if (on === app.classList.contains("app--drawer")) return;
     app.classList.toggle("app--drawer", on); syncInert();
@@ -369,10 +406,41 @@ export function start(root) {
   // The split view shows from 600 px up (below 1100 px its windows stack, split.css); a phone shows the one chat the route names, a wider window brings the split back
   const muxOff = window.matchMedia ? window.matchMedia("(max-width: 599px)") : { matches: false };
   if (muxOff.addEventListener) muxOff.addEventListener("change", () => render(store.get()));
-  function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(connBar.el, linkBar.el, phoneTabs.el, views[key].el); } }
+  // The chat in preview has an italic title: its tab in the split, or the title of the one chat on screen. One style rule, so redraws keep it.
+  const previewStyle = document.head.appendChild(document.createElement("style"));
+  let previewSig = "";
+  function paintPreview(st) {
+    const r = st.route, cur = r && r.dest === "sessions" ? r.id : "", p = previewOf(st.mux, cur), multi = isMulti(st.mux), sig = p + "|" + multi;
+    if (sig === previewSig) return; previewSig = sig;
+    const q = p && typeof CSS !== "undefined" && CSS.escape ? CSS.escape(p) : "";
+    previewStyle.textContent = !q ? "" : multi ? '.ctab[data-id="' + q + '"] .ctab-t{font-style:italic;font-weight:450}' : ".chat-title > b{font-style:italic;font-weight:500}";
+  }
+  /** Keep the chat in preview (double click, typing in it, or Keep in its menu). */
+  function keepChat(id) { const m = store.get().mux; const next = muxKeep(m, id); if (next !== m) setMux(next); }
+  // typing in the chat in preview keeps it: a key that writes something, inside the chat's composer or its terminal (not the sidebar, a menu or a dialog)
+  document.addEventListener("keydown", (e) => {
+    const st = store.get(); if (!st.mux || !st.mux.preview || e.ctrlKey || e.metaKey || e.altKey || !(e.key.length === 1 || e.key === "Enter" || e.key === "Backspace")) return;
+    const t = /** @type {HTMLElement} */ (e.target); if (!t || !t.closest || t.closest(".sidebar, .menu, .modal, dialog, .cmdk")) return;
+    if (!(t.matches("textarea, input, [contenteditable=true]") || t.closest(".raw-screen, .xterm"))) return;
+    const r = st.route, cur = r && r.dest === "sessions" ? r.id : "", p = previewOf(st.mux, cur);
+    const win = isMulti(st.mux) && t.closest(".mwin"), here = win ? ((win.querySelector(".ctab.on") || {}).dataset || {}).id : cur;      // the chat whose window holds the key
+    if (p && here === p) keepChat(p);
+  }, true);
+  function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(connBar.el, linkBar.el, phoneTabs.el, views[key].el); } refreshBackChat(views[key].el); }
+
+  // byx.dev.soundTrace = "1" (set by the browser test): what the sound decided and why is kept in window.__byxSoundTrace, with the claim path in use, so two tabs that disagree can be read afterwards
+  const traceSound = (() => { try { return localStorage.getItem("byx.dev.soundTrace") === "1"; } catch { return false; } })();
+  const doneSound = createDoneSound(traceSound ? { trace: (e) => { const a = window.__byxSoundTrace || (window.__byxSoundTrace = []); a.push(e); if (a.length > 300) a.shift(); } } : {}), soundPrefs = sharedSoundPrefs();      // the prefs are kept in memory (they change on a switch or a "storage" event), never parsed on a key or a render
+  // The chats this tab shows while someone is looking at it, told to the other tabs of the browser (so only the tab that is looked at keeps a chat quiet): on every draw, and when the window gains or loses focus
+  // or is hidden. It is a Web Locks state held for as long as it is true (no heartbeat, no expiry), so it does not depend on when a message reaches which tab.
+  let shownNow = [];
+  const publishView = () => { try { doneSound.viewing(soundPrefs.get().on && document.visibilityState === "visible" && document.hasFocus() ? shownNow : []); } catch { /* the sound is optional */ } };
+  window.addEventListener("focus", publishView); window.addEventListener("blur", publishView); window.addEventListener("pagehide", publishView); document.addEventListener("visibilitychange", publishView);
+  soundPrefs.subscribe((p) => { if (!p.on) { releaseAudio(); publishView(); } });      // the switch went off (here or in another tab): the audio context is closed
+  unlockAudio(document, () => soundPrefs.get().on);      // audio is only made when the setting is on (the test button and the switch make it themselves)
 
   function render(st) {
-    connBar.update(st); linkBar.update(st);
+    connBar.update(st); paintPreview(st); linkBar.update(st);
     const r = st.route;
     if (r.redirect) { location.replace(r.redirect); return; }      // a destination that moved (#/security is Settings › Approvals and audit): the address bar follows, then this draws again
     let key = r.dest === SERVER_PAGE ? "srv" : r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === SYNCED_ROUTE ? "synced" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : "soon";      // Server usage and Security are Settings sections (spec 6.9)
@@ -386,8 +454,10 @@ export function start(root) {
     // Two or more chats open (the split view's state). Opening another chat from the sidebar or a link puts it in the focused window; a chat that no longer exists closes its window.
     // The windows change first, then this draws again. From 600 px they are drawn side by side (key "mux"); a phone under 600 px shows the one chat the route names, with the chats as phone tabs.
     const routeChanged = lastRouteId !== r.id; lastRouteId = r.id;
+    const asPreview = routeChanged && (key === "term" || key === "remote") ? takePreview(r.id) : false;      // one click on a sidebar row: open it in preview (lib/preview.js)
+    if (routeChanged && (key === "term" || key === "remote") && !isMulti(st.mux)) { const sp = soloPreview(st.mux, r.id, asPreview); if (sp !== st.mux) { setMux(sp); return; } }
     if ((key === "term" || key === "remote") && isMulti(st.mux)) {
-      let next = routeChanged ? muxFollow(st.mux, r.id) : st.mux;
+      let next = routeChanged ? muxFollow(st.mux, r.id, asPreview) : st.mux;
       // a Linked Server chat is closed when its Server lists it no more; one from a Server not listed yet waits, but only until the provider's first push
       // (machinesLoaded): after that a Server that is not listed is gone, and so are its windows
       const pending = st.switching ? pendingRemoteIds(muxAll(next), st.machines, st.machinesLoaded) : [];
@@ -399,7 +469,13 @@ export function start(root) {
     const onScreen = key === "term" || key === "remote" ? [r.id] : key === "mux" ? muxGroups(st.mux).map((g) => g.active).filter(Boolean) : [];
     // one list for ready: this computer's terminals and the connected Linked Servers' chats (same ids as their rows); a Server that is away, or a list that has not arrived, keeps what it had (remoteKeep)
     const remoteSeen = st.switching ? { keep: remoteKeep(st.machines, st.machinesLoaded, st.termsLoaded), keepBase: remoteKeepBase(st.machines, st.machinesLoaded) } : {};
-    seen.observe(st.switching ? [...st.v2terms, ...remoteSeenTerms(st.machines)] : st.v2terms, onScreen, document.visibilityState !== "hidden", { ...remoteSeen, complete: st.termsLoaded && (!st.switching || st.machinesLoaded) });
+    const seenTerms = st.switching ? [...st.v2terms, ...remoteSeenTerms(st.machines)] : st.v2terms;
+    seen.observe(seenTerms, onScreen, document.visibilityState !== "hidden", { ...remoteSeen, complete: st.termsLoaded && (!st.switching || st.machinesLoaded) });
+    // The optional chime when a chat stops working (Settings › Notifications › Sound, this device only): off or not loaded yet, it only keeps up with the statuses, so turning it on dings for nothing old
+    const sndNow = st.termsLoaded ? soundPrefs.get() : null, lookedAt = document.visibilityState === "visible" && document.hasFocus();
+    shownNow = onScreen; publishView();
+    if (!sndNow || !sndNow.on) doneSound.prime(seenTerms);
+    else doneSound.observe(seenTerms, onScreen, lookedAt, { alsoViewed: sndNow.alsoViewed, canPlay: canPlayNow }).then((ids) => { if (ids.length) playChime(); }, () => {});
     if (st.switching) toasts.prune((id) => { const x = findRemote(st.machines, id); return !!x && x.chat.status === "needs_you" && x.machine.status === "connected" && !onScreen.includes(id); });
     show(key);
     if (muxOff.matches && (key === "term" || key === "remote") && isMulti(st.mux)) phoneTabs.update(st, r.id); else phoneTabs.hide();
@@ -416,7 +492,7 @@ export function start(root) {
     const sheetOn = sheet && !!tpanel && narrowPanel.matches;
     app.classList.toggle("app--panel", showPanel); app.classList.toggle("app--sheet", sheetOn);
     const lay = readLayout(st.sidebar);
-    app.style.setProperty("--sidebar-w", lay.width + "px"); app.style.setProperty("--panel-w", lay.panelWidth + "px");
+    setWidthVar(app, "--sidebar-w", lay.width); setWidthVar(app, "--panel-w", lay.panelWidth);
     app.classList.toggle("app--sb-off", lay.hidden); rzSidebar.set(lay.width); rzPanel.set(lay.panelWidth);
     if (showPanel || sheetOn) { if (rp) rpanel.draw(rp.st, rp.session, rp.td); else panel.draw(st, tpanel.session, tpanel); }
     const tsum = key === "term" || key === "mux" ? st.v2terms.find((t) => t.id === r.id) : null;
@@ -425,12 +501,36 @@ export function start(root) {
     const sp = key === "synced" ? parseSyncedId(r.id) : null, synced = sp ? (st.synced.records || []).find((x) => x.deviceId === sp.deviceId && x.cli === sp.cli && x.sid === sp.sid) : null;
     const waiting = seen.count(remoteCounts(st.switching ? st.machines : [])) + (st.v2terms || []).filter((t) => t.status === "needs_you").length + (st.switching ? st.machines.reduce((n, m) => n + needsCount(m), 0) : 0);
     document.title = (waiting ? "(" + waiting + ") " : "") + (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : synced ? syncedTitle(synced) + " (synced, read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : rsum ? rsum.chat.name + " · " + rsum.machine.name + " · " : "") + "Byx";
+    syncRing();
   }
   // project colours: refreshed before any screen draws, only when the layout or the project list really changed
   let pcSig = null; setProjectColors(store.get().sidebar || {}, store.get().projects);
   store.subscribe((st) => { const lay = st.sidebar || {}; if (pcSig && pcSig[0] === lay.projectColors && pcSig[1] === st.projects) return; pcSig = [lay.projectColors, st.projects]; setProjectColors(lay, st.projects); });
+  let namesSig = null;      // the names given to chats (lib/group.js setChatNames), read before each draw
+  store.subscribe((st) => { const n = (st.sidebar || {}).names; if (n !== namesSig) { namesSig = n; setChatNames(n); } });
+  // Back to chat (components.js setBackChat): off a chat, the page header offers the last chat you were in; Alt+Left goes there too.
+  let lastChat = ls.get("byx.v2.last", "") || "";
+  store.subscribe((st) => { const r = st.route; if (r && r.dest === "sessions" && r.id) lastChat = r.id; });
+  const backTarget = () => {
+    const st = store.get(), r = st.route || {};
+    if (!lastChat || (r.dest === "sessions" && (r.id || r.draft))) return null;
+    const row = chatRow(st, lastChat); if (!row || !row.title || (!row.s && !row.loc)) return null;
+    const t = row.title.length > 32 ? row.title.slice(0, 31).trimEnd() + "\u2026" : row.title;
+    return { href: hashOf(lastChat), title: t };
+  };
+  setBackChat(backTarget);
+  let backSig = "";
+  store.subscribe(() => { const b = backTarget(), sig = b ? b.href + "|" + b.title : ""; if (sig !== backSig) { backSig = sig; refreshBackChat(); } });
+  document.addEventListener("keydown", (e) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.key !== "ArrowLeft") return;
+    if (store.get().mode !== "desktop") return;      // in a browser Alt+Left is the browser's own Back: only Byx Desktop, which has no Back, uses it for the last chat
+    const t = /** @type {HTMLElement} */ (e.target); if (t && t.matches && t.matches("textarea, input, [contenteditable=true]")) return;
+    const b = backTarget(); if (!b) return;
+    e.preventDefault(); nav(b.href);
+  });
+  store.subscribe((st) => { if (st.route.dest === "changelog") updates.look(); });      // opening What's new is looking at the update: the ring stops (the banner stays)
   store.subscribe(render);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") render(store.get()); });      // coming back to the tab marks the chat on screen as viewed
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { render(store.get()); updates.look(); } });      // coming back to the tab marks the chat on screen as viewed (and What's new, when it is the page)
   addEventListener("hashchange", () => { if (app.classList.contains("app--drawer")) { app.classList.remove("app--drawer"); drawerFrom = null; syncInert(); } store.set({ route: parseRoute(location.hash) }); refreshLinked(); });
 
   async function refreshAttach() { const d = await loadAttach(); if (d && JSON.stringify(d) !== JSON.stringify(store.get().attach)) store.set({ attach: d }); }
@@ -465,10 +565,6 @@ export function start(root) {
     migrateOldPush();
   }
   refreshAttach(); refreshTerms();
-  // The polls. An idle window should not wake up for nothing: each one skips while the page is hidden and they all run once when it shows again,
-  // and an answer that changed nothing does not redraw. loadLists still redraws every time, so the sidebar's "5m" times stay current to the minute.
-  let missed = false;
-  const poll = (/** @type {() => unknown} */ fn) => () => { if (document.visibilityState === "hidden") missed = true; else fn(); };
   const termList = () => ws.send({ type: "v2_term_list" });
   setInterval(poll(() => { loadLists(); loadSynced(); loadLinkRequests(); }), 60000);
   setInterval(poll(refreshAttach), 30000);
@@ -478,5 +574,6 @@ export function start(root) {
   getJson("/api/v2/settings").then((j) => { const s = j && j.settings, a = s && s.accent; if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false); if (s && s.theme && Theme.normalize(s.theme) !== theme) setTheme(s.theme, false); if (s && s.sidebar) setSidebar({ ...store.get().sidebar, ...s.sidebar }, false); if (s && s.panelTabs) setPanelTabs(readPanelTabs(s.panelTabs), false); });
   applySwitching();
   render(store.get());
+  updates.start();      // Byx Desktop only: asks on load, when the window gets the focus and every 5 minutes (a hidden window skips); every second while an update is being worked on
   return { store, ws };
 }

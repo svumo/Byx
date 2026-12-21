@@ -315,6 +315,17 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sb-foot .acct { gap: 8px; font-size: 13px; font-weight: 600; }
 .sb-foot .iconbtn { color: var(--tx3); }
 .sb-foot .iconbtn:hover { color: var(--tx); }
+/* The update ring: a newer Byx Desktop is waiting and nobody has looked at it (lib/updateNotice.js). An accent ring grows out of the What's new bolt and fades, clearly stronger than the
+   chat's pulse. While the sidebar is folded (or the narrow window's drawer is closed) the bolt is out of sight, so the same ring sits on the button that opens it instead (app.js sets
+   .app--ring-btn; components.js refreshUpdateRing leaves .ring-skip on all but the first visible one): never both. Only transform and opacity move; with reduced motion the ring is steady. */
+.sb-bolt, .app--ring-btn [data-sb-btn] { position: relative; }
+.sb-bolt.sb-ring, .app--ring-btn [data-sb-btn]:not(.ring-skip) { color: var(--accl); }
+.sb-bolt.sb-ring::after, .app--ring-btn [data-sb-btn]:not(.ring-skip)::after { content: ""; position: absolute; inset: -1px; border: 2px solid var(--accl); border-radius: 50%; pointer-events: none; animation: sb-ring 1.8s ease-out infinite; }
+.app--ring-btn .sb-bolt.sb-ring::after { content: none; }
+@keyframes sb-ring { 0% { transform: scale(.8); opacity: .95; } 70%, 100% { transform: scale(1.85); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .sb-bolt.sb-ring::after, .app--ring-btn [data-sb-btn]:not(.ring-skip)::after { animation: none; transform: scale(1.12); opacity: .9; }
+}
 /* Machines rows [.sb-srv .cr]: dot, name, a small status */
 .srv { gap: 8px; height: auto; min-height: 30px; padding: 5px 6px 5px 10px; border-radius: 7px; font: var(--t-row); }
 .srv > .dot { flex: none; }
@@ -348,3 +359,47 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 /* Settings in the footer with a badge while a Byx Desktop waits to link (ui/sidebarFoot.js) */
 .sb-set { position: relative; }
 .sb-set-n { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: var(--on-acc); font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; }
+/* Chats' machine filter (ui/sidebar.js): a small "All ▾" in the head, like Live only; on while one machine is picked. Collapse all / Expand all: the icon beside it */
+.sb-sec .sb-filter { height: 18px; display: inline-flex; align-items: center; gap: 3px; max-width: 120px; margin-left: 2px; }
+.sb-filter-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-sec .sb-filter.on { color: var(--tx); }      /* the same plain control in every state: only its label and colour change */
+.sb-sec .sb-filter:hover { background: var(--bg2); }
+/* A space's row (ui/sidebarSpaces.js): a quiet outlined icon where a project has its colour square, and its count stays where there is no hover */
+.ph--space .ph-name svg { flex: none; color: var(--tx3); }
+.ph--space[data-colour] .ph-name svg { color: var(--sp); }
+/* On a light sidebar the named colours are too pale to read as an icon (Yellow is 1.6:1), so the icon is the saved colour mixed with the text colour: 3:1 or more at rest and
+   on the hovered row (test/v2-space-colours.test.js checks all nine). The saved colour itself is not changed. Both light forms, as in tokens.css. */
+:root[data-theme="light"] .ph--space[data-colour] .ph-name svg { color: color-mix(in srgb, var(--sp) 55%, var(--tx)); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]):not([data-theme="light"]) .ph--space[data-colour] .ph-name svg { color: color-mix(in srgb, var(--sp) 55%, var(--tx)); } }
+.sb-space-hint { color: var(--tx3); }
+@media (max-width: 899px), (hover: none) { .ph--space .pc { display: block; } }
+.sb-foldall { width: 22px; height: 22px; color: var(--tx3); opacity: 0; }
+.sb-sec:hover .sb-foldall, .sb-sec:focus-within .sb-foldall { opacity: 1; }
+.sb-foldall:hover { color: var(--tx); }
+.sb-sec--recent > .sb-sec-tools { margin-left: auto; }
+@media (hover: none) { .sb-foldall { opacity: 1; } }
+@media (max-width: 899px) { .sb-sec .sb-filter { min-height: 44px; } .sb-foldall { width: 44px; height: 44px; } }
+.loc.loc--icon { padding: 0 3px; gap: 0; background: none; border: 0; color: var(--tx3); flex: none; }
+.sb-rule--one { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.sb-rule-i { display: inline-flex; color: var(--tx3); cursor: help; border-radius: 50%; }
+.sb-rule-i:hover, .sb-rule-i:focus-visible { color: var(--tx); outline: none; }
+/* One left column: the section chevrons, the chat squares, the machine group chevrons and the project squares all sit on the same centre line (20px in), folded or open */
+.sb-mgroup-h { padding-left: 5.5px; }
+.ph-name { padding-left: 8px; }
+.sb-newproj-row { position: relative; display: flex; }
+.sb-newproj-row .sb-newproj-in { flex: 1 1 auto; min-width: 0; padding-right: 32px; }
+.sb-newproj-x { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; color: var(--tx3); border-radius: 6px; }
+.sb-newproj-x:hover { color: var(--tx); background: var(--bg3); }
+@media (max-width: 899px) { .sb-newproj-x { width: 40px; height: 40px; right: 2px; } .sb-newproj-row .sb-newproj-in { padding-right: 44px; } }
+
+/* Back to chat (components.js topbar): a small muted "← title" before a page's title */
+.hd-backrow { order: -1; flex: 0 0 100%; display: flex; min-width: 0; margin: -4px 0 -6px; }
+.hd-backrow[hidden] { display: none; }
+.chat-head:has(> .hd-backrow:not([hidden])) { flex-wrap: wrap; }
+.hd-backchat { display: inline-flex; margin-left: -9px; align-items: center; gap: 5px; max-width: 360px; min-width: 0; flex: 0 1 auto; height: 28px; padding: 0 9px 0 7px; margin-right: 4px; border-radius: var(--r-pill, 999px); color: var(--tx3); font-size: 12.5px; text-decoration: none; white-space: nowrap; }
+.hd-backchat:hover { color: var(--tx); background: var(--bg2); }
+.hd-backchat:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
+.hd-backchat-a { flex: none; font-size: 13px; }
+.hd-backchat-t { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 599px) { .hd-backchat { max-width: 80vw; height: 44px; } }
+.hd-backchat[hidden] { display: none; }

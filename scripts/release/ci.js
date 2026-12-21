@@ -80,7 +80,7 @@ function collect({ inDir, outDir, version, conf }) {
   }
   const sums = L.sha256sums(bytes);
   if (published !== null && published.replace(/\r/g, "") !== sums) throw new Error("SHA256SUMS does not match the release files: one of them changed after the build");
-  const manifest = L.buildManifest({ cfg: CI_CONFIG, version, sigs });
+  const manifest = L.buildManifest({ cfg: CI_CONFIG, version, sigs, notes: L.changelogNotes(version) });      // the What's new line for this version, when there is one
   const problems = L.manifestProblems(manifest, { cfg: CI_CONFIG });
   if (problems.length) throw new Error("latest.json: " + problems.join("; "));
   fs.mkdirSync(outDir, { recursive: true });

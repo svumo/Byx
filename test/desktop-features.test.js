@@ -156,14 +156,13 @@ test("SSH hosts: the API keeps its routes and stored keys, only the words change
   assert.equal(s.detail("nope").error, "unknown SSH host");
   const srv = read("server/server.js"); for (const p of ["/api/servers", "/api/servers/detail", "/api/servers/add", "/api/servers/check"]) assert.ok(srv.includes('path: "' + p + '"'), p + " is still served");
   assert.ok(read("web/src/lib/data.js").includes("/api/servers"), "the console still calls /api/servers");
-  const sb = read("web/src/ui/sidebarServers.js");
-  // R6 (spec 6.1): the section's title is now "Machines" (sidebarMachines.js LINKED_TITLE) on both profiles; its key stays "servers"
-  assert.ok(sb.includes('secToggle("servers", LINKED_TITLE, count)') && sb.includes('secMove("servers", LINKED_TITLE)') && read("web/src/ui/sidebarMachines.js").includes('LINKED_TITLE = "Machines"'), "the section key stays \"servers\" (saved layouts and folded sections carry over)");
+  // the machines left the sidebar for Fleet's machine tree (ui/fleetTree.js); the sidebar keeps the "servers" key in its order so saved layouts still read
+  assert.ok(read("web/src/ui/sidebar.js").includes('"servers"'), "the section key stays \"servers\" (saved layouts carry over)");
   assert.ok(read("web/src/lib/sidebarPrefs.js").includes("serverOrder"), "the stored layout keys are unchanged");
 });
 
 test("SSH hosts: no screen still calls the ssh host list \"Servers\" (a Server now means a Byx Server)", async () => {
-  const files = ["web/src/ui/sidebarServers.js", "web/src/ui/addServer.js", "web/src/ui/fleet.js", "web/src/ui/mention.js", "web/src/lib/mentionData.js"];      // pages.js is checked by its two lines below: its other "server" words mean Byx itself (Server usage)
+  const files = ["web/src/ui/addServer.js", "web/src/ui/fleet.js", "web/src/ui/mention.js", "web/src/lib/mentionData.js"];      // pages.js is checked by its two lines below: its other "server" words mean Byx itself (Server usage)
   for (const f of files) {
     const strings = (read(f).match(/"[^"\n]*"/g) || []).filter((s) => /\bservers?\b/i.test(s) && !/^"[\w./-]*"$/.test(s));
     assert.deepEqual(strings, [], f + ": no visible text says server");

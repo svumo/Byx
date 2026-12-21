@@ -50,6 +50,8 @@ Skipped with the reason in the test output; they run on Linux and macOS: the tes
 
 Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the mouse wheel over it, see [SETTINGS.md](SETTINGS.md#zoom-a-chat)) uses **Cmd** instead of Ctrl on macOS. Ctrl+wheel behaves the same in a Linux desktop browser as on Windows. Ctrl+Alt (AltGr on Windows keyboards) is never a zoom key, and neither is Ctrl+_ (Ctrl+Shift+-) on any system: it reaches the terminal as undo.
 
+The sidebar's right-click menus (New chat and the rest) also open with the context-menu key or Shift+F10 on Windows and Linux. macOS has no such key: right-click or Ctrl+click there, or use the ... button of a Space.
+
 ## Doctor
 
 - macOS only: when you have no GUI login session of your own, `npm run doctor` also asks who holds the console (`/usr/bin/stat -f %Su /dev/console`, which only reads)
@@ -63,10 +65,36 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 - `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and `CODEX_HOME` reach Byx Desktop's engine on every OS ([accounts.md](accounts.md#byx-desktop-keeps-your-login-folder-variables)). On Windows
   and Linux it sees what the desktop session has; on macOS an app started from Finder or the Dock sees them only when they are set with `launchctl setenv`,
   not in a shell rc file.
+- **Updates.** The automatic look for a newer version, the ring on What's new and the banner are the same on Windows, macOS and Linux. Installing differs: Windows runs the installer passively and restarts Byx and every chat with it; macOS replaces the app bundle and, like Windows, stops every running chat; Linux installs the .deb or .rpm with pkexec, behind the system's password prompt, and chats keep running in tmux. An unpackaged Linux build cannot install itself and says so.
 
 ## Notes outside the table
 
 - **Home folder on the folder-trust card.** The card warns when the folder Claude Code asks about is your home folder. Byx compares real paths (`v2/files.js` `isHomeFolder`), so on Windows a short 8.3 spelling of the home folder, a junction to it and a different letter case all count as home, because NTFS and the Windows API ignore case. On Linux the comparison is case-sensitive (`/home/you` and `/home/You` are different folders), and on macOS (APFS, case-insensitive by default) a link to home counts, and a spelling that differs only in case counts when it is the same folder on disk (same device and inode), because realpath there does not always return the stored case. A subfolder of home never counts.
+- **Console resize handles (macOS, WebKit).** A registered non-inheriting custom property set on `.app` does not reach a child that inherits it explicitly (`--sidebar-w: inherit`): WebKit keeps the child's old value, Chromium updates it. So Byx writes the layout widths (`--sidebar-w`, `--panel-w`) onto the sidebar and panel resize handles and the details panel directly (`web/src/ui/resizer.js` `setWidthVar`); Windows and Linux behave as before.
+
+- **Credential masking across a redraw.** A redraw that splits a loaded credential value is seen with tmux (Linux and macOS): it puts cursor moves inside the value. Windows has no tmux; ConPTY output goes through the same masking code.
+
+- **Finding projects.** Byx looks under the project folders and at the folders chats ran in (`docs/adr/0002-project-discovery.md`). Windows and macOS
+  compare those paths without case, Linux with it. `~/Library`, `~/Music`, `~/Pictures` and `~/Movies` are never walked. A folder the system refuses to
+  open (macOS privacy rules, TCC) is named with its error code on the first run and in Settings, not shown as having no projects.
+
+- **Browse… for a project folder.** Byx Desktop opens the system's own folder dialog: File Explorer's on Windows, Finder's on macOS, a GTK dialog on
+  Linux. A console in a browser has no dialog for the Server's disk, so it opens Byx's folder sheet (projects, folders recent chats ran in, a path box).
+
+- **Custom colour… for a project or a space.** It opens the colour picker of the browser, or of the system's web view in Byx Desktop, so the picker looks different on
+  each OS. The colour is saved and drawn the same way everywhere.
+
+## Sound
+
+The optional chime (Settings › Notifications › Sound, [SETTINGS.md](SETTINGS.md#sound)) is made with Web Audio in the page, so it depends on the webview or browser.
+
+- **Linux Desktop (WebKitGTK)** needs the GStreamer base plugins installed for Web Audio (on Debian and Ubuntu, `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`). Without them the sound is skipped and nothing else breaks: the page makes no sound, Play test sound is silent, and chats, notifications and every other setting work as before. Byx catches an audio context that cannot be made, or that never starts, and carries on without sound.
+- **Browsers** may stay silent until you click the page once; **Play test sound** does that. Until then a finish plays nothing, and it is not saved up: the first click does not play it later. A key such as Shift or Ctrl alone does not count as a click for the browser. With two tabs of one browser, only a tab that has had a click can play, and a finish plays in one tab only, however late the other tab hears of it. The tab you are looking at stays quiet for its own chat, and a tab behind it stays quiet for that chat too. Both are decided by the browser's Web Locks (`navigator.locks`), which is in Chrome, Edge, WebView2, Safari and WKWebView since 15.4, and WebKitGTK, so every Desktop webview and current browser has it: the front tab holds a lock for each chat it shows for as long as it shows it, and the tab that plays holds a lock for the finish until that chat runs again. Nothing is a time window, so a slow computer gets it right too. A rare old browser without Web Locks has no coordination at all: each open tab plays, so two tabs there may chime twice. A browser tab in the background may play the chime late, because the browser slows its timers.
+- **Byx Desktop** plays no sound while the window is closed to the tray: the chime belongs to the open window.
+- **macOS Desktop (WKWebView)** suspends a minimised or hidden web view after a few minutes (macOS 14 and later), which would stop the page and the chime. The Desktop window is therefore built with background throttling disabled (`BackgroundThrottlingPolicy::Disabled`, desktop/src-tauri/src/main.rs). The option is not tied to the sound setting: on a Mac it applies with the sound off too, so a minimised or hidden Byx window keeps running its page and its timers instead of being paused by macOS. Windows and Linux ignore the option. This was added without a Mac to try it on: **confirm on a real Mac before release** that a minimised Byx window still chimes after 10 minutes.
+- **Known limit, all platforms:** a chat that only answers an attachment note (Byx sends the chat a note about an attached file, and the chat's reply is automatic) also chimes when that reply ends. The server skips its own "finished" notification for that turn, but the chat list the page receives does not say which turn it was, and a protocol change is out of scope for the sound.
+- Audio is made only while the setting is on or while you press Play test sound. The audio context is suspended after each chime, and closed when the setting goes off.
+- Windows, macOS and Linux Desktop each use the system's sound output and volume. macOS and Linux Desktop were not tried by hand when this was added.
 
 ## The Desktop installers
 

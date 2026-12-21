@@ -107,7 +107,11 @@ function createBridge(o) {
     let m = null;
     if (seen) { if (seen === w.modeSeen) m = seen; w.modeSeen = seen; } else { w.modeSeen = null; m = w.permMode; }       // no footer on the screen (a dialog is open, or no emulator): the hook's value
     if (!m) return;
-    w.permMode = m; if (m !== t.permissionMode && typeof terms.noteMode === "function") terms.noteMode(t.id, m);
+    w.permMode = m;
+    if (m !== t.permissionMode && typeof terms.noteMode === "function") {
+      const was = t.permissionMode;
+      if (terms.noteMode(t.id, m) && was === "auto" && m !== "auto") restarts.leftAuto(w, t, m);      // Claude Code dropped out of Auto after it started (no access for the plan, the model, fast mode, settings): said once
+    }
   }
 
   // ---- transcript tailing (only for terminals someone has open, or asked for in the last minute)
@@ -151,7 +155,7 @@ function createBridge(o) {
     const prev = w.last ? JSON.parse(w.last) : null; w.last = json;
     toSubs(w, { type: "v2_term_status", id: w.id, summary: s });
     if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
-      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, name: s.name, project: s.project });
+      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project });
     if (prev) pushFor(w, prev, s);
   }
   // slice / slices: the scheduler's tick (src/terminals/scheduler.ts) updates only the watchers in its slot, and syncs the watcher list on slot 0; a direct tick() does everything
@@ -192,7 +196,15 @@ function createBridge(o) {
   function summaries() { tick(); return [...W.values()].map((w) => w.last && JSON.parse(w.last)).filter(Boolean); }
   const bypassOn = () => (o.allowBypass != null ? !!o.allowBypass : terms.allowBypass === true);      // BYX_ALLOW_BYPASS=1 on the terminals (terminals.js); off by default
   const modeList = () => OPS.modesFor(bypassOn());                                                  // the permission modes the page may offer
-  const accountRows = () => accounts().map((name) => ({ name }));      // the names of the accounts a terminal can be started on (accounts.js); nothing here asks anyone's login status
+  // The names of the accounts a terminal can be started on (accounts.js), each with the permission modes that account may be given (a Linked Server's chat is offered only these; this
+  // computer's own account table knows nothing about another Server's accounts). Nothing here asks anyone's login status. Worked out once and kept until the account list, the table's
+  // version or the Bypass switch changes (v2_term_list asks for it often, and a mode check reads the account's folder), and at most a minute: a hand edit of a folder's routing shows up then.
+  let rowsKey = "", rowsAt = 0, rowsVal = [];
+  const accountRows = () => {
+    const names = accounts(), bypass = bypassOn(), key = (ACC.snapshot().version || 0) + "|" + bypass + "|" + names.join("\n"), at = now();
+    if (key !== rowsKey || at - rowsAt > 60000) { rowsKey = key; rowsAt = at; rowsVal = names.map((name) => ({ name, modes: OPS.modesFor(bypass).filter((m) => OPS.checkMode(m, bypass, name).ok) })); }
+    return rowsVal.map((r) => ({ name: r.name, modes: [...r.modes] }));
+  };
 
   // ---- operations. Each returns the ws reply (without rid) or throws a BridgeError.
   const need = (id, { running = false } = {}) => {
@@ -214,7 +226,7 @@ function createBridge(o) {
   // ---- the model and mode chips: v2/term-restarts.js. A model is typed into the idle TUI as /model, a mode restarts the terminal with a new launch flag.
   const hasTranscript = (t) => { try { return !!t.transcript && fs.existsSync(t.transcript); } catch { return false; } };
   const restarts = createRestarts({ terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs,
-    statusNow: (w, t) => statusOf(w, t), watcher: (id) => watcherFor(id), footerMode: (t) => { const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null; return rows ? modeOfRows(rows) : null; },
+    notify: (w, msg) => toSubs(w, msg), statusNow: (w, t) => statusOf(w, t), watcher: (id) => watcherFor(id), footerMode: (t) => { const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null; return rows ? modeOfRows(rows) : null; },
     ...(o.pendTickMs != null ? { pendTickMs: o.pendTickMs } : {}), ...(o.liveStepMs != null ? { liveStepMs: o.liveStepMs } : {}) });
   // the cap and idle closing (src/terminals/capacity.ts) never close a terminal something here is about to type into
   if (typeof terms.setQueued === "function") terms.setQueued((id) => lockTail.has(id) || notes.owes(id) || restarts.busy(id));
@@ -242,7 +254,7 @@ function createBridge(o) {
 
   // ---- the operations on a running chat (src/terminals/bridge/ops.ts) and starting one (create.ts). Each returns the ws reply (without rid) or throws a BridgeError.
   const { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop } = createOps({ terms, sn, notes, restarts, formOpts, now, sleep, interruptMs, forceWaitMs, bad, need, update, serial, images, files });
-  const { opCreate, continueOnce, carryOnce, syncedOnce } = createCreate({ terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, files, serial, watcherFor, update, need, snapshotOf });
+  const { opCreate, continueOnce, carryOnce, syncedOnce } = createCreate({ afterStart: (t, w, mode) => restarts.started(t, w, mode), terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, files, serial, watcherFor, update, need, snapshotOf });
 
   // ---- ws: the v2_term_* messages, one handler per type (v2/term-ws.js, typed against src/protocol.ts). ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
   const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, opProject, bad, BridgeError, CODES, log });

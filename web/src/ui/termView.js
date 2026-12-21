@@ -15,6 +15,7 @@ import { createTermChips } from "./termChips.js";
 import { createTermNeeds } from "./termNeeds.js";
 import { createFollowUps } from "./termFollowUps.js";
 import { checkSlash, toolOfKind, isBtw } from "../lib/slashData.js";
+import { changeNote, modeRefusal } from "../lib/termControls.js";
 import { localNet } from "../lib/net.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
 import { createZoomStore, createZoomKeys, zoomWheel, apply as zoomApply } from "../lib/chatZoom.js";
@@ -113,8 +114,9 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
 
   async function call(msg, okText, ms) {
     const r = await ws.call(msg, ms);
-    if (r && r.type === "v2_term_error") { lastErr = errText(r); flash("err", lastErr); return null; }
-    if (!r || r.ok === false || r.type !== "v2_term_ack") { lastErr = errText(r); flash("err", lastErr); return null; }
+    const why = () => (msg && msg.type === "v2_term_mode" ? modeRefusal(errText(r), msg.mode, !!accounts) : errText(r));      // a Server that does not offer the mode says "mode must be one of ...": plain words instead
+    if (r && r.type === "v2_term_error") { lastErr = why(); flash("err", lastErr); return null; }
+    if (!r || r.ok === false || r.type !== "v2_term_ack") { lastErr = why(); flash("err", lastErr); return null; }
     if (okText) flash("", okText);
     return r;
   }
@@ -260,6 +262,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   bus.on("v2_term_items", (m) => { if (!mine(m)) return; doc = { ...doc, items: upsertItems(doc.items, m.upserts), stats: m.stats || doc.stats }; if (m.stats) setStats(curId, doc.stats); draw(getState()); });      // fresh totals ride with every update: the Context tab reads them
   bus.on("v2_term_status", (m) => { if (mine(m)) draw(getState()); });
   bus.on("v2_term_created", (m) => { carry.created(m); });
+  bus.on("v2_term_mode_note", (m) => { if (mine(m) && m.notAvailable) flash("", changeNote({ op: "mode", mode: m.mode, notAvailable: true, wanted: m.wanted }, m.wanted)); });      // Auto that did not take (a change queued while it worked, a chat started in Auto, Auto dropped late): no ack carries it
   bus.on("v2_term_error", (m) => { if (carry.failed(m)) return; if (mine(m) && m.op === "open") { doc = { ...doc, loaded: true, error: m.code === "no_such_terminal" ? "That terminal no longer exists." : m.error || "Could not open the terminal" }; draw(getState()); } });
 
   // Esc stops a running turn (the hint on Stop), on the Chat tab of the full-size chat only: the Terminal tab sends Esc to Claude Code itself, and an open

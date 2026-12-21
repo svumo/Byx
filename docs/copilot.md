@@ -27,7 +27,7 @@ A chat on that account is launched with that folder as `COPILOT_HOME`. `GH_TOKEN
 
 ## What Byx does not do with Copilot
 
-It does not read tokens or the login folder, does not call GitHub, and does not run Copilot headlessly or choose logins for you. This is GitHub's tool under GitHub's terms, not Anthropic's: read [GitHub's terms](https://docs.github.com/en/site-policy) for yourself, and see [COMPLIANCE.md](COMPLIANCE.md).
+It does not read tokens. In the login folder it reads your GitHub user name from `config.json` and a chat's own session log, to show that chat. Copilot chat history is not read to find your projects. It does not call GitHub, and does not run Copilot headlessly or choose logins for you. This is GitHub's tool under GitHub's terms, not Anthropic's: read [GitHub's terms](https://docs.github.com/en/site-policy) for yourself, and see [COMPLIANCE.md](COMPLIANCE.md).
 
 "GitHub" and "GitHub Copilot" are trademarks of GitHub, Inc. Byx is not affiliated with, endorsed by or sponsored by GitHub.
 

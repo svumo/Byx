@@ -40,7 +40,7 @@ async function build(st, saved) {
   const { createSidebar } = await lib("ui/sidebar.js");
   let cur = st;
   const layoutCalls = [];
-  const sb = createSidebar({ store: { get: () => cur }, nav() {}, newChat() {}, refreshLists() {}, setLayout: (p) => { layoutCalls.push(p); cur = { ...cur, sidebar: { ...cur.sidebar, ...p } }; sb.draw(cur); }, createProject() {}, extraNav: st.extraNav || [] });
+  const sb = createSidebar({ store: { get: () => cur }, nav() {}, newChat: st.newChat || (() => {}), refreshLists() {}, setLayout: (p) => { layoutCalls.push(p); cur = { ...cur, sidebar: { ...cur.sidebar, ...p } }; sb.draw(cur); }, createProject() {}, extraNav: st.extraNav || [] });
   sb.draw(cur);
   return { sb, el: sb.el, bits, layoutCalls, set(next) { cur = next; sb.draw(cur); } };
 }
@@ -48,19 +48,19 @@ const titles = (el) => el.querySelectorAll(".sec-title").map((n) => n.textConten
 const rowsIn = (el, block) => el.querySelectorAll(".sb-block--" + block + " .srow");
 const click = (n) => n.dispatchEvent(dom.makeEvent("click"));
 
-test("section order: Machines, Chats (by recent), Projects, Earlier chats, Archived; a saved order from before Chats gets it above Projects", async () => {
+test("section order: Chats, Spaces, Projects, Earlier chats, Archived (Machines moved to Fleet; its id stays for saved orders); a saved order from before Chats gets it above Projects", async () => {
   const L = await lib("lib/layout.js");
-  assert.deepEqual(L.SECTIONS, ["servers", "recent", "projects", "earlier", "archive"]);
+  assert.deepEqual(L.SECTIONS, ["servers", "recent", "spaces", "projects", "earlier", "archive"]);
   assert.deepEqual(L.sectionOrder(["servers", "projects", "earlier", "archive"]), L.SECTIONS);
   const settings = require("../v2/settings");
   assert.equal(settings.validate({ sidebar: { sectionOrder: L.SECTIONS } }).ok, true, "the server accepts the new id");
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "stopped", alive: false, lastAt: NOW - 30 * 86400000 })], earlierChats: [{ id: "e1", name: "Old plan", at: NOW - 40 * 86400000, cwd: "/w/notes" }] }));
   try {
-    assert.deepEqual(titles(r.el), ["Machines", "Chats", "Projects", "Earlier chats", "Archived"]);
+    assert.deepEqual(titles(r.el), ["Chats", "Spaces", "Projects", "Earlier chats", "Archived"]);
     const heads = r.el.querySelectorAll(".sb-sec");
     assert.ok(heads.every((h) => h.querySelector(".sec-toggle")), "every head's label is the fold button");
-    assert.match(r.el.querySelector(".sb-sec--recent").textContent, /by recent/);
+    assert.doesNotMatch(r.el.querySelector(".sb-sec--recent").textContent, /by recent/, "no by recent note: the list says it");
     assert.match(r.el.querySelector(".sb-sec--earlier").textContent, /read only/);
   } finally { r.bits.restore(); restore(); }
 });
@@ -88,6 +88,17 @@ test("fold: each section folds from its head (aria-expanded, a count bubble), th
     assert.equal(again.el.querySelector(".sb-sec--recent .sec-toggle").getAttribute("aria-expanded"), "false", "a new page keeps it folded");
     again.bits.restore();
   } finally { restore(); }
+});
+
+test("Projects' count bubble counts every project listed, not only those with chats (a fresh install showed 0 next to its projects)", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [] }));
+  try {
+    click(r.el.querySelector(".sb-sec--projects .sec-toggle"));
+    assert.equal(r.el.querySelector(".sb-sec--projects .shc").textContent, "2", "no chats yet: both projects counted");
+    r.set(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [] } }));
+    assert.equal(r.el.querySelector(".sb-sec--projects .shc").textContent, "2", "one with a chat, one without: still 2");
+  } finally { r.bits.restore(); restore(); }
 });
 
 test("cut-offs: Chats shows the 8 newest with \"Show N more\", each project its first 3 with \"N more\" (the chat on screen and one that needs you never hide)", async () => {
@@ -156,19 +167,17 @@ test("the Link your Server card: Byx Desktop only, only while no Server is linke
   } finally { restore(); }
 });
 
-test("Machines per mode: This computer on Byx Desktop, This machine on the Web console; the Server tag only on Desktop", async () => {
+test("machines leave the sidebar (Fleet's tree has them); This computer on Byx Desktop, This machine on the Web console; the Server tag only on Desktop", async () => {
   const P = await lib("lib/sidebarPrefs.js");
   assert.equal(P.homeLabel("desktop"), "This computer"); assert.equal(P.homeLabel("server"), "This machine");
   const restore = dom.install();
   try {
     const remote = chat(5, { id: "srv~t5", loc: { name: "studio", reach: true } });
     const web = await build(baseState({ sessions: [chat(1), remote], servers: [{ alias: "build-box" }] }));
-    const home = web.el.querySelector(".srv--home .srv-t").textContent;
-    assert.equal(home, "This machine"); assert.ok(web.el.querySelectorAll(".srv-t").map((n) => n.textContent).includes("build-box"), "ssh hosts follow");
+    assert.equal(web.el.querySelector(".srv--home"), null, "no Machines section in the sidebar"); assert.equal(web.el.querySelectorAll(".srv-t").length, 0);
     assert.equal(web.el.querySelector(".ph .tag"), null, "no Server tag on the Web console");
     web.bits.restore();
     const desk = await build(baseState({ mode: "desktop", linked: true, sessions: [chat(1), remote] }));
-    assert.equal(desk.el.querySelector(".srv--home .srv-t").textContent, "This computer");
     assert.equal(desk.el.querySelector(".ph .tag").textContent, "Server", "a project with a Linked Server's chats is tagged");
     desk.bits.restore();
   } finally { restore(); }
@@ -257,5 +266,300 @@ test("a chat that needs you draws the amber \"needs you\" in its row, whether it
     assert.deepEqual(by["Chat 1"], ["needs you", "srow-m needs"]);
     assert.deepEqual(by["Remote ask"], ["needs you", "srow-m needs"]);
     assert.equal(by["Remote old"], null, "offline: dimmed, no status word");
+  } finally { r.bits.restore(); restore(); }
+});
+
+// ---- Spaces (lib/spaces.js): the switcher by the Chats head, and "Move to space" in a chat's menu ----
+const menuItem = (label) => document.body.querySelectorAll(".menu button").find((b) => b.querySelector(".menu-l").textContent === label);
+const pickFrom = (anchor, label) => { click(anchor); click(menuItem(label)); };
+const rowNames = (el, block) => rowsIn(el, block).map((row) => row.querySelector(".srow-t").textContent).sort();
+const rowNamed = (el, name) => rowsIn(el, "recent").find((row) => row.querySelector(".srow-t").textContent === name);
+const moveTo = (el, name, label) => { rowNamed(el, name).dispatchEvent(dom.makeEvent("contextmenu")); click(menuItem("Move to space")); click(menuItem(label)); };
+
+const spaceRows = (el) => el.querySelectorAll(".sb-block--spaces .ph--space");
+const spaceRow = (el, name) => spaceRows(el).find((x) => x.querySelector(".ph-t").textContent === name);
+const openSpace = (el, name) => click(spaceRow(el, name).querySelector(".ph-name"));
+const counts = (el) => spaceRows(el).map((x) => x.querySelector(".ph-t").textContent + " " + x.querySelector(".pc").textContent);
+
+test("spaces: a section of their own under Chats; a row folds open to its chats, from any folder or none, and nothing else in the sidebar hides", async () => {
+  const restore = dom.install();
+  const sessions = [chat(1), chat(2, { cwd: "/w/notes" }), chat(3, { cwd: "" }), chat(4), chat(5)];
+  const sidebar = { collapsed: [], order: [], spaces: ["s\ta\tClient", "s\tb\tEmpty", "c\tt1\ta", "c\tt2\ta", "c\tt3\ta", "c\tt4\ta"] };
+  const r = await build(baseState({ sessions, sidebar }));
+  try {
+    assert.deepEqual(titles(r.el).slice(0, 3), ["Chats", "Spaces", "Projects"]);
+    assert.equal(r.el.querySelector(".sb-space"), null, "no switcher by the Chats heading");
+    assert.deepEqual(counts(r.el), ["Client 4", "Empty 0"]);
+    assert.equal(spaceRow(r.el, "Client").querySelector(".dot--sq"), null, "not a project: no colour square");
+    assert.equal(rowsIn(r.el, "spaces").length, 0, "folded until clicked");
+    openSpace(r.el, "Client");
+    assert.deepEqual(rowNames(r.el, "spaces"), ["Chat 1", "Chat 2", "Chat 3"], "the first three, as a project");
+    assert.ok(rowsIn(r.el, "spaces").every((x) => x.querySelector(".psq")), "each chat keeps its project's square");
+    const more = r.el.querySelector(".sb-block--spaces .sb-fold");
+    assert.equal(more.textContent, "1 more"); click(more); assert.equal(rowsIn(r.el, "spaces").length, 4);
+    assert.equal(rowsIn(r.el, "recent").length, 5, "a chat in a space still shows in Chats");
+    openSpace(r.el, "Empty");
+    assert.match(r.el.querySelector(".sb-block--spaces").textContent, /No chats yet/);
+    const saved = { ...r.bits.store };
+    r.bits.restore();
+    const again = await build(baseState({ sessions, sidebar }), saved);
+    assert.equal(spaceRow(again.el, "Client").querySelector(".ph-name").getAttribute("aria-expanded"), "true", "a new page keeps it open");
+    click(again.el.querySelector(".sb-sec--spaces .sec-toggle"));
+    assert.equal(spaceRows(again.el).length, 0);
+    assert.equal(again.el.querySelector(".sb-sec--spaces .shc").textContent, "2", "folded: the number of spaces");
+    again.bits.restore();
+  } finally { restore(); }
+});
+
+test("spaces: an order saved before Spaces existed gets it just under Chats, and Reorder moves it", async () => {
+  const L = await lib("lib/layout.js");
+  assert.deepEqual(L.sectionOrder(["projects", "recent", "earlier", "servers", "archive"]), ["projects", "recent", "spaces", "earlier", "servers", "archive"]);
+  assert.deepEqual(L.sectionOrder(["spaces", "recent", "projects"]).slice(0, 3), ["spaces", "recent", "projects"], "a saved place is kept");
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1)] }));
+  try {
+    click(r.el.querySelector(".sb-reorder"));
+    click(r.el.querySelector(".sb-sec--spaces .sec-dn"));
+    assert.deepEqual(r.layoutCalls.at(-1).sectionOrder, ["servers", "recent", "projects", "spaces", "earlier", "archive"]);
+    assert.deepEqual(titles(r.el), ["Chats", "Projects", "Spaces"]);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("spaces: + names a new one in place, Esc cancels, and the hint shows from the first + until a chat is in a space", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2)], sidebar: { collapsed: [], order: [], spaces: [] } }));
+  const HINT = /Right-click a chat \u203a Move to space\./;
+  try {
+    const block = () => r.el.querySelector(".sb-block--spaces");
+    const plus = () => r.el.querySelector(".sb-sec--spaces .sb-plus");
+    const input = () => r.el.querySelector(".sb-newspace-in");
+    assert.equal(block().textContent, "Spaces", "empty: only the head");
+    click(plus());
+    assert.equal(input().getAttribute("placeholder"), "New space name"); assert.equal(document.activeElement, input()); assert.match(block().textContent, HINT);
+    input().value = "Dropped"; dom.key(input(), "Escape");
+    assert.equal(input(), null); assert.equal(block().textContent, "Spaces"); assert.equal(r.layoutCalls.length, 0);
+    click(plus()); assert.equal(input().value, "");
+    input().value = "Client"; dom.key(input(), "Enter");
+    assert.equal(input(), null); assert.deepEqual(counts(r.el), ["Client 0"]);
+    moveTo(r.el, "Chat 1", "Client");
+    assert.deepEqual(counts(r.el), ["Client 1"]); assert.doesNotMatch(block().textContent, HINT);
+    const saved = { ...r.bits.store };
+    r.bits.restore();
+    const again = await build(baseState({ sessions: [chat(1)] }), saved);
+    click(again.el.querySelector(".sb-sec--spaces .sb-plus"));
+    assert.doesNotMatch(again.el.querySelector(".sb-block--spaces").textContent, HINT, "only the first time");
+    again.bits.restore();
+  } finally { restore(); }
+});
+
+test("spaces: a row's menu renames and, after a second press, deletes; the chats stay", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2)], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient", "c\tt1\ta"] } }));
+  try {
+    const rightClick = (name) => spaceRow(r.el, name).dispatchEvent(dom.makeEvent("contextmenu"));
+    rightClick("Client"); click(menuItem("Rename"));
+    const name = document.body.querySelector(".ft-in"); name.value = "Customer"; dom.key(name, "Enter");
+    assert.deepEqual(counts(r.el), ["Customer 1"]);
+    click(spaceRow(r.el, "Customer").querySelector(".pl"));
+    const del = menuItem("Delete"), calls = r.layoutCalls.length;
+    click(del);
+    assert.equal(r.layoutCalls.length, calls, "the first press only arms it");
+    assert.equal(del.querySelector(".menu-l").textContent, "Click again to delete");
+    click(del);
+    assert.deepEqual(r.layoutCalls.at(-1), { spaces: [] });
+    assert.equal(spaceRows(r.el).length, 0); assert.equal(rowsIn(r.el, "recent").length, 2);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("spaces: a row's menu has Colour (New chat, Colour, Rename, Delete); the folder icon takes it and Default brings back the theme's", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient", "k\ta\t#ef5b5b", "s\tb\tPlain", "c\tt1\ta"] } }));
+  try {
+    // the colour is the row's --sp (sidebar.css draws the icon from it, darker in the light theme); the real browser test is test/v2-space-colours-browser.test.js
+    const spOf = (name) => { const s = spaceRow(r.el, name).style; return s.getPropertyValue ? s.getPropertyValue("--sp") : s["--sp"]; };
+    const RED = "#ef5b5b";
+    assert.equal(spOf("Client"), RED);
+    assert.equal(spaceRow(r.el, "Client").dataset.colour, "#ef5b5b");
+    assert.ok(!spOf("Plain"), "no colour variable: the theme's");
+    assert.ok(!spaceRow(r.el, "Plain").querySelector(".ph-name svg").style.color, "and never an inline icon colour");
+    assert.equal(spaceRow(r.el, "Plain").dataset.colour, undefined);
+    click(spaceRow(r.el, "Plain").querySelector(".pl"));
+    assert.deepEqual(document.body.querySelectorAll(".menu button").map((b) => b.querySelector(".menu-l").textContent), ["New chat", "Colour", "Rename", "Delete"]);
+    click(menuItem("Colour"));
+    assert.equal(document.body.querySelector(".menu-title").textContent, "Plain: colour");
+    const labels = document.body.querySelectorAll(".menu button").map((b) => b.querySelector(".menu-l").textContent);
+    assert.deepEqual(labels, ["Teal", "Green", "Blue", "Violet", "Pink", "Red", "Orange", "Yellow", "Slate", "Custom colour…", "Default"]);
+    click(menuItem("Red"));
+    assert.deepEqual(r.layoutCalls.at(-1), { spaces: ["s\ta\tClient", "s\tb\tPlain", "k\ta\t#ef5b5b", "k\tb\t#ef5b5b", "c\tt1\ta"] });
+    assert.equal(spOf("Plain"), RED);
+    spaceRow(r.el, "Client").dispatchEvent(dom.makeEvent("contextmenu")); click(menuItem("Colour"));
+    assert.equal(document.body.querySelectorAll(".menu button").find((b) => b.querySelector(".menu-l").textContent === "Red").getAttribute("aria-selected"), "true", "the current colour is selected");
+    click(menuItem("Default"));
+    assert.deepEqual(r.layoutCalls.at(-1).spaces, ["s\ta\tClient", "s\tb\tPlain", "k\tb\t#ef5b5b", "c\tt1\ta"]);
+    assert.ok(!spOf("Client"));
+    openSpace(r.el, "Client");
+    assert.ok(rowsIn(r.el, "spaces").every((x) => x.querySelector(".psq")), "chats in a space keep their project's square");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("colours: a project head's menu and a space's offer the same colours, each other's custom ones too, and Custom colour… saves what the picker returns", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient", "k\ta\t#123abc", "s\tb\tPlain"], projectColors: ["/w/notes=#654321"] } }));
+  try {
+    const NAMES = ["Teal", "Green", "Blue", "Violet", "Pink", "Red", "Orange", "Yellow", "Slate"];
+    const items = () => document.body.querySelectorAll(".menu button"), text = (b, s) => (b.querySelector(s) || { textContent: "" }).textContent;
+    const labels = () => items().map((b) => text(b, ".menu-l")), customs = () => items().filter((b) => text(b, ".menu-l") === "Custom").map((b) => text(b, "small"));
+    const openProject = () => r.el.querySelectorAll(".sb-block--projects .ph").find((x) => /demo-app/.test(x.textContent)).dispatchEvent(dom.makeEvent("contextmenu"));
+    const openSpaceColour = (name) => { click(spaceRow(r.el, name).querySelector(".pl")); click(menuItem("Colour")); };
+    const picker = () => document.body.querySelector(".pc-pick");
+    const choose = (hex) => { const inp = picker(); inp.value = hex; inp.dispatchEvent(dom.makeEvent("change")); };
+    // a project head: the same list as a space, saved in projectColors only
+    openProject();
+    assert.equal(document.body.querySelector(".menu-title").textContent, "demo-app: colour");
+    assert.deepEqual(labels(), ["New chat", ...NAMES, "Custom", "Custom", "Custom colour…", "Default"]);
+    assert.deepEqual(customs(), ["#654321", "#123abc"], "the projects' custom colours, then the spaces'");
+    click(menuItem("Red"));
+    assert.deepEqual(r.layoutCalls.at(-1), { projectColors: ["/w/notes=#654321", "/w/demo-app=#ef5b5b"] });
+    openProject(); click(menuItem("Default"));
+    assert.deepEqual(r.layoutCalls.at(-1), { projectColors: ["/w/notes=#654321"] });
+    // a space: the project's custom colour is offered, and the picker starts from the colour now (or the accent) and is gone after the choice
+    openSpaceColour("Plain"); assert.deepEqual(customs(), ["#654321", "#123abc"]);
+    click(menuItem("Custom colour…")); assert.equal(picker().getAttribute("value"), "#46d6c8"); choose("#ABCDEF");
+    assert.deepEqual(r.layoutCalls.at(-1), { spaces: ["s\ta\tClient", "s\tb\tPlain", "k\ta\t#123abc", "k\tb\t#abcdef"] });
+    assert.equal(picker(), null, "the picker's input is removed");
+    openSpaceColour("Client"); assert.deepEqual(customs(), ["#654321", "#123abc", "#abcdef"]);
+    click(menuItem("Custom colour…")); assert.equal(picker().getAttribute("value"), "#123abc");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("spaces: Move to space keeps a chat in one space, a Linked Server's chat saves only through setLayout, and the machine filter is Chats' own, with icons", async () => {
+  const restore = dom.install();
+  const remote = chat(5, { id: "studio~t5", name: "Far chat", loc: { id: "studio", name: "Studio", reach: true } });
+  const machines = [{ id: "studio", name: "Studio", status: "connected", chats: [] }];
+  const r = await build(baseState({ mode: "desktop", linked: true, switching: true, machines, sessions: [chat(1), remote], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient", "s\tb\tOther"] } }));
+  try {
+    moveTo(r.el, "Far chat", "Client");
+    assert.deepEqual(r.layoutCalls, [{ spaces: ["s\ta\tClient", "s\tb\tOther", "c\tstudio/t5\ta"] }]);
+    moveTo(r.el, "Chat 1", "Client"); moveTo(r.el, "Chat 1", "Other");
+    assert.deepEqual(r.layoutCalls.at(-1).spaces.filter((l) => l.startsWith("c\t")), ["c\tstudio/t5\ta", "c\tt1\tb"]);
+    openSpace(r.el, "Client");
+    assert.deepEqual(rowNames(r.el, "spaces"), ["Far chat"]);
+    click(r.el.querySelector(".sb-filter"));
+    const entries = document.body.querySelectorAll(".menu button");
+    assert.deepEqual(entries.map((b) => b.querySelector(".menu-l").textContent), ["All", "This computer", "Studio"], "machines only");
+    assert.ok(entries.every((b) => b.querySelectorAll("svg").length >= 1), "each has an icon");
+    click(menuItem("This computer"));
+    assert.deepEqual(rowNames(r.el, "spaces"), ["Far chat"], "the filter does not narrow a space");
+    pickFrom(r.el.querySelector(".sb-filter"), "All");
+    moveTo(r.el, "Far chat", "No space");
+    assert.deepEqual(r.layoutCalls.at(-1).spaces.filter((l) => l.startsWith("c\t")), ["c\tt1\tb"]);
+    assert.ok(r.layoutCalls.every((c) => Object.keys(c).join() === "spaces"), "nothing but this login's spaces is written");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("spaces: Fleet's folders never show as spaces, and placing a chat never writes Fleet's tree or its shared copy", async () => {
+  const restore = dom.install();
+  const fleet = ["f\tf1\t\tLab", "i\tsrv:studio\tf1"];
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [], machineTree: fleet, fleetTree: fleet, spaces: ["s\ta\tClient"] } }));
+  try {
+    assert.deepEqual(spaceRows(r.el).map((x) => x.querySelector(".ph-t").textContent), ["Client"]);
+    assert.doesNotMatch(r.el.querySelector(".sb-block--spaces").textContent, /Lab/);
+    moveTo(r.el, "Chat 1", "Client");
+    assert.deepEqual(r.layoutCalls, [{ spaces: ["s\ta\tClient", "c\tt1\ta"] }]);
+  } finally { r.bits.restore(); restore(); }
+});
+
+// ---- New chat in the right-click menus, and New chat into a Space ----
+const menuLabels = () => document.body.querySelectorAll(".menu button").map((b) => b.querySelector(".menu-l").textContent);
+const newChatCalls = () => { const calls = []; return { calls, f: (...a) => { calls.push(a); } }; };
+
+test("New chat menus: every section head lists New chat, Collapse all, Expand all; New chat opens a fresh one", async (t) => {
+  const restore = dom.install(), nc = newChatCalls();
+  const P = Object.getPrototypeOf(document.createElement("div"));
+  if (!("closest" in P)) { P.closest = function (sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; }; t.after(() => { delete P.closest; }); }
+  const r = await build(baseState({ sessions: [chat(1)], earlierChats: [{ id: "e1", title: "Old", at: NOW - 9e6, cwd: "/w/demo-app" }], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient"], archived: ["t:t9"] }, newChat: nc.f }));
+  try {
+    const count = r.el.querySelectorAll(".sb-sec").length;
+    assert.ok(count >= 3, "several section heads");
+    for (let i = 0; i < count; i++) {
+      const head = r.el.querySelectorAll(".sb-sec")[i];      // the sidebar is drawn again after each pick
+      head.dispatchEvent(dom.makeEvent("contextmenu", { bubbles: true }));
+      assert.deepEqual(menuLabels(), ["New chat", "Collapse all", "Expand all"], head.querySelector(".sec-title").textContent);
+      click(menuItem("Expand all"));
+    }
+    r.el.querySelectorAll(".sb-sec")[0].dispatchEvent(dom.makeEvent("contextmenu", { bubbles: true }));
+    click(menuItem("New chat"));
+    assert.deepEqual(nc.calls, [[""]], "a fresh New chat, in no project and no space");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("New chat menus: a Space's menu (right click and the ... button) starts with New chat that carries the Space", async () => {
+  const restore = dom.install(), nc = newChatCalls();
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient"] }, newChat: nc.f }));
+  try {
+    spaceRow(r.el, "Client").dispatchEvent(dom.makeEvent("contextmenu"));
+    assert.deepEqual(menuLabels(), ["New chat", "Colour", "Rename", "Delete"]);
+    click(menuItem("New chat"));
+    click(spaceRow(r.el, "Client").querySelector(".pl"));
+    assert.deepEqual(menuLabels(), ["New chat", "Colour", "Rename", "Delete"], "the ... button too");
+    click(menuItem("New chat"));
+    assert.deepEqual(nc.calls, [["", { space: "a" }], ["", { space: "a" }]]);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("New chat menus: a project head offers New chat above the colours", async () => {
+  const restore = dom.install(), nc = newChatCalls();
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [] }, newChat: nc.f }));
+  try {
+    const head = r.el.querySelectorAll(".sb-block--projects .ph").find((x) => x.querySelector(".ph-t").textContent === "demo-app");
+    head.dispatchEvent(dom.makeEvent("contextmenu"));
+    assert.equal(menuLabels()[0], "New chat"); assert.ok(menuLabels().includes("Default"), "the colours stay");
+    click(menuItem("New chat"));
+    assert.deepEqual(nc.calls, [["/w/demo-app"]]);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("New chat menus: a heading Byx has no folder for (a project that is not in the list) offers no New chat", async () => {
+  const restore = dom.install(), nc = newChatCalls();
+  const { startsHere } = await lib("lib/group.js");
+  assert.equal(startsHere({ project: "ghost", path: "" }), false);
+  const r = await build(baseState({ sessions: [chat(1), chat(2, { project: "ghost", cwd: "/elsewhere/ghost" })], sidebar: { collapsed: [], order: [] }, newChat: nc.f }));
+  try {
+    const head = r.el.querySelectorAll(".sb-block--projects .ph").find((x) => x.querySelector(".ph-t").textContent === "ghost");
+    assert.ok(head, "the heading shows");
+    head.dispatchEvent(dom.makeEvent("contextmenu"));
+    assert.equal(menuLabels().includes("New chat"), false);
+    assert.equal(head.querySelector(".pl"), null, "and no + either");
+    assert.deepEqual(nc.calls, []);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("New chat menus: a chat's menu starts with New chat in that chat's folder and Space; a Linked Server's chat starts on that Server, in its project there", async () => {
+  const restore = dom.install(), nc = newChatCalls();
+  const remote = chat(5, { id: "studio~t5", name: "Far chat", loc: { id: "studio", name: "Studio", reach: true } });
+  const remoteIn = chat(6, { id: "studio~t6", name: "Far project chat", project: "api", loc: { id: "studio", name: "Studio", reach: true } });
+  const machines = [{ id: "studio", name: "Studio", status: "connected", chats: [] }];
+  const r = await build(baseState({ mode: "desktop", linked: true, switching: true, machines, sessions: [chat(1), chat(2, { cwd: "/w/notes" }), remote, remoteIn], newChat: nc.f,
+    sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient", "c\tt1\ta", "c\tstudio/t5\ta"] } }));
+  try {
+    const rightClick = (name) => rowNamed(r.el, name).dispatchEvent(dom.makeEvent("contextmenu"));
+    rightClick("Chat 1"); assert.equal(menuLabels()[0], "New chat"); click(menuItem("New chat"));
+    rightClick("Chat 2"); click(menuItem("New chat"));
+    rightClick("Far chat"); click(menuItem("New chat"));
+    rightClick("Far project chat"); click(menuItem("New chat"));
+    assert.deepEqual(nc.calls, [["/w/demo-app", { space: "a" }], ["/w/notes", {}], ["", { space: "a", on: "studio" }], ["api", { on: "studio" }]]);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("New chat menus: a chat that is in no listed project keeps its own folder when the server would start a chat there, else it starts in the default folder", async () => {
+  const restore = dom.install(), nc = newChatCalls();
+  const sessions = [chat(1), chat(7, { project: "ghost", cwd: "/w/demo-app/wt" }), chat(8, { cwd: "/elsewhere/x" }), chat(9, { project: "ghost", cwd: "/elsewhere/ghost" })];
+  const r = await build(baseState({ sessions, sidebar: { collapsed: [], order: [] }, newChat: nc.f }));
+  try {
+    const rightClick = (name) => rowNamed(r.el, name).dispatchEvent(dom.makeEvent("contextmenu"));
+    rightClick("Chat 7"); click(menuItem("New chat"));
+    rightClick("Chat 8"); click(menuItem("New chat"));
+    rightClick("Chat 9"); click(menuItem("New chat"));
+    assert.deepEqual(nc.calls, [["/w/demo-app/wt", {}], ["", {}], ["", {}]], "a project that is not listed: the folder inside a listed project is kept; a folder outside every project is not");
   } finally { r.bits.restore(); restore(); }
 });

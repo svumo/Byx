@@ -236,15 +236,18 @@ test("protocol levels and a dropped socket: a Server too new or too old says wha
   assert.deepEqual([list[0].status, M.statusText(list[0])], ["offline", "Version mismatch"]); assert.match(list[0].problem, /Update this app/);
   assert.match(M.startRefusal(list[0]), /Update this app/, "New chat there says the same");
   assert.equal(socks.length, 0, "no socket to a Server this app can't use, and its token is not asked for");
+  assert.equal(pr.session("byx").dropped(), false, "no socket was ever open: waiting for the first one is not a drop");
   answer = hello({ level: C + 1 }); store.retry("byx"); await new Promise((r) => setTimeout(r, 20));
   assert.equal(list[0].status, "connected"); assert.match(list[0].note, /newer version/); assert.equal(list[0].chats.length, 1);
+  const sess = pr.session("byx"); assert.deepEqual([sess.listed(), sess.dropped()], [true, false]);
   // the socket drops: reconnecting (the last copies kept), tried again after each wait, then offline until Retry
   socks.at(-1).emit("close", { code: 1006 }); await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual([list[0].status, list[0].chats.length], ["reconnecting", 1]);
+  assert.deepEqual([sess.listed(), sess.dropped()], [false, true], "the socket that was open went: not connected (New chat says so, not Waiting)");
   global.WebSocket = class { constructor() { throw new Error("no network"); } };
   for (let i = 0; i < L.RECONNECT_MS.length; i++) { assert.equal(timers.length, i + 1, "one wait at a time"); timers[i](); await new Promise((r) => setTimeout(r, 20)); }
   assert.equal(list[0].status, "offline", "given up after the waits: offline, no more timers"); assert.equal(timers.length, L.RECONNECT_MS.length);
-  assert.equal(list[0].chats[0].term, "t1", "the last copy stays");
+  assert.equal(list[0].chats[0].term, "t1", "the last copy stays"); assert.equal(sess.dropped(), true, "still not connected once given up");
   store.stop();
 });
 
@@ -306,4 +309,78 @@ test("review fixes: machine ids never move to another Server; Sync is off again 
   w.refuseShell = "device_removed"; await pr.refresh(B);
   assert.equal(list[0].status, "revoked"); assert.deepEqual(prefs.get(B), { on: false, images: true, backfill: false, ready: false });
   store.stop();
+});
+
+test("startChat on a Linked Server sends the picked account, model and permission mode, only when that Server offers them; plan always wins", async () => {
+  const L = await load("linkedServers.js");
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
+  const sent = [];
+  global.WebSocket = class { constructor() { this.l = {}; setImmediate(() => this.emit("open")); }
+    addEventListener(t, fn) { (this.l[t] = this.l[t] || []).push(fn); } emit(t, ev = {}) { for (const fn of this.l[t] || []) fn(ev); }
+    send(d) { const m = JSON.parse(d); sent.push(m);
+      if (m.type === "hello") this.emit("message", { data: JSON.stringify({ type: "csrf", token: "c1" }) });
+      if (m.type === "v2_term_list") this.emit("message", { data: JSON.stringify({ type: "v2_term_list", terminals: [], accounts: [{ name: "a" }, { name: "b" }, { name: "c", modes: ["plan", "acceptEdits", "auto", "default"] }, { name: "d", modes: ["plan", "default"] }], modes: ["default", "acceptEdits", "auto"] }) });
+      if (m.type === "v2_term_create") this.emit("message", { data: JSON.stringify({ type: "v2_term_created", rid: m.rid, terminal: { id: "t9", name: m.name, cwd: "/srv", project: "~", status: "running" } }) }); }
+    close() {} };
+  const pr = L.createLinkedProvider({ shell, now: () => 42 });
+  pr.start(() => {}); await pr.refresh();
+  const sess = pr.session("byx");
+  assert.equal(sess.listed(), true, "the Server's list has arrived");
+  assert.deepEqual(sess.accounts().map((a) => a.name), ["a", "b", "c", "d"]);
+  const create = async (o) => { sent.length = 0; const r = await pr.startChat("byx", o); assert.equal(r.ok, true, JSON.stringify(r)); return sent.find((m) => m.type === "v2_term_create"); };
+  const ok = await create({ account: "b", model: "opus", permission: "acceptEdits" });
+  assert.deepEqual([ok.account, ok.model, ok.permissionMode], ["b", "opus", "acceptEdits"]);
+  const bad = await create({ account: "zzz", model: "", permission: "bypassPermissions" });
+  assert.ok(!("account" in bad), "an account the Server did not list is not sent"); assert.ok(!("model" in bad), "no model: the Server's default");
+  assert.equal(bad.permissionMode, "default", "a mode the Server does not offer becomes default");
+  const plan = await create({ account: "a", plan: true, permission: "acceptEdits" });
+  assert.equal(plan.permissionMode, "plan"); assert.equal(plan.account, "a");
+  assert.equal((await create({})).permissionMode, "default");
+  assert.equal((await create({ account: "c", permission: "auto" })).permissionMode, "auto", "the Server lists Auto for this account");
+  assert.equal((await create({ account: "d", permission: "auto" })).permissionMode, "default", "its own list decides, not the Server's whole list");
+  assert.equal((await create({ account: "d", plan: true })).permissionMode, "plan");
+  pr.stop();
+});
+
+test("startChat on a Linked Server whose every account lists its modes: a pick that is none of them (or no account) never sends Auto", async () => {
+  const L = await load("linkedServers.js");
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
+  const sent = [];
+  global.WebSocket = class { constructor() { this.l = {}; setImmediate(() => this.emit("open")); }
+    addEventListener(t, fn) { (this.l[t] = this.l[t] || []).push(fn); } emit(t, ev = {}) { for (const fn of this.l[t] || []) fn(ev); }
+    send(d) { const m = JSON.parse(d); sent.push(m);
+      if (m.type === "hello") this.emit("message", { data: JSON.stringify({ type: "csrf", token: "c1" }) });
+      if (m.type === "v2_term_list") this.emit("message", { data: JSON.stringify({ type: "v2_term_list", terminals: [], accounts: [{ name: "c", modes: ["plan", "acceptEdits", "auto", "default"] }, { name: "d", modes: ["plan", "default"] }], modes: ["default", "acceptEdits", "auto"] }) });
+      if (m.type === "v2_term_create") this.emit("message", { data: JSON.stringify({ type: "v2_term_created", rid: m.rid, terminal: { id: "t9", name: m.name, cwd: "/srv", project: "~", status: "running" } }) }); }
+    close() {} };
+  const pr = L.createLinkedProvider({ shell, now: () => 42 });
+  pr.start(() => {}); await pr.refresh();
+  const create = async (o) => { sent.length = 0; const r = await pr.startChat("byx", o); assert.equal(r.ok, true, JSON.stringify(r)); return sent.find((m) => m.type === "v2_term_create"); };
+  assert.equal((await create({ account: "c", permission: "auto" })).permissionMode, "auto", "the picked account lists it");
+  assert.equal((await create({ account: "zzz", permission: "auto" })).permissionMode, "default", "the account is none of the rows: Auto is dropped");
+  assert.equal((await create({ permission: "auto" })).permissionMode, "default", "no account given: Auto is dropped");
+  assert.equal((await create({ permission: "acceptEdits" })).permissionMode, "acceptEdits", "the rest of the Server's list still applies");
+  pr.stop();
+});
+
+test("New chat's remembered picks go with the link: unlinking a Server, or a list that no longer has it, removes its picks (and old keys made by machine id); the others stay", async () => {
+  const L = await load("linkedServers.js"), C = await import(new URL("../web/src/lib/remoteChoices.js", "file://" + __filename).href);
+  const { w, shell } = world(), A = "https://byx.example.ts.net", B = "https://byx.other.example.ts.net";
+  w.servers = [{ origin: A, name: "byx", state: "linked", since: 1, code: null }, { origin: B, name: "byx", state: "linked", since: 2, code: null }];
+  const mem = { [C.remoteKey(A)]: "{\"account\":\"a\"}", [C.remoteKey(B)]: "{\"account\":\"b\"}", "byx.v2.newChatRemote.byx": "{}", "byx.v2.newChatRemote.byx-2": "{}", "byx.v2.unrelated": "1" };
+  const prev = globalThis.localStorage;
+  globalThis.localStorage = { get length() { return Object.keys(mem).length; }, key: (i) => Object.keys(mem)[i] ?? null, getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+  try {
+    global.fetch = async () => json(500, { ok: false });
+    const pr = L.createLinkedProvider({ shell, now: () => 42, setTimer: () => 0, clearTimer: () => {} });
+    await pr.refresh();
+    assert.deepEqual(Object.keys(mem).sort(), [C.remoteKey(A), C.remoteKey(B), "byx.v2.unrelated"].sort(), "both Servers are linked: their picks stay; the keys by machine id are gone");
+    await pr.unlink(B);
+    assert.ok(!(C.remoteKey(B) in mem) && C.remoteKey(A) in mem, "unlinked: its picks are removed, the other Server's stay");
+    mem[C.remoteKey(B)] = "{}"; w.servers = w.servers.filter((s) => s.origin === A); await pr.refresh();
+    assert.ok(!(C.remoteKey(B) in mem), "a Server the list no longer has: no picks kept");
+    assert.equal(mem["byx.v2.unrelated"], "1");
+  } finally { if (prev) globalThis.localStorage = prev; else delete globalThis.localStorage; }
 });

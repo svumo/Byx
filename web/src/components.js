@@ -2,7 +2,7 @@
 import { h } from "./lib/dom.js";
 import { icon } from "./lib/icons.js";
 import { meterLevel } from "./lib/group.js";
-import { createArms } from "./lib/armed.js";
+import { createArms, ARM_MS } from "./lib/armed.js";
 
 /** status: running | idle | needs | failed | stopped */
 export const statusDot = (status, title) => h("span", { class: "dot dot--" + status, title: title || status, role: "img", "aria-label": status });
@@ -105,22 +105,57 @@ export function armedButton({ label, confirmLabel = "Confirm", onConfirm, varian
 }
 
 /** The sidebar toggle for the chat screens, shown at every width: takes the left side away for room (a phone: closes the drawer) and brings it back. Ctrl+\ does the same (app.js). */
-export const sidebarToggle = () => h("button", { class: "iconbtn sb-toggle", type: "button", "aria-label": "Hide or show the sidebar", title: "Hide or show the sidebar (Ctrl+\\)", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("sidebar", 19));
+export const sidebarToggle = () => h("button", { class: "iconbtn sb-toggle", type: "button", "data-sb-btn": "Hide or show the sidebar", "aria-label": "Hide or show the sidebar", title: "Hide or show the sidebar (Ctrl+\\)", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("sidebar", 19));
 /** The hamburger in every page header: opens the drawer on a phone, brings the sidebar back on a desktop (app.js listens for byx:sidebar). Hidden above 899px by .only-narrow unless the sidebar is folded. */
-export const menuButton = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("menu", 20));
+export const menuButton = () => h("button", { class: "iconbtn only-narrow", type: "button", "data-sb-btn": "Open sidebar", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("menu", 20));
 /**
  * The page header every screen shares. topbar(title, ...trailing): the menu button, the title, then anything trailing (a .grow spacer goes before them).
  * topbar({ title, sub, subTitle }, ...actions): the redesign's page header [.hd] (spec 5.6.16): title (16/600), optional sub line (subTitle: its tooltip), actions at the end, sticky with a hairline;
  * the menu button comes first on narrow widths. The string form keeps today's .chat-head until each screen's ticket moves over (build choice).
  */
+// The way back to the chat you were in, on every page that is not a chat (Fleet, Library, Settings...): "← its title", muted, where the title sits. app.js says which chat.
+let backChat = () => null;
+/** fn() -> { href, title } of the chat to go back to, or null. */
+export function setBackChat(fn) { backChat = fn; }
+function backChatLink() {
+  const t = h("span", { class: "hd-backchat-t" }), a = h("a", { class: "hd-backchat", "aria-keyshortcuts": "Alt+ArrowLeft" }, h("span", { class: "hd-backchat-a", "aria-hidden": "true" }, "\u2190"), t);
+  const row = h("div", { class: "hd-backrow" }, a);      // its own line above the title, on every page
+  paintBack(a, backChat());
+  return row;
+}
+function paintBack(a, c) {
+  if (a.parentElement) a.parentElement.hidden = !c;
+  a.hidden = !c; if (!c) return;
+  a.setAttribute("href", c.href); a.title = "Back to " + c.title + " (Alt+\u2190)"; a.setAttribute("aria-label", "Back to " + c.title);
+  const t = a.querySelector(".hd-backchat-t"); if (t && t.textContent !== c.title) t.textContent = c.title;
+}
+/** Bring every page header's back link up to date (pages are built once and kept). */
+export function refreshBackChat(root = document) { const c = backChat(); for (const a of root.querySelectorAll(".hd-backchat")) paintBack(a, c); }
+/**
+ * The update ring on the button that opens the sidebar (app.js: while the sidebar is folded, or the narrow window's drawer is closed, and a newer desktop app version is waiting). The ring
+ * itself is CSS on the app element (.app--ring-btn); this adds the words to the button's accessible name, and lets only the first visible one ring (a split view has
+ * several chat headers: ring-skip hides the others'). word: "version 2.3.0 is ready", or "" to take it all away. Headers are built once and kept, so app.js calls it after each draw.
+ */
+export function refreshUpdateRing(root = document, word = "") {
+  let first = true;
+  for (const b of root.querySelectorAll("[data-sb-btn]")) {
+    const shown = typeof b.getClientRects !== "function" || b.getClientRects().length > 0;
+    const on = !!word && shown && first;
+    if (on) first = false;
+    const base = b.getAttribute("data-sb-btn") || "";
+    const label = on ? base + ". What's new: " + word : base;
+    if (b.getAttribute("aria-label") !== label) b.setAttribute("aria-label", label);
+    b.classList.toggle("ring-skip", !!word && shown && !on);
+  }
+}
 export function topbar(title, ...trailing) {
   const rest = trailing.filter(Boolean);
   if (title && typeof title === "object" && !title.nodeType) {
     const back = title.back ? h("a", { class: "iconbtn hd-back", href: title.back.href, "aria-label": title.back.label, title: title.back.label }, icon("chevron", 16)) : null;      // a sub-page's way back (the chevron turned left, as the panel's own back)
-    return h("header", { class: "hd" }, menuButton(), back, h("div", { class: "hd-t" }, h("h2", null, title.title), title.sub ? h("span", { class: "sub", title: title.subTitle }, title.sub) : null),
+    return h("header", { class: "hd" }, menuButton(), back, backChatLink(), h("div", { class: "hd-t" }, h("h2", null, title.title), title.sub ? h("span", { class: "sub", title: title.subTitle }, title.sub) : null),
       rest.length ? h("div", { class: "acts" }, ...rest) : null);
   }
-  return h("header", { class: "chat-head" }, menuButton(), h("div", { class: "chat-title" }, h("b", null, title)), ...(rest.length ? [h("span", { class: "grow" }), ...rest] : []));
+  return h("header", { class: "chat-head" }, menuButton(), backChatLink(), h("div", { class: "chat-title" }, h("b", null, title)), ...(rest.length ? [h("span", { class: "grow" }), ...rest] : []));
 }
 
 // ---- Status and labels (spec 5.6.3, 5.6.4) ----
@@ -309,16 +344,16 @@ export function closeMenu(back = false) {
   const f = openMenu; if (!f) return;
   openMenu = null; f.el.remove(); document.removeEventListener("pointerdown", f.away, true); dropLayer(f.layer);
   if (f.onClose) f.onClose();
-  if (back || (document.activeElement && (document.activeElement === document.body || !document.body.contains(document.activeElement)))) refocus(f.anchor);
+  if (back || (document.activeElement && (document.activeElement === document.body || !document.body.contains(document.activeElement)))) refocus((typeof f.back === "function" ? f.back() : f.back) || f.anchor);
 }
-function float(anchor, el, { onClose, keys, at } = {}) {
+function float(anchor, el, { onClose, keys, at, back } = {}) {
   closeMenu();
   document.body.append(el);
   place(anchor, el, at);
   const away = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
   const layer = { key: (e) => { if (e.key === "Escape") { stopKey(e); closeMenu(true); } else if (keys) keys(e); } };
   document.addEventListener("pointerdown", away, true); pushLayer(layer);
-  openMenu = { el, away, layer, anchor, onClose };
+  openMenu = { el, away, layer, anchor, onClose, back };
 }
 
 const labelText = (l) => (Array.isArray(l) ? l.map(labelText).join("") : l && l.nodeType ? l.textContent : String(l == null ? "" : l)).trim();
@@ -344,27 +379,35 @@ function listKeys(el, typeahead) {
 }
 /**
  * Popover menu anchored to an element. items: [{ label, value, hint, dot, selected, disabled }], { title } headings or { note } sentences (not focusable).
+ * icon: a named icon (lib/icons.js) before the label. arm: the words an item shows after a first press; only the second press picks it.
  * A check item ({ check: true | false }) is a menuitemcheckbox with the picker's check mark (.menu-ck); with keep it stays open and flips in place (item.check
  * is the new state when onPick runs), so several can be changed in one go.
  * onPick(item) runs after the menu closes (or, for a keep item, after it flips). Arrows, Home/End and Enter move and pick; Escape closes and gives focus back to the anchor.
  * opts.at: { x, y }: open at that point (a right click or a long press); focus still goes back to the anchor.
+ * opts.back: the element (or a function that gives it, looked up when the menu closes) that gets the focus back when the anchor itself cannot hold it.
  */
-export function menu(anchor, items, onPick, { at } = {}) {
+export function menu(anchor, items, onPick, { at, back } = {}) {
   const el = h("div", { class: "menu", role: "menu" });
   for (const it of items) {
     if (it.title) { el.append(h("div", { class: "menu-title" }, it.title)); continue; }
     if (it.note) { el.append(h("div", { class: "menu-note" }, it.note)); continue; }
     const isCk = typeof it.check === "boolean", ck = isCk ? h("span", { class: "menu-ck", "aria-hidden": "true" }, it.check ? icon("check", 14) : null) : null;
+    const label = h("span", { class: "menu-l" }, it.label), arms = it.arm ? createArms() : null;
     const b = h("button", { type: "button", role: isCk ? "menuitemcheckbox" : "menuitem", class: it.cls || null, "aria-checked": isCk ? String(it.check) : null, "aria-selected": it.selected ? "true" : null, disabled: it.disabled ? true : null,
       onClick: () => {
         if (it.disabled) return;
+        if (it.arm && !arms.armed("x")) {      // two presses (lib/armed.js): the first only arms it, the menu stays
+          arms.arm("x"); b.classList.add("menu-armed"); label.textContent = it.arm;
+          setTimeout(() => { if (!arms.armed("x")) { b.classList.remove("menu-armed"); label.textContent = it.label; } }, ARM_MS + 50);
+          return;
+        }
         if (isCk && it.keep) { it.check = !it.check; b.setAttribute("aria-checked", String(it.check)); ck.textContent = ""; if (it.check) ck.append(icon("check", 14)); onPick(it); return; }
         closeMenu(true); onPick(it);
       } },
-      ck, it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, h("span", { class: "menu-l" }, it.label), it.hint ? h("small", null, it.hint) : null);
+      ck, it.icon ? icon(it.icon, 15) : null, it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, label, it.hint ? h("small", null, it.hint) : null);
     el.append(b);
   }
-  float(anchor, el, { keys: listKeys(el, false), at });
+  float(anchor, el, { keys: listKeys(el, false), at, back });
   const first = el.querySelector('[role="menuitem"][aria-selected="true"]') || [...el.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')].find((n) => !n.disabled);
   if (first) first.focus({ preventScroll: true });
   return el;

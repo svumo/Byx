@@ -3,7 +3,7 @@
 //   its own route, #/settings/<sec> (#/settings is General). At 899 px and below the nav is a horizontal row of tabs without the group labels (settings.css).
 //   Byx Desktop, nothing linked and the Link card not dismissed: the "Link your Server" card under General, with its own dismiss (the sidebar card's key).
 //   Sections: General (ui/settingsGeneral.js), Accounts (ui/logins.js), Project folders (ui/settingsProjects.js), Shared setup (ui/sharedSetup.js), Other providers (ui/providers.js),
-//   Notifications (ui/notifyControl.js); Connections: Servers on Byx Desktop (ui/linkedServers.js), Server usage on the Web console (ui/usage.js, live only while open);
+//   Notifications (ui/notifyControl.js, and the Sound group under it, ui/soundControl.js); Connections: Servers on Byx Desktop (ui/linkedServers.js), Server usage on the Web console (ui/usage.js, live only while open);
 //   Safety: Sign-in and security, Approvals and audit (ui/security.js: the old Security page's parts; #/security opens Approvals and audit); About: Updates.
 // Each section is one persistent element (a half-typed form survives a redraw); only the one on screen is updated, so a section loads its data when it is opened.
 import { h } from "../lib/dom.js";
@@ -20,6 +20,7 @@ import { createLogins } from "./logins.js";
 import { createSharedSetup } from "./sharedSetup.js";
 import { createProviders } from "./providers.js";
 import { createNotifyControl } from "./notifyControl.js";
+import { createSoundControl } from "./soundControl.js";
 import { createLinkedServers } from "./linkedServers.js";
 import { createSecurity } from "./security.js";
 import { createUsage } from "./usage.js";
@@ -32,8 +33,9 @@ import { createProjectFolders } from "./settingsProjects.js";
 // serverRows: a private build's rows under each Linked Server (ui/linkedServers.js); public Byx passes none.
 // extras: Byx Desktop's per-Server switch for a Server's extra features (ui/linkedServers.js extras; app.js), else null.
 // onProjects(list): the project list after Settings › Project folders changed it (app.js puts it in the store).
+// updates: the update notice (lib/updateNotice.js; Byx Desktop only): the Updates section's switch for the automatic check.
 // panelTabs: { tp, existing } (app.js): the Panel tabs card under General (ui/settingsPanelTabs.js), which tabs a new chat shows; none = no card.
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null, onProjects = () => {} }) {
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null, onProjects = () => {}, updates: updateNotice = null }) {
   const navEl = h("nav", { class: "snav", "aria-label": "Settings sections" });
   const slot = h("div", { class: "set-slot" }), linkSlot = h("div", { class: "set-linkslot" });
   const main = h("div", { class: "set-main" }, slot, linkSlot);
@@ -49,6 +51,8 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const shared = createSharedSetup();                                               // one setup for all of the accounts: v2/shared-setup.js
   const providers = createProviders({ onChanged: onAccountsChanged });              // other providers: v2/custom-providers.js
   const notify = createNotifyControl({ getGate: () => gate });
+  const sound = createSoundControl();                                               // an optional chime when a chat finishes: this device only (lib/doneSound.js)
+  const notifyEl = h("div", { class: "set-notify" }, notify.el, sound.el);
   // Byx Desktop only: Link a Server and the Linked Servers (ui/linkedServers.js, R18 redraws it); a Server's own console has none
   const modeAtStart = (fixedMode || transportMode()) === "desktop" ? "desktop" : "server";
   let lastSt = /** @type {any} */ (null);
@@ -56,7 +60,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const security = createSecurity({ mode: modeAtStart, links: () => (links ? links.provider.entries().map((e) => ({ name: e.name || "", origin: e.origin, state: e.state })) : []), on: (cap) => featureOn(cap, gate) });
   const usage = modeAtStart === "server" && ws && bus ? createUsage({ ws, bus, ...(nav ? { nav } : {}) }) : null;      // Server usage: the Web console only (spec 2)
   let version = "", helloAsked = false;
-  const updates = createUpdates({ mode: modeAtStart, getVersion: () => version });
+  const updates = createUpdates({ mode: modeAtStart, getVersion: () => version, notice: updateNotice });
   const switchSec = switching ? h("div", { class: "grp" }, h("h3", null, "Servers in the sidebar"),
     card([item("Show Servers in the sidebar (preview)", "The sidebar lists This computer and the Servers this app is linked to, and New chat can pick where a chat runs.", switchEl({ checked: switching.get(), label: "Show Linked Servers in the sidebar", onChange: (v) => switching.set(v) }))], { list: true })) : null;
   const servers = linked ? { el: h("div", { class: "set-servers" }, linked.el, ...(switchSec ? [switchSec] : [])), update() { linked.update(); } } : null;
@@ -65,10 +69,10 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const SECTIONS = {
     general: { el: generalEl, update(st) { general.update(st); if (ptabs) ptabs.update(); if (Date.now() - lastApp > 4000) { lastApp = Date.now(); general.refresh(); } } },
     accounts: { el: logins.el, update() { logins.update(); } },
-    projects: { el: folders.el, update() { folders.update(); } },
+    projects: { el: folders.el, update() { folders.update(); }, hide() { folders.hide(); } },
     shared: { el: shared.el, update() { shared.update(); } },
     providers: { el: providers.el, update() { providers.update(); } },
-    notify: { el: notify.el, update() { if (Date.now() - lastNotify > 4000) { lastNotify = Date.now(); notify.refresh(true); } } },      // checked at most every 4 s
+    notify: { el: notifyEl, update() { if (Date.now() - lastNotify > 4000) { lastNotify = Date.now(); notify.refresh(true); } } },      // checked at most every 4 s
     ...(servers ? { servers } : {}),
     ...(usage ? { usage } : {}),
     security: security.signIn,

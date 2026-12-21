@@ -133,48 +133,16 @@ test("chats are never reordered by hand: their rows follow the filter (by recent
 test("sections: a section's head is dragged onto another head (mouse), above or below; buttons inside the head stay buttons", async (t) => {
   const r = await build(t, baseState());
   const head = (id) => r.el.querySelector(".sb-sec--" + id);
-  drag(head("projects"), head("machines"));
-  assert.deepEqual(r.calls.at(-1).sectionOrder.slice(0, 3), ["projects", "servers", "recent"]);
+  drag(head("projects"), head("recent"));
+  assert.deepEqual(r.calls.at(-1).sectionOrder.filter((x) => x === "projects" || x === "recent"), ["projects", "recent"]);
   drag(head("projects"), head("recent"), { after: true });
-  assert.deepEqual(r.calls.at(-1).sectionOrder.slice(0, 3), ["servers", "recent", "projects"]);
+  assert.deepEqual(r.calls.at(-1).sectionOrder.filter((x) => x === "projects" || x === "recent"), ["recent", "projects"]);
   const n = r.calls.length;
-  drag(r.el.querySelector(".sb-sec--projects .sb-live"), head("machines"));
+  drag(r.el.querySelector(".sb-sec--projects .sb-live"), head("recent"));
   assert.equal(r.calls.length, n, "a press on Live only never moves the section");
 });
 
-const SERVERS = [{ alias: "build-box" }, { alias: "lab-a" }, { alias: "lab-b" }];
-const srv = (el, alias) => el.querySelectorAll(".srv-row").find((x) => x.querySelector(".srv-t").textContent === alias);
-const srvOrder = (el) => el.querySelectorAll(".sb-block--servers .srv-t, .sb-block--servers .srv-hid-t").map((x) => x.textContent);
-
-test("Machines: SSH hosts and This machine move above or below each other, into a folder by its head, and folders move too; the order is saved", async (t) => {
-  const r = await build(t, baseState({ servers: SERVERS }));
-  assert.deepEqual(srvOrder(r.el), ["This machine", "build-box", "lab-a", "lab-b"]);
-  drag(srv(r.el, "lab-b"), srv(r.el, "build-box"));
-  assert.deepEqual(srvOrder(r.el), ["This machine", "lab-b", "build-box", "lab-a"]);
-  drag(r.el.querySelector(".srv--home"), srv(r.el, "lab-a"), { after: true });
-  assert.deepEqual(srvOrder(r.el), ["lab-b", "build-box", "lab-a", "This machine"], "This machine below the last host");
-  assert.ok(Array.isArray(r.get().sidebar.serverOrder) && r.get().sidebar.serverOrder.length, "saved in the sidebar layout (serverOrder)");
-  r.sb.draw({ ...r.get(), sidebar: { ...r.get().sidebar, serverFolders: ["Lab"] } });
-  const cur = r.get(); r.calls.length = 0;
-  const { addFolder } = await lib("lib/sidebarPrefs.js");
-  const withFolder = { ...cur, sidebar: { ...cur.sidebar, ...addFolder(cur.sidebar, "Lab") } };
-  const r2 = await build(t, withFolder);
-  const folder = () => r2.el.querySelector(".srv-folder");
-  drag(srv(r2.el, "lab-a"), folder());
-  assert.ok((r2.get().sidebar.serverIn || []).includes("lab-a=Lab"), "dropped on the folder's head: into the folder");
-  drag(folder(), srv(r2.el, "lab-b"));
-  const order = srvOrder(r2.el); assert.ok(order.indexOf("Lab") < order.indexOf("lab-b"), "the folder moved above lab-b: " + order.join(","));
-  const n = r2.calls.length; drag(folder(), srv(r2.el, "lab-a")); assert.equal(r2.calls.length, n, "a folder never lands inside itself");
-});
-
-test("Machines: Linked Servers (Byx Desktop) are dragged into the person's order, saved as machineOrder, and the server keeps it", async (t) => {
-  const m = (id, name) => ({ id, name, status: "connected", baseUrl: "", level: 1, minLevel: 1, version: "1", lastSeen: NOW, sync: { on: false, images: true, waiting: 0, records: 0, lastAt: 0 }, sshHosts: [], chats: [] });
-  const r = await build(t, baseState({ mode: "desktop", switching: true, machines: [m("s1", "Studio"), m("s2", "Build box"), m("s3", "Pi lab")] }));
-  const linked = () => r.el.querySelectorAll(".srv-mrow");
-  const nm = () => linked().map((x) => x.querySelector(".srv-t").textContent);
-  assert.deepEqual(nm(), ["Studio", "Build box", "Pi lab"]);
-  drag(linked()[2], linked()[0]);
-  assert.deepEqual(r.calls.at(-1).machineOrder, ["s3", "s1", "s2"]); assert.deepEqual(nm(), ["Pi lab", "Studio", "Build box"]);
+test("Machines: the person's Linked Server order (machineOrder) orders the machines, and the server keeps it", async (t) => {
   const { orderMachines } = await lib("ui/sidebarMachines.js");
   assert.deepEqual(orderMachines([{ id: "a" }, { id: "b" }, { id: "c" }], ["c", "gone"]).map((x) => x.id), ["c", "a", "b"]);
   const S = require("../v2/settings");

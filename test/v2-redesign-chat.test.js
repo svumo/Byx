@@ -43,7 +43,7 @@ async function header(t, sum, o = {}) {
 const btnByText = (el, re) => all(el, "button").find((b) => re.test(text(b)));
 
 for (const status of ["idle", "running", "needs_you", "failed", "stopped", "starting"]) {
-  test("desktop header (" + status + "): project square, title, project, account chip, model and mode tags, status, Stop only while running, Split, Details", async (t) => {
+  test("desktop header (" + status + "): project square, title, project, account chip, status, Stop only while running, Split, pane toggle", async (t) => {
     const opens = [];
     const { head, tabsBar, counts } = await header(t, { ...SUM, status }, { opens });
     assert.ok(head.classList.contains("chd"), "the desktop header class");
@@ -53,14 +53,14 @@ for (const status of ["idle", "running", "needs_you", "failed", "stopped", "star
     assert.ok(acct, "the account chip"); assert.equal(acct.getAttribute("aria-haspopup"), "menu"); assert.match(text(acct), /alice/);
     acct.click(); assert.equal(opens.length, 1, "it opens the carry-on menu");
     const tags = all(head, ".tag").map(text);
-    assert.ok(tags.some((x) => /Opus/i.test(x)), "model tag: " + tags); assert.ok(tags.includes("Asks first"), "mode tag: " + tags);
+    assert.ok(!tags.some((x) => /Opus/i.test(x)) && !tags.includes("Asks first"), "no model or mode tag (the composer's chips show them): " + tags);
     const pill = head.querySelector(".pill");
     assert.match(text(pill), status === "running" ? /^Running/ : { idle: /^Idle$/, needs_you: /^Needs you$/, failed: /^Failed$/, stopped: /^Stopped$/, starting: /^Starting$/ }[status]);
     const stop = btnByText(head, /^Stop/);
     if (status === "running") { assert.ok(stop, "Stop while running"); assert.match(stop.textContent, /Esc/); assert.equal(stop.getAttribute("aria-keyshortcuts"), "Escape"); }
     else assert.equal(stop, undefined, "no Stop when not running");
     btnByText(head, /^Split$/).click(); assert.equal(counts().splits, 1);
-    const det = btnByText(head, /^Details$/); assert.ok(det); assert.equal(det.getAttribute("aria-expanded"), "false"); det.click(); assert.equal(counts().toggles, 1);
+    const det = head.querySelector(".chd-panel"); assert.ok(det); assert.equal(head.childNodes[head.childNodes.length - 1], det, "the pane toggle is last, at the far right"); assert.equal(det.getAttribute("aria-expanded"), "false"); assert.equal(det.getAttribute("aria-label"), "Show details"); det.click(); assert.equal(counts().toggles, 1);
     assert.doesNotMatch(text(head), /context|\$\d/, "context and cost are in the Context tab, not the header");
     assert.equal(all(head, "[role=meter]").length, 0, "no meter in the header");
     assert.equal(tabsBar.hidden, false, "the tab list strip shows on a desktop");
@@ -69,9 +69,9 @@ for (const status of ["idle", "running", "needs_you", "failed", "stopped", "star
   });
 }
 
-test("desktop header: Hide details while the panel shows; account unknown is a plain tag", async (t) => {
+test("desktop header: the pane toggle says Hide details while the panel shows; account unknown is a plain tag", async (t) => {
   const { head } = await header(t, { ...SUM, account: "" }, { det: true });
-  const det = btnByText(head, /^Hide details$/); assert.ok(det); assert.equal(det.getAttribute("aria-expanded"), "true");
+  const det = head.querySelector(".chd-panel"); assert.ok(det); assert.equal(det.getAttribute("aria-label"), "Hide details"); assert.equal(det.getAttribute("aria-expanded"), "true");
   assert.equal(head.querySelector(".chd-acct"), null); assert.ok(all(head, ".tag").some((x) => text(x) === "account unknown"));
 });
 

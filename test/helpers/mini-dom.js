@@ -34,6 +34,7 @@ class Elem {
   get id() { return this.attributes.get("id") || ""; }
   get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
   get firstChild() { return this.childNodes[0] || null; }
+  get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
   get hidden() { return this.attributes.has("hidden"); }
   set hidden(v) { if (v) this.attributes.set("hidden", ""); else this.attributes.delete("hidden"); }
   setAttribute(k, v) { if (k === "disabled") this.disabled = true; this.attributes.set(String(k), String(v)); }
@@ -54,6 +55,7 @@ class Elem {
   get nextSibling() { const p = this.parentNode; if (!p) return null; const i = p.childNodes.indexOf(this); return p.childNodes[i + 1] || null; }
   prepend(...kids) { const cur = this.childNodes.slice(); this.childNodes = []; this.append(...kids); for (const c of cur) this.childNodes.push(c); }
   remove() { if (this.parentNode) this.parentNode._drop(this); }
+  replaceWith(n) { const p = this.parentNode; if (!p) return; p.insertBefore(n, this); p._drop(this); }
   contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
   get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
   set textContent(v) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; if (v !== "" && v != null) this._add(new Text(v)); }
@@ -71,6 +73,7 @@ class Elem {
   getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   get offsetHeight() { return 0; } get offsetWidth() { return 0; }
   matches(sel) { return sel.split(",").some((s) => matchChain(this, s.trim().split(/\s+/))); }
+  closest(sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; }
   querySelectorAll(sel) { const out = []; walk(this, (n) => { if (n !== this && n.matches(sel)) out.push(n); }); return out; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 }

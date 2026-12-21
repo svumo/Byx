@@ -26,15 +26,15 @@ import { visibleChats, termKey } from "./archive.js";
  */
 /**
  * @typedef {{ id: string, name: string, baseUrl: string, status: MachineStatus, level: number, minLevel: number, version: string, features: string[], problem: string, note: string,
- *   lastSeen: number, sync: SyncState, sshHosts: string[], projects: string[], colors: Record<string, string>, chats: RemoteChat[], archived: string[] }} Machine
+ *   lastSeen: number, sync: SyncState, sshHosts: string[], projects: string[], colors: Record<string, string>, chats: RemoteChat[], archived: string[], tree?: string[] | null }} Machine
  * colors: the project colours its Server shows, by project name ("#rrggbb"; lib/linkedServers.js serverColors), read when the link connects. chats: newest activity first; archived: the terminal chats ("t:<terminal id>") the Server's own console has archived, which its Chats leaves out (remoteRows does too)
  */
 /**
  * Where the machines come from. start(push) hands over the whole list now and whenever it changes; stop() ends that. retry, setSync and setImages are asks,
  * answered by a push. startChat starts a chat on that Server (the made-up provider has none: see startRefusal) and answers with the Server's terminal id.
- * @typedef {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[] }} StartAsk
+ * @typedef {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[], account?: string, model?: string, permission?: string }} StartAsk
  * @typedef {{ start(push: (list: unknown[]) => void): void, stop(): void, retry?(id: string): void, setSync?(id: string, on: boolean, o?: { backfill?: boolean }): void, setImages?(id: string, on: boolean): void, resumeSync?(id: string): void,
- *   startChat?(id: string, o: StartAsk): Promise<{ ok: true, term: string } | { ok: false, error: string }>, session?(id: string): any }} MachineProvider
+ *   startChat?(id: string, o: StartAsk): Promise<{ ok: true, term: string } | { ok: false, error: string }>, session?(id: string): any, saveTree?(id: string, entries: string[]): Promise<boolean> }} MachineProvider
  */
 
 export const LOCAL_ID = "local";                          // This computer: never a Linked Server's id
@@ -114,6 +114,7 @@ export function normalizeMachine(m) {
     level: num(m.level), minLevel: num(m.minLevel), version: str(m.version, 40), features: names(m.features, 20, 40), problem: str(m.problem, 400), note: str(m.note, 400), lastSeen: num(m.lastSeen),
     sync: { on: s.on === true, images: s.images !== false, backfill: s.backfill === true, ready: s.ready !== false, state: s.on !== true ? "off" : SYNC_MARKS.includes(s.state) && s.state !== "off" ? s.state : "synced", reason: str(s.reason, 400), waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) }, sshHosts: ssh, projects: names(m.projects, MAX_PROJECTS, 80), colors: normalizeColors(m.colors), chats,
     archived: Array.isArray(m.archived) ? m.archived.filter((/** @type {unknown} */ k) => typeof k === "string" && ARCHIVED_RE.test(k)).slice(-MAX_ARCHIVED) : [],
+    tree: Array.isArray(m.tree) ? m.tree.filter((/** @type {unknown} */ k) => typeof k === "string" && k.length <= 300).slice(0, 500) : null,      // Fleet's machine tree as that Server keeps it (null: not read, or none there)
   };
 }
 
@@ -327,6 +328,8 @@ export function createMachines({ provider, onChange }) {
     setSync(id, v, o = {}) { if (on && provider && provider.setSync && machineOf(list, id)) provider.setSync(id, !!v, { backfill: !!(o && o.backfill) }); },
     /** @param {string} id */
     resumeSync(id) { if (on && provider && provider.resumeSync && machineOf(list, id)) provider.resumeSync(id); },
+    /** Fleet's machine tree, kept on that Server (lib/fleetTree.js writeTree). Resolves true when the Server took it. @param {string} id @param {string[]} entries */
+    saveTree(id, entries) { return on && provider && typeof provider.saveTree === "function" && machineOf(list, id) ? provider.saveTree(id, entries) : Promise.resolve(false); },
     /** @param {string} id @param {boolean} v */
     setImages(id, v) { if (on && provider && provider.setImages && machineOf(list, id)) provider.setImages(id, !!v); },
     /**

@@ -49,6 +49,7 @@ a.li.nc-pu:only-child { border-radius: 12px; }
 .fracc-who { color: var(--tx3); margin-left: 6px; overflow-wrap: anywhere; }
 .fracc-found { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex-basis: 100%; }
 .fr-again { align-items: center; }
+.fr-projects { display: grid; gap: 10px; min-width: 0; }
 
 /* ---- folder sheet ("Choose where to work") */
 .fp-sheet .sheet-body { display: grid; gap: 10px; }

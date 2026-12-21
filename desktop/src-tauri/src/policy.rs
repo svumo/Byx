@@ -94,9 +94,10 @@ pub fn is_app_url(scheme: &str, host: Option<&str>) -> bool {
 /// check_command_list, the capability test below); a release build enforces the list through the permissions made at build time. build.rs generates a permission for each (AppManifest::commands), the main capability grants
 /// exactly these, and the isolation app (desktop/isolation) passes no other command name on. main.rs registers the same set.
 /// open_notify_settings: Settings › Notifications' button that opens the OS's own notification settings (notify_settings_url; a fixed address, no argument).
+/// pick_folder: Browse… for a project folder, the OS's own folder dialog (no argument; only the chosen path comes back).
 /// The last six are the Linked Servers' (linked.rs): the list, pairing, its status, a 15-minute token, the 30-day re-confirm, unlink.
 #[cfg(any(debug_assertions, test))]
-pub const COMMANDS: [&str; 12] = ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"];
+pub const COMMANDS: [&str; 16] = ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "pick_folder", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink", "update_status", "install_update", "set_update_check"];
 
 /// What the window's own title bar may ask of its window (window_control; the window has no OS frame): the three buttons and dragging. Nothing else.
 pub const WINDOW_ACTIONS: [&str; 4] = ["minimize", "toggle_maximize", "close", "drag"];
@@ -398,6 +399,34 @@ pub fn offer_is_newer(installed: &str, offered: &str) -> bool {
         (Some(i), Some(o)) => (o.major, o.minor, o.patch, &o.pre) > (i.major, i.minor, i.patch, &i.pre),
         _ => false,
     }
+}
+
+/// How long after the last automatic update check (a failed one counts) the next one may run: 6 hours, in seconds.
+pub const UPDATE_CHECK_EVERY: u64 = 6 * 60 * 60;
+
+/// Whether the automatic update check may ask the update channel now (update.rs). on: the Settings switch. last_try / now: wall-clock seconds; None
+/// is "not tried since Byx started" (so every start checks once). A try that failed counts like one that worked. A clock set back (now before
+/// last_try) is due, so it cannot block the checks until the old time comes round again.
+pub fn update_check_due(on: bool, last_try: Option<u64>, now: u64) -> bool {
+    if !on { return false; }
+    match last_try {
+        None => true,
+        Some(t) => now < t || now - t >= UPDATE_CHECK_EVERY,
+    }
+}
+
+/// The most of an update's notes the window is given.
+pub const UPDATE_NOTES_MAX: usize = 300;
+
+/// The release notes from the update channel (latest.json "notes"), made safe to show: they are not covered by the download's signature, so they
+/// are only ever text. Control characters and line breaks become spaces, the ends are trimmed, and at most UPDATE_NOTES_MAX characters are kept (cut on
+/// a character boundary). The old generated text, which holds only the version and a link ("Byx Desktop 2.1.0: https://github.com/..."), says nothing and is empty.
+pub fn update_notes(raw: &str) -> String {
+    let flat: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let flat = flat.trim();
+    let words: Vec<&str> = flat.split_whitespace().collect();
+    if words.len() == 4 && words[0] == "Byx" && words[1] == "Desktop" && words[3].starts_with("https://") { return String::new(); }
+    flat.chars().take(UPDATE_NOTES_MAX).collect::<String>().trim_end().to_string()
 }
 
 /// The engine asking its shell for a Sync token (sync-desktop.js createShellTokens): { type: "desktop_sync_token_need", rid, origin, fresh }.
@@ -814,8 +843,43 @@ mod tests {
 
     #[test]
     fn the_allow_list() {
-        assert_eq!(COMMANDS, ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"]);
+        assert_eq!(COMMANDS, ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "pick_folder", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink", "update_status", "install_update", "set_update_check"]);
         assert_eq!(WINDOW_ACTIONS, ["minimize", "toggle_maximize", "close", "drag"]);
+    }
+
+    #[test]
+    fn the_automatic_update_check_is_due_on_first_start_and_every_six_hours() {
+        const H: u64 = 3600;
+        assert!(update_check_due(true, None, 1_000), "first start");
+        assert!(!update_check_due(false, None, 1_000), "switched off: never");
+        assert!(!update_check_due(false, Some(0), 100 * H), "switched off: never, however long ago");
+        assert!(!update_check_due(true, Some(1_000), 1_000), "just tried");
+        assert!(!update_check_due(true, Some(1_000), 1_000 + 6 * H - 1), "under 6 hours (a failed try waits as long as a good one)");
+        assert!(update_check_due(true, Some(1_000), 1_000 + 6 * H), "at 6 hours");
+        assert!(update_check_due(true, Some(1_000), 1_000 + 50 * H), "long after");
+        assert!(update_check_due(true, Some(100_000), 99_999), "the clock was set back: due, never blocked for good");
+        assert!(update_check_due(true, Some(u64::MAX), 5), "a last try far in the future (clock set back a lot)");
+    }
+
+    #[test]
+    fn update_notes_are_short_plain_text() {
+        assert_eq!(update_notes("A new thing."), "A new thing.");
+        assert_eq!(update_notes("  one\r\ntwo\tthree\u{7}  "), "one  two three");
+        assert_eq!(update_notes("<img src=x onerror=alert(1)>"), "<img src=x onerror=alert(1)>", "kept as typed characters: the window shows it as text");
+        assert_eq!(update_notes(""), "");
+        assert_eq!(update_notes("   \n  "), "");
+        let long = "x".repeat(500);
+        assert_eq!(update_notes(&long).chars().count(), UPDATE_NOTES_MAX);
+        let wide = "\u{e9}".repeat(400);
+        assert_eq!(update_notes(&wide).chars().count(), UPDATE_NOTES_MAX, "cut on a character boundary, never inside one");
+        assert_eq!(update_notes(&format!("{}{}", "a".repeat(299), " b")), "a".repeat(299), "no trailing space left by the cut");
+    }
+
+    #[test]
+    fn the_old_generated_notes_say_nothing() {
+        assert_eq!(update_notes("Byx Desktop 2.1.0: https://github.com/svumo/Byx/releases/tag/v2.1.0"), "");
+        assert_eq!(update_notes("Byx Desktop 2.1.0: https://github.com/svumo/Byx/releases/tag/v2.1.0\n"), "");
+        assert_ne!(update_notes("Byx Desktop 2.1.0: faster start, see https://github.com/x"), "", "real words are kept");
     }
 
     #[test]

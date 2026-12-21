@@ -23,7 +23,7 @@
 
 export const WS_MAX_PAYLOAD = 12 << 20;            // /ws: pictures go over it (v2_term_send, v2_term_create, v2_term_attach_image)
 export const TERM_WS_MAX_PAYLOAD = 128 << 10;      // /term-ws: keystrokes and resizes only
-export const PROTOCOL_LEVEL = 8;                  // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none); 7: answer on v2_term_answer with choice "trust" (the folder-trust card's two buttons; an older engine refuses the choice); 8: one field that was always null here left the chat summary (an older client or engine is unaffected)
+export const PROTOCOL_LEVEL = 10;                 // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none); 7: answer on v2_term_answer with choice "trust" (the folder-trust card's two buttons; an older engine refuses the choice); 8: one field that was always null here left the chat summary (an older client or engine is unaffected); 9: notAvailable / wanted on the v2_term_ack of a mode change, v2_term_mode_note, and a `modes` list on each account of v2_term_list (an older client ignores them; an older engine sends none, so a linked chat is offered only its server's own list); 10: turns on v2_term_state (the done sound tells one finish of a chat from the next by it; an older client ignores it, an older engine sends none)
 export const MIN_CLIENT_LEVEL = 1;                // the oldest client level this engine serves
 
 /** What GET /api/hello and the first /ws message carry. features: what this engine offers beyond the level ("pairing": the device routes below, Servers only; "sync": the sync routes, unless BYX_SYNC=0). */
@@ -151,7 +151,9 @@ export type TermHandlers<X> = { [K in TermWsType]: (m: ClientMessageOf<K>, x: X)
 
 // ---------------------------------------------------------------------------------------------------- /ws: the server to the page
 type Answer = { rid?: Rid };
-export type TermAck = { type: "v2_term_ack"; id: string; op: TermOp; noted?: boolean; interrupted?: boolean; paths?: string[]; submitted?: boolean; n?: number; model?: string; mode?: string; changed?: boolean; restarted?: boolean; queued?: boolean; answered?: boolean } & Answer;
+export type TermAck = { type: "v2_term_ack"; id: string; op: TermOp; noted?: boolean; interrupted?: boolean; paths?: string[]; submitted?: boolean; n?: number; model?: string; mode?: string; changed?: boolean; restarted?: boolean; queued?: boolean; answered?: boolean; notAvailable?: boolean; wanted?: string } & Answer;
+/** A mode the chat was told it would be in is not the one Claude Code is really in (Auto on an account or version without it): sent to the chat's subscribers when no ack carries it (a change queued while it worked, a chat started in Auto, Auto dropped late). */
+export type TermModeNote = { type: "v2_term_mode_note"; id: string; mode: string; wanted: string; notAvailable: true };
 export type TermCreated = { type: "v2_term_created"; terminal: TermSummary; worktree: { branch: string; dir: string } | null; handoff?: { from: string; turns: number; folderFellBack: boolean; cwd: string; compacted?: boolean } } & Answer;
 export type WsServerMessage =
   /** The first message on every /ws socket. ok: false (and the socket closes) answers a client hello whose level is too old. */
@@ -164,13 +166,14 @@ export type WsServerMessage =
   | { type: "v2_sidebar_archived"; archived: string[] }
   | { type: "attach_pending"; pending: AttachNote[] }
   | ({ type: "attach_note" } & AttachNote)
-  | ({ type: "v2_term_list"; terminals: TermSummary[]; accounts: { name: string }[]; modes: string[]; capacity?: TermCapacity } & Answer)
+  | ({ type: "v2_term_list"; terminals: TermSummary[]; accounts: { name: string; modes?: string[] }[]; modes: string[]; capacity?: TermCapacity } & Answer)
   | ({ type: "v2_term_snapshot"; id: string; summary: TermSummary; items: TranscriptItem[]; truncatedBefore: number; stats: TermStats } & Answer)
   | ({ type: "v2_term_status"; id: string; summary: TermSummary } & Answer)
-  | { type: "v2_term_state"; id: string; status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; name?: string; project: string | null }
+  | { type: "v2_term_state"; id: string; status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; turns: number; name?: string; project: string | null }
   | { type: "v2_term_items"; id: string; upserts: TranscriptItem[]; stats: TermStats }
   | TermCreated
   | TermAck
+  | TermModeNote
   | ({ type: "v2_term_error"; id?: string; op: string; error: string; code: string } & Answer)
   | ({ type: "v2_web_state"; id: string; open: boolean; starting?: boolean; reason?: string; error?: string; url?: string; title?: string; loading?: boolean; paused?: boolean; busy?: boolean; w?: number; h?: number; log?: WebLogEntry[] } & Answer)
   | { type: "v2_web_frame"; id: string; data: string; w: number; h: number }
