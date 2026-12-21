@@ -29,22 +29,12 @@ const state = (o = {}) => ({ route: { dest: "fleet" }, conn: "open", mode: "serv
 
 async function agentsFor(F) { return F.markReady(F.buildAgents({ terminals: TERMS, outside: OUTSIDE }), (id) => id === "t3"); }
 
-test("counts come from the data: Needs you, Working, Ready to look at, then Terminals in use from the server's cap (or the live terminals)", async () => {
+test("the tab counts come from the data: live agents (and how many need you), terminals Byx runs plus the sessions outside it, running chats for Browsers", async () => {
   const F = await lib("lib/fleet.js");
   const a = await agentsFor(F);
-  assert.deepEqual(F.fleetSummary(a, { capacity: { running: 3, max: 8 } }).map((c) => [c.label, c.n]), [["Needs you", "1"], ["Working", "2"], ["Ready to look at", "1"], ["Terminals in use", "3 of 8"]]);
-  assert.equal(F.fleetSummary(a, {}).at(-1).n, "3", "no cap reported: the live terminals Byx runs");
-  assert.equal(F.fleetSummary(a, {})[0].need, true, "the Needs you card is tinted only when something needs you");
-  assert.equal(F.fleetSummary([], {})[0].need, false);
-  assert.deepEqual(F.SUMMARY_CARDS, [], "public Byx adds no card of its own");
-  const added = { gate: "usage", card: (s) => (s && s.figure ? { key: "figure", n: s.figure, label: "Widgets" } : null) };
-  F.SUMMARY_CARDS.push(added);
-  try {
-    const on = (cap) => cap === "usage", state = { figure: "7" };
-    assert.equal(F.fleetSummary(a, { state }).at(-1).label, "Terminals in use", "an added card is ignored without its capability");
-    assert.deepEqual(F.fleetSummary(a, { state, on }).at(-1), { key: "figure", n: "7", label: "Widgets" }, "with it: that card takes the fourth place");
-    assert.equal(F.fleetSummary(a, { state: {}, on }).at(-1).label, "Terminals in use", "capability but nothing to say: still the public card");
-  } finally { F.SUMMARY_CARDS.splice(F.SUMMARY_CARDS.indexOf(added), 1); }
+  assert.deepEqual(F.fleetTabCounts(a, 3), { machines: 3, agents: 4, needs: 1, terminals: 5, browsers: 3 });
+  assert.deepEqual(F.fleetTabCounts([], 1), { machines: 1, agents: 0, needs: 0, terminals: 0, browsers: 0 });
+  assert.deepEqual(F.FLEET_TABS.map((t) => t[1]), ["Machines", "Agents", "Terminals", "Browsers"]);
 });
 
 test("the three groupings: by state (Needs you first), by project, by account", async () => {
@@ -62,7 +52,7 @@ test("the three groupings: by state (Needs you first), by project, by account", 
   assert.deepEqual(F.GROUPINGS.map((g) => g[1]), ["By state", "By project", "By account"]);
 });
 
-test("what an agent is doing now is said from what the server reports; machine cards per mode, unchecked SSH hosts folded", async () => {
+test("what an agent is doing now is said from what the server reports; an SSH host in words", async () => {
   const F = await lib("lib/fleet.js");
   const a = await agentsFor(F), by = (id) => a.find((x) => x.id === id);
   assert.equal(F.nowText(by("t2")), "Asks: Allow Bash: npm test?");
@@ -70,32 +60,20 @@ test("what an agent is doing now is said from what the server reports; machine c
   assert.match(F.nowText(by("t1")), /^Working · turn 3$/);
   assert.equal(F.nowText(by("t3")), "Finished, not looked at yet");
   assert.match(F.nowText(by("t4")), /^Stopped \S+ ago$/);
-  const servers = [{ alias: "build-box", status: { state: "online", at: NOW - 4 * MIN } }, { alias: "gpu-box", status: { state: "error", at: NOW - MIN, lastOk: NOW - 90 * MIN } }, { alias: "media-box" }, { alias: "nas" }, { alias: "dns" }, { alias: "spare-1" }];
-  const d = F.machineCards({ mode: "desktop", capacity: { running: 2, max: 8 }, servers });
-  assert.deepEqual(d.cards.map((c) => [c.name, c.kind, c.state]), [["This computer", "local", "Online"], ["build-box", "ssh", "Online"], ["gpu-box", "ssh", "Unreachable"]]);
-  assert.equal(d.cards[0].pct, 25); assert.equal(d.cards[1].pct, null, "no made-up load for an SSH host");
-  assert.deepEqual(d.more, { n: 4, tags: ["media-box", "nas", "dns"] });
-  assert.equal(F.machineCards({ mode: "desktop", servers, showAll: true }).cards.length, 7, "Show all: every host gets a card");
-  const s = F.machineCards({ mode: "server", devices: [{ id: "d1", name: "Desk PC", paired: true, used: 50, limit: 200, records: 2, lastSync: NOW - MIN }] });
-  assert.deepEqual(s.cards.map((c) => [c.name, c.kind, c.pct]), [["This machine", "local", null], ["Desk PC", "desktop app", 25]]);
-  const l = F.machineCards({ mode: "desktop", linked: [{ id: "m1", name: "Team box", status: "connected", chats: [{ status: "running" }, { status: "stopped" }] }] });
-  assert.deepEqual(l.cards[1].facts[0], "1 live"); assert.equal(l.cards[1].kind, "linked");
+  const v = (status) => F.machineView({ key: "ssh:x", kind: "ssh", name: "x", s: { alias: "x", status } }, { now: NOW });
+  assert.deepEqual([v({ state: "online", os: "linux", at: NOW - 4 * MIN }).note, v({ state: "offline", at: NOW - MIN }).note, v(null).note], ["Reachable", "Not reached", "Not checked"]);
+  assert.equal(v({ state: "online", at: NOW - 4 * MIN }).sub, "ssh · 4m ago", "no made-up system when the check did not say");
   assert.equal(F.killOutsideMessage([{ ok: true }, { ok: false, error: "gone" }]), "Killed 1 process. 1 could not be killed: gone.");
   assert.deepEqual(F.outsideOf(a).map((x) => x.id), ["s9"]);
 });
 
-test("the header says how many agents are live (what Stop all would close) next to the total, and its tooltip explains the total", async () => {
+test("the header pill says how many chats run now and how many machines are up", async () => {
   const F = await lib("lib/fleet.js");
   const row = (id, live) => ({ id, live, source: "terminal", terminal: { live, sid: "sid-" + id } });
-  const stopped = [row("t2", false), row("t3", false), row("t4", false)];
-  const list = [row("t1", true), { id: "s9", live: true, source: "outside", terminal: null }, ...stopped];
-  assert.equal(F.liveSet(list).total, 2);
-  assert.equal(F.fleetSub(3, list), "3 machines · " + F.liveSet(list).total + " live · 5 agents");
-  assert.equal(F.fleetSub(1, [stopped[0]]), "1 machine · 0 live · 1 agent");
-  assert.equal(F.fleetSub(0, []), "0 machines · 0 live · 0 agents");
-  assert.equal(F.fleetSub(2, null), "2 machines · 0 live · 0 agents");
-  assert.equal(F.fleetSubTitle(list), "5 agents in total, stopped ones included");
-  assert.equal(F.fleetSubTitle([stopped[0]]), "1 agent in total, stopped ones included");
+  const list = [row("t1", true), { id: "s9", live: true, source: "outside", terminal: null }, row("t2", false)];
+  const views = new Map([["home", { state: "up" }], ["ssh:a", { state: "down" }], ["ssh:b", { state: "unknown" }]]);
+  assert.equal(F.fleetPill(list, views), "2 running · 1 of 3 machines up");
+  assert.equal(F.fleetPill([], new Map([["home", { state: "up" }]])), "0 running · 1 of 1 machine up");
 });
 
 test("topbar(): subTitle is the sub line's tooltip; without it there is no title attribute", async () => {
@@ -124,80 +102,81 @@ async function page(st) {
 }
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
-test("Agents tab: the header says machines and agents, counts first, the public fourth card, one row per agent with Open or Answer, no private trace", async () => {
+const tabBtn = (f, name) => f.el.querySelectorAll(".fl-tabs [role=tab]").find((b) => b.firstChild && b.firstChild.textContent === name);
+async function agentsTab(st) { const f = await page(st); click(tabBtn(f, "Agents")); return f; }
+
+test("the header: Fleet, its note, the pill (running · machines up) and + Add machine; tabs with counts replace the number cards; no private trace", async () => {
   const bits = browserBits();
   try {
     const f = await page(state());
-    const t = f.el.textContent;
-    assert.match(f.el.querySelector(".hd").textContent, /Fleet/); assert.match(f.el.querySelector(".hd .sub").textContent, /^1 machine · 4 live · 5 agents$/);
-    assert.equal(f.el.querySelector(".hd .sub").getAttribute("title"), "5 agents in total, stopped ones included");
-    assert.ok(!btn(f.el, /^Stop all…$/).disabled);
-    assert.deepEqual(f.el.querySelectorAll(".hd [role=tab]").map((b) => b.textContent), ["Agents", "Terminals", "Browsers"]);
-    assert.deepEqual(f.el.querySelectorAll(".sum .l").map((n) => n.textContent), ["Needs you", "Working", "Ready to look at", "Terminals in use"]);
-    assert.equal(f.el.querySelectorAll(".sum .n").at(-1).textContent, "3 of 8");
-    assert.equal(f.el.querySelectorAll(".ag").length, 5);
-    const need = f.el.querySelector(".ag.need");
-    assert.ok(need && /Fix broken links/.test(need.textContent) && need.querySelector("a.btn.warn").textContent === "Answer", "the needs-you row is tinted and says Answer");
-    assert.match(t, /Machines/); assert.ok(f.el.querySelector(".ft-h"), "the machine tree heads the machines"); assert.match(t, /Add/); assert.match(t, /Check all/);
-    for (const row of f.el.querySelectorAll(".ag")) {
-      if (!row.querySelector("[data-term]")) continue;
-      assert.ok(!/(^|\s)t\d+(\s|$)/.test(row.textContent), "a terminal's id is not shown as text on its Fleet row: " + row.textContent);
-      assert.match(row.querySelector("[data-term]").getAttribute("data-term"), /^t\d+$/, "the id stays on the row as a data attribute");
+    assert.match(f.el.querySelector(".hd h2").textContent, /^Fleet$/);
+    assert.equal(f.el.querySelector(".hd .sub").textContent, "Every machine Byx knows and the agents running on them");
+    assert.equal(f.el.querySelector(".fl-sum").textContent, "4 running · 1 of 1 machine up");
+    assert.ok(f.el.querySelector(".fl-add"), "+ Add machine");
+    assert.deepEqual(f.el.querySelectorAll(".fl-tabs [role=tab]").map((b) => b.textContent), ["Machines1", "Agents41", "Terminals5", "Browsers3"], "counts, and the amber needs-you badge on Agents");
+    assert.equal(f.el.querySelector(".fl-tabs .tab-n--warn").textContent, "1");
+    assert.ok(!f.el.querySelector(".sum"), "no number cards");
+    assert.equal(bits.store["byx.v2.fleet.view"], undefined, "Machines is the first view");
+    for (const ctx of [gate.CTX.publicServer, gate.CTX.publicDesktop]) {
+      const r = await gate.render(async () => (await page(state({ mode: ctx.mode, features: ctx.features }))).el, ctx);
+      await gate.assertNoTrace(r, "Fleet " + ctx.mode, ctx);
+      assert.ok(!/usage/i.test(r.text), "no account pills without the usage capability");
     }
-    assert.ok(!/Synced from devices/.test(t), "no synced section when nothing synced and the switch is not reported");
-    const F = await lib("lib/fleet.js"), added = { gate: "usage", card: () => ({ key: "figure", n: "7", label: "Widgets" }) };
-    F.SUMMARY_CARDS.push(added);
-    try {
-      for (const ctx of [gate.CTX.publicServer, gate.CTX.publicDesktop]) {
-        const r = await gate.render(async () => (await page(state({ mode: ctx.mode, features: ctx.features }))).el, ctx);
-        await gate.assertNoTrace(r, "Fleet " + ctx.mode, ctx);
-        assert.ok(!/Widgets|usage/i.test(r.text), "no added card without its capability");
-      }
-      const priv = await page(state({ features: ["usage"] }));
-      assert.equal(priv.el.querySelectorAll(".sum .l").at(-1).textContent, "Widgets", "with the capability on its Web console: the added card");
-    } finally { F.SUMMARY_CARDS.splice(F.SUMMARY_CARDS.indexOf(added), 1); }
   } finally { bits.restore(); }
 });
 
-test("a drawn linked row names its machine and offers only Open, to its chat; a local row keeps its own Open or Answer and Details", async () => {
+test("Agents tab: grouped by state (Stopped folded), one row per agent opening its chat, the needs-you row tinted, Details for the sheet", async () => {
+  const bits = browserBits();
+  try {
+    const f = await agentsTab(state());
+    assert.equal(bits.store["byx.v2.fleet.view"], "agents", "the tab is kept");
+    assert.deepEqual(f.el.querySelectorAll(".fl-list .tk-ghead").map((g) => g.textContent), ["Needs you1", "Working2", "Idle1", "Stopped1"]);
+    assert.equal(f.el.querySelectorAll(".fl-arow").length, 4, "the Stopped group starts folded");
+    const need = f.el.querySelector(".fl-arow.need");
+    assert.ok(need && /Fix broken links/.test(need.textContent) && need.querySelector("a.fl-arow-main").getAttribute("href") === "#/sessions/t2", "the needs-you row is tinted and opens its chat");
+    const outside = f.el.querySelectorAll(".fl-arow").find((r) => /From a shell/.test(r.textContent));
+    assert.ok(outside.querySelector("button.fl-arow-main"), "a session outside Byx has no chat here: its row opens Details");
+    click(f.el.querySelectorAll(".tk-ghead").find((g) => /^Stopped/.test(g.textContent)));
+    assert.equal(f.el.querySelectorAll(".fl-arow").length, 5, "Stopped unfolds");
+    assert.equal(JSON.parse(bits.store["byx.v2.fleet.agentFolds"])["s:stopped"], false, "and stays open");
+    click(btn(f.el, /^Live only$/));
+    assert.equal(bits.store["byx.v2.fleet.state"], "live");
+    assert.ok(!/Search page speed/.test(f.el.querySelector(".fl-list").textContent), "Live only leaves the stopped one out");
+  } finally { bits.restore(); }
+});
+
+test("a drawn linked row names its machine and opens its chat with no Details; a local row keeps Details", async () => {
   const bits = browserBits();
   try {
     const M = await lib("lib/machines.js");
     const machines = M.normalizeMachines([{ id: "studio", name: "Studio", status: "connected", chats: [{ id: "t1", name: "Remote build", cwd: "/w/site", status: "running", lastAt: NOW - MIN }] }]);
-    const f = await page(state({ mode: "desktop", switching: true, machines }));
-    const rows = f.el.querySelectorAll(".ag"), row = (title) => rows.find((r) => r.querySelector(".ag-t").textContent === title);
+    const f = await agentsTab(state({ mode: "desktop", switching: true, machines }));
+    const rows = f.el.querySelectorAll(".fl-arow"), row = (title) => rows.find((r) => r.querySelector(".fl-mname").textContent === title);
     const linked = row("Remote build");
-    assert.ok(linked.querySelectorAll(".tag-l, .tag").some((n) => n.textContent === "Studio"), "the machine tag");
-    const links = linked.querySelectorAll("a.btn");
-    assert.deepEqual(links.map((a) => [a.textContent, a.getAttribute("href")]), [["Open", "#/sessions/studio~t1"]]);
-    assert.deepEqual(linked.querySelectorAll("button").map((b) => b.textContent), ["Remote build"], "no Stop and no Details button: only the title");
-    for (const [title, id, word] of [["Checkout page copy", "t1", "Open"], ["Fix broken links", "t2", "Answer"]]) {
-      assert.equal(row(title).querySelector('a.btn[href="#/sessions/' + id + '"]').textContent, word);
-    }
-    const outside = row("From a shell");
-    assert.ok(btn(outside, /^Details$/), "a local row with no terminal keeps Details");
-    click(row("Checkout page copy").querySelector(".ag-t"));
-    assert.ok(document.body.querySelectorAll(".fl-sheet").length, "a local row's title opens its Details");
+    assert.match(linked.querySelector(".fl-msub").textContent, /^Studio · /, "the machine first");
+    assert.equal(linked.querySelector("a.fl-arow-main").getAttribute("href"), "#/sessions/studio~t1");
+    assert.equal(linked.querySelectorAll("button").length, 0, "no Stop and no Details");
+    click(row("Checkout page copy").querySelector(".fl-ainfo"));
+    assert.ok(document.body.querySelectorAll(".fl-sheet").length, "a local row's Details opens the sheet");
   } finally { bits.restore(); }
 });
 
 test("the groupings switch redraws the rows under group heads; the choice is kept", async () => {
   const bits = browserBits();
   try {
-    const f = await page(state());
-    assert.equal(f.el.querySelectorAll(".ag-gh").length, 0, "by state: one list, no heads");
+    const f = await agentsTab(state());
     click(btn(f.el, /^By project$/));
-    assert.deepEqual(f.el.querySelectorAll(".ag-gh").map((g) => g.querySelector(".tag-l, b").textContent), ["docs-site", "web-shop", "notes-app"]);
+    assert.deepEqual(f.el.querySelectorAll(".fl-list .tk-ghead").map((g) => g.textContent.replace(/\d+$/, "")), ["docs-site", "web-shop", "notes-app"]);
     assert.equal(bits.store["byx.v2.fleet.by"], "project");
     click(btn(f.el, /^By account$/));
-    assert.equal(f.el.querySelectorAll(".ag-gh").length, 3);
+    assert.equal(f.el.querySelectorAll(".fl-list .tk-ghead").length, 3);
   } finally { bits.restore(); }
 });
 
 test("Stop all: a dialog lists what stops; its button is two-step (the first press only arms it), outside sessions are left alone unless ticked", async () => {
   const bits = browserBits();
   try {
-    const f = await page(state());
+    const f = await agentsTab(state());
     click(btn(f.el, /^Stop all…$/));
     const dlg = document.body.querySelector(".fl-dlg");
     assert.ok(dlg, "the dialog is on the body, outside the page render() redraws");
@@ -216,17 +195,19 @@ test("Terminals tab: one row per terminal with Open and a two-step Kill; Kill ou
   const bits = browserBits();
   try {
     const f = await page(state());
-    click(f.el.querySelectorAll(".hd [role=tab]").find((b) => b.textContent === "Terminals"));
-    const rows = f.el.querySelectorAll(".fl-terms .li");
-    assert.equal(rows.length, 5, "4 terminals and the outside line");
-    assert.match(rows[0].textContent, /t1 · \/w\/web-shop/); assert.match(rows[0].textContent, /work · up 1h/);
-    const kill = btn(rows[0], /^Kill$/);
+    click(tabBtn(f, "Terminals"));
+    const rows = f.el.querySelectorAll(".fl-trow");
+    assert.equal(rows.length, 5, "the outside line and 4 terminals");
+    assert.match(rows[0].textContent, /1 Claude process outside Byx/);
+    const t1 = rows.find((r) => /t1 · \/w\/web-shop/.test(r.textContent));
+    assert.match(t1.textContent, /work · up 1h/);
+    const kill = btn(t1, /^Kill$/);
     click(kill); await settle();
-    assert.equal(btn(f.el.querySelectorAll(".fl-terms .li")[0], /Press again to kill/) ? "armed" : "no", "armed", "armed, kept across the redraw");
+    assert.ok(btn(f.el.querySelectorAll(".fl-trow").find((r) => /t1 · /.test(r.textContent)), /Press again to kill/), "armed, kept across the redraw");
     assert.ok(!bits.calls.some((c) => /terminals\/kill/.test(c.url)));
-    assert.ok(btn(rows[3], /^Resume$/) && btn(rows[3], /^Remove$/), "a stopped terminal: Resume and a two-step Remove");
-    assert.match(rows[4].textContent, /1 Claude process outside Byx/);
-    click(btn(rows[4], /Kill outside terminals…/));
+    const t4 = rows.find((r) => /t4 · /.test(r.textContent));
+    assert.ok(btn(t4, /^Resume$/) && btn(t4, /^Remove$/), "a stopped terminal: Resume and a two-step Remove");
+    click(btn(rows[0], /Kill outside terminals…/));
     const dlg = document.body.querySelectorAll(".fl-dlg").at(-1);
     assert.match(dlg.textContent, /Kill terminals outside Byx\?/); assert.match(dlg.textContent, /pid 48211/);
     const go = btn(dlg, /^Kill 1 process$/);
@@ -236,12 +217,12 @@ test("Terminals tab: one row per terminal with Open and a two-step Kill; Kill ou
   } finally { bits.restore(); }
 });
 
-test("the agent detail sheet: a row's title opens it with Doing now, Account, Machine, Folder and Up; Stop in it is two-step", async () => {
+test("the agent detail sheet: a row's Details opens it with Doing now, Account, Machine, Folder and Up; Stop in it is two-step", async () => {
   const bits = browserBits();
   try {
-    const f = await page(state());
-    click(f.el.querySelectorAll(".ag-t").find((b) => b.textContent === "Checkout page copy"));
-    const sh = document.body.querySelector(".fl-sheet");
+    const f = await agentsTab(state());
+    click(f.el.querySelectorAll(".fl-ainfo").find((b) => b.getAttribute("aria-label") === "Details for Checkout page copy"));
+    const sh = document.body.querySelectorAll(".fl-sheet").at(-1);
     assert.ok(sh); assert.equal(sh.querySelector("h2").textContent, "Checkout page copy");
     assert.deepEqual(sh.querySelectorAll("dt").map((d) => d.textContent).slice(0, 5), ["Doing now", "Account", "Machine", "Folder", "Up"]);
     const stop = btn(sh, /^Stop$/); click(stop); assert.equal(stop.textContent, "Press again to stop");
@@ -249,29 +230,31 @@ test("the agent detail sheet: a row's title opens it with Doing now, Account, Ma
   } finally { bits.restore(); }
 });
 
-test("the empty Fleet says No agents yet with a fresh New session; Synced from devices only on a Server's Web console", async () => {
+test("the empty Fleet says No agents yet with a fresh New chat; Synced from devices only on a Server's Web console", async () => {
   const bits = browserBits();
   try {
-    const e = await page(state({ terms: { available: true, terminals: [], outside: [] } }));
+    const e = await agentsTab(state({ terms: { available: true, terminals: [], outside: [] } }));
     assert.match(e.el.querySelector(".empt").textContent, /No agents yet/);
-    assert.ok(e.el.querySelector('.empt a[href="#/new"]'), "New session");
-    assert.ok(!e.el.querySelector(".sum"), "no counts when there is nothing");
-    assert.match(e.el.querySelector(".hd .sub").textContent, / · 0 live · 0 agents$/);
-    assert.ok(btn(e.el, /^Stop all…$/).disabled, "Stop all is off exactly when the header says 0 live");
-    const web = await page(state({ synced: SYNCED }));
+    assert.ok(e.el.querySelector('.empt a[href="#/new"]'), "New chat");
+    assert.match(e.el.querySelector(".fl-sum").textContent, /^0 running · /);
+    const web = await agentsTab(state({ synced: SYNCED }));
     assert.match(web.el.textContent, /Synced from devices/); assert.match(web.el.textContent, /Accept synced records/); assert.match(web.el.textContent, /Delete this device's records/);
-    assert.match(web.el.textContent, /Desk PC/, "the device is in the machine tree too");
-    const desk = await page(state({ mode: "desktop", synced: SYNCED }));
+    click(tabBtn(web, "Machines"));
+    assert.match(web.el.querySelector(".fl-machines").textContent, /Desk PC/, "the device is a machine too");
+    const desk = await agentsTab(state({ mode: "desktop", synced: SYNCED }));
     assert.ok(!/Synced from devices/.test(desk.el.textContent), "never on Byx Desktop");
-    assert.match(desk.el.querySelector(".ft-row--home").textContent, /This computer/, "the tree names This computer");
+    click(tabBtn(desk, "Machines"));
+    assert.match(desk.el.querySelector('.fl-mrow[data-key="home"]').textContent, /This computer/, "the list names This computer");
   } finally { bits.restore(); }
 });
 
-test("fleet.js keeps the rules: text only, every two-press button keyed, the live badge's key read, no visible server word for an SSH host", () => {
+test("fleet.js keeps the rules: text only, every two-press button keyed, the live badge's key read; the phone tabs fit and every Fleet control is 44 px there", () => {
   const src = rd("web/src/ui/fleet.js");
   assert.ok(!/innerHTML|insertAdjacentHTML/.test(src));
-  assert.ok(src.includes('ls.get("byx.v2.fleet.state"'));
+  assert.ok(src.includes('state: "byx.v2.fleet.state"'), "the state filter key the sidebar's live badge sets");
   assert.match(src, /function openKillOutside\(\)[\s\S]*?const m = modal\(/);
+  for (const m of src.matchAll(/armedButton\(\{[^}]*\}/g)) assert.match(m[0], /arms, armKey:/, "keyed: " + m[0].slice(0, 80));
   const css = rd("web/src/fleet.css");
-  assert.match(css, /@media \(max-width: 899px\) \{[\s\S]*\.ag \{ grid-template-columns: minmax\(0, 1fr\) auto;/, "390 px: the agent rows collapse to two columns");
+  assert.match(css, /@media \(max-width: 899px\) \{[\s\S]*\.fl-checkall, \.fl-treemore, \.fl-gmore, \.fl-ainfo, \.fl-hmore \{ min-height: 44px; min-width: 44px; \}/);
+  assert.match(css, /@media \(max-width: 599px\) \{[\s\S]*\.fl-tabs \.tab \{ flex: 1 1 auto;/);
 });

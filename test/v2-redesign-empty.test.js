@@ -55,7 +55,9 @@ async function fleetOf(ctx) {
     const { createFleet } = await lib("ui/fleet.js");
     const st = fleetState(ctx);
     const f = createFleet({ ws: null, getState: () => st, nav() {}, refreshTerms: async () => true, refreshLists() {}, refreshSynced() {} });
-    f.update(st); return f.el;
+    f.update(st);
+    const tab = f.el.querySelectorAll(".fl-tabs [role=tab]").find((b) => b.firstChild && b.firstChild.textContent === "Agents");      // the empty state is the Agents tab's (Machines always has this machine)
+    tab.dispatchEvent(dom.makeEvent("click")); return f.el;
   } finally { bits.restore(); }
 }
 

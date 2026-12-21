@@ -132,6 +132,17 @@ const MAX = 4, capacity = () => ({ running: Object.values(T_).filter((t) => t.li
 let orphans = CAP ? [{ name: "byx-t9", pid: 7001, id: "t9" }] : [];
 const GUARD = DEMO ? {} : { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour", percent: 94, resetsAt: "", at: now, compacted: true, error: null } };
 const accounts = DEMO ? D.accounts.map((a) => ({ name: a.id, loggedIn: true })) : [{ name: "default", loggedIn: true },{ name: "work", loggedIn: true }, { name: "spare", loggedIn: true }, ...(KINDS ? [{ name: "cop", loggedIn: true, modes: ["plan", "default"] }, { name: "rt", loggedIn: true, modes: ["plan", "acceptEdits", "default"] }] : [])];      // the real server lists each account's own modes (v2/terminal-bridge.js accountRows)
+// BYX_FAKE_SERVERS=fleet (the Fleet screenshots, scripts/parity/shots-wf.js): SSH hosts as GET /api/servers sends them after checks (online with the system it found, offline with
+// the reason, one never checked), sorted into two folders the way the machine tree saves them (lib/fleetTree.js: "f" a folder, "i" a machine placed in one).
+const FLEET_SERVERS = [
+  { alias: "lab-win", status: { state: "offline", error: "Unreachable (timed out)", at: now - 180e3, since: now - 7200e3, fails: 4, lastOk: now - 9000e3 } },
+  { alias: "lab-mac", status: null },
+  { alias: "lab-test", status: { state: "online", os: "linux", claude: { installed: true, version: "2.1.4" }, at: now - 180e3 } },
+  { alias: "lab-pve", status: { state: "online", os: "linux", claude: { installed: false }, at: now - 180e3 } },
+  { alias: "build-box", status: { state: "online", os: "windows", claude: { installed: true, version: "2.1.4" }, at: now - 360e3 } },
+  { alias: "old-nas", status: { state: "error", error: "could not tell what this host runs", at: now - 3600e3, lastOk: 0 } },
+];
+const FLEET_TREE = ["f\tf1\t\tLab", "f\tf2\t\tServers", "i\tssh:lab-win\tf1", "i\tssh:lab-mac\tf1", "i\tssh:lab-test\tf1", "i\tssh:lab-pve\tf1", "i\tssh:build-box\tf2"];
 const usageAll = DEMO ? [] : [{ id: "default", kind: "claude", name: "default", pct5h: 94, resetAt: now + 3600e3, pct7d: 40, meters: [], suggest: { from: "default", to: "work", fromPct: 94, toPct: 31, reason: "default is at 94% of its 5h limit; work has 69% free" } }, { id: "work", kind: "claude", name: "work", pct5h: 31, resetAt: now + 5 * 3600e3, pct7d: 20, meters: [] }, { id: "spare", kind: "claude", name: "spare", pct5h: 78, resetAt: now + 4 * 3600e3, pct7d: 55, meters: [] }];
 
 // Server usage (v2/server-usage.js, the shapes of src/sysstats/types.ts): a fixed 8-core, 16 GiB Linux box, built from the fixed clock so every run draws the same page.
@@ -284,9 +295,11 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true, path: rel, status: e.status, text: rel === "web/src/ui/phoneTabs.js" ? DIFF : "@@ -1,2 +1,3 @@\n line one\n+a new line\n line two\n", truncated: false });
   }
   if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", color: "#8b7bff", default: true, who: "you@example.com" }, { id: "work", kind: "claude", color: "#5db8ff", default: false, who: "work@example.com" }, { id: "spare", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(KINDS ? [{ id: "cop", kind: "copilot", color: "#44cc88", default: false, who: "someone" }, { id: "rt", kind: "claude", color: "#e0a050", default: false, route: { provider: "Z.ai GLM", models: ["glm-5.3"] } }] : []), ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
-  if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}) } });
+  if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}), ...(process.env.BYX_FAKE_SERVERS === "fleet" ? { sidebar: { machineTree: FLEET_TREE } } : {}) } });
   if (p === "/api/projects") return json(res, 200, EMPTY ? { projects: [] } : { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });
-  if (p === "/api/servers") return json(res, 200, { servers: process.env.BYX_FAKE_SERVERS === "1" ? [{ alias: "build-box" }, { alias: "lab-a" }, { alias: "lab-b" }] : [] });      // BYX_FAKE_SERVERS=1: three SSH hosts (test/v2-drag-browser.test.js drags them)
+  if (p === "/api/servers") return json(res, 200, { servers: process.env.BYX_FAKE_SERVERS === "1" ? [{ alias: "build-box" }, { alias: "lab-a" }, { alias: "lab-b" }] : process.env.BYX_FAKE_SERVERS === "fleet" ? FLEET_SERVERS : [] });      // BYX_FAKE_SERVERS=1: three SSH hosts (test/v2-drag-browser.test.js drags them); =fleet: the Fleet page's hosts, checked and not
+  if (p === "/api/servers/detail") { const alias = new URL(req.url, "http://x").searchParams.get("alias"), sv = FLEET_SERVERS.find((x) => x.alias === alias); return json(res, sv ? 200 : 404, sv ? { ok: true, server: { host: alias + ".lan", user: "me" }, status: sv.status, history: [] } : { ok: false, error: "no such host" }); }
+  if (p === "/api/servers/check" && req.method === "POST") return json(res, 200, { ok: true });
   // BYX_FAKE_LIBRARY=1: a filled Library (R15 screenshots): skills, MCP servers, agents, commands and prompts with neutral names. Off by default (parity shots unchanged).
   if (process.env.BYX_FAKE_LIBRARY === "1" && FAKE_LIB[p]) return json(res, 200, FAKE_LIB[p]);
   if (p === "/api/v2/attachments") return json(res, 200, { ok: true, data: {} });

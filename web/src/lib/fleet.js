@@ -2,7 +2,7 @@
 // Agents are the Claude Code terminals from GET /api/terminals (every chat is one). Nothing here is invented: where the server does not report something (CPU, memory, browsers) the
 // screens say so instead of showing a number.
 import { groupSessions, baseName, ago } from "./group.js";
-import { remoteRows } from "./machines.js";
+import { remoteRows, statusText } from "./machines.js";
 import { activityOf, runningText } from "./activity.js";
 import { summarizeScope, find, EXTRA_KINDS } from "./ticks.js";
 
@@ -157,33 +157,6 @@ export function markReady(agents, isReady) {
 export const pillState = (a) => (a && a.ready ? "ready" : (a && a.status) || "stopped");
 export const PILL_LABEL = { needs: "Needs you", running: "Working", ready: "Ready", idle: "Idle", failed: "Failed", stopped: "Stopped" };
 
-/**
- * Cards a build may show in place of "Terminals in use" (the public build adds none): { gate, card(state) -> { key, n, label } | null }. The first one whose
- * lib/features.js capability is on and that has something to say wins.
- * @type {{ gate: string, card: (state: any) => ({ key: string, n: string, label: string } | null) }[]}
- */
-export const SUMMARY_CARDS = [];
-
-/**
- * The four count cards at the top of the Agents tab, computed from the agents themselves. The fourth card is "Terminals in use" (the server's cap when it
- * reports one), unless an added card (SUMMARY_CARDS) takes its place: on(gate) says which capabilities are on, state is what the card reads.
- * @returns {{ key: string, n: string, label: string, need?: boolean }[]}
- */
-export function fleetSummary(agents, { capacity, on = () => false, state = null } = {}) {
-  const list = agents || [];
-  const needs = list.filter((a) => a.status === "needs").length, working = list.filter((a) => a.status === "running").length, ready = list.filter((a) => a.ready).length;
-  const cards = [{ key: "needs", n: String(needs), label: "Needs you", need: needs > 0 }, { key: "working", n: String(working), label: "Working" }, { key: "ready", n: String(ready), label: "Ready to look at" }];
-  let added = null;
-  for (const c of SUMMARY_CARDS) if (!added && on(c.gate)) added = c.card(state);
-  if (added) cards.push(added);
-  else {
-    const inUse = list.filter((a) => a.terminal && a.terminal.live).length;
-    const ok = capacity && Number.isFinite(capacity.running) && Number.isFinite(capacity.max) && capacity.max > 0;
-    cards.push({ key: "terminals", n: ok ? capacity.running + " of " + capacity.max : String(inUse), label: "Terminals in use" });
-  }
-  return cards;
-}
-
 const STATE_GROUPS = ["needs", "running", "ready", "idle", "failed", "stopped"];
 const byRecent = (a, b) => (b.lastAt || 0) - (a.lastAt || 0);
 const byState = (a, b) => (STATE_GROUPS.indexOf(pillState(a)) - STATE_GROUPS.indexOf(pillState(b))) || byRecent(a, b);
@@ -224,51 +197,6 @@ export function nowText(a, now = Date.now()) {
   if (a.ready) return "Finished, not looked at yet";
   if (a.status === "idle") return "Waiting for your next message";
   return a.lastAt ? "Stopped " + ago(a.lastAt, now) : "Stopped";
-}
-
-const counted = (n, word) => n + " " + word + (n === 1 ? "" : "s");
-
-/** "3 machines · 2 live · 5 agents" for the header: live is what Stop all would close (liveSet), the total keeps the stopped ones. */
-export const fleetSub = (machines, agents) => counted(machines, "machine") + " · " + liveSet(agents).total + " live · " + counted((agents || []).length, "agent");
-
-/** The header line's tooltip: what the total counts. */
-export const fleetSubTitle = (agents) => counted((agents || []).length, "agent") + " in total, stopped ones included";
-
-/** "3 live" (every chat that is not stopped, idle ones too), plus " · 2 working" when fewer of them are running. */
-function liveText(chats) {
-  const live = chats.filter((c) => c.status !== "stopped").length, working = chats.filter((c) => c.status === "running").length;
-  return live + " live" + (working !== live ? " · " + working + " working" : "");
-}
-
-/**
- * The machine cards. This computer (Desktop) or this machine (Web console) first, then the Linked Servers (Desktop with switching on), the paired devices that
- * synced here (Web console), then the SSH hosts that have been checked. SSH hosts never checked are not contacted by themselves, so they are folded into "more":
- * { n, tags } (the first three names), unless showAll. A meter is drawn only where there is a real number (the terminal cap, a device's space): pct null otherwise.
- * @returns {{ cards: { key: string, name: string, kind: string, state: string, tone: string, pct: number | null, facts: string[], alias?: string }[], more: { n: number, tags: string[] } }}
- */
-export function machineCards({ mode = "server", conn = "open", capacity, liveCount = 0, servers = [], linked = [], devices = [], showAll = false, now = Date.now() } = {}) {
-  const cards = [];
-  const cap = capacity && Number.isFinite(capacity.running) && Number.isFinite(capacity.max) && capacity.max > 0 ? capacity : null;
-  cards.push({ key: "local", name: mode === "desktop" ? "This computer" : "This machine", kind: "local", state: conn === "open" ? "Online" : "Offline", tone: conn === "open" ? "run" : "idle",
-    pct: cap ? Math.round((cap.running / cap.max) * 100) : null, facts: [cap ? cap.running + " of " + cap.max + " terminals" : liveCount + " live", "now"] });
-  for (const m of linked || []) {
-    const ok = m.status === "connected";
-    cards.push({ key: "linked:" + m.id, name: m.name, kind: "linked", state: ok ? "Online" : m.status === "reconnecting" ? "Reconnecting" : "Offline", tone: ok ? "run" : m.status === "reconnecting" ? "need" : "idle", pct: null,
-      facts: [ok ? liveText(m.chats || []) : "not connected", m.lastSeen ? ago(m.lastSeen, now) : ""] });
-  }
-  for (const d of devices || []) {
-    const pct = d.limit > 0 && Number.isFinite(d.used) ? Math.min(100, Math.round((d.used / d.limit) * 100)) : null;
-    cards.push({ key: "device:" + d.id, name: d.name, kind: "desktop app", state: d.paired ? "Paired" : "Removed", tone: d.paired ? (d.warn ? "need" : "run") : "idle", pct,
-      facts: [(d.records || 0) + " record" + (d.records === 1 ? "" : "s"), d.lastSync ? "synced " + ago(d.lastSync, now) : "never synced"] });
-  }
-  const checked = [], rest = [];
-  for (const s of servers || []) (s.status || showAll ? checked : rest).push(s);
-  for (const s of checked) {
-    const st = s.status, ok = !!st && st.state === "online";
-    cards.push({ key: "ssh:" + s.alias, alias: s.alias, name: s.alias, kind: "ssh", state: !st ? "Not checked" : ok ? "Online" : "Unreachable", tone: !st ? "idle" : ok ? "run" : "err", pct: null,
-      facts: [!st ? "not checked yet" : ok ? "reachable" : "no answer" + (st.lastOk ? " since " + ago(st.lastOk, now) : ""), st && st.at ? "checked " + ago(st.at, now) : ""] });
-  }
-  return { cards, more: { n: rest.length, tags: rest.slice(0, 3).map((s) => s.alias) } };
 }
 
 /** The Claude Code processes running outside Byx that "Kill outside terminals" would end (each closed by its conversation id). */
@@ -336,3 +264,105 @@ export function filterSkills(skills, data, { q = "", chip = "all" } = {}) {
     return true;
   });
 }
+
+// ---- the Fleet page (ui/fleet.js, ui/fleetTree.js): machines grouped and in words, the header pill, the tab counts and the account pills. Unit-tested in test/v2-fleet-page.test.js.
+// A machine is one of ui/fleetTree.js machinesOf: { key, kind: "home" | "ssh" | "server" | "rssh" | "device", name, s (GET /api/servers row), m (a Linked Server), d (a paired device),
+// conn, mode }. Nothing here is guessed: an SSH host's system is known only after a check that reached it (status.os), and Byx sees no chats on an SSH host.
+
+const OS_NAME = { linux: "Linux", macos: "macOS", windows: "Windows" };
+const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
+
+/** The agents a machine runs: this computer's own (terminals and the sessions outside Byx), or a Linked Server's chats. */
+export const agentMachineKey = (a) => (a && a.source === "linked" && a.machine ? "srv:" + a.machine.id : "home");
+
+/**
+ * One machine in words. state: up | down | unknown | retry | off. dot: the components.css dot class. pill and note: the state as the detail and the row say it.
+ * sub: the row's second line ("ssh · Linux · 3m ago"); kindLine: the detail's line under the name; checked: "Live", "Checked 3m ago" or "Never checked";
+ * error: why it could not be reached (shown in red), or "". live: how many of its chats run now (Linked Servers: their own count; SSH hosts: none known).
+ * @param {any} mc @param {{ agents?: any[], now?: number }} [o]
+ */
+export function machineView(mc, { agents = [], now = Date.now() } = {}) {
+  const live = (agents || []).filter((a) => a.live && agentMachineKey(a) === mc.key).length;
+  const needs = (agents || []).filter((a) => a.status === "needs" && agentMachineKey(a) === mc.key).length;
+  const runNote = (fallback) => (needs ? plural(needs, "needs you", "need you") : live ? live + " running" : fallback);
+  if (mc.kind === "home") {
+    const up = mc.conn !== "closed" && mc.conn !== "lost";
+    const kind = mc.mode === "desktop" ? "Desktop app" : "Server";
+    return { state: up ? "up" : "down", dot: up ? "dot--live" : "dot--failed", pill: up ? "Up" : "Not connected", note: up ? runNote("Idle") : "Not connected", tone: needs ? "warn" : live ? "run" : up ? "dim" : "err",
+      sub: kind + " · where this page comes from", kindLine: mc.mode === "desktop" ? "The desktop app this page runs in" : "The server this page comes from", checked: up ? "Live" : "Connection lost", error: up ? "" : "This page lost its connection. It tries again by itself.", live, needs };
+  }
+  if (mc.kind === "ssh") {
+    const st = (mc.s && mc.s.status) || null, os = st && OS_NAME[st.os] ? OS_NAME[st.os] : "", at = st && st.at ? ago(st.at, now) : "";
+    const sub = ["ssh", os, at].filter(Boolean).join(" · "), kindLine = "SSH host" + (os ? " · " + os : "") + (st && st.claude ? st.claude.installed ? " · Claude Code " + st.claude.version : " · Claude Code not installed" : "");
+    if (!st) return { state: "unknown", dot: "dot--stopped", pill: "Not checked", note: "Not checked", tone: "dim", sub: "ssh · never checked", kindLine: "SSH host", checked: "Never checked", error: "", live: 0, needs: 0 };
+    if (st.state === "online") return { state: "up", dot: "dot--live", pill: "Up", note: "Reachable", tone: "dim", sub, kindLine, checked: "Checked " + at, error: "", live: 0, needs: 0 };
+    const why = st.error ? String(st.error) : "";
+    return { state: "down", dot: "dot--failed", pill: st.state === "error" ? "Check failed" : "Not reached", note: st.state === "error" ? "Check failed" : "Not reached", tone: "err", sub, kindLine, checked: at ? "Checked " + at : "Checked",
+      error: (st.state === "error" ? "ssh got in, but the check failed" : "Could not reach it on the last check") + (why ? ": " + why.replace(/[.\s]+$/, "") + "." : ". It may be off, or the network may be down.") + (st.lastOk ? " Last worked " + ago(st.lastOk, now) + "." : ""), live: 0, needs: 0 };
+  }
+  if (mc.kind === "server") {
+    const m = mc.m || {}, ok = m.status === "connected", retry = m.status === "reconnecting";
+    const seen = m.lastSeen ? ago(m.lastSeen, now) : "";
+    return { state: ok ? "up" : retry ? "retry" : "down", dot: ok ? "dot--live" : retry ? "dot--needs" : "dot--failed", pill: ok ? "Up" : retry ? "Retrying" : m.status === "revoked" ? "Not paired" : "Offline",
+      note: ok ? runNote("Connected") : retry ? "Retrying" : "Offline", tone: ok ? (needs ? "warn" : live ? "run" : "dim") : retry ? "warn" : "err",
+      sub: ["Linked Server", m.version ? "version " + m.version : "", !ok && seen ? "seen " + seen : ""].filter(Boolean).join(" · "), kindLine: "Linked Server" + (m.version ? " · version " + m.version : ""),
+      checked: ok ? "Live" : seen ? "Last seen " + seen : "Never connected", error: ok || retry ? "" : statusText(m, now) + (m.problem ? ". " + m.problem : "") + ".", live, needs };
+  }
+  if (mc.kind === "rssh") {
+    const ok = !!(mc.m && mc.m.status === "connected"), via = mc.m ? mc.m.name : "";
+    return { state: ok ? "unknown" : "down", dot: ok ? "dot--stopped" : "dot--failed", pill: ok ? "Through " + via : "Server offline", note: "Through " + via, tone: ok ? "dim" : "err",
+      sub: "ssh · through " + via, kindLine: "SSH host that " + via + " reaches", checked: ok ? "Not checked from here" : "Its Server is offline", error: ok ? "" : via + " is offline, so this host cannot be reached through it.", live: 0, needs: 0 };
+  }
+  // a desktop app paired with this Server (its synced records)
+  const d = mc.d || {}, recs = d.records || 0;
+  return { state: d.paired ? "up" : "off", dot: d.paired ? "dot--live" : "dot--stopped", pill: d.paired ? "Paired" : "Removed", note: d.paired ? plural(recs, "record") : "Removed", tone: "dim",
+    sub: ["Desktop app", d.lastSync ? "synced " + ago(d.lastSync, now) : "never synced"].join(" · "), kindLine: "Desktop app paired with this Server", checked: d.lastSync ? "Synced " + ago(d.lastSync, now) : "Never synced", error: "", live: 0, needs: 0 };
+}
+
+/**
+ * The Machines list in groups: "Here" (this machine) first, then the person's folders (a nested one is named by its path, "Lab › Windows"), each Linked Server at the top
+ * with its hosts, and the machines left at the top as "Machines". top: lib/fleetTree.js buildTree. Rows keep the tree's order. hidden: the keys the person removed (Remove)
+ * (left out unless showHidden). Each group: { key, name, folder (the folder node, for its menu), server (a Server's key), rows: [node] }.
+ * @param {any[]} top @param {{ hidden?: Set<string>, showHidden?: boolean, hereName?: string }} [o]
+ */
+export function machineGroups(top, { hidden = new Set(), showHidden = false, hereName = "Here" } = {}) {
+  const here = { key: "here", name: hereName, rows: [] }, groups = [here];
+  let loose = null;
+  const keep = (n) => showHidden || !hidden.has(n.key);
+  const walk = (list, g, path) => {
+    for (const n of list || []) {
+      if (n.kind === "folder") { const f = { key: "f:" + n.id, name: path ? path + " › " + n.name : n.name, folder: n, rows: [] }; groups.push(f); walk(n.children, f, f.name); continue; }
+      if (n.key === "home") { here.rows.push(n); continue; }
+      let into = g;
+      if (!into) {
+        if (/^srv:[^/]+$/.test(n.key)) { into = { key: n.key, name: n.m.label || n.m.name, server: n.key, rows: [] }; groups.push(into); }
+        else { if (!loose) { loose = { key: "top", name: "Machines", rows: [] }; groups.push(loose); } into = loose; }
+      }
+      if (keep(n)) into.rows.push(n);
+      walk(n.children, into, path);
+    }
+  };
+  walk(top, null, "");
+  return groups.filter((g) => g.rows.length || g.folder);
+}
+
+/** "x of y up" for a group's header: views maps a machine key to its machineView. */
+export const upText = (rows, views) => { const up = rows.filter((n) => (views.get(n.key) || {}).state === "up").length; return up + " of " + rows.length + " up"; };
+
+/** The header pill: "4 running · 7 of 10 machines up" (running: chats whose process runs now, here and on connected Linked Servers). */
+export function fleetPill(agents, views) {
+  const running = (agents || []).filter((a) => a.live).length, list = [...(views || new Map()).values()];
+  return running + " running · " + list.filter((v) => v.state === "up").length + " of " + plural(list.length, "machine") + " up";
+}
+
+/** The four tabs' counts: machines shown, live agents (and how many need you), terminals Byx runs plus the ones outside it, and running chats (each has its browser). */
+export function fleetTabCounts(agents, nMachines) {
+  const list = agents || [];
+  return { machines: nMachines, agents: list.filter((a) => a.live).length, needs: list.filter((a) => a.status === "needs").length,
+    terminals: list.filter((a) => a.source === "terminal").length + liveSet(list).outside.filter((a) => a.source === "outside").length, browsers: list.filter((a) => a.terminal && a.terminal.live).length };
+}
+export const FLEET_TABS = [["machines", "Machines"], ["agents", "Agents"], ["terminals", "Terminals"], ["browsers", "Browsers"]];
+
+/** The Agents list's groups that start folded: Stopped (thousands of old chats) until the person opens it. */
+export const FOLDED_BY_DEFAULT = ["s:stopped"];
+export const isFolded = (folds, key) => (folds && key in folds ? !!folds[key] : FOLDED_BY_DEFAULT.includes(key));
