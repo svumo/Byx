@@ -11,10 +11,10 @@ test("the sidebar toggle is wired: the button, the chat header, the split toolba
   assert.ok(app.includes('e.key === "\\\\"') && app.includes('.closest(".raw-screen")'), "Ctrl+\\ toggles it, except inside the raw terminal where it is SIGQUIT");
 });
 
-test("the sidebar folds its Chats and Projects, and the destinations list has a handle", () => {
+test("the sidebar folds its Chats and Projects; the destinations are one short row of tiles, so no handle under them", () => {
   const sb = viewSource("sidebar"), css = rd("web/src/sidebar.css");
   // R6 (spec 6.1): the ssh host section is "Machines" (LINKED_TITLE) on both modes; each head takes a count for its folded bubble; the Link card sits above the footer
   assert.ok(sb.includes('secToggle("recent", "Chats", ') && sb.includes('secToggle("projects", "Projects", '), "both titles fold their section");
-  assert.ok(sb.includes("top, navEl, navGrip, scroll, linkBox, foot"), "the handle sits right under the destinations");
-  assert.ok(css.includes(".sb-grip") && css.includes(".sec-toggle[aria-expanded=\"false\"]"), "both are styled");
+  assert.ok(sb.includes("top, navEl, scroll, linkBox, foot"), "the tiles, then the chat list: no handle between them");
+  assert.ok(css.includes(".sb-nav.sb-nav--tiles") && css.includes(".sec-toggle[aria-expanded=\"false\"]"), "both are styled");
 });

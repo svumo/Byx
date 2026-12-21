@@ -386,7 +386,7 @@ function listKeys(el, typeahead) {
  * opts.at: { x, y }: open at that point (a right click or a long press); focus still goes back to the anchor.
  * opts.back: the element (or a function that gives it, looked up when the menu closes) that gets the focus back when the anchor itself cannot hold it.
  */
-export function menu(anchor, items, onPick, { at, back } = {}) {
+export function menu(anchor, items, onPick, { at, back, onClose } = {}) {
   const el = h("div", { class: "menu", role: "menu" });
   for (const it of items) {
     if (it.title) { el.append(h("div", { class: "menu-title" }, it.title)); continue; }
@@ -407,7 +407,7 @@ export function menu(anchor, items, onPick, { at, back } = {}) {
       ck, it.icon ? icon(it.icon, 15) : null, it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, label, it.hint ? h("small", null, it.hint) : null);
     el.append(b);
   }
-  float(anchor, el, { keys: listKeys(el, false), at, back });
+  float(anchor, el, { keys: listKeys(el, false), at, back, onClose });
   const first = el.querySelector('[role="menuitem"][aria-selected="true"]') || [...el.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')].find((n) => !n.disabled);
   if (first) first.focus({ preventScroll: true });
   return el;

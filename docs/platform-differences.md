@@ -85,6 +85,11 @@ The sidebar's right-click menus (New chat and the rest) also open with the conte
   taken against `NUL` on Windows and `/dev/null` elsewhere. Starting a process is slower on Windows, so the list can take a moment longer there; each git
   call stops after 8 s and the tab says the list may be incomplete.
 
+- **Background work.** The counts come from the chat's session file, which Claude Code writes the same way on every OS, so a sub-agent, a background shell
+  job (Bash or PowerShell) and a monitor count the same everywhere. One guard reads the screen: once Claude Code's footer under the prompt box (`❯` or `>`)
+  has named background work, a footer that then names none for 4 s while the file still counts some ends that work. That footer reading was checked with recorded screens on
+  Linux and macOS (tmux) and with the same screens in the Windows test run, not against a live Claude Code chat in a Windows console.
+
 - **Custom colour… for a project or a space.** It opens the colour picker of the browser, or of the system's web view in Byx Desktop, so the picker looks different on
   each OS. The colour is saved and drawn the same way everywhere.
 

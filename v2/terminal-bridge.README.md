@@ -100,6 +100,9 @@ Dialogs are read from the PTY screen (`v2/screen.js` + `v2/dialog.js`, `@xterm/h
 `summary` (used in lists and in every status message):
 `{ id, name, cwd, project, account, model, permissionMode, source, status, needs, failure, live, pid, turns, sid, title, createdAt, lastActiveAt, exitCode, outside, needsLogin }`,
 plus `closedIdle`, `memWarn`, `signedInAt` and `credentialNotes` when there is something to say (`TermSummary` in `src/protocol.ts`).
+`activity: { subagents, background, monitors }` is there while a Claude Code chat has sub-agents, background shell jobs or monitors running, also after its main turn ended
+(read from the session file of every running chat, open in a page or not: `src/terminals/bridge/activity.ts`). `status` stays `idle` then; the page shows such a chat as running ("Running · 1 monitor").
+The "Finished its turn" push waits until that work has ended too, and then until the chat has stayed idle for 3 s (the end note often starts a new turn).
 `project` is the registered project folder name that contains `cwd` (or null).
 `permissionMode` is the mode Claude Code is really in, not only the launch mode: the footer line of the screen (`v2/screen-mode.js`: plan / accept edits / bypass permissions / auto / manual mode on, confirmed by 2 reads) or, with no footer, the hook's `permission_mode`. When it differs from the record, `terms.noteMode` updates and persists it without a restart (answering a plan with another mode, Shift+Tab in the raw tab). It never widens the picker: `modes` still leaves out bypass unless BYX_ALLOW_BYPASS=1 or Byx Desktop's "Allow Bypass perms" switch is on.
 
@@ -129,14 +132,14 @@ After a `v2_term_interrupt`, the next `v2_term_send` first clears the input box 
 `v2_term_send` with `force:true` is "Send now". When the terminal is working it presses Escape once (inside the same one-writer-at-a-time lock as every other paste), waits up to `interruptMs + 1500` ms for the turn to end, clears the box, and sends; the ack then carries `interrupted:true`. A terminal that is already idle gets no Escape (a second Escape would open Claude Code's rewind menu). It is refused with `busy` while a dialog is open (Escape would answer the dialog with a denial) and when Claude does not stop in time, in which case nothing is typed.
 
 `stats` is `{ tokens, window, pct, model, title, partial }`: the context size of the newest main-thread assistant message (window is a guess from the model name),
-the Claude-written title, and `partial:true` when the session file was so large (over 12 MB) that only its newest part was read. The transcript of a terminal is
-only tailed while someone has it open (or asked for it in the last minute); if the session file changes every open client gets a fresh
-`v2_term_snapshot`. `v2_term_send` is refused with `busy` while a dialog is open (answer it first) and `not_running` for a stopped terminal.
+the Claude-written title, and `partial:true` when the session file was so large (over 12 MB) that only its newest part was read. The transcript's items
+(the chat itself) are only read while someone has it open (or asked for it in the last minute); if the session file changes every open client gets a fresh
+`v2_term_snapshot`. Separately, every running Claude chat's session file is followed for its background work (`activity`, above), keeping only counts. `v2_term_send` is refused with `busy` while a dialog is open (answer it first) and `not_running` for a stopped terminal.
 
 Errors: `{ type:"v2_term_error", id?, op, error, code }`; `code` is one of `no_such_terminal`, `not_running`, `bad_request`, `busy`,
 `no_prompt`, `not_offered`, `not_git`, `unknown_account`, `failed`.
 
-Broadcast to every client (no open needed): `{ type:"v2_term_state", id, status, needs, failure, turns, name, project }` whenever a status changes.
+Broadcast to every client (no open needed): `{ type:"v2_term_state", id, status, needs, failure, turns, name, project, activity }` whenever a status or the background work changes (`activity` null when none).
 
 ## HTTP
 

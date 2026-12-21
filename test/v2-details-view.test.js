@@ -32,13 +32,16 @@ test("limitTiles: the usage rows as tiles with a plain title and the reset under
   assert.deepEqual(V.limitTiles(null), []);
 });
 
-test("runningNow and statusChip: the main turn from the status", async () => {
+test("runningNow and statusChip: the main turn, then sub-agents, background jobs and monitors from the server's activity counts", async () => {
   const V = await imp("lib/detailsView.js");
-  assert.deepEqual(V.runningNow({ status: "idle" }), [{ key: "main", label: "Main turn", value: "Idle" }]);
-  assert.deepEqual(V.runningNow({ status: "needs_you" }).map((r) => [r.label, r.value]), [["Main turn", "Waiting for you"]]);
-  assert.equal(V.runningNow({ status: "running", alive: false })[0].value, "Stopped");
+  assert.deepEqual(V.runningNow({ status: "idle" }).map((r) => [r.label, r.value]), [["Main turn", "Idle"], ["Sub-agents", "None"], ["Background jobs", "None"], ["Monitors", "None"]]);
+  assert.deepEqual(V.runningNow({ status: "running", activity: { subagents: 2, background: 0, monitors: 1 } }).map((r) => r.value), ["Working", "2 running", "None", "1 watching"]);
+  assert.deepEqual(V.runningNow({ status: "idle", activity: { subagents: 0, background: 2, monitors: 0 } }).map((r) => r.value), ["Idle", "None", "2 running", "None"]);
+  assert.deepEqual(V.runningNow({ status: "needs_you", activity: { subagents: [1, 2], jobs: 3 } }).map((r) => r.value), ["Waiting for you", "2 running", "3 running", "None"]);
+  assert.deepEqual(V.runningNow({ status: "running", alive: false }), [{ key: "main", label: "Main turn", value: "Stopped" }]);
   assert.deepEqual(V.runningNow(null), []);
-  assert.deepEqual(V.statusChip({ status: "running" }), { kind: "run", text: "Running" });
+  assert.deepEqual(V.statusChip({ status: "running", activity: { subagents: 1 } }), { kind: "run", text: "Running · 1 sub-agent" });
+  assert.deepEqual(V.statusChip({ status: "idle", activity: { subagents: 1, background: 2, monitors: 0 } }), { kind: "run", text: "Running · 1 sub-agent · 2 background jobs" });
   assert.deepEqual(V.statusChip({ status: "failed" }).kind, "err"); assert.deepEqual(V.statusChip({ status: "stopped" }), { kind: "idle", text: "Stopped" });
 });
 

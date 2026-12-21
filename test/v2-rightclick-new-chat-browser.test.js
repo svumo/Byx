@@ -151,16 +151,16 @@ test("every right-click menu starts with New chat: a chat, a project, a Space an
     const head = await openMenu(p, ".sb-block--projects .ph .ph-t", "byx");
     assert.equal(head[0], "New chat"); assert.ok(head.includes("Default") && head.includes("Teal"), "the colours stay below it: " + head);
     assert.deepEqual(await openMenu(p, ".ph--space .ph-t", "Work"), ["New chat", "Colour", "Rename", "Delete"]);
-    const secs = await p.ev("[...document.querySelectorAll('.sb-sec')].map((s) => s.className.split(' ').pop())");
+    const secs = await p.ev("[...document.querySelectorAll('.sb-sec:not(.sb-sec--bare)')].map((s) => s.className.split(' ').pop())");      // the chat list on top has no heading of its own (the redesign)
     assert.ok(secs.length >= 3, "several section headings: " + secs);
     for (const s of secs) assert.deepEqual(await openMenu(p, "." + s + " .sec-title"), ["New chat", "Collapse all", "Expand all"], s);
     assert.ok(await p.ev(MENU_IN_VIEW), "the menu is on screen");
     // the old entries still work
     await pick(p, "Collapse all");
     assert.ok(await p.waitFor("(" + "[...document.querySelectorAll('.sb-sec .sec-toggle')].map((x) => x.getAttribute('aria-expanded'))" + ").every((v) => v === 'false')", 5000), "Collapse all folds every section");
-    await openMenu(p, ".sb-sec--recent .sec-title"); await pick(p, "Expand all");
+    await openMenu(p, ".sb-sec--projects .sec-title"); await pick(p, "Expand all");
     assert.ok(await p.waitFor("(" + "[...document.querySelectorAll('.sb-sec .sec-toggle')].map((x) => x.getAttribute('aria-expanded'))" + ").every((v) => v === 'true')", 5000), "Expand all opens them");
-    await openMenu(p, ".sb-sec--recent .sec-title"); await pick(p, "New chat");
+    await openMenu(p, ".sb-sec--projects .sec-title"); await pick(p, "New chat");
     await hashIs(p, /^#\/new\?fresh=[^&]+$/, "a section heading's New chat is a fresh one");
   } finally { await p.close(); }
 });

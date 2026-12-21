@@ -26,20 +26,35 @@ export function readLimits(env: Env, o: { max?: number | null; idleCloseMin?: nu
 /** A terminal that counts against the cap: its process runs and is not already being stopped. */
 export const counts = (t: Term): boolean => !!t.p && !t.killed;
 
-/** Why this running terminal may not be closed to free its slot, or null when it may. queued: the bridge has text waiting to be typed into it. */
-export function keepReason(t: Term, queued: (id: string) => boolean, now: number = Date.now()): string | null {
+/**
+ * Why this running terminal may not be closed to free its slot, or null when it may. queued: the bridge has text waiting to be typed into it.
+ * memory: asked by the memory check, where background work (bgWork) does not hold a chat open: a persistent monitor, or a count whose end note never came,
+ * must not keep a chat through memory trouble. It still holds it against idle closing and the cap's recycling.
+ */
+export function keepReason(t: Term, queued: (id: string) => boolean, now: number = Date.now(), memory = false): string | null {
   if (!counts(t)) return "not running";
   if (t.status === "busy") return "busy";
   if (t.status === "starting" || !t.sessionStarted) return "starting";
   if (t.needsInput || t.permReq) return "waiting on you";
   if (t.changing || (t.typing || 0) > 0 || queued(t.id)) return "has a message queued";
   if (t.status !== "idle") return t.status;
+  if (!memory && (t.bgWork || 0) > 0) return "background work running";      // sub-agents, background jobs or monitors the bridge reads in its session file
   if (t.bgActiveAt && now - t.bgActiveAt < BG_FRESH_MS) return "background agents running";
   return null;
 }
 
-/** Since when it has been idle (ms). */
-export const idleSince = (t: Term): number => Math.max(t.idleSince || t.lastActiveAt || t.launchedAt || 0, t.bgActiveAt || 0);
+/** Since when it has been idle (ms). The end of its background work counts too: the idle clock starts again then (bgEndedAt). */
+export const idleSince = (t: Term): number => Math.max(t.idleSince || t.lastActiveAt || t.launchedAt || 0, t.bgActiveAt || 0, t.bgEndedAt || 0);
+
+/**
+ * The bridge's count of a chat's background work. When it drops to 0 the idle clock starts again: the end note usually starts the turn that reports the
+ * result, so a chat held open by its work is not closed or recycled the moment the work ends.
+ */
+export function noteBgWork(t: Term, n: number, now: number = Date.now()): void {
+  const was = t.bgWork || 0, next = n > 0 ? n : 0;
+  t.bgWork = next;
+  if (was > 0 && next === 0) t.bgEndedAt = now;
+}
 
 /** Someone has it open now, or had it open (or typed into it) in the last 5 minutes. */
 export const recentlyViewed = (t: Term, now: number): boolean => (t.viewers || 0) > 0 || now - Math.max(t.viewedAt || 0, t.lastInputAt || 0) < VIEWED_MS;
@@ -134,12 +149,12 @@ export function memoryVerdict(samples: MemSample[], limits: MemLimits, pressure:
     state.totalOver = prev.totalOver + 1;
     if (state.totalOver >= MEM_BREACHES) {
       let big: MemSample | null = null;
-      for (const s of samples) if (!gone.has(s.t.id) && keepReason(s.t, queued) === null && (!big || s.rss > big.rss)) big = s;
+      for (const s of samples) if (!gone.has(s.t.id) && keepReason(s.t, queued, now, true) === null && (!big || s.rss > big.rss)) big = s;
       if (big) { stop.push({ id: big.t.id, why: "total", rss: big.rss }); gone.add(big.t.id); }
     }
   }
   const refuseNew = pressure != null && pressure >= PRESSURE_CRITICAL, close: string[] = [];
-  if (refuseNew) for (const s of samples) if (!gone.has(s.t.id) && keepReason(s.t, queued) === null && !recentlyViewed(s.t, now)) close.push(s.t.id);
+  if (refuseNew) for (const s of samples) if (!gone.has(s.t.id) && keepReason(s.t, queued, now, true) === null && !recentlyViewed(s.t, now)) close.push(s.t.id);
   return { warn: warn.filter((id) => !gone.has(id)), stop, refuseNew, close, state };
 }
 

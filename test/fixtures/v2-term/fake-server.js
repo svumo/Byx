@@ -66,7 +66,13 @@ const T_ = {
 };
 // BYX_FAKE_FULL=1: t4's context window is nearly full and it reports what runs beside its main turn (the details panel's red "Context is full" card and its
 // "Running now" rows: lib/detailsView.js). Off by default (parity shots unchanged).
-if (process.env.BYX_FAKE_FULL === "1") Object.assign(T_.t4, { status: "running", stats: { ...T_.t4.stats, tokens: 188000, pct: 94 }, activity: { subagents: 1, jobs: 2, monitors: 1 } });
+if (process.env.BYX_FAKE_FULL === "1") Object.assign(T_.t4, { status: "running", stats: { ...T_.t4.stats, tokens: 188000, pct: 94 }, activity: { subagents: 1, background: 2, monitors: 1 } });
+// BYX_FAKE_ACTIVITY=1: chats whose main turn ended but whose background work still runs (src/terminals/bridge/activity.ts), for the chat list pictures
+// (scripts/parity/shots-chats.js): a monitor, two background jobs, and a working chat with a sub-agent. Off by default.
+if (process.env.BYX_FAKE_ACTIVITY === "1") {
+  T_.t6.activity = { subagents: 1, background: 0, monitors: 0 };  T_.t8 = { ...T_.t4, id: "t8", name: "Release watch", title: "Watch the release run", status: "idle", turns: 3, sid: "s8", pid: 4108, createdAt: t0(40), lastActiveAt: t0(1), activity: { subagents: 0, background: 0, monitors: 1 }, items: T_.t6.items.slice(0, 1) };
+  T_.t9 = { ...T_.t4, id: "t9", name: "Rollback", title: "Roll back the voice brain", cwd: "C:\\Users\\you\\notes", project: null, status: "idle", turns: 2, sid: "s9", pid: 4109, createdAt: t0(50), lastActiveAt: t0(4), activity: { subagents: 0, background: 2, monitors: 0 }, items: T_.t6.items.slice(0, 1) };
+}
 if (CAP) {
   Object.assign(T_.t1, { status: "stopped", live: false, pid: null, closedIdle: { why: "recycled", at: t0(4) } });
   Object.assign(T_.t5, { closedIdle: { why: "idle", at: t0(1500) } });

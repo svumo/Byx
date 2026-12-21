@@ -32,8 +32,14 @@ test("after a reload: ready survives, a chat active since you last viewed it is 
 
 test("statusOf says ready for an idle terminal row the shared tracker holds as ready, and the count is what the page title adds", async () => {
   const { seen } = await lib(), { statusOf } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "group.js")).href);
-  seen.observe([{ id: "r1", status: "running" }, { id: "r2", status: "running" }], [], true);
-  seen.observe([{ id: "r1", status: "idle" }, { id: "r2", status: "needs_you" }], [], true);
+  const realNow = Date.now; let t = realNow(); Date.now = () => t;      // the shared tracker holds a finish after background work SETTLE_MS (lib/activity.js) on the real clock
+  try {
+    seen.observe([{ id: "r1", status: "running" }, { id: "r2", status: "running" }], [], true);
+    seen.observe([{ id: "r1", status: "idle", activity: { subagents: 0, background: 1, monitors: 0 } }, { id: "r2", status: "needs_you" }], [], true);
+    seen.observe([{ id: "r1", status: "idle" }, { id: "r2", status: "needs_you" }], [], true);
+    assert.equal(statusOf({ id: "r1", cstatus: "idle" }), "idle", "its background job just ended: held a moment first"); assert.equal(seen.nextDue(), 3000);
+    t += 3000; seen.observe([{ id: "r1", status: "idle" }, { id: "r2", status: "needs_you" }], [], true);
+  } finally { Date.now = realNow; }
   assert.equal(statusOf({ id: "r1", cstatus: "idle" }), "ready"); assert.equal(statusOf({ id: "r2", cstatus: "needs_you" }), "needs");
   assert.equal(seen.count(), 1, "only the finished chat counts here; app.js adds the chats that need an answer");
   seen.observe([{ id: "r1", status: "idle" }], ["r1"], true);
@@ -158,4 +164,33 @@ test("a revoked Server's ready, viewed and last status are forgotten, also with 
   assert.equal(s.isReady("srv~t1"), false); assert.deepEqual(saved(st).seen, {}); assert.deepEqual(saved(st).bases, {});
   await pass(s, [], srv("connected", [chat(1, "idle", 600), chat(2, "idle", 700)]));
   assert.equal(s.count(), 0, "linked again: nothing ready at first sight, not read as running to idle");
+});
+
+test("a chat with background work still running is not Ready yet; it is once the work ends", async () => {
+  const { createSeen } = await lib(); let t = 1000; const s = createSeen({ storage: store(), now: () => t });
+  s.observe([{ id: "t1", status: "running" }], [], true);
+  t += 5000; s.observe([{ id: "t1", status: "idle", activity: { subagents: 1, background: 0, monitors: 0 } }], [], true);
+  assert.equal(s.isReady("t1"), false, "the UI still says Running · 1 sub-agent");
+  t += 5000; s.observe([{ id: "t1", status: "idle" }], [], true);
+  assert.equal(s.isReady("t1"), true);
+});
+
+test("settleMs: a finish after background work is Ready only once it has stayed stopped that long (the next turn starting a moment later flashes no Ready); a finish with none is Ready at once", async () => {
+  const { createSeen } = await lib(); let t = 1000; const s = createSeen({ storage: store(), now: () => t, settleMs: 3000 });
+  const work = { id: "t1", status: "idle", activity: { subagents: 0, background: 1, monitors: 0 } }, quiet = { id: "t1", status: "idle" };
+  s.observe([{ id: "t1", status: "running" }], [], true);
+  t += 5000; s.observe([work], [], true);
+  t += 5000; assert.equal(s.observe([quiet], [], true), false); assert.equal(s.isReady("t1"), false, "held"); assert.equal(s.nextDue(), 3000);
+  t += 140; s.observe([{ id: "t1", status: "running" }], [], true); assert.equal(s.isReady("t1"), false); assert.equal(s.nextDue(), null, "ran again: nothing waits");
+  t += 20000; assert.equal(s.observe([quiet], [], true), true); assert.equal(s.isReady("t1"), true, "that turn had no background work: Ready at once"); assert.equal(s.nextDue(), null);
+  // a foreground sub-agent during the turn is not background work: Ready at once
+  s.observe([{ id: "t1", status: "running" }], ["t1"], true); t += 1000; s.observe([{ id: "t1", status: "running", activity: { subagents: 1, background: 0, monitors: 0 } }], [], true);
+  t += 1000; assert.equal(s.observe([quiet], [], true), true); assert.equal(s.isReady("t1"), true, "a foreground sub-agent in the turn: no hold"); assert.equal(s.nextDue(), null);
+  // work again, then a long quiet: Ready after 3 s
+  s.observe([{ id: "t1", status: "running" }], ["t1"], true); t += 1000; s.observe([work], [], true); t += 1000; s.observe([quiet], [], true);
+  t += 2999; s.observe([quiet], [], true); assert.equal(s.isReady("t1"), false, "not yet");
+  t += 1; assert.equal(s.observe([quiet], [], true), true); assert.equal(s.isReady("t1"), true, "3 s stopped: Ready");
+  // a chat put on screen while held is seen, not Ready later
+  s.observe([{ id: "t1", status: "running" }], [], true); t += 1000; s.observe([work], [], true); t += 1000; s.observe([quiet], ["t1"], true);
+  t += 5000; s.observe([quiet], [], true); assert.equal(s.isReady("t1"), false, "it was looked at"); assert.equal(s.nextDue(), null);
 });
