@@ -187,3 +187,48 @@ test("ui/phoneTabs: scrolls the active tab into view, hides with one chat, and d
   assert.equal(p.el.hidden, false); assert.notEqual(p.el.querySelector("button.ptab"), before, "rebuilt after hide()"); assert.equal(scrolls.length, n + 1, "scrolled to the active tab again");
   assert.match(src("app.js"), /else phoneTabs\.hide\(\);/, "app.js hides through hide()");
 });
+
+test("ui/phoneTabs: the open-chats sheet follows the open chats while it shows (a closed chat leaves it, a new one joins), and closes with the strip", async (t) => {
+  const restore = dom.install(); t.after(restore);
+  const ce = document.createElement; document.createElement = (tag) => { const e = ce.call(document, tag); e.style.setProperty = function (k, v) { this[k] = v; }; return e; };
+  const { createPhoneTabs } = await imp("ui/phoneTabs.js");
+  const p = createPhoneTabs({ onSelect() {}, onClose() {}, onAdd() {} });
+  const three = mux([{ chats: ["t1", "t2", "t3"], active: "t1" }], "t1");
+  p.update({ v2terms: terms, machines: [], mux: three }, "t1");
+  p.el.querySelector("button.ptab-all").click();
+  const titles = () => document.body.querySelectorAll(".pts-row b").map((b) => b.textContent);
+  assert.deepEqual(titles(), ["Chat 1", "Chat 2", "Chat 3"]);
+  p.update({ v2terms: terms, machines: [], mux: mux([{ chats: ["t1", "t3"], active: "t1" }], "t1") }, "t1");
+  assert.deepEqual(titles(), ["Chat 1", "Chat 3"], "a chat closed elsewhere (another device, the strip) leaves the open sheet");
+  p.update({ v2terms: terms.map((x) => (x.id === "t3" ? { ...x, title: "Renamed" } : x)), machines: [], mux: mux([{ chats: ["t1", "t3"], active: "t3" }], "t3") }, "t3");
+  assert.deepEqual(titles(), ["Chat 1", "Renamed"]); assert.ok(document.body.querySelectorAll(".pts-row")[1].classList.contains("on"), "the showing chat is marked again");
+  p.update({ v2terms: terms, machines: [], mux: mux([{ chats: ["t1"] }]) }, "t1");
+  assert.equal(document.body.querySelectorAll(".pts-row").length, 0, "down to one chat: the strip hides and the sheet closes");
+});
+
+// The iPhone pieces of the phone redesign: viewport-fit=cover lets the page run under the notch, so the app, the drawer, the details sheet and dialogs pad
+// themselves by the safe-area inset; a strip under the status bar gives Safari one solid colour to tint from. The strip is for iPhone and iPad only.
+const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+const ruleOf = (css, sel) => [...noComments(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].split(",").map((s) => s.trim()).includes(sel)).map((m) => m[2]).join(" ");
+test("CSS: the app, the phone drawer, the details sheet and dialogs keep clear of an iPhone's notch (safe-area padding)", () => {
+  assert.match(ruleOf(src("shell.css"), ".app"), /box-sizing: border-box;[^}]*padding-top: env\(safe-area-inset-top, 0px\)/, ".app: the grid starts under the notch");
+  const sb = src("sidebar.css"), drawer = sb.slice(sb.indexOf("@media (max-width: 899px)"));
+  assert.match(ruleOf(drawer, ".sidebar"), /position: fixed;[^}]*box-sizing: border-box;[^}]*padding-top: env\(safe-area-inset-top, 0px\)/, ".sidebar as the phone drawer");
+  assert.match(ruleOf(src("details.css"), ".app--sheet .panel"), /position: fixed;[^}]*box-sizing: border-box;[^}]*padding-top: env\(safe-area-inset-top, 0px\)/, ".panel as a sheet over the chat");
+  assert.match(ruleOf(src("components.css"), ".ovl"), /padding: max\(16px, env\(safe-area-inset-top, 0px\)\) 16px 16px/, "a dialog never starts under the notch");
+  assert.match(src("../index.html"), /viewport-fit=cover/, "the page asks to run under the notch, which is why the padding is needed");
+});
+test("CSS: the strip under the status bar (.app::before) is iPhone/iPad only, never 0 px tall, the top bars' colour, and never takes a tap", () => {
+  const shell = src("shell.css"), bare = noComments(shell);
+  const at = bare.indexOf("@supports (-webkit-touch-callout: none)");
+  assert.ok(at >= 0, "inside @supports (-webkit-touch-callout: none): only iOS and iPadOS WebKit have it, so desktop browsers and the Desktop app draw no strip");
+  const block = bare.slice(at, bare.indexOf("}\n}", at) + 3);
+  const before = ruleOf(block, ".app::before");
+  assert.match(before, /content: "";/); assert.match(before, /position: fixed;/); assert.match(before, /inset: 0 0 auto 0;/);
+  assert.match(before, /height: max\(env\(safe-area-inset-top, 0px\), 2px\);/, "the inset's height, at least 2 px (Safari tints its bar from a fixed bar at the top edge)");
+  assert.match(before, /background: var\(--bg1\);/, "the top bars' colour, the same as the theme-color"); assert.match(before, /pointer-events: none;/);
+  const outside = bare.slice(0, at) + bare.slice(at + block.length);
+  assert.doesNotMatch(outside, /\.app::before/, "no strip outside the iOS-only block");
+  assert.match(src("lib/theme.js"), /CHROME = \{ dark: "#121317", light: "#fbfaf7" \}/, "the theme-color (browser chrome) is --bg1 of each palette");
+  assert.match(src("tokens.css"), /--bg1: #121317/i, "the dark theme-color is --bg1"); assert.match(src("tokens.css"), /--bg1: #fbfaf7/i, "the light theme-color is --bg1");
+});

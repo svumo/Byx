@@ -113,7 +113,7 @@ pre code { background: none; padding: 0; }
 
 /* the desktop header (spec 6.3, termHead.js): project square, title, project name; then account, model, mode, status, Stop (Esc), Split, Details */
 .tchat .chat-head.chd { flex-wrap: wrap; row-gap: 8px; gap: 12px; min-height: 56px; padding: 10px 20px; }
-.tchat .seg > button > svg { display: none; }      /* Chat | Terminal: words only on a desktop and in a split window; the phone header (.chd-phone, termHead.js) shows the icons */
+.tchat .seg > button > svg { display: none; }      /* Chat | Terminal: words only on a desktop, from 600 to 899 px and in a split window; the phone header under 600 px (.chd-phone, termHead.js) shows the icons only */
 .tchat .chat-head.chd-phone .seg > button > svg { display: inline-block; flex: none; }
 .chd-sq { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .tchat .chat-head.chd > .chat-title { flex: 1 1 180px; flex-direction: row; align-items: baseline; gap: 10px; min-width: 0; }
@@ -359,7 +359,7 @@ pre code { background: none; padding: 0; }
   .tbanner--ready .linkbtn { min-height: 44px; }
 }
 
-/* phone: one slim header row (menu, title with project + status under it, Stop, Chat/Terminal switch) and one chip row under the composer */
+/* narrow (under 900 px): one slim header row (menu, title with project + status under it, Stop, then zoom and details from 600 px, or the Chat/Terminal icons and a ... menu under 600 px) and one chip row under the composer */
 @media (max-width: 899px) {
   .tchat .chat-head { flex-wrap: nowrap; row-gap: 0; min-height: 56px; padding: 6px 10px; gap: 8px; }
   .tchat .chat-title { flex: 1 1 auto; min-width: 0; gap: 2px; }
@@ -370,10 +370,16 @@ pre code { background: none; padding: 0; }
   .tchat .chat-head .btn--stop { flex: none; height: 44px; padding: 0 12px; }
   .tchat .chat-head .seg { flex: none; }
   .tchat .chat-head .seg button { padding: 0 11px; }
+  /* 600 to 899 px: Chat | Terminal is two equal 44 px segments under the header row (spec 6.14). Under 600 px the strip is hidden and the switch sits in the row (.chd-phone) */
+  .tchat .ctabs { padding: 6px 12px; }
+  .tchat .ctabs .seg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: 100%; height: auto; }
+  .tchat .ctabs .seg button { min-height: 44px; font-size: 13px; }
+  .tchat .ctabs .seg button::after { content: none; }
   .tchat .chat-head.chd-phone .seg { height: auto; padding: 2px; border-radius: 10px; }
   .tchat .chat-head.chd-phone .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 40px; border-radius: 8px; }
   .tchat .chat-head.chd-phone .seg button::after { content: none; }
   .tchat .chat-head .chd-more { flex: none; }
+  .tchat .chat-head .chd-more.on { background: var(--accbg); color: var(--accl); }      /* zoomed (not 100%): the level is in its menu, the row has no N% chip */
   /* the 12 keys: 6 x 2, each at least 44 px tall ((390 - 2 x 12 - 5 x 4) / 6 = 57 px wide at 390 px); the mini composer types into the terminal */
   .raw-dock { padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
   .pkeys { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); overflow: visible; }
@@ -468,4 +474,9 @@ pre code { background: none; padding: 0; }
   .pts-pick:focus-visible { outline: 2px solid var(--accl); outline-offset: 2px; border-radius: 8px; }
   /* the header's Chat | Terminal switch: icons only on a phone (the words stay as the buttons' text for screen readers) */
   .tchat .chat-head.chd-phone .seg .seg-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* 380 px and under (a 360 px phone): tighter gaps, and the + goes to the ... menu (termHead.js), so the title keeps room beside Stop, the switch and the menu */
+@media (max-width: 380px) {
+  .tchat .chat-head.chd-phone { gap: 4px; padding-left: 6px; padding-right: 6px; }
+  .tchat .chat-head.chd-phone .iconbtn.hd-add { display: none; }
 }

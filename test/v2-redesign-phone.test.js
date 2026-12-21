@@ -81,9 +81,10 @@ test("the phone's chat and terminal screens show no private-only trace without t
   assert.doesNotMatch(txt, /workflow|tasks?\b|\/btw|move (this chat )?to (another )?account|5h|7d|usage/i);
 });
 
-test("the phone header's + (Open another chat, phone tabs) is in the narrow branch before Details and is a 44 px icon button", () => {
+test("the phone header's + (Open another chat, phone tabs) is in the phone branch (under 600 px) before the switch and the ... menu, and is a 44 px icon button", () => {
   const th = src("ui/termHead.js");
-  const narrow = th.slice(th.indexOf("} else if (v.narrow.matches) {"), th.indexOf("// Desktop (spec 6.3)"));
+  const narrow = th.slice(th.indexOf("} else if (phone) {"), th.indexOf("} else if (v.narrow.matches) {"));
+  assert.ok(th.indexOf("} else if (phone) {") > 0 && narrow.length > 0, "the phone branch comes before the 600-899 px one");
   assert.match(narrow, /aria-label": "Open another chat"[^\n]*onSplit\(e\.currentTarget, v\.id\(\)\)[^\n]*icon\("plus", 18\)/, "calls onSplit with the chat's id");
   assert.match(narrow, /onSplit \? h\("button", \{ class: "iconbtn hd-add"/, "only when onSplit is set");
   assert.ok(narrow.indexOf("addBtn, tabs, moreBtn") > 0, "before the Chat | Terminal switch and the ... menu (zoom, details)");
