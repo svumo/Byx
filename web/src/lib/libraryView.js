@@ -5,7 +5,6 @@
 //   libraryTabs(sections)    All, then one tab per section with its count ("Skills · 5")
 //   rootLabel(root)          a Claude profile folder as a short name: ".claude" is "default", ".claude-work" is "work"
 //   filterRows(rows, q)      rows whose name or description has the words of q
-//   liveNow(...)             each live chat: its short id, its project, what it has, and how many saved changes wait for its next pause
 //
 // Sources: GET /api/v2/skills (skills in Claude profiles and in projects), GET /api/v2/mcp (the read-only MCP list), GET /api/library (the prompt
 // library: commands, agents, skills, MCP definitions and plugins), GET /api/v2/prompts (your own prompts), GET /api/v2/attachments (where each applies).
@@ -98,31 +97,6 @@ export function filterRows(rows, q) {
   const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return rows || [];
   return (rows || []).filter((r) => { const t = (r.name + " " + (r.desc || "")).toLowerCase(); return words.every((w) => t.includes(w)); });
-}
-
-/** A terminal id short enough for a tag: the id itself when it is short, else its first 6 characters. */
-export const shortId = (id) => { const s = String(id || ""); return s.length <= 8 ? s : s.slice(0, 6); };
-
-/**
- * Live now: every live chat, its project, the skills it has right now (closest level wins), and the saved changes that wait for its next pause.
- * waiting: Map(chat key -> count) of changes saved while that chat was working.
- */
-export function liveNow({ data, sessions, projects, projectOf, waiting, max = 4 }) {
-  const out = [];
-  for (const s of sessions || []) {
-    if (s.alive === false) continue;
-    const p = projectOf ? projectOf(s.cwd, projects) : null;
-    const has = resolveView(data, { project: p ? p.name : null, chats: chatAliases(s) }).filter((r) => r.type === "skill" && r.state !== "excluded").map((r) => r.id);
-    const key = chatKey(s), w = (waiting && waiting.get(key)) || 0;
-    out.push({ session: s, id: shortId(s.id), project: p ? p.name : null, projectPath: p ? p.path : null, has: has.slice(0, max), more: Math.max(0, has.length - max), waits: s.running ? w : 0 });
-  }
-  return out;
-}
-
-/** What a live chat has, in words: "grilling, ui-check · 1 change waits for its next pause". */
-export function liveText(row) {
-  const list = row.has.length ? row.has.join(", ") + (row.more ? " +" + row.more : "") : "No skills attached";
-  return row.waits ? list + " · " + row.waits + (row.waits === 1 ? " change waits" : " changes wait") + " for its next pause" : list;
 }
 
 // ---- the page's shaping (the Fleet / Library page family): in use first, the rest folded, families, the single-chat line and the chat picker

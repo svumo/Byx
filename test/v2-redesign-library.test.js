@@ -61,8 +61,6 @@ test("the tick tree's keys and which chats a change reaches; Live now says what 
   const sessions = D.termRows(TERMS);
   const after = T.withMode(ATTACH, "project:web-shop", "skill", "ui-check", null);
   assert.deepEqual(T.changedChats(ATTACH, after, "skill", "ui-check", sessions, PROJECTS, G.projectOf), ["t1"]);
-  const rows = V.liveNow({ data: ATTACH, sessions, projects: PROJECTS, projectOf: G.projectOf, waiting: new Map([["t1", 1], ["t2", 2]]) });
-  assert.deepEqual(rows.map((r) => [r.id, r.project, V.liveText(r)]), [["t1", "web-shop", "grilling, ui-check · 1 change waits for its next pause"], ["t2", "docs-site", "grilling, release-notes, ui-check"]], "only a working chat has something waiting");
 });
 
 // ---- the page in the mini DOM

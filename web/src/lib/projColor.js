@@ -12,10 +12,11 @@ export const projColorSet = (pathOrName) => colorFor(map, projects, pathOrName);
 /** The project a Memory hub belongs to, or null. A hub is named after the folder its sessions started in (Claude Code's slug: every character that is
  * not a letter or digit becomes "-"), often on another machine, so it is inferred, first match wins:
  *   1. the project whose folder slugs to the hub's name (the same folder here)
- *   2. a project whose folder's last part is the hub folder's last part, ignoring case and - _ . (another machine's copy: ...-github-my-app)
+ *   2. a project whose folder name ends the hub's name after a "-" (another machine's path: ...-github-my-app), the longest such name
  *   3. a project whose name is the hub's title (any case)
- *   4. a project whose name starts with the hub folder's last part and a "-" (inbox -> inbox-node)
- *   5. a project whose folder name appears whole inside the hub's name (Local-Sites-shopsite-local-app -> shopsite), the longest such name
+ *   4. a project whose folder name equals the hub folder's last part, ignoring case and - _ . (sunny-side -> sunnyside)
+ *   5. a project whose name starts with the hub folder's last part and a "-" (inbox -> inbox-node)
+ *   6. a project whose folder name appears whole inside the hub's name (Local-Sites-shopsite-local-app -> shopsite), the longest such name
  * General folders (a home, Desktop, Documents/github) match nothing: their last part is not a project's. */
 export function projectForHub(id, title) {
   const slug = (s) => String(s || "").replace(/[^A-Za-z0-9]/g, "-"), flat = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
