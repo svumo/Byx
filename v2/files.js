@@ -3,6 +3,7 @@
 //   GET /api/v2/term/<id>/files[?path=<relative folder>]            { ok, root, path, entries: [{ name, type: "dir"|"file", size, mtime }], truncated }
 //   GET /api/v2/term/<id>/file?path=<relative file>                 { ok, kind: "text"|"binary"|"image", name, size, text?, truncated? }
 //   GET /api/v2/term/<id>/file?path=<relative file>&raw=1           the picture's own bytes (png / jpeg / gif / webp only, 5 MB at most)
+//   GET /api/v2/term/<id>/changes and /diff?path=<relative file>      what the chat changed against HEAD, and one file's diff (v2/file-changes.js)
 // The folder that is browsed is the SERVER's record of where that terminal runs (rootOf); the browser sends only a relative path and is never told an absolute one.
 // Everything here is a refusal first: a path with anything unusual in it is rejected before the disk is touched, the root and the target are both resolved
 // through real paths (so a link or junction cannot lead out, and a short 8.3 name or a different letter case cannot hide a secret), secrets are denied by name wherever they sit
@@ -169,8 +170,9 @@ function readImage(root, rel, protect = []) {
   }, protect);
 }
 
-const ROUTE = /^\/api\/v2\/term\/(t\d{1,8})\/(files|file)$/;
-function createFiles({ rootOf, protect = [], log = () => {} }) {
+const ROUTE = /^\/api\/v2\/term\/(t\d{1,8})\/(files|file|changes|diff)$/;
+const changes = require("./file-changes");
+function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined }) {
   const protectNow = () => (typeof protect === "function" ? protect() : protect);
   const matches = (p) => ROUTE.test(p);
   async function handleApi(req, res, url, { sendJson }) {
@@ -182,6 +184,17 @@ function createFiles({ rootOf, protect = [], log = () => {} }) {
     try {
       res.setHeader("Cache-Control", "no-store");
       if (m[2] === "files") return sendJson(res, 200, { ok: true, ...browse(root, rel, protectNow()) });
+      if (m[2] === "changes" || m[2] === "diff") {      // the chat's changes against HEAD (v2/file-changes.js): a project folder only, as for reading a file
+        const { real: rootReal } = resolve(root, "", { protect: protectNow() });
+        const list = await changes.listChanges(rootReal, { denied, run: gitRun });
+        if (m[2] === "changes") return sendJson(res, 200, { ok: true, ...list, files: list.files.map(({ untracked, ...f }) => f) });
+        const segs = cleanRel(rel); if (!segs.length) throw err("bad_path");
+        if (denied(segs)) throw err("denied");
+        const entry = list.files.find((f) => f.path === segs.join("/")); if (!entry) throw err("not_found");      // only a path git lists as changed
+        if (entry.untracked) resolve(root, entry.path, { protect: protectNow() });      // a new file is read from the disk: the same link and secret checks as the explorer
+        const d = await changes.fileDiff(rootReal, entry, { head: list.head, run: gitRun });
+        return sendJson(res, 200, { ok: true, path: entry.path, status: entry.status, ...d });
+      }
       if (url.searchParams.get("raw") === "1") {
         const img = readImage(root, rel, protectNow());
         res.statusCode = 200; res.setHeader("Content-Type", img.type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox");
