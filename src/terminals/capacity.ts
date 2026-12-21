@@ -44,7 +44,9 @@ export function keepReason(t: Term, queued: (id: string) => boolean, now: number
 }
 
 /** Since when it has been idle (ms). The end of its background work counts too: the idle clock starts again then (bgEndedAt). */
-export const idleSince = (t: Term): number => Math.max(t.idleSince || t.lastActiveAt || t.launchedAt || 0, t.bgActiveAt || 0, t.bgEndedAt || 0);
+// transcriptAt: the session file last grew. A turn a Stop hook kept going (/goal, a loop) fires no new UserPromptSubmit, so its status reads idle while it still works;
+// its transcript still grows, so it is not closed for idling while it does (a terminal closed that way mid-turn, 2026-12-21).
+export const idleSince = (t: Term): number => Math.max(t.idleSince || t.lastActiveAt || t.launchedAt || 0, t.bgActiveAt || 0, t.bgEndedAt || 0, t.transcriptAt || 0);
 
 /**
  * The bridge's count of a chat's background work. When it drops to 0 the idle clock starts again: the end note usually starts the turn that reports the

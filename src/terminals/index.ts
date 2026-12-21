@@ -245,9 +245,11 @@ export function createTerminals(o: TerminalsOpts) {
       status.permPoll(t, o);
       const a = agentOf(t); if (a.watch) a.watch(t, core);
     }
-    if (slice === 0 && limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; noteBackground(); for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
+    if (slice === 0 && limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; noteBackground(); noteTranscripts(); for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
     if (slice === 0 && memOn && Date.now() >= memAt) { memAt = Date.now() + memEvery; memWatch(); }
   }
+  /** Each idle-looking terminal's session file time (transcriptAt, capacity.ts idleSince): a turn kept going by a Stop hook still writes there. */
+  function noteTranscripts() { for (const t of T.values()) if (t.p && t.status === "idle" && t.transcript) { try { const m = fs.statSync(t.transcript).mtimeMs; if (m > (t.transcriptAt || 0)) t.transcriptAt = m; } catch { /* gone: nothing to note */ } } }
   const tell = (what: string) => { log("terminals: " + what); try { audit({ kind: "terminal", what, who: "byx", res: "ok" }); } catch { /* the audit tap must never break a close */ } };
   // Byx closes a terminal by itself (idle too long, to make room for a new chat, or for memory): the process goes, the row stays and says so ("closed (idle), resume to continue"), and the audit log gets a line.
   function closeBy(t: Term, why: "idle" | "recycled" | "memory", what: string) {
