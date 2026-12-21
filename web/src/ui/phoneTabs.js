@@ -25,19 +25,32 @@ export function createPhoneTabs({ onSelect, onClose, onAdd }) {
     const had = body.contains(document.activeElement);
     clear(body);
     for (const r of rows) {
-      const pickBtn = h("button", { class: "pts-pick", type: "button", "aria-current": r.active ? "true" : null, onClick: () => { refocus = true; if (open) open.close(); onSelect(r.id); } },      // the count button that opened the sheet is rebuilt: the focus goes to the picked tab
+      const pickBtn = h("button", { class: "pts-pick", type: "button", "aria-current": r.active ? "true" : null, onClick: () => { pick(r); } },
         chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "pts-t" }, h("b", null, r.title), h("span", { class: "pts-s" }, [r.proj, word(r.dot)].filter(Boolean).join(" \u00b7 "))));
       body.append(h("div", { class: "pts-row" + (r.active ? " on" : "") }, pickBtn,
         h("button", { class: "iconbtn pts-x", type: "button", "aria-label": "Close " + r.title, title: "Close this chat", onClick: () => { if (open) open.close(); onClose(r.id); } }, icon("x", 16))));
     }
     if (had) { const f = first(body); if (f) f.focus(); }      // the button that had the focus was replaced: keep it in the sheet
   }
+  /** A pick in the sheet: another chat rebuilds the row, and the rebuild puts the focus on its tab. The showing chat rebuilds nothing: the focus goes to its tab now. */
+  function pick(r) {
+    if (open) open.close();
+    if (r.active) { const on = list.querySelector(".ptab.on"); if (on && on.focus) on.focus(); return; }
+    refocus = true; onSelect(r.id);
+  }
   const first = (body) => body.querySelector(".pts-row.on .pts-pick") || body.querySelector(".pts-pick");
   /** The sheet of every open chat. */
   function all() {
     const body = (sheetBody = h("div", { class: "ptabs-sheet" }));
     fill(body);
-    open = sheet({ title: "Open chats", body, cls: "sheet--ptabs", focus: () => first(body), onClose: () => { open = null; sheetBody = null; } });      // focus starts on the chat that shows
+    open = sheet({ title: "Open chats", body, cls: "sheet--ptabs", focus: () => first(body), onClose: () => { open = null; sheetBody = null; setTimeout(refocusCount, 0); } });      // focus starts on the chat that shows
+  }
+  /** The count button that opened the sheet may have been rebuilt while it showed: the focus then goes back to the new one, not to the page. */
+  function refocusCount() {
+    if (typeof document === "undefined") return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected !== false) return;
+    const btn = pin.querySelector(".ptab-all"); if (btn && btn.focus && !el.hidden) btn.focus();
   }
   /** st: the app state (v2terms, machines, mux); routeId: the chat the page shows. Fewer than two open chats: the row hides. */
   function update(st, routeId) {

@@ -263,3 +263,20 @@ test("ui/phoneTabs: a background chat changing status rebuilds the row without r
   const phoneMq = mqs.find((q) => q.media === "(max-width: 599px)"); phoneMq.matches = false; phoneMq.fns.forEach((f) => f());
   assert.equal(document.body.querySelectorAll(".pts-row").length, 0, "the sheet is for a phone only: it closes when the window grows past 600 px");
 });
+
+test("ui/phoneTabs: picking the chat that already shows puts the focus on its tab and leaves no pending refocus for a later rebuild", async (t) => {
+  const restore = dom.install(); t.after(restore);
+  const ce = document.createElement; document.createElement = (tag) => { const e = ce.call(document, tag); e.style.setProperty = function (k, v) { this[k] = v; }; e.scrollIntoView = () => {}; return e; };
+  const { createPhoneTabs } = await imp("ui/phoneTabs.js");
+  const picks = [];
+  const p = createPhoneTabs({ onSelect: (id) => picks.push(id), onClose() {}, onAdd() {} });
+  const m = mux([{ chats: ["t1", "t2", "t3"], active: "t1" }], "t1");
+  p.update({ v2terms: terms, machines: [], mux: m }, "t1");
+  p.el.querySelector("button.ptab-all").click();
+  document.body.querySelector(".pts-row.on .pts-pick").click();
+  assert.deepEqual(picks, [], "the showing chat: nothing to select");
+  assert.equal(document.activeElement, p.el.querySelector(".ptab.on"), "the focus is on the showing chat's tab");
+  const other = document.createElement("button"); document.body.append(other); other.focus();
+  p.update({ v2terms: terms.map((x) => (x.id === "t3" ? { ...x, status: "needs_you" } : x)), machines: [], mux: m }, "t1");
+  assert.equal(document.activeElement, other, "a later rebuild (a background status) does not pull the focus to the tab");
+});
