@@ -33,6 +33,8 @@ const tag = (s: string, k: string) => { const m = new RegExp("<" + k + ">\\s*([^
 const when = (e: Any) => { const n = Date.parse(e && e.timestamp); return Number.isFinite(n) ? n : 0; };
 const textOf = (c: Any): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b: Any) => (b && typeof b.text === "string" ? b.text : typeof b === "string" ? b : "")).join("\n") : "");
 
+/** The most tool calls a ledger keeps waiting for their result (the oldest goes first). */
+export const PEND_MAX = 2000;
 export const ZERO: Activity = Object.freeze({ subagents: 0, background: 0, monitors: 0 }) as Activity;
 export const total = (a: Activity | null | undefined): number => (a ? (a.subagents || 0) + (a.background || 0) + (a.monitors || 0) : 0);
 
@@ -42,6 +44,8 @@ export function createActivity() {
   const open = new Map<string, Open>();                                                   // task id -> background work that has not ended
   const gone = new Set<string>();                                                         // task ids and tool_use ids that ended (an end can come before its launch)
   let rest = "";
+  // A call whose result never comes (interrupted, the chat killed mid-call) would stay forever: past PEND_MAX the oldest waiting call goes, like `gone`.
+  const wait = (id: string, p: Parameters<typeof pend.set>[1]) => { pend.set(id, p); if (pend.size > PEND_MAX) pend.delete(pend.keys().next().value as string); };
   const forget = (k: string) => { if (!k) return; gone.add(k); if (gone.size > 4000) gone.delete(gone.values().next().value as string); };
   const end = (id: string) => { if (id) { open.delete(id); forget(id); } };
   function notes(text: string) {
@@ -81,10 +85,10 @@ export function createActivity() {
       if (!b || typeof b !== "object") continue;
       if (b.type === "tool_use" && e.type === "assistant") {
         const inp = b.input && typeof b.input === "object" ? b.input : {}, kind = KIND_OF[b.name];
-        if (STOPS.has(b.name)) pend.set(b.id, { kind: "stop", at: when(e), fg: false, target: String(inp.task_id || inp.shell_id || inp.bash_id || ""), timeout: 0, persistent: false });
-        else if (kind === "subagents") pend.set(b.id, { kind, at: when(e), fg: !inp.run_in_background, target: "", timeout: 0, persistent: false });
-        else if (kind === "background") pend.set(b.id, { kind, at: when(e), fg: false, target: "", timeout: 0, persistent: false, flag: !!inp.run_in_background });      // a foreground call can be moved to the background
-        else if (kind === "monitors") pend.set(b.id, { kind, at: when(e), fg: false, target: "", timeout: Number(inp.timeout_ms) || 0, persistent: !!inp.persistent });
+        if (STOPS.has(b.name)) wait(b.id, { kind: "stop", at: when(e), fg: false, target: String(inp.task_id || inp.shell_id || inp.bash_id || ""), timeout: 0, persistent: false });
+        else if (kind === "subagents") wait(b.id, { kind, at: when(e), fg: !inp.run_in_background, target: "", timeout: 0, persistent: false });
+        else if (kind === "background") wait(b.id, { kind, at: when(e), fg: false, target: "", timeout: 0, persistent: false, flag: !!inp.run_in_background });      // a foreground call can be moved to the background
+        else if (kind === "monitors") wait(b.id, { kind, at: when(e), fg: false, target: "", timeout: Number(inp.timeout_ms) || 0, persistent: !!inp.persistent });
       } else if (b.type === "tool_result" && pend.has(b.tool_use_id)) {
         const p = pend.get(b.tool_use_id)!; pend.delete(b.tool_use_id);
         if (p.kind === "stop") end(p.target); else launched(p, e, b);

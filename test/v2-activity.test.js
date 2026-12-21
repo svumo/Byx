@@ -106,6 +106,19 @@ test("keepReason holds a chat with background work open", () => {
   t.bgWork = 0; assert.equal(keepReason(t, () => false), null);
 });
 
+test("background work holds a chat against idle closing and the cap, not against memory trouble (a stuck count or a persistent monitor never keeps it through that)", () => {
+  const C = require("../src/terminals/capacity.ts"), now = 10_000_000;
+  const mk = (id, bgWork) => ({ id, p: { pid: 1 }, killed: false, status: "idle", sessionStarted: true, needsInput: null, bgWork, idleSince: now - 3600e3, viewedAt: 0, lastInputAt: 0 });
+  const busy = mk("t1", 1), calm = mk("t2", 0);
+  assert.deepEqual(C.idleToClose([busy, calm], { now, idleCloseMs: 60e3, queued: () => false }).map((t) => t.id), ["t2"], "idle closing leaves it");
+  assert.equal(C.pickRecycle([busy], () => false), null, "the cap does not recycle it");
+  assert.equal(C.keepReason(busy, () => false, now, true), null, "the memory check may close it");
+  const v = C.memoryVerdict([{ t: busy, rss: 100 }, { t: calm, rss: 50 }], { perTerminal: 0, total: 0 }, C.PRESSURE_CRITICAL, { now });
+  assert.deepEqual(v.close.sort(), ["t1", "t2"], "critical memory pressure closes it too");
+  let st; for (let i = 0; i < C.MEM_BREACHES; i++) st = C.memoryVerdict([{ t: busy, rss: 900 }, { t: calm, rss: 100 }], { perTerminal: 0, total: 500 }, null, { now, prev: st && st.state });
+  assert.deepEqual(st.stop.map((x) => x.id), ["t1"], "over the total: the biggest goes, work or not");
+});
+
 // ---- the bridge: a terminals.js look-alike with one idle Claude chat whose session file grows
 function rig() {
   const B = require("../v2/terminal-bridge");
@@ -199,4 +212,32 @@ test("the bridge: a Finished held for the work does not fire twice when the end 
 test("the bridge: the footer is not trusted while a question or a restart is on screen", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "v2", "terminal-bridge.js"), "utf8");
   assert.match(src, /calm: t\.status === "idle" && !t\.needsInput && !restarts\.busy\(t\.id\)/);
+});
+
+test("calls whose result never comes (interrupted, the chat killed mid-call) are not kept forever: past PEND_MAX the oldest goes", () => {
+  const L = A.createActivity(), n = A.PEND_MAX + 500;
+  let lines = ""; for (let i = 0; i < n; i++) lines += J({ type: "assistant", timestamp: T(1), message: { content: [{ type: "tool_use", id: "toolu_x" + i, name: "Bash", input: { command: "sleep 1" } }] } });
+  L.push(lines);
+  assert.equal(L.size, A.PEND_MAX, "capped");
+  L.push(J({ type: "user", timestamp: T(2), message: { content: [{ type: "tool_result", tool_use_id: "toolu_x" + (n - 1), content: "ok" }] }, toolUseResult: { stdout: "ok", backgroundTaskId: "bnew" } }));
+  assert.deepEqual(c3(L.counts({ now: AT(3) })), [0, 1, 0], "the newest call is still matched to its result");
+  L.push(J({ type: "user", timestamp: T(2), message: { content: [{ type: "tool_result", tool_use_id: "toolu_x0", content: "ok" }] }, toolUseResult: { stdout: "ok", backgroundTaskId: "bold" } }));
+  assert.deepEqual(c3(L.counts({ now: AT(3) })), [0, 1, 0], "the oldest was dropped: its late result opens nothing");
+});
+
+test("Finished: the turn that only answered a Byx note stays quiet also when it ended with background work, which may end later", () => {
+  const S = require("../src/terminals/bridge/status.ts");
+  const pushed = [], t = { id: "t1", lastPrompt: "[Byx note] attached: a skill" }, r = { clock: 1000 };
+  const sums = S.createSummaries({ terms: { get: () => t }, told: new Map(), sn: {}, projectOf: () => null, push: { notify: (n) => { pushed.push(n); return Promise.resolve(); } }, now: () => r.clock, log: () => {} });
+  const work = { subagents: 0, background: 1, monitors: 0 }, at = (status, turns, activity) => ({ id: "t1", name: "probe", status, turns, ...(activity ? { activity } : {}) });
+  const w = { id: "t1", quiet: { turn: 2, until: 1e12 } };
+  sums.pushFor(w, at("running", 1), at("idle", 2, work));
+  assert.equal(w.owedFinish ?? null, null, "nothing owed for the note's turn");
+  sums.pushFor(w, at("idle", 2, work), at("idle", 2)); r.clock += 10000; sums.settleFinish(w, at("idle", 2));
+  assert.deepEqual(pushed, [], "the work ended: still nothing to tell");
+  // a turn of the person's own with work: owed, then told once the work ends and the chat stays idle
+  t.lastPrompt = "fix the header";
+  sums.pushFor(w, at("running", 2), at("idle", 3, work)); assert.equal(w.owedFinish, 3);
+  sums.pushFor(w, at("idle", 3, work), at("idle", 3)); r.clock += 5000; sums.settleFinish(w, at("idle", 3));
+  assert.deepEqual(pushed.map((p) => p.tag), ["t1:finished:3"]);
 });
