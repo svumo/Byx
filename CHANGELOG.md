@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- The Terminal tab no longer hides its last row (such as Claude Code's status line) under the key dock. The terminal screen's padding was counted when fitting rows, so it fitted one row too many, on phones and on desktop. The size is also sent again when you come back to the tab, the page or the window, so a size another window set no longer sticks; new output keeps the view at the bottom when it was there; and on a phone the page fits above the on-screen keyboard.
+
 ## [2.2.0] - 2026-12-16
 
 ### Added
