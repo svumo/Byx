@@ -6,6 +6,8 @@
 //                                          (noteFolderPicked; also kept in memory for the page, so a webview with no working localStorage can still start chats)
 //   safeExternal(url)                      the https URL a link may open in the system browser, else "" (the shell checks it again, desktop/src-tauri/src/policy.rs external_url)
 //   openExternal(url, win)                 hands it to the shell's one command for that (open_external); false when it was not sent
+//   setupDone({ cards, accounts, sessions }) set up: a CLI is found and signed in (cliLine state "ready") and a chat exists. New chat then shows one line, not the list
+//   cliSummary(cards, accounts)            that line's words: "Claude Code ready, 2 need sign-in", "Claude Code and Codex ready", "1 not installed"
 //   linksOutside(doc, win)                 Desktop: a click on a link to another site opens it in the system browser (https only) instead of in the app's window, which may not leave
 //                                          the bundled console (the shell's navigation lock refuses it and every new window anyway)
 
@@ -138,4 +140,21 @@ export function cliLine(card, accounts = []) {
   const n = own.length, state = !card.found ? "missing" : own.some((a) => a.kind === "api" || a.who || a.signedIn === true) ? "ready" : "signin";
   const parts = card.found ? [card.bin, card.version || "version not known", n ? n + (n === 1 ? " account" : " accounts") : ""] : [card.bin, "not found"];
   return { title: card.name, sub: parts.filter(Boolean).join(" · "), found: card.found, state };
+}
+
+/** Set up: at least one CLI found and signed in (cliLine "ready") and at least one chat. New chat then swaps the short list for one line (cliSummary). */
+export function setupDone({ cards = [], accounts = [], sessions = [] } = {}) {
+  if (!(sessions || []).some(Boolean)) return false;
+  return (cards || []).some((c) => { const l = cliLine(c, accounts); return !!l && l.state === "ready"; });
+}
+
+// The short names the one line uses (the cards keep the full ones)
+const SHORT = { claude: "Claude Code", codex: "Codex", copilot: "Copilot" };
+const andList = (a) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
+/** The one line after setup: the ready CLIs by name, then how many need sign-in and how many are not installed. "" for no cards. */
+export function cliSummary(cards = [], accounts = []) {
+  const rows = (cards || []).filter(Boolean).map((c) => ({ c, l: cliLine(c, accounts) }));
+  const ready = rows.filter((r) => r.l.state === "ready").map((r) => SHORT[r.c.kind] || r.c.name);
+  const signin = rows.filter((r) => r.l.state === "signin").length, missing = rows.filter((r) => r.l.state === "missing").length;
+  return [ready.length ? andList(ready) + " ready" : "", signin ? signin + (signin === 1 ? " needs" : " need") + " sign-in" : "", missing ? missing + " not installed" : ""].filter(Boolean).join(", ");
 }
