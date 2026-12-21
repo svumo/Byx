@@ -1,5 +1,5 @@
 # Runtime state and anything machine- or person-specific. The repo holds code only.
-node_modules/
+node_modules
 data/
 *.log
 server.log
@@ -28,7 +28,7 @@ run-hidden.vbs
 folders.json
 
 # v2 console: web/ is the source and public/v2/ is the COMMITTED build (so nobody needs Vite to run Byx). `npm run web:build` rewrites it, `npm run web:check` proves it matches web/.
-web/node_modules/
+web/node_modules
 web/dist/
 
 # The pre-stripped TypeScript (node server/prestrip.js, npm run build:ts): built from src/, never committed
