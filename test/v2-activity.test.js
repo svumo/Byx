@@ -61,14 +61,19 @@ test("a failed launch (is_error) or a foreground Bash opens nothing; an interrup
   assert.deepEqual(c3(L.counts({ now: AT(2) })), [0, 0, 0]);
 });
 
-test("footerWork reads Claude Code's footer: work, none, or unknown", () => {
-  const B = "\u2500".repeat(40);
-  assert.equal(A.footerWork(["> hi", B, "  \u23F5\u23F5 bypass permissions on \u00b7 1 monitor \u00b7 \u2193 to manage"]), true);
-  assert.equal(A.footerWork(["> hi", B, "  \u23F5\u23F5 bypass permissions on \u00b7 2 background tasks \u00b7 esc to interrupt"]), true);
-  assert.equal(A.footerWork(["> hi", B, "  \u23F5\u23F5 bypass permissions on", "  \u25CF main", "  \u25EF general-purpose   9m 35s \u00b7 \u2193 108.4k tokens"]), true, "a sub-agent row under the footer");
-  assert.equal(A.footerWork(["> hi", B, "  \u23F5\u23F5 bypass permissions on (alt+m to cycle)", ""]), false);
-  assert.equal(A.footerWork(["> hi", B, "  \u23F5\u23F5 bypass permissions on \u00b7 \u2193 to \u2026"]), null, "cut short: unknown");
+test("footerWork reads Claude Code's footer under the prompt box: work, none, or unknown; a dialog with a rule in it is not a footer", () => {
+  const B = "\u2500".repeat(40), box = (...foot) => ["\u25CF Done.", "", B, "\u276F hi", B, ...foot];
+  assert.equal(A.footerWork(box("  \u23F5\u23F5 bypass permissions on \u00b7 1 monitor \u00b7 \u2193 to manage")), true);
+  assert.equal(A.footerWork(box("  \u23F5\u23F5 bypass permissions on \u00b7 2 background tasks \u00b7 esc to interrupt")), true);
+  assert.equal(A.footerWork(box("  \u23F5\u23F5 bypass permissions on", "  \u25CF main", "  \u25EF general-purpose   9m 35s \u00b7 \u2193 108.4k tokens")), true, "a sub-agent row under the footer");
+  assert.equal(A.footerWork(box("  \u23F5\u23F5 bypass permissions on (alt+m to cycle)", "")), false);
+  assert.equal(A.footerWork([B, "> hi", B, "  ? for shortcuts"]), false, "an older prompt sign");
+  assert.equal(A.footerWork(box("  \u23F5\u23F5 bypass permissions on \u00b7 \u2193 to \u2026")), null, "cut short: unknown");
   assert.equal(A.footerWork(["Do you want to proceed?", "  1. Yes"]), null, "no prompt box: unknown");
+  assert.equal(A.footerWork(["> hi", B, "  \u23F5\u23F5 bypass permissions on"]), null, "one rule alone is not the prompt box");
+  // a permission dialog: a rule on top, the question and its choices under it (the real layout, test/fixtures/v2-term/screens/permission-bash-footer.txt)
+  assert.equal(A.footerWork(["\u25CF Running the tests", B, " Bash command", "", "   npm test", "", " Do you want to proceed?", " \u276F 1. Yes", "   2. No", "", " Esc to cancel \u00b7 Tab to amend"]), null, "a dialog's rule");
+  assert.equal(A.footerWork([B, " Bash command", B, " \u276F 1. Yes", "   2. No"]), null, "a dialog's choice is not the prompt line");
   assert.equal(A.footerWork(null), null);
 });
 
@@ -80,10 +85,13 @@ test("followActivity: reads only what was added, starts over on a new file, the 
   fs.appendFileSync(f, LINES.slice(8, 12).join("\n") + "\n");
   assert.deepEqual(A.followActivity(w, f, o), { subagents: 1, background: 2, monitors: 1 });
   assert.equal(A.followActivity(w, f, { ...o, live: false }), null, "no process: nothing runs");
-  const none = [B, "  \u23F5\u23F5 bypass permissions on"], some = [B, "  \u23F5\u23F5 bypass permissions on \u00b7 3 background tasks"];
+  const cold = {}; assert.equal(A.followActivity(cold, f, { ...o, live: false }), null); assert.equal(cold.act, undefined, "a chat with no process is not read at all");
+  const none = [B, "\u276F ", B, "  \u23F5\u23F5 bypass permissions on"], some = [B, "\u276F ", B, "  \u23F5\u23F5 bypass permissions on \u00b7 3 background tasks"];
   assert.ok(A.followActivity(w, f, { ...o, rows: none }), "a footer with no work words, never seen naming work: not trusted");
   assert.ok(A.followActivity(w, f, { ...o, now: AT(30), rows: none }));
   assert.ok(A.followActivity(w, f, { ...o, rows: some }));
+  assert.ok(A.followActivity(w, f, { ...o, now: AT(21), calm: false, rows: none }), "not calm (busy, a question, a restart): the footer is not read");
+  assert.ok(A.followActivity(w, f, { ...o, now: AT(21) + 5000, calm: false, rows: none }), "still not calm: nothing is cleared");
   assert.ok(A.followActivity(w, f, { ...o, now: AT(21), rows: none }), "quiet starts");
   assert.equal(A.followActivity(w, f, { ...o, now: AT(21) + 1500, rows: none }), null, "quiet long enough: the background work is cleared");
   fs.writeFileSync(path.join(dir, "t.jsonl"), LINES.slice(0, 2).join("\n") + "\n");
@@ -107,10 +115,10 @@ function rig() {
   const work = [];
   const terms = { get: (id) => (id === "t1" ? t : null), list: () => [terms.info(t)], noteWork: (id, n) => work.push([id, n]),
     info: (x) => ({ id: x.id, name: x.name, cwd: x.cwd, status: x.status, model: x.model, permissionMode: x.permissionMode, account: x.account, pid: x.pid, source: x.source, createdAt: x.createdAt, lastActiveAt: x.lastActiveAt, turns: x.turns, sid: x.sid, exitCode: x.exitCode, live: !!x.p }) };
-  const sent = [], pushed = [];
-  const bridge = B.createBridge({ terms, dataDir: dir, bcast: (m) => sent.push(m), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } }, accounts: ["work"], pollMs: 50, now: () => AT(20), log: () => {} });      // the fixture's clock: its monitor has not timed out yet
+  const sent = [], pushed = [], r = { clock: AT(20) };
+  const bridge = B.createBridge({ terms, dataDir: dir, bcast: (m) => sent.push(m), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } }, accounts: ["work"], pollMs: 50, now: () => r.clock, log: () => {} });      // the fixture's clock: its monitor has not timed out yet
   const add = (from, to) => fs.appendFileSync(transcript, LINES.slice(from, to).join("\n") + "\n");
-  return { t, bridge, sent, pushed, work, add, sum: () => bridge.summaries().find((s) => s.id === "t1") };
+  return Object.assign(r, { t, bridge, sent, pushed, work, add, sum: () => bridge.summaries().find((s) => s.id === "t1") });
 }
 
 test("the bridge: the summary carries activity while work runs, v2_term_state says so, terminals.js is told the count", () => {
@@ -135,6 +143,60 @@ test("the bridge: 'Finished its turn' waits for the background work and fires on
   assert.deepEqual(r.pushed, [], "the turn ended but work still runs: no push yet");
   r.add(12, 18); r.bridge.tick(); assert.deepEqual(r.pushed, [], "some work still runs");
   r.add(18, 20); r.bridge.tick();
+  assert.deepEqual(r.pushed, [], "held a moment: the end note may start a new turn");
+  r.clock += 5000; r.bridge.tick();
   assert.deepEqual(r.pushed.map((p) => [p.kind, p.tag]), [["finished", "t1:finished:2"]]);
   r.bridge.tick(); assert.equal(r.pushed.length, 1, "once");
+});
+
+// ---- review fixes, in the line shapes Claude Code 2.1 writes (trimmed, made-up ids and text)
+const J = (o) => JSON.stringify(o) + "\n", T = (m) => new Date(AT(m)).toISOString();
+test("a Bash call with no run_in_background that ran past its timeout is moved to the background: its backgroundTaskId opens a job; a foreground result's text alone opens nothing", () => {
+  const L = A.createActivity();
+  L.push(J({ type: "assistant", timestamp: T(1), message: { content: [{ type: "tool_use", id: "toolu_long", name: "Bash", input: { command: "npm run build", timeout: 600000 } }, { type: "tool_use", id: "toolu_fg", name: "Bash", input: { command: "cat notes.txt" } }] } }));
+  L.push(J({ type: "user", timestamp: T(11), message: { content: [{ type: "tool_result", tool_use_id: "toolu_long", content: "Command was moved to the background after 600000ms. ID: bmoved1" }] },
+    toolUseResult: { stdout: "", stderr: "", interrupted: false, isImage: false, noOutputExpected: false, backgroundTaskId: "bmoved1", backgroundOutputPath: "/tmp/out.txt", timedOutAfterMs: 600000 } }));
+  L.push(J({ type: "user", timestamp: T(11), message: { content: [{ type: "tool_result", tool_use_id: "toolu_fg", content: "Command running in background with ID: fake9" }] }, toolUseResult: { stdout: "Command running in background with ID: fake9", stderr: "" } }));
+  assert.deepEqual(c3(L.counts({ now: AT(12) })), [0, 1, 0]);
+  L.push(J({ type: "queue-operation", operation: "enqueue", timestamp: T(15), content: "<task-notification>\n<task-id>bmoved1</task-id>\n<tool-use-id>toolu_long</tool-use-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>" }));
+  assert.deepEqual(c3(L.counts({ now: AT(16) })), [0, 0, 0]);
+  assert.equal(L.size, 0);
+});
+
+test("an Agent started from a REPL call whose launch result is written after its completed note stays ended (the real order)", () => {
+  const L = A.createActivity();
+  L.push(J({ type: "assistant", timestamp: T(1), message: { content: [{ type: "tool_use", id: "repl_ab12cd", name: "Agent", input: { description: "d", prompt: "p", run_in_background: true, subagent_type: "general-purpose" } }] } }));
+  L.push(J({ type: "queue-operation", operation: "enqueue", timestamp: T(5), content: "<task-notification>\n<task-id>a9f00d</task-id>\n<status>completed</status>\n<summary>Agent finished</summary>\n</task-notification>" }));
+  L.push(J({ type: "user", timestamp: T(5), origin: { kind: "task-notification", producer: "session-task" }, message: { content: "<task-notification>\n<task-id>a9f00d</task-id>\n<status>completed</status>\n</task-notification>" } }));
+  L.push(J({ type: "user", isVirtual: true, timestamp: T(6), message: { content: [{ type: "tool_result", tool_use_id: "repl_ab12cd", content: "Async agent launched" }] },
+    toolUseResult: { isAsync: true, status: "async_launched", agentId: "a9f00d", description: "d", prompt: "p", outputFile: "/tmp/a.out", canReadOutputFile: true } }));
+  assert.deepEqual(c3(L.counts({ now: AT(7) })), [0, 0, 0], "the launch came after its end: nothing opens");
+});
+
+test("a person who pastes a task-notification into a message ends nothing; Claude Code's own note (origin task-notification) does", () => {
+  const L = A.createActivity();
+  L.push(J({ type: "assistant", timestamp: T(1), message: { content: [{ type: "tool_use", id: "toolu_b", name: "Bash", input: { command: "sleep 600", run_in_background: true } }] } }));
+  L.push(J({ type: "user", timestamp: T(1), message: { content: [{ type: "tool_result", tool_use_id: "toolu_b", content: "started" }] }, toolUseResult: { backgroundTaskId: "bsleep" } }));
+  const note = "<task-notification>\n<task-id>bsleep</task-id>\n<status>completed</status>\n</task-notification>";
+  L.push(J({ type: "user", timestamp: T(2), message: { content: "Look at this: " + note } }));
+  L.push(J({ type: "user", timestamp: T(2), origin: { kind: "human" }, message: { content: [{ type: "text", text: note }] } }));
+  assert.deepEqual(c3(L.counts({ now: AT(3) })), [0, 1, 0], "still running");
+  L.push(J({ type: "user", timestamp: T(4), origin: { kind: "task-notification" }, message: { content: note } }));
+  assert.deepEqual(c3(L.counts({ now: AT(5) })), [0, 0, 0]);
+});
+
+test("the bridge: a Finished held for the work does not fire twice when the end note starts a new turn", () => {
+  const r = rig();
+  r.t.status = "busy"; r.bridge.tick();
+  r.add(0, 12); r.t.status = "idle"; r.t.turns = 2; r.bridge.tick();
+  r.add(12, 20); r.bridge.tick();
+  assert.deepEqual(r.pushed, [], "held: the end note may start a turn");
+  r.t.status = "busy"; r.t.turns = 3; r.bridge.tick();       // it does: Claude Code answers the note
+  r.clock += 10000; r.t.status = "idle"; r.bridge.tick(); r.clock += 10000; r.bridge.tick();
+  assert.deepEqual(r.pushed.map((p) => p.tag), ["t1:finished:3"], "one Finished, for the turn that answered the note");
+});
+
+test("the bridge: the footer is not trusted while a question or a restart is on screen", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "v2", "terminal-bridge.js"), "utf8");
+  assert.match(src, /calm: t\.status === "idle" && !t\.needsInput && !restarts\.busy\(t\.id\)/);
 });

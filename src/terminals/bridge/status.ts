@@ -12,6 +12,7 @@ export function statusOf(w: Any, t: Any): string {
   return w.failure ? "failed" : "idle";
 }
 
+export const FINISH_HOLD_MS = 3000;
 export interface StatusDeps { terms: Any; told: Any; sn: Any; projectOf: (cwd: string) => string | null; push: Any; now: () => number; log: (s: string) => void }
 
 export function createSummaries(d: StatusDeps) {
@@ -25,7 +26,7 @@ export function createSummaries(d: StatusDeps) {
   }
   function pushFor(w: Any, prev: Any, s: Any): void {                  // the first look at a terminal (server start) never notifies
     if (w.quiet && (now() > w.quiet.until || s.turns > w.quiet.turn)) w.quiet = null;     // the note's turn did not happen as expected: the silence ends, a real "finished" is never dropped later
-    if (s.status === "running" || s.status === "stopped") w.owedFinish = null;
+    if (s.status === "running" || s.status === "stopped") { w.owedFinish = null; w.finishDue = null; }
     if (!push) return;
     const name = s.name || s.project || s.id, acct = s.account ? " (" + s.account + ")" : "";
     const url = "/v2/#/sessions/" + encodeURIComponent(s.id);          // a tap on the notification opens this chat, not push.js's default page
@@ -36,8 +37,8 @@ export function createSummaries(d: StatusDeps) {
       go({ kind: "failed", title: name + acct, body: failBody(s.failure), tag: s.id + ":failed:" + s.failure.at, url });
     else if (s.status === "idle" && prev.status === "running" && s.activity) w.owedFinish = s.turns;      // background work still runs: "Finished" waits for it (once, when everything is done)
     else if (s.status === "idle" && !s.activity && prev.activity && w.owedFinish != null) {
-      const turn = w.owedFinish; w.owedFinish = null;
-      go({ kind: "finished", title: name + acct, body: "Finished its turn", tag: s.id + ":finished:" + turn, url });
+      // the work ended: "Finished" is held for FINISH_HOLD_MS (settleFinish), because the end note usually starts a new turn, and that turn's own end is the one to tell
+      w.finishDue = { turn: w.owedFinish, at: now() }; w.owedFinish = null;
     }
     else if (s.status === "idle" && prev.status === "running") {
       // The turn that only answered an attachment note: nothing to tell the person. Only when that really was the turn that just ended (its prompt is the note).
@@ -45,5 +46,16 @@ export function createSummaries(d: StatusDeps) {
       go({ kind: "finished", title: name + acct, body: "Finished its turn", tag: s.id + ":finished:" + s.turns, url });
     }
   }
-  return { summaryOf, pushFor };
+  /** Each update, changed or not: sends a held "Finished" once the chat stayed idle with no work for FINISH_HOLD_MS; a new turn or new work drops it (that turn notifies). */
+  function settleFinish(w: Any, s: Any): void {
+    const due = w.finishDue; if (!due) return;
+    if (s.status !== "idle" || s.activity || (s.turns || 0) > due.turn) { w.finishDue = null; return; }
+    if (now() - due.at < FINISH_HOLD_MS) return;
+    w.finishDue = null;
+    if (!push) return;
+    const name = s.name || s.project || s.id, acct = s.account ? " (" + s.account + ")" : "";
+    try { Promise.resolve(push.notify({ kind: "finished", title: name + acct, body: "Finished its turn", tag: s.id + ":finished:" + due.turn, url: "/v2/#/sessions/" + encodeURIComponent(s.id) })).catch((e) => log("terminal bridge: push failed: " + e.message)); }
+    catch (e) { log("terminal bridge: push failed: " + (e as Error).message); }
+  }
+  return { summaryOf, pushFor, settleFinish };
 }

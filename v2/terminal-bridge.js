@@ -64,7 +64,7 @@ function createBridge(o) {
   const told = o.told || createTold({ file: dataDir ? path.join(dataDir, "term-attach.json") : null, log });   // what each chat has been told about its attachments (v2/term-attach.js)
   let timer = null;
 
-  const { summaryOf, pushFor } = createSummaries({ terms, told, sn, projectOf, push, now, log });      // the summary every list shows, and when a change is worth a notification
+  const { summaryOf, pushFor, settleFinish } = createSummaries({ terms, told, sn, projectOf, push, now, log });      // the summary every list shows, and when a change is worth a notification
   const images = createImages({ dataDir, now, bad });
   const files = createFiles({ dataDir: dataDir || "", now, bad, log });
   // ---- watchers: one per terminal terminals.js knows about
@@ -141,7 +141,8 @@ function createBridge(o) {
     try { sn.scan(w, t); } catch (e) { log("terminal bridge: " + w.id + ": screen: " + e.message); }
     try { followMode(w, t); } catch (e) { log("terminal bridge: " + w.id + ": mode: " + e.message); }
     // background work: read for every chat (not only the open ones), so the lists can say "Running · 1 monitor" after the main turn ended; terminals.js keeps such a chat open
-    try { w.activity = w.cli ? null : followActivity(w, t.transcript || null, { now: now(), since: t.launchedAt || 0, live: !!t.p, rows: w.modeRows || null }); if (typeof terms.noteWork === "function") terms.noteWork(t.id, workTotal(w.activity)); }
+    // calm: the footer is trusted only for an idle chat with nothing asked, and never during a restart (followMode keeps no fresh rows then)
+    try { w.activity = w.cli ? null : followActivity(w, t.transcript || null, { now: now(), since: t.launchedAt || 0, live: !!t.p, calm: t.status === "idle" && !t.needsInput && !restarts.busy(t.id), rows: w.modeRows || null }); if (typeof terms.noteWork === "function") terms.noteWork(t.id, workTotal(w.activity)); }
     catch (e) { w.activity = null; log("terminal bridge: " + w.id + ": activity: " + e.message); }
     let items = [];
     if (hot(w)) {
@@ -151,6 +152,7 @@ function createBridge(o) {
     } else { if (w.norm) { w.norm = null; w.trFile = null; w.trOff = 0; } scanTitle(w, t.transcript, now()); }
     if (items.length && w.subs.size) toSubs(w, { type: "v2_term_items", id: w.id, upserts: items, stats: statsOf(w) });
     const s = summaryOf(w, t), json = JSON.stringify(s);
+    try { settleFinish(w, s); } catch (e) { log("terminal bridge: " + w.id + ": finish: " + e.message); }      // a held "Finished" (bridge/status.ts), checked on every update
     if (notes.owes(w.id)) {
       try { notes.deliver(t, s.status, { send: (text) => serial(t.id, () => terms.submit(t.id, text)), onSent: () => { w.quiet = { turn: (t.turns || 0) + 1, until: now() + notes.QUIET_MS }; setImmediate(() => update(w)); } }); }
       catch (e) { log("terminal bridge: " + w.id + ": attachment note: " + e.message); }
