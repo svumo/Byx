@@ -1,6 +1,7 @@
 // Right-hand panel of a terminal chat (320px by default, resizable, collapsible; below 1100px a drawer over the chat): real facts about the terminal and what is attached to the chat.
-// Spec 6.3: five tabs (Context, Files, Browser, Terminals, Process) as a full-width tab list per pane. Arrow keys, Home and End move between the tabs (roving tabindex).
-// A chat can hide tabs (lib/panelTabs.js): a right click or long press on a tab row, or the pane's "⋯" button, opens ui/panelTabsMenu.js. Every tab hidden: a note with "Show all tabs".
+// The redesign (DetailsTry mockup): four tabs (Overview, Files, Browser, Chats) as one full-width underlined tab list per pane; the old Process tab is the end of the Overview.
+// Arrow keys, Home and End move between the tabs (roving tabindex). Tab ids stay the saved ones (context, files, web, terminals) so saved layouts and choices keep working.
+// A chat can hide tabs (lib/panelTabs.js): a right click or long press on a tab row, or the pane's "⋯" button (not on a phone: the long press), opens ui/panelTabsMenu.js. Every tab hidden: a note with "Show all tabs".
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { createTabContent } from "./tabContent.js";
@@ -11,7 +12,7 @@ import { hiddenFor, showAll } from "../lib/panelTabs.js";
 import { openPanelTabsMenu, wireRowMenu, moveItems } from "./panelTabsMenu.js";
 import { perFrame, layoutDrag } from "../lib/frame.js";
 
-const TABS = [["context", "Context"], ["files", "Files"], ["web", "Browser"], ["terminals", "Terminals"], ["process", "Process"]];      // "Browser" is the live in-app browser
+const TABS = [["context", "Overview"], ["files", "Files"], ["web", "Browser"], ["terminals", "Chats"]];      // "Browser" is the live in-app browser
 
 const ids = TABS.map((t) => t[0]), KEY = "byx.v2.panelSplit";          // saved per browser: which pane each tab sits in and where the dividers are
 const controlsIn = (root) => [...root.querySelectorAll("button, a[href], input, select, textarea, summary, [tabindex]")];
@@ -21,20 +22,22 @@ const stored = () => { try { return localStorage.getItem(KEY) || ""; } catch { r
  * opts.web: { send, on }: the socket and message bus the Web tab talks to the live browser through.
  * opts.tabPrefs: which tabs each chat shows (app.js: { get(), set(next), toggle(id, tab, show), reset(id), openSettings() }); none = every tab.
  * opts.net: where the chat runs (lib/net.js); opts.omit: tabs this panel never shows (a chat on a Linked Server: the Browser tab is this computer's live browser).
+ * opts.actions: lib/panelActions.js (Compact now, Carry on, New chat in this folder, Copy path); opts.refreshAttach: reload the attachments after a chip's remove.
  */
-export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null, net = undefined, omit = [] } = {}) {
+export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null, net = undefined, omit = [], actions = null, refreshAttach = undefined } = {}) {
   let last = null, split = readSplit(stored(), ids), vis = ids, chatId = "";      // vis: the tabs the chat on screen shows (chatId), in the default order
-  const tc = createTabContent({ openAttach, useFile, web: webIO, net, onChange: () => redraw() }), web = tc.web, renderTab = tc.renderTab;
+  const tc = createTabContent({ openAttach, useFile, web: webIO, net, actions, refreshAttach, onChange: () => redraw() }), web = tc.web, renderTab = tc.renderTab;
   const el = h("aside", { class: "panel", "aria-label": "Session details" });
   // The drawer's own header (shown below 1100px only, details.css): the title, and app.js puts its close button here.
-  const head = h("div", { class: "panel-dh" }, h("b", { class: "panel-dh-t" }, "Details"));
+  const sub = h("span", { class: "panel-dh-s" });
+  const head = h("div", { class: "panel-dh" }, h("div", { class: "panel-dh-tt" }, h("b", { class: "panel-dh-t" }, "Details"), sub));
   el.append(head);
   let uid = 0; const idBase = "pnl" + Math.random().toString(36).slice(2, 7);
 
   // ---- the grid: four panes (top left, top right, bottom left, bottom right), each with its own tabs. A tab is dragged between them, or moved from the button's menu (touch and keyboard).
   const pane = (slot) => {
     const bodyId = idBase + "-" + slot + "-body";
-    const tabs = h("div", { class: "panel-tabs seg seg--full", role: "tablist", "aria-label": "Details tabs" }), body = h("div", { class: "panel-body", id: bodyId, role: "tabpanel" });
+    const tabs = h("div", { class: "panel-tabs", role: "tablist", "aria-label": "Details tabs" }), body = h("div", { class: "panel-body", id: bodyId, role: "tabpanel" });
     const mv = h("button", { type: "button", class: "iconbtn pane-mv", "aria-haspopup": "menu", onClick: () => moveMenu(slot, mv) }, icon(tabPrefs ? "dots" : "layout", 14));
     if (tabPrefs) wireRowMenu(tabs, (at) => moveMenu(slot, tabs, at));      // the row's own menu in place of the WebView's (Back, Refresh, Print)
     const el = h("section", { class: "pane pane--" + slot, "aria-label": "Details, " + SLOT_LABEL[slot] }, h("div", { class: "pane-h" }, tabs, mv), body);
@@ -170,6 +173,7 @@ export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null, 
     last = { st, session, td };
     if (dragging) { pending = true; return; }         // the tab being dragged must stay in the page until it is dropped
     chatId = session && session.id ? String(session.id) : "";
+    sub.textContent = session ? session.name || "" : "";
     const hidden = tabPrefs && chatId ? hiddenFor(tabPrefs.get(), chatId) : [];
     vis = ids.filter((id) => !hidden.includes(id) && !omit.includes(id));
     none.hidden = !!vis.length;

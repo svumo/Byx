@@ -4,6 +4,8 @@
 /* the panel is a grid of up to four panes (ui/panel.js, lib/panelSplit.js): each pane is a tab row with its own body; two rows, each row up to two panes */
 .pane { display: flex; flex-direction: column; min-height: 0; flex: 1 1 0; }
 .prow { display: flex; flex-direction: row; min-height: 0; min-width: 0; flex: 1 1 0; }      /* a row of up to two panes */
+/* components.css has a settings row also called .prow (centred, padded, wrapping on a phone): undone here, or a pane is only as tall as its content and a long tab runs off the bottom */
+.panel .prow { align-items: stretch; flex-wrap: nowrap; gap: 0; padding: 0; font: inherit; min-height: 0; }
 .prow[hidden], .pane-vdiv[hidden] { display: none; }
 .prow > .pane { min-width: 0; }
 .pane-vdiv { flex: none; width: 9px; margin: 0 -4px; position: relative; z-index: 6; cursor: col-resize; touch-action: none; }
@@ -11,7 +13,7 @@
 .pane-vdiv:hover::after, .pane-vdiv:focus-visible::after, .pane-vdiv.rz--drag::after { background: var(--acc); width: 3px; left: 3px; }
 .pane-vdiv:focus-visible { outline: none; }
 .pane[hidden], .pane-div[hidden] { display: none; }
-.pane-h { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 8px; border-bottom: 1px solid var(--line); }
+.pane-h { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 6px; border-bottom: 1px solid var(--line); }
 .pane-mv { flex: none; width: 28px; height: 28px; }
 /* every tab hidden in this chat (ui/panel.js): the note and "Show all tabs" */
 .panel-none { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; color: var(--tx2); font-size: 13px; }
@@ -29,12 +31,14 @@
 .pane-drop { position: absolute; z-index: 8; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 8px; background: color-mix(in srgb, var(--bg1) 86%, transparent); border: 2px dashed var(--line2); border-radius: 10px; color: var(--tx2); font-size: 13px; text-align: center; transition: background .1s, border-color .1s; }
 .pane-drop[hidden] { display: none; }
 .pane-drop.on { border-color: var(--acc); background: var(--accbg); color: var(--tx); }
-.panel-tabs { display: flex; flex: 1; min-width: 0; gap: 0; padding: 10px 0 0 8px; overflow-x: auto; scrollbar-width: none; }      /* never overflows the page: a pane too narrow for its tabs scrolls them */
-/* R10 (spec 6.3): each pane's tabs are one full-width segmented tab list [.seg.seg--full]; the chosen tab is the raised one */
-.pane-h .panel-tabs.seg { flex: 1 1 auto; padding: 2px; gap: 2px; overflow: hidden; }
-.panel-tabs.seg .ptab { flex: 1 1 auto; min-width: 0; padding: 0 2px; border: 0; font: 600 11.5px var(--font); color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.panel-tabs.seg .ptab.on { color: var(--tx); }
-.panel-tabs.seg .ptab:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }      /* inset: the track clips anything outside it */
+/* the redesign (DetailsTry): each pane's tabs share its width equally, the chosen one bold with an accent underline. Never overflows the page: a too narrow pane cuts the words.
+   The phone chat strip's .ptab pills (chat.css, under 600 px) are undone here: these are not pills. */
+.panel-tabs { display: flex; flex: 1 1 auto; min-width: 0; gap: 0; padding: 0; overflow: hidden; }
+.panel-tabs .ptab { flex: 1 1 0; min-width: 0; max-width: none; height: 40px; min-height: 40px; display: block; padding: 0 4px; margin: 0; border: 0; border-bottom: 2.5px solid transparent; border-radius: 0; background: none; box-shadow: none;
+  color: var(--tx2); font: 500 13px var(--font); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.panel-tabs .ptab:hover { color: var(--tx); }
+.panel-tabs .ptab.on { color: var(--tx); font-weight: 700; border-bottom-color: var(--acc); background: none; box-shadow: none; }
+.panel-tabs .ptab:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
 @media (pointer: fine) { .ptab[data-dnd] { cursor: grab; } }      /* a tab is dragged with the mouse to another pane (lib/pointerDrag.js) */
 .ptab { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--tx3); padding: 8px 9px; font: 500 13px var(--font); cursor: pointer; flex: none; white-space: nowrap; }
 .ptab.on { color: var(--tx); border-bottom-color: var(--acc); }
@@ -71,7 +75,10 @@ dl.kv.kv--sub { padding-left: 10px; font-size: 12px; }
    It has its own header row ("Details" and the X). app.js adds .app--sheet and moves the focus in and back. */
 .panel-x, .pn-scrim, .panel-dh { display: none; }
 .panel-dh { align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
-.panel-dh-t { flex: 1; min-width: 0; font-weight: 600; }
+.panel-dh-tt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.panel-dh-t { font-weight: 600; }
+.panel-dh-s { font-size: 12.5px; color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-dh-s:empty { display: none; }
 @media (max-width: 1099px) {
   .app--sheet .panel { display: flex; position: fixed; inset: 0 0 0 auto; box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); width: min(var(--panel-w, 320px), 86vw); z-index: 40; border-left: 1px solid var(--line2); box-shadow: -14px 0 40px var(--shadow); }
   .app--sheet .pn-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: var(--scrim); }
@@ -81,8 +88,12 @@ dl.kv.kv--sub { padding-left: 10px; font-size: 12px; }
 }
 /* touch sizes (spec 3): the tab list keeps the concept's look and each tab's hit area reaches 44 px (components.css .seg button::after); the move and close buttons are 44 px */
 @media (max-width: 899px) {
-  .panel-tabs.seg .ptab { min-height: 32px; }
+  .panel-tabs .ptab { height: 44px; min-height: 44px; font-size: 14px; }
   .pane-mv, .app--sheet .panel-x { width: 44px; height: 44px; }
+  .pane-h .pane-mv { display: none; }
+  .panel-body { padding: 14px 16px 24px; }      /* no overflow button on a phone: a long press on the tab row opens the same menu */
+  .panel-dh { padding: 4px 6px 0 16px; border-bottom: 0; }
+  .panel-dh-t { font-size: 18px; font-weight: 700; }
   .psec .btn.sm { min-height: 44px; }
 }
 @media (pointer: coarse) { .pane-mv, .app--sheet .panel-x { min-width: 44px; min-height: 44px; } .psec .btn.sm { min-height: 44px; } }
@@ -105,7 +116,7 @@ dl.kv.kv--sub { padding-left: 10px; font-size: 12px; }
 .fprev-t { margin: 0; padding: 10px; max-height: 60vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg2); font-size: 12px; line-height: 1.5; white-space: pre; tab-size: 2; }
 .fprev-md { font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .fprev-img img { max-width: 100%; border-radius: var(--r-s); border: 1px solid var(--line); }
-@media (max-width: 899px) { .frow, .fcrumb { min-height: 44px; } }
+@media (max-width: 899px) { .fcrumb { min-height: 44px; } }
 
 /* the Files tree: folders expand and collapse in place, each level indented (ui/files.js sets the padding) */
 .frow { gap: 6px; }
@@ -113,3 +124,118 @@ dl.kv.kv--sub { padding-left: 10px; font-size: 12px; }
 .frow--dir:not(.frow--open) .frow-c { transform: rotate(-90deg); }
 .frow-note { font-size: 12px; color: var(--tx3); padding: 4px 8px; }
 @media (max-width: 899px) { .frow-note { min-height: 28px; } }
+
+/* ---- the redesign's Overview, Chats and Files parts (ui/overview.js, ui/tabContent.js, ui/files.js): headings, cards of rows, chips, tiles */
+.ov { display: flex; flex-direction: column; gap: 12px; min-width: 0; font-size: 13px; }
+.ov-h { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: var(--tx2); }
+.ov-h > span:first-child { flex: 1 1 auto; min-width: 0; }
+.ov-h-n { font-weight: 500; color: var(--tx3); }
+.ov-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ov-chips .pill { height: 30px; padding: 0 11px; font-size: 13px; }
+.ovc { display: inline-flex; align-items: center; gap: 6px; height: 30px; box-sizing: border-box; padding: 0 11px; border-radius: var(--r-pill); background: var(--bg3); color: var(--tx); font-size: 13px; font-weight: 500; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ovc.mono { font-family: var(--mono); font-size: 12px; }
+.ovc--err { background: var(--errbg); color: var(--err); }
+.ovc--muted { color: var(--tx3); }
+.ovc-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.ovc-sq { flex: none; width: 8px; height: 8px; border-radius: 2px; }
+.ov-path { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--tx2); }
+.ov-path-t { flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--tx); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-copy { flex: none; width: 32px; height: 32px; color: var(--tx3); }
+.ov-up { flex: none; white-space: nowrap; font-size: 12.5px; }
+.ov-up::before { content: "·"; margin-right: 6px; }
+.ov-note { font-size: 12.5px; color: var(--tx2); }
+.ov-note--err { color: var(--err); }
+.ov-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-m); }
+.ov-card--full { border-color: transparent; background: var(--errbg); }
+.ov-card-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ov-card-h b { font-size: 14px; }
+.ov-card--full .ov-card-h b { color: var(--err); }
+.ov-card-h span, .ov-card-p { font-size: 12.5px; color: var(--tx2); }
+.ov-bar { height: 6px; border-radius: 6px; background: var(--bg3); overflow: hidden; }
+.ov-bar > i { display: block; height: 100%; border-radius: 6px; background: var(--acc); }
+.ov-bar--ok > i { background: var(--run); }
+.ov-bar--err > i { background: var(--err); }
+.ov-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.ov-acts .btn { height: 40px; padding: 0 14px; font-size: 13.5px; }
+.ov-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ov-tile { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-m); }
+.ov-tile-t { font-size: 12.5px; color: var(--tx2); }
+.ov-tile-n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.ov-tile-s { font-size: 12px; color: var(--tx3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-cost { display: flex; align-items: center; gap: 10px; white-space: normal; width: 100%; box-sizing: border-box; min-height: 44px; padding: 2px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+button.ov-cost { cursor: pointer; border-radius: var(--r-s); }
+button.ov-cost:focus-visible { outline: 2px solid var(--accl); outline-offset: 2px; }
+.ov-cost-l { flex: 1 1 auto; min-width: 0; }
+.ov-cost-n { font-size: 15px; font-weight: 600; }
+.ov-cost-tk { font-weight: 400; color: var(--tx2); }
+.ov-cost-p { font-size: 12px; color: var(--tx3); }
+.ov-cost-x { flex: none; width: 96px; display: flex; align-items: center; justify-content: flex-end; gap: 2px; font-size: 13px; font-weight: 600; color: var(--tx2); }      /* fixed width: Breakdown and Hide do not re-wrap the line */
+.ov-chev { display: inline-flex; transform: rotate(-90deg); transition: transform .15s; }
+.ov-chev.on { transform: rotate(0deg); }
+.ov-list { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; }
+.ov-list > * + * { border-top: 1px solid var(--line); }
+.ov-li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 12px; font-size: 13.5px; }
+.ov-k { flex: 1 1 auto; min-width: 0; color: var(--tx2); }
+.ov-v { flex: none; max-width: 65%; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ov-v .mono { font-size: 12.5px; }
+.ov-sep { height: 1px; background: var(--line); }
+.ov-att { display: inline-flex; align-items: center; gap: 4px; height: 32px; box-sizing: border-box; padding: 0 12px; border: 1px dashed var(--line2); border-radius: var(--r-pill); background: none; color: var(--tx2); font: 500 13px var(--font); cursor: pointer; white-space: nowrap; max-width: 100%; }
+.ov-att:hover { color: var(--tx); border-color: var(--tx3); }
+.ov-att.on { cursor: default; border: 1px solid var(--acc); background: var(--accbg); color: var(--accl); padding-right: 4px; }
+.ov-att-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ov-att-s { font-size: 11.5px; color: var(--tx3); padding: 0 8px 0 2px; }
+.ov-att-x { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
+.ov-att-x:hover { background: color-mix(in srgb, var(--acc) 18%, transparent); }
+.ov-stopcard { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid color-mix(in srgb, var(--err) 35%, var(--line)); border-radius: var(--r-m); }
+.ov-stop-p { flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--tx2); }
+.ov-stop { flex: none; height: 40px; padding: 0 14px; font-size: 13.5px; }
+.ov-wide { width: 100%; height: 44px; font-size: 13.5px; }
+/* Chats: a whole row opens the chat */
+.chrow { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 12px; box-sizing: border-box; color: var(--tx); text-decoration: none; }
+.chrow:hover { background: var(--bg2); }
+.chrow:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+.chrow .dot { flex: none; width: 9px; height: 9px; }
+.chrow-m { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chrow-m b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chrow-s { font-size: 12.5px; color: var(--tx3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chrow-s--run { color: var(--run); } .chrow-s--need { color: var(--warn); } .chrow-s--err { color: var(--err); }
+.chrow-c { flex: none; display: inline-flex; color: var(--tx3); transform: rotate(-90deg); }
+/* Files: the find box, the folder line, changed rows, the tree card (44 px rows), the diff */
+.files { gap: 12px; }
+.ffind { display: flex; align-items: center; gap: 6px; }
+.ffind[hidden], .fcrumb2[hidden] { display: none; }
+.ffind-box { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; height: 40px; box-sizing: border-box; padding: 0 12px; border-radius: var(--r-m); background: var(--bg3); color: var(--tx3); cursor: text; }
+.ffind-box .ffind-in { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--tx); font: 14px var(--font); outline: none; box-shadow: none; }
+.ffind-box:focus-within { outline: 2px solid var(--accl); outline-offset: -2px; }
+.ffind-r { flex: none; width: 44px; height: 40px; }
+.fcrumb2 { font-size: 12.5px; color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fcrumb2 b { color: var(--tx); }
+.fcrumb-b { color: var(--tx3); }
+.fchg { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 12px; border: 0; background: none; color: var(--tx); font: 13.5px var(--font); text-align: left; cursor: pointer; }
+.fchg:hover { background: var(--bg2); }
+.fchg:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+.fchg-n { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fst { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 6px; font-size: 11.5px; font-weight: 700; }
+.fst--M, .fst--T { background: var(--warnbg); color: var(--warn); }
+.fst--A { background: var(--accbg); color: var(--run); }
+.fst--D { background: var(--errbg); color: var(--err); }
+.ftree .frow { min-height: 44px; border-radius: 0; font-size: 13.5px; font-family: var(--font); color: var(--tx); }
+.ftree .frow--dir { font-weight: 500; }
+.ftree .frow-note { min-height: 36px; display: flex; align-items: center; }
+.fback { padding: 0 10px 0 4px; height: 40px; font-size: 13.5px; color: var(--tx2); }
+.fback-i { display: inline-flex; transform: rotate(90deg); }
+.fprev-n.mono { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; white-space: normal; }
+.fdiff { max-height: 62vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg2); font-size: 12px; line-height: 1.55; padding: 6px 0; }
+.fdl { display: flex; min-width: max-content; white-space: pre; tab-size: 2; }
+.fdl-n { flex: none; width: 38px; padding-right: 6px; text-align: right; color: var(--tx3); user-select: none; }
+.fdl-m { flex: none; width: 14px; color: var(--tx3); user-select: none; }
+.fdl-t { padding-right: 12px; }
+.fdl--add { background: color-mix(in srgb, var(--run) 16%, transparent); }
+.fdl--add .fdl-m, .fdl--add .fdl-t { color: var(--run); }
+.fdl--del { background: color-mix(in srgb, var(--err) 14%, transparent); }
+.fdl--del .fdl-m, .fdl--del .fdl-t { color: var(--err); }
+.fdl--hunk { color: var(--info); background: var(--infobg); margin: 4px 0; }
+.fdl--hunk .fdl-t { padding-left: 4px; }
+.fdl--note, .fdl--meta { color: var(--tx3); font-style: italic; }
+@media (max-width: 899px) { .ov-copy { width: 44px; height: 44px; } .ov-att { height: 44px; } .ov-att-x { width: 36px; height: 36px; } .ov-stop, .ov-acts .btn, .fback { height: 44px; } }
+@media (max-width: 599px) { .app--sheet .panel { width: 100vw; border-left: 0; } }      /* a phone: the details fill the screen (the DetailsTry mockup) */

@@ -27,7 +27,7 @@ export const chatOf = (id) => { const p = panelOf(id); return p ? p.id : id; };
 export const MUX_MAX = 4;          // windows
 export const TAB_MAX = 8;          // chats in one window
 /** The tabs of one window: the chat itself, then what the side panel offers (each one a full tab here, not a cramped panel). */
-export const WIN_TABS = [["chat", "Chat"], ["context", "Context"], ["web", "Browser"], ["terminals", "Terminals"], ["files", "Files"], ["process", "Process"]];
+export const WIN_TABS = [["chat", "Chat"], ["context", "Overview"], ["web", "Browser"], ["terminals", "Chats"], ["files", "Files"]];      // the old Process tab is the end of the Overview
 const TAB_IDS = WIN_TABS.map((t) => t[0]);
 
 export const emptyMux = () => ({ ids: [], groups: [], focus: "", tree: null, tabs: {}, preview: "" });

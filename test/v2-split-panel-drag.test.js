@@ -141,14 +141,14 @@ test("split view: a panel tab dragged onto each side of another window opens the
 
 test("split view: from a panel window, its tab drags on like any chat tab; a split window's own body takes its panel beside it", async (t) => {
   const v = await view(t);
-  dragTo(v.mtab("t2", "Process"), v.win("t2").querySelector(".mwin-body"), "r");
-  assert.deepEqual(v.calls.find((c) => c[0] === "onPanel").slice(1), ["t2", "process", "t2", "r", null], "onto its own window: beside it");
-  const ctab = v.win("t2:process").querySelector(".ctab");
+  dragTo(v.mtab("t2", "Files"), v.win("t2").querySelector(".mwin-body"), "r");
+  assert.deepEqual(v.calls.find((c) => c[0] === "onPanel").slice(1), ["t2", "files", "t2", "r", null], "onto its own window: beside it");
+  const ctab = v.win("t2:files").querySelector(".ctab");
   assert.equal(ctab.getAttribute("data-dnd"), "mux");
   dragTo(ctab, v.win("t1").querySelector(".mwin-body"), "b");
-  assert.deepEqual(v.calls.find((c) => c[0] === "onTabSplit").slice(1), ["t2:process", "t1", "b"], "the panel window's tab moves the window (the chat tab rules)");
+  assert.deepEqual(v.calls.find((c) => c[0] === "onTabSplit").slice(1), ["t2:files", "t1", "b"], "the panel window's tab moves the window (the chat tab rules)");
   const node = v.M.layoutOf(v.mux).k.find((k) => typeof k === "object");
-  assert.deepEqual(node, { d: "c", k: ["t1", "t2:process"], s: [1, 1] }, "now under t1");
+  assert.deepEqual(node, { d: "c", k: ["t1", "t2:files"], s: [1, 1] }, "now under t1");
 });
 
 test("split view: a hidden tab has no drag and no window; hiding the tab of an open panel window closes it", async (t) => {
@@ -179,7 +179,7 @@ test("keyboard and touch: the tab row's menu has \"Move this tab to\" with a win
   assert.deepEqual(v.calls.find((c) => c[0] === "onPanel").slice(1), ["t1", "terminals", "t1", "b", null]);
   assert.ok(v.win("t1:terminals"), "the same window a drag below makes");
   // a right click on another tab moves that one
-  const ctx = dom.makeEvent("contextmenu", { clientX: 10, clientY: 10 }); v.mtab("t2", "Context").dispatchEvent(ctx);
+  const ctx = dom.makeEvent("contextmenu", { clientX: 10, clientY: 10 }); v.mtab("t2", "Overview").dispatchEvent(ctx);
   const m2 = document.body.querySelector(".menu");
   m2.querySelectorAll('[role="menuitem"]').find((b) => b.querySelector(".menu-l").textContent === "A window on the left").click();
   assert.deepEqual(v.calls.filter((c) => c[0] === "onPanel").pop().slice(1), ["t2", "context", "t2", "l", null], "the tab right clicked, not the one showing");

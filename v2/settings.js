@@ -49,9 +49,10 @@ function validateSidebar(v) {
 }
 
 // Panel tabs (web/src/lib/panelTabs.js): which tabs a new chat hides (def) and the chats with their own choice (chats: { chat id: [hidden tab ids] }). Sent whole.
-const PANEL_TAB_IDS = ["context", "web", "terminals", "files", "process"];      // the hideable ones; Chat is never hidden (a test keeps this equal to lib/panelTabs.js HIDEABLE_IDS)
+const PANEL_TAB_IDS = ["context", "web", "terminals", "files"];      // the hideable ones (the old Process tab is the end of the Overview: a saved "process" is dropped, not refused); Chat is never hidden (a test keeps this equal to lib/panelTabs.js HIDEABLE_IDS)
 const PANEL_CHATS_MAX = 500, CHAT_KEY = /^[A-Za-z0-9_.:+-]{1,80}$/;
 function validateTabList(v, where) {
+  if (Array.isArray(v)) v = v.filter((x) => x !== "process");
   if (!Array.isArray(v) || v.length > PANEL_TAB_IDS.length || v.some((x) => !PANEL_TAB_IDS.includes(x))) return { ok: false, error: where + " must list panel tabs from " + PANEL_TAB_IDS.join(", ") };
   return { ok: true, value: PANEL_TAB_IDS.filter((id) => v.includes(id)) };
 }

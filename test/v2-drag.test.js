@@ -166,9 +166,9 @@ test("details panel: a tab is dragged onto one of the four places; the zones sho
   drag(files, zones()[2], { release: false });
   assert.ok(zones().every((z) => !z.hidden), "four zones while dragging");
   assert.ok(zones()[2].classList.contains("on"), "the zone under the pointer lights up");
-  p.draw(st, td.session, td); assert.deepEqual(tabsIn("tl"), ["Context", "Files", "Browser", "Terminals", "Process"], "a redraw waits for the drop");
+  p.draw(st, td.session, td); assert.deepEqual(tabsIn("tl"), ["Overview", "Files", "Browser", "Chats"], "a redraw waits for the drop");
   zones()[2].dispatchEvent(pe("pointerup"));
-  assert.deepEqual(tabsIn("tl"), ["Context", "Browser", "Terminals", "Process"]); assert.deepEqual(tabsIn("bl"), ["Files"], "Files now has the bottom left pane");
+  assert.deepEqual(tabsIn("tl"), ["Overview", "Browser", "Chats"]); assert.deepEqual(tabsIn("bl"), ["Files"], "Files now has the bottom left pane");
   assert.ok(zones().every((z) => z.hidden), "the zones go away");
   assert.equal(JSON.parse(bits.store["byx.v2.panelSplit"]).place.files, "bl", "the split is kept in this browser");
 });

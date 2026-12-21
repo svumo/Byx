@@ -85,3 +85,14 @@ test("the server side is wired in: the agent's door on the gate (loopback, POST)
   assert.match(s, /liveBrowser: LIVEBROWSER/); assert.match(i, /liveBrowser\.handleWs/); assert.match(i, /liveBrowser\.stop\(\)/);
   assert.match(s, /const BLOCKED_PORTS = \[PORT\];/); assert.match(s, /blockedPorts: BLOCKED_PORTS/, "byx's own port is off limits to the browser (the real one is added once listening)");
 });
+
+test("details redesign: no page open is one card (address box + Open) and a one-line sign-in note; an open page has Take over / Hand back with who drives, and an X to close", () => {
+  const src = read("web/src/ui/webview.js"), css = read("web/src/web.css");
+  assert.match(src, /class: "web-card"/); assert.match(src, /"No browser open"/); assert.match(src, /"submit", class: "btn btn--primary" }, "Open"\)/);
+  assert.match(src, /class: "web-signin"/); assert.match(src, /Agents never type passwords\./);
+  assert.ok(!/Recent in this chat/.test(src), "Byx keeps no list of pages a chat opened: no Recent section");
+  assert.match(src, /st\.paused \? "Hand back" : "Take over"/);
+  assert.match(src, /You are driving\. The agent waits until you hand back\./); assert.match(src, /The agent is driving\. Take over to sign in or click yourself\./);
+  assert.match(src, /class: "iconbtn web-x", "aria-label": "Close the browser"/); assert.match(src, /type: "v2_web_close", id/);
+  for (const c of [".web-card", ".web-signin"]) assert.ok(css.includes(c), c + " is styled");
+});
