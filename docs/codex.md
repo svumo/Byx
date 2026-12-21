@@ -56,4 +56,8 @@ It never reads `auth.json` or `config.toml`. From the login folder it reads sess
 
 "OpenAI", "ChatGPT" and "Codex" are trademarks of OpenAI. Byx is not affiliated with, endorsed by or sponsored by OpenAI.
 
+## Background work
+
+Not shown for Codex. A Codex chat whose turn is over but which still has a sub-agent running is shown as Idle: Byx has no capture of a Codex session with a sub-agent that shows a clear start and end to count (its `<subagent_notification>` lines are only hidden from the chat), so it does not guess a count that could get stuck. Claude Code chats show "Running · …" (see [GLOSSARY.md](GLOSSARY.md), Background work).
+
 Code: `server/codex-session.js`, `server/codex-events.js`, `v2/codex-transcript.js`, `server/terminals.js`, `v2/dialog.js`.

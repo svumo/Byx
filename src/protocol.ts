@@ -23,7 +23,7 @@
 
 export const WS_MAX_PAYLOAD = 12 << 20;            // /ws: pictures go over it (v2_term_send, v2_term_create, v2_term_attach_image)
 export const TERM_WS_MAX_PAYLOAD = 128 << 10;      // /term-ws: keystrokes and resizes only
-export const PROTOCOL_LEVEL = 10;                 // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none); 7: answer on v2_term_answer with choice "trust" (the folder-trust card's two buttons; an older engine refuses the choice); 8: one field that was always null here left the chat summary (an older client or engine is unaffected); 9: notAvailable / wanted on the v2_term_ack of a mode change, v2_term_mode_note, and a `modes` list on each account of v2_term_list (an older client ignores them; an older engine sends none, so a linked chat is offered only its server's own list); 10: turns on v2_term_state (the done sound tells one finish of a chat from the next by it; an older client ignores it, an older engine sends none)
+export const PROTOCOL_LEVEL = 11;                 // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none); 7: answer on v2_term_answer with choice "trust" (the folder-trust card's two buttons; an older engine refuses the choice); 8: one field that was always null here left the chat summary (an older client or engine is unaffected); 9: notAvailable / wanted on the v2_term_ack of a mode change, v2_term_mode_note, and a `modes` list on each account of v2_term_list (an older client ignores them; an older engine sends none, so a linked chat is offered only its server's own list); 10: turns on v2_term_state (the done sound tells one finish of a chat from the next by it; an older client ignores it, an older engine sends none); 11: background on the chat summary and on v2_term_state (the sub-agents, background jobs and monitors a chat still has after its turn ended: pages show it as Running; an older client ignores it, an older engine sends none)
 export const MIN_CLIENT_LEVEL = 1;                // the oldest client level this engine serves
 
 /** What GET /api/hello and the first /ws message carry. features: what this engine offers beyond the level ("pairing": the device routes below, Servers only; "sync": the sync routes, unless BYX_SYNC=0). */
@@ -75,6 +75,7 @@ export type TermStatus = "stopped" | "needs_you" | "running" | "starting" | "fai
 export interface TermNeeds { kind: string; at: number; [k: string]: unknown }
 export interface TermFailure { at: number; [k: string]: unknown }
 /** One chat as the page lists it (terminal-bridge.js summaryOf). */
+export interface TermBackground { agents: number; jobs: number; monitors: number }
 export interface TermSummary {
   id: string; name?: string; cwd: string; project: string | null; account: string; model: string; permissionMode?: string; source?: string;
   status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; live: boolean; pid: number | null; turns: number;
@@ -87,6 +88,8 @@ export interface TermSummary {
   memWarn?: { rss: number; max: number } | null;
   /** Library > Credentials: a credential that should have been loaded into its environment at its last start and was not, one line each ("Credential x was not loaded: why"). Never a value. */
   credentialNotes?: string[];
+  /** Background work the chat still has after its turn ended: sub-agents, background shell jobs and Monitors (Claude Code). Only present while there is some; the status stays "idle". */
+  background?: TermBackground;
 }
 /** How many terminals run now, of how many may (BYX_MAX_TERMINALS), whether they run under tmux, and whether new chats are refused for critical memory pressure. */
 export interface TermCapacity { running: number; max: number; tmux?: boolean; memoryLow?: boolean }
@@ -169,7 +172,7 @@ export type WsServerMessage =
   | ({ type: "v2_term_list"; terminals: TermSummary[]; accounts: { name: string; modes?: string[] }[]; modes: string[]; capacity?: TermCapacity } & Answer)
   | ({ type: "v2_term_snapshot"; id: string; summary: TermSummary; items: TranscriptItem[]; truncatedBefore: number; stats: TermStats } & Answer)
   | ({ type: "v2_term_status"; id: string; summary: TermSummary } & Answer)
-  | { type: "v2_term_state"; id: string; status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; turns: number; name?: string; project: string | null }
+  | { type: "v2_term_state"; id: string; status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; turns: number; name?: string; project: string | null; background?: TermBackground | null }
   | { type: "v2_term_items"; id: string; upserts: TranscriptItem[]; stats: TermStats }
   | TermCreated
   | TermAck

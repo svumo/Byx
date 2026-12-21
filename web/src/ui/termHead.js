@@ -9,6 +9,7 @@ import { icon } from "../lib/icons.js";
 import { chip, meter, sidebarToggle, tag, acct as acctTag, menu } from "../components.js";
 import { baseName, duration, accountColor } from "../lib/group.js";
 import { statusInfo, runningSince } from "../lib/termData.js";
+import { backgroundText } from "../lib/background.js";
 import { carryOnItems, carryOnMessage } from "../lib/termControls.js";
 import { accountList } from "../lib/accounts.js";
 import { MIN, MAX, pct } from "../lib/chatZoom.js";
@@ -68,11 +69,13 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     since = s.status === "running" ? runningSince(v.doc().items) || since || Date.now() : null;
     if (since && !timer) timer = setInterval(tick, 1000);     // the clock ticks only while a turn runs: an idle window has no timer waking it every second
     const wide = !compact && !v.narrow.matches;
-    if (!v.changed("head", [v.narrow.matches, s.status, s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, v.zoomLevel(), v.zoomTab(), compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
+    const bg = backgroundText(s);      // open sub-agents, background jobs and monitors: the pill says Running and what runs, also while the main turn does
+    if (!v.changed("head", [v.narrow.matches, s.status, bg, s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, v.zoomLevel(), v.zoomTab(), compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
     clear(head); runText = null;
     head.classList.toggle("chd", wide);
-    const info = statusInfo(s.status);
-    const label = s.status === "running" ? "Running" : info.label;
+    const alive = bg && (s.status === "idle" || s.status === "running");
+    const info = statusInfo(alive ? "running" : s.status);
+    const label = alive ? "Running · " + bg : s.status === "running" ? "Running" : info.label;
     const pill = h("span", { class: "pill pill--" + info.pill, "aria-live": "polite" }, h("span", { class: "dot dot--" + info.dot }), (runText = h("span", null, label)));
     const proj = s.project;
     const title = chatName(s.id) || s.title || s.name || v.who(s) + " terminal";
@@ -117,7 +120,8 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     if (running) { const rs = runningSince(v.doc().items); if (rs) since = rs; }      // the transcript may arrive after the header was drawn (a phone draws it first): use its start once known
     if (timer && (!running || !since)) { clearInterval(timer); timer = 0; }
     if (!runText || (timer && document.hidden)) return;       // a hidden page is not drawn: the next tick after it shows again catches up
-    const t = running ? (since ? (v.narrow.matches ? "" : "Running · ") + duration(Date.now() - since) : "Running") : statusInfo(s && s.status).label;
+    const bg = s ? backgroundText(s) : "";
+    const t = bg && s && (s.status === "idle" || s.status === "running") ? "Running · " + bg : running ? (since ? (v.narrow.matches ? "" : "Running · ") + duration(Date.now() - since) : "Running") : statusInfo(s && s.status).label;
     if (runText.textContent !== t) runText.textContent = t;    // the same text again would still restyle and repaint the header
   }
   return { draw, reset() { since = null; } };

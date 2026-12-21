@@ -31,6 +31,10 @@ It does not read tokens. In the login folder it reads your GitHub user name from
 
 "GitHub" and "GitHub Copilot" are trademarks of GitHub, Inc. Byx is not affiliated with, endorsed by or sponsored by GitHub.
 
+## Background work
+
+Not shown for Copilot. A Copilot chat whose turn is over but which still has a background agent running is shown as Idle: Byx has no capture of a Copilot session that shows a clear start and end for background work to count (its background-agent notification lines are only hidden from the chat), and its /tasks screen is not read. Claude Code chats show "Running · …" (see [GLOSSARY.md](GLOSSARY.md), Background work).
+
 Custom providers (Settings) are separate: they add other Claude-compatible endpoints as extra accounts for a *Claude Code* terminal; the key is read only when a terminal starts.
 
 Code: `server/copilot-events.js`, `v2/copilot-transcript.js`, `server/terminals.js`, `v2/custom-providers.js`.

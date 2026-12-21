@@ -136,3 +136,13 @@ test("chatModeItems: the Server's own list for the account decides a Linked Serv
   assert.deepEqual(C.serverModes(allListed, "gone", withAuto), ["plan", "acceptEdits", "default"]); assert.deepEqual(C.serverModes(accounts, "gone", withAuto), withAuto, "one row lists none (an older Server): the list as it came");
   assert.deepEqual(C.serverModes([], "x", withAuto), withAuto); assert.deepEqual(C.serverModes(null, "x", null), []);
 });
+
+test("changeWaits: open background work makes a change wait, like a busy turn (a restart would end it); the page agrees", async () => {
+  assert.equal(OPS.changeWaits("idle", { agents: 0, jobs: 1, monitors: 0 }), true);
+  assert.equal(OPS.changeWaits("idle", { agents: 1, jobs: 0, monitors: 0 }), true); assert.equal(OPS.changeWaits("failed", { agents: 0, jobs: 0, monitors: 2 }), true);
+  assert.equal(OPS.changeWaits("idle", { agents: 0, jobs: 0, monitors: 0 }), false); assert.equal(OPS.changeWaits("idle"), false); assert.equal(OPS.changeWaits("idle", null), false);
+  assert.equal(OPS.changeWaits("stopped", { agents: 1, jobs: 0, monitors: 0 }), false, "a stopped terminal has none, and takes a mode for its next start");
+  assert.equal(OPS.changeWaits("running"), true);
+  const C = await lib("termControls.js");
+  for (const st of ["idle", "failed", "running", "needs_you", "starting", "stopped"]) for (const b of [undefined, { agents: 0, jobs: 0, monitors: 0 }, { agents: 0, jobs: 2, monitors: 0 }]) assert.equal(C.changeWaits(st, b), OPS.changeWaits(st, b), st + " " + JSON.stringify(b));
+});

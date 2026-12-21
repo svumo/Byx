@@ -1071,3 +1071,64 @@ test("v2_term_list: each account lists the modes it may be given", async () => {
   assert.deepEqual(l.modes, ["plan", "acceptEdits", "auto", "default"]); assert.deepEqual(l.accounts.map((a) => a.name), ["default", "work", "spare"]);
   for (const a of l.accounts) assert.deepEqual(a.modes, ["plan", "acceptEdits", "auto", "default"], a.name);
 });
+
+// ---- background work: a sub-agent, a background shell job or a Monitor still open after the turn ended (the ledger is src/terminals/transcript/claude.ts; the fixture's lines are in order)
+const BGFX = () => fs.readFileSync(path.join(FX, "claude-background.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const bgOf = (r) => r.bridge.summaries().find((s) => s.id === "t1");
+
+test("background work: the summary carries it only while it is above 0, the status stays idle, a stop or restart clears it", () => {
+  const r = rig(), L = BGFX(); r.sync();
+  assert.ok(!("background" in bgOf(r)), "none: no field");
+  r.t1.status = "busy"; r.append(r.transcript, ...L.slice(0, 7)); r.sync();
+  assert.equal(bgOf(r).status, "running"); assert.deepEqual(bgOf(r).background, { agents: 1, jobs: 1, monitors: 1 }, "shown during the main turn too");
+  r.t1.status = "idle"; r.sync();
+  assert.equal(bgOf(r).status, "idle", "the internal status stays idle: note delivery and the model chips are unchanged"); assert.deepEqual(bgOf(r).background, { agents: 1, jobs: 1, monitors: 1 });
+  const st = r.sent.filter((m) => m.type === "v2_term_state").at(-1); assert.deepEqual(st.background, { agents: 1, jobs: 1, monitors: 1 }, "the compact state carries it to every page");
+  assert.equal(r.t1.bgCount, 3, "the cap and idle closing see it (capacity.ts keepReason)");
+  r.append(r.transcript, L[9]); r.sync(); assert.deepEqual(bgOf(r).background, { agents: 1, jobs: 0, monitors: 1 }); assert.equal(r.sent.filter((m) => m.type === "v2_term_state").at(-1).background.jobs, 0, "a change of count is broadcast");
+  r.t1.p = null; r.t1.exitCode = 0; r.sync(); assert.ok(!("background" in bgOf(r)), "background work dies with its process"); assert.equal(r.t1.bgCount, 0);
+  r.t1.p = { pid: 9 }; r.t1.launchedAt = Date.parse("2026-06-01T00:00:00Z"); r.append(r.transcript, ...L.slice(11, 13)); r.sync();
+  assert.ok(!("background" in bgOf(r)), "a launch older than the new process is from an earlier run");
+});
+
+test("background work: 'Finished its turn' is pushed once per turn, when the turn is over and the last background item has ended", () => {
+  const r = rig(), L = BGFX(); r.sync();
+  r.t1.status = "busy"; r.sync(); r.append(r.transcript, ...L.slice(0, 7)); r.t1.status = "idle"; r.sync();
+  assert.deepEqual(r.pushed, [], "the turn is over but three are still open: nothing yet");
+  r.append(r.transcript, L[9]); r.sync(); r.append(r.transcript, L[10]); r.sync(); assert.deepEqual(r.pushed, [], "two of three have ended");
+  r.append(r.transcript, L[14]); r.sync();
+  assert.deepEqual(r.pushed.map((p) => [p.kind, p.body]), [["finished", "Finished its turn"]], "the last one ended: told once"); r.sync(); r.sync(); assert.equal(r.pushed.length, 1);
+  const tag = r.pushed[0].tag;
+  r.t1.status = "busy"; r.t1.turns++; r.sync(); r.t1.status = "idle"; r.sync(); assert.equal(r.pushed.length, 2, "a turn with no background work is told at its Stop, as before"); assert.equal(r.pushed[1].kind, "finished");
+  assert.notEqual(r.pushed[1].tag, tag, "the tag is per turn");
+});
+
+test("background work: a new turn while the old turn's work runs drops the owed finish; a turn that ends with none is told at its Stop", () => {
+  const r = rig(), L = BGFX(); r.sync();
+  r.t1.status = "busy"; r.sync(); r.append(r.transcript, ...L.slice(0, 3)); r.t1.status = "idle"; r.sync(); assert.deepEqual(r.pushed, []);
+  r.t1.status = "busy"; r.sync(); r.t1.status = "idle"; r.sync(); assert.deepEqual(r.pushed, [], "the second turn also ended with the job open");
+  r.append(r.transcript, L[9]); r.sync(); assert.equal(r.pushed.length, 1, "told once, for the newest turn"); assert.equal(r.pushed[0].tag, "t1:finished:" + bgOf(r).turns);
+});
+
+test("background work: a mode change asked for while it runs is queued, and goes in once the work has ended", async () => {
+  const r = rig(), L = BGFX(); r.sync(); r.append(r.transcript, ...L.slice(0, 3)); r.sync();
+  assert.equal(bgOf(r).status, "idle"); assert.equal(bgOf(r).background.jobs, 1);
+  const [a] = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack");
+  assert.equal(a.queued, true, "queued, not refused and not applied: a restart would end the job");
+  await new Promise((x) => setTimeout(x, 150)); assert.equal(r.calls.kill.length, 0, "nothing was restarted while the job runs");
+  const [b] = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 2 }, "v2_term_ack"); assert.equal(b.queued, true, "a model change waits too (the same path)");
+  await new Promise((x) => setTimeout(x, 100)); assert.equal(r.calls.typed.length, 0);
+  r.append(r.transcript, L[9]); r.sync();
+  assert.ok(await until(() => r.calls.kill.length === 1), "the job ended: the queued mode is applied"); assert.equal(r.t1.permissionMode, "plan");
+  assert.ok(await until(() => r.calls.model.length === 1 || r.calls.typed.some((c) => /opus/.test(c[1]))), "and then the model");
+});
+
+test("background work: a footer that shows no background work on several reads in a row clears a ledger that missed an end line, and never adds one", async () => {
+  const none = fs.readFileSync(path.join(FX, "screens", "idle-after-answer.txt"), "utf8").split("\n"), some = fs.readFileSync(path.join(FX, "claude-background-footer.txt"), "utf8").split("\n");
+  let rows = some; const r = rig({ screen: () => rows }), L = BGFX(); r.sync();
+  r.append(r.transcript, ...L.slice(0, 3)); r.sync(); r.sync();
+  assert.equal(bgOf(r).background.jobs, 1); await new Promise((x) => setTimeout(x, 1100)); r.sync(); assert.equal(bgOf(r).background.jobs, 1, "the footer says there is work: it stays");
+  rows = none; r.sync(); await new Promise((x) => setTimeout(x, 1050)); r.sync(); assert.equal(bgOf(r).background.jobs, 1, "two reads are not enough");
+  await new Promise((x) => setTimeout(x, 1050)); r.sync(); assert.ok(!("background" in bgOf(r)), "three spaced reads with no background words: cleared");
+  rows = some; r.sync(); assert.ok(!("background" in bgOf(r)), "the footer never adds work");
+});

@@ -171,3 +171,44 @@ test("a tool_result picture: no image option (a synced record, a test) shows non
   const six = readWithPic(Array.from({ length: 6 }, () => pic(PNG, "image/png")), { image });
   assert.equal(six.result.images.length, 4); assert.equal(six.result.imagesLeft, 2);
 });
+
+// ---- background work: sub-agents, background shell jobs and Monitors (src/terminals/transcript/claude.ts createLedger). The fixture is Claude Code's real line shapes, trimmed and redacted
+// (v2/terminal-bridge.README.md, "Background work"): the order of its lines is the order below.
+test("background work ledger over the fixture: a launch opens one, its task-notification closes it, a kill closes it, a Monitor event does not", () => {
+  const { createLedger } = require("../src/terminals/transcript/claude.ts");
+  const lines = fs.readFileSync(path.join(FX, "claude-background.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const led = createLedger(), seen = [];
+  for (const j of lines) { led.feed(j); seen.push(led.counts()); }
+  const at = (i) => seen[i];
+  assert.deepEqual(at(0), { agents: 0, jobs: 0, monitors: 0 }, "a prompt opens nothing");
+  assert.deepEqual(at(2), { agents: 0, jobs: 1, monitors: 0 }, "a Bash job launched in the background");
+  assert.deepEqual(at(4), { agents: 1, jobs: 1, monitors: 0 }, "an Agent launched in the background");
+  assert.deepEqual(at(6), { agents: 1, jobs: 1, monitors: 1 }, "a Monitor");
+  assert.deepEqual(at(7), { agents: 1, jobs: 1, monitors: 1 }, "the turn ended; all three are still open");
+  assert.deepEqual(at(8), { agents: 1, jobs: 1, monitors: 1 }, "a Monitor event has no status: the watch goes on");
+  assert.deepEqual(at(9), { agents: 1, jobs: 0, monitors: 1 }, "the job's task-notification closes it");
+  assert.deepEqual(at(10), { agents: 0, jobs: 0, monitors: 1 }, "the agent's notification arrived as a queued_command attachment");
+  assert.deepEqual(at(12), { agents: 0, jobs: 1, monitors: 1 }, "a second job");
+  assert.deepEqual(at(13), { agents: 0, jobs: 0, monitors: 1 }, "killed from /tasks: its notification says killed");
+  assert.deepEqual(at(14), { agents: 0, jobs: 0, monitors: 0 }, "the monitor's stream ended");
+  assert.equal(led.total(), 0);
+  // a resume, an exit or a restart: background work dies with the process
+  const again = createLedger(); for (const j of lines.slice(0, 7)) again.feed(j); assert.equal(again.total(), 3); again.clear(); assert.deepEqual(again.counts(), { agents: 0, jobs: 0, monitors: 0 });
+  // the same notification twice (a user line and the attachment) and a notification for something never launched change nothing
+  const dup = createLedger(); for (const j of lines.slice(0, 3)) dup.feed(j); dup.feed(lines[9]); dup.feed(lines[9]); dup.feed(lines[13]); assert.equal(dup.total(), 0);
+  // a launch from before the process started is from an earlier run
+  const old = createLedger(); for (const j of lines.slice(0, 7)) old.feed(j, Date.parse("2026-01-01T00:01:00.000Z")); assert.equal(old.total(), 0, "launched before the process started");
+  const mine = createLedger(); for (const j of lines.slice(0, 7)) mine.feed(j, Date.parse("2026-01-01T00:00:00.000Z")); assert.equal(mine.total(), 3);
+  // a sub-agent's own lines (sidechain) and lines that are not JSON objects are ignored
+  const side = createLedger(); side.feed({ ...lines[2], isSidechain: true }); side.feed(null); side.feed("x"); side.feed(7); assert.equal(side.total(), 0);
+});
+
+test("the Claude reader exposes the ledger as background(), and a reset clears it; the notification line stays out of the chat", () => {
+  const n = T.createNormalizer();
+  const raw = fs.readFileSync(path.join(FX, "claude-background.jsonl"), "utf8").split("\n").slice(0, 7).join("\n") + "\n";
+  n.push(raw); assert.deepEqual(n.background(), { agents: 1, jobs: 1, monitors: 1 });
+  const rest = fs.readFileSync(path.join(FX, "claude-background.jsonl"), "utf8").split("\n").slice(7).join("\n");
+  const items = n.push(rest); assert.deepEqual(n.background(), { agents: 0, jobs: 0, monitors: 0 });
+  assert.ok(!JSON.stringify(items).includes("task-notification"), "the injected line is not shown in the chat");
+  n.push(raw); n.reset(); assert.deepEqual(n.background(), { agents: 0, jobs: 0, monitors: 0 }, "a reset (a new file, a resume) starts from nothing");
+});

@@ -149,6 +149,8 @@ export interface Hooks {
   title?(): string | null;
   /** context size and window (and cost where the CLI says it), where the CLI reports them in its own lines */
   usage?(): unknown;
+  /** background work still open ({ agents, jobs, monitors }), where the CLI's lines say when it starts and ends (Claude Code only) */
+  background?(): unknown;
 }
 
 export interface Normalizer {
@@ -159,6 +161,7 @@ export interface Normalizer {
   readonly title: string | null;
   readonly errors: number;
   usage?: () => unknown;
+  background?: () => unknown;
 }
 
 export function createNormalizer(make: (s: Store) => Hooks): Normalizer {
@@ -198,6 +201,7 @@ export function createNormalizer(make: (s: Store) => Hooks): Normalizer {
   function reset(): void { order = []; byId = new Map(); tools = new Map(); partial = ""; decoder = new StringDecoder("utf8"); errors = 0; changed.clear(); h = make(s); }
   const out: Normalizer = { push, flush, reset, items: () => order.map((id) => byId.get(id)!), get title() { return h.title ? h.title() : null; }, get errors() { return errors; } };
   if (h.usage) out.usage = () => (h.usage ? h.usage() : null);
+  if (h.background) out.background = () => (h.background ? h.background() : null);
   return out;
 }
 

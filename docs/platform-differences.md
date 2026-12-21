@@ -133,3 +133,7 @@ Some things the scripts pin so that the runs can be compared:
   otherwise takes them from the machine, and a Linux container has no mouse, so it drew the touch buttons in the sidebar.
 - Font hinting and LCD text are off. Subpixel positioning is left on: with it off, Chrome on Linux and macOS rounds the baseline differently from Windows, and text sat
   a pixel higher.
+
+## Background work
+
+"Running · 1 background job" (a Claude Code chat with a sub-agent, a background shell job or a Monitor open after its turn) is meant to look and work the same on Windows, Linux and macOS: the count comes from the chat's session file and the footer check reads the screen emulator's rows. No difference is known. It was written and checked on Windows first; the Linux and macOS behaviour has not been run live.

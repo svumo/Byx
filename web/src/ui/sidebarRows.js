@@ -7,6 +7,7 @@ import { icon } from "../lib/icons.js";
 import { isMulti, allIds as muxAll, previewOf } from "../lib/mux.js";
 import { termKey, setArchived } from "../lib/archive.js";
 import { statusOf, sessionTitle, relTime, statusWord, chatName, renameChat, sessionProject } from "../lib/group.js";
+import { runningText } from "../lib/background.js";
 import { menu, modal, button } from "../components.js";
 import { markPreview, dropPreview } from "../lib/preview.js";
 import { chatDot } from "../lib/projColor.js";
@@ -30,10 +31,10 @@ export function createSidebarRows(sb) {
    *  Server's group in Chats, whose head names the Server, so the row has no location tag. opts.oneList: Chats' one list, where a Server's row
    *  carries both its machine tag and its time. */
   function sessionRow(s, route, opts = {}) {
-    const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s), w = statusWord(st);
+    const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s), w = statusWord(st), word = w && st === "running" && runningText(s) || (w ? w.word : "");      // "Running · 1 monitor" while background work runs
     const loc = s.loc || null;
     // in its Server's group (Chats) a row says what that Server's own Chats says (running, needs you, else how long ago); elsewhere the location tag stands in for it
-    const meta = loc && !opts.inServer && !opts.oneList && !(loc.reach && st === "needs") ? "" : w ? w.word : relTime(s.lastAt || s.started);
+    const meta = loc && !opts.inServer && !opts.oneList && !(loc.reach && st === "needs") ? "" : w ? word : relTime(s.lastAt || s.started);
     const mx = sb.store.get().mux, inSplit = isMulti(mx) && muxAll(mx).includes(s.id);
     // dragged into the split view: onto a window's tab row it becomes a tab there, onto a side of a window it opens there (ui/mux.js)
     const row = h("a", { class: "srow" + (opts.square ? " srow--rec" : "") + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : st === "ready" ? sessionTitle(s) + ": finished, waiting for you to view it" : null, href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",

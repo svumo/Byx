@@ -4,6 +4,7 @@ import fs from "node:fs";
 import MASK from "../../../server/credential-mask.js";      // Library > Credentials: a value Byx loaded reads "[credential <name>]" in the chat's items
 import type { ImageSaver, Normalizer } from "../transcript/base.ts";
 import * as claude from "../transcript/claude.ts";
+import type { Ledger } from "../transcript/claude.ts";
 import * as codex from "../transcript/codex.ts";
 import * as copilot from "../transcript/copilot.ts";
 
@@ -53,6 +54,37 @@ export function readTail(w: TailState, file: string): { reset: boolean; changed:
     }
   } finally { fs.closeSync(fd); }
   return { reset, changed };
+}
+
+// Background work (a sub-agent, a shell job, a Monitor) of a Claude Code chat, read off its session file by a light scan that runs whether or not anyone has the chat open:
+// only the lines that can launch or end such work are parsed (claude.ts createLedger). A server start reads the newest BG_TAIL_BYTES of the file; after that only what was added.
+export const BG_TAIL_BYTES = 4 << 20, BG_READ_MAX = 8 << 20;
+const BG_WORDS = ["task-notification", "backgroundTaskId", "async_launched", '"persistent"'];
+
+/** The part of a watcher this keeps: the ledger, the file and offset it has read to, and the bytes of an unfinished last line. */
+export interface BgScan { bg: Ledger; bgFile: string | null; bgOff: number; bgRest: Buffer }
+
+/** Feed the ledger what was added to the session file since the last call. since: when this process started (ms): launches before it are from an earlier run. -> true when the file could be read. */
+export function readBackground(w: BgScan, file: string, since = 0): boolean {
+  let st: fs.Stats; try { st = fs.statSync(file); } catch { return false; }
+  let skipFirst = false;
+  if (w.bgFile !== file || st.size < w.bgOff) { w.bg.clear(); w.bgFile = file; w.bgRest = Buffer.alloc(0); w.bgOff = Math.max(0, st.size - BG_TAIL_BYTES); skipFirst = w.bgOff > 0; }
+  if (st.size === w.bgOff) return true;
+  let fd: number; try { fd = fs.openSync(file, "r"); } catch { return false; }
+  try {
+    const n0 = Math.min(st.size - w.bgOff, BG_READ_MAX), b = Buffer.alloc(n0), n = fs.readSync(fd, b, 0, n0, w.bgOff);
+    w.bgOff += n;
+    let buf = Buffer.concat([w.bgRest, b.slice(0, n)]);
+    if (skipFirst) { const nl = buf.indexOf(10); buf = nl >= 0 ? buf.slice(nl + 1) : Buffer.alloc(0); }       // a start in the middle of the file: from the first whole line
+    const last = buf.lastIndexOf(10); w.bgRest = last >= 0 ? buf.slice(last + 1) : buf;
+    if (last < 0) return true;
+    for (const l of buf.slice(0, last).toString("utf8").split("\n")) {
+      if (!BG_WORDS.some((x) => l.includes(x))) continue;
+      let j: unknown; try { j = JSON.parse(l); } catch { continue; }
+      w.bg.feed(j, since);
+    }
+  } finally { fs.closeSync(fd); }
+  return true;
 }
 
 // The title of a terminal nobody has open: look only at the start and the end of the file (ai-title lines are small). At most every 10 s, and only when the file changed.

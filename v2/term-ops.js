@@ -59,6 +59,8 @@ function changeBlocked(what, status, account) {
 
 /** A change that cannot be applied now but is taken and applied as soon as it can (term-restarts.js queue): the terminal is working, waiting for an answer or starting.
  *  A mode goes in live with Shift+Tab while Claude works (a Copilot or Codex mode, and every model, wait for the turn to end). The page's chips offer the menu then. */
-const changeWaits = (status) => status === "running" || status === "needs_you" || status === "starting";
+const backgroundTotal = (b) => (typeof b === "number" ? b : b && typeof b === "object" ? (Number(b.agents) || 0) + (Number(b.jobs) || 0) + (Number(b.monitors) || 0) : 0);
+/** background: the chat's open background work ({ agents, jobs, monitors }, or a number): a restart would end it, so the change waits for it as well. */
+const changeWaits = (status, background) => status === "running" || status === "needs_you" || status === "starting" || (status !== "stopped" && backgroundTotal(background) > 0);
 
-module.exports = { MODES, COPILOT_MODELS, COPILOT_MODES, CODEX_MODELS, modesFor, kindOf, modelIsFlag, checkModel, checkMode, changeBlocked, changeWaits };
+module.exports = { MODES, COPILOT_MODELS, COPILOT_MODES, CODEX_MODELS, modesFor, kindOf, modelIsFlag, checkModel, checkMode, changeBlocked, changeWaits, backgroundTotal };

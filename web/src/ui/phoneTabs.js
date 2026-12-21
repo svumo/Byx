@@ -16,12 +16,12 @@ export function createPhoneTabs({ onSelect, onClose, onAdd }) {
     if (tabs.length < 2) { hide(); return; }
     el.hidden = false;
     const rows = tabs.map((t) => ({ ...t, ...chatRow(st, t.id) }));
-    const next = rows.map((r) => [r.id, r.active ? 1 : 0, r.title, r.dot, r.pc].join("|")).join("\n");
+    const next = rows.map((r) => [r.id, r.active ? 1 : 0, r.title, r.dot, r.pc, r.word].join("|")).join("\n");
     if (next === sig) return;      // nothing changed: no rebuild (a rebuild between a press and a release would lose the tap)
     sig = next; clear(el); clear(list); el.append(list);
     for (const r of rows) {
-      const tab = h("button", { class: "ptab" + (r.active ? " on" : ""), type: "button", role: "tab", "aria-selected": String(r.active), "data-id": r.id, title: r.title, onClick: () => onSelect(r.id) },
-        chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "ptab-t" }, r.title));
+      const tab = h("button", { class: "ptab" + (r.active ? " on" : ""), type: "button", role: "tab", "aria-selected": String(r.active), "data-id": r.id, title: r.word ? r.title + " · " + r.word : r.title, onClick: () => onSelect(r.id) },
+        chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "ptab-t" }, r.title), r.word ? h("span", { class: "ptab-w" }, r.word) : null);      // r.word: "Running · 1 monitor" while background work runs
       tab.style.setProperty("--tc", r.pc);      // the tab's outline is its project's colour, as a window's chat tab
       list.append(tab);
       if (r.active) list.append(h("button", { class: "ptab-x", type: "button", "aria-label": "Close " + r.title, title: "Close this chat", onClick: () => onClose(r.id) }, icon("x", 14)));

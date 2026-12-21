@@ -4,6 +4,7 @@
 //                       prompt or a question), starting, or that has text queued to type. If none can give way, the new chat is refused.
 //   BYX_IDLE_CLOSE_MIN  (default 30, 0 = off) a terminal idle that long is closed by the same rules, unless someone had it open in a browser in the last 5 minutes.
 // A turn that ended while background agents still work (Claude Code's own subagents and workflows, which write their transcripts under <session>/subagents/) is not idle:
+// A chat with open background work (a sub-agent, a background shell job or a Monitor, counted from its transcript: bgCount) is not idle either.
 // bgActiveAt is the newest write there (index.ts reads it), and the idle clock starts from it. While a write is under BG_FRESH_MS old the terminal never gives way:
 // not for idle closing, not when recycled for a new chat, and not for the memory watchdog's total-memory stop or critical-pressure close (the sampler refreshes bgActiveAt too).
 import type { Env } from "../platform/types.ts";
@@ -34,6 +35,7 @@ export function keepReason(t: Term, queued: (id: string) => boolean, now: number
   if (t.needsInput || t.permReq) return "waiting on you";
   if (t.changing || (t.typing || 0) > 0 || queued(t.id)) return "has a message queued";
   if (t.status !== "idle") return t.status;
+  if ((t.bgCount || 0) > 0) return "background work running";      // the bridge's ledger of open sub-agents, background jobs and monitors (transcript/claude.ts createLedger)
   if (t.bgActiveAt && now - t.bgActiveAt < BG_FRESH_MS) return "background agents running";
   return null;
 }

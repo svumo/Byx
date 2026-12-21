@@ -5,8 +5,8 @@
 // Split out of v2/terminal-bridge.js. The bridge looks up the terminal and its watcher and passes them in; errors are built by the bridge's own `bad(message, code)`.
 //
 //   const restarts = createRestarts({ terms, bad, sleep, log, hasTranscript, update, modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs });
-//   restarts.model(t, w, m, status) -> { op: "model", model, changed }       status: the terminal's chat status (statusOf)
-//   restarts.mode(t, w, m, status)  -> { op: "mode", mode, restarted }
+//   restarts.model(t, w, m, status, background) -> { op: "model", model, changed }       status: the terminal's chat status (statusOf); background: its open background work ({ agents, jobs, monitors }): a restart would end it, so it waits like a busy turn
+//   restarts.mode(t, w, m, status, background)  -> { op: "mode", mode, restarted }
 //   restarts.started(t, w, mode)    a chat that was just created or resumed in Auto (mode is what was asked for, not what followMode has recorded since): one footer read after its first
 //                                   ready, the same note (v2_term_mode_note) once when it is not in Auto (an unreadable footer: the recorded mode, when it is no longer Auto); no note when the person
 //                                   pressed a key in the Terminal tab after the start
@@ -21,7 +21,7 @@ const OPS = require("./term-ops");
 const { screenText, parseDialog } = require("./raw-dialog");
 
 function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () => false, hasTranscript = () => false, update = () => {}, modelSettleMs = 1000, modelDialogMs = 6000, restartStopMs = 8000, restartReadyMs = 30000,
-  statusNow = null, watcher = null, footerMode = null, notify = () => {}, autoWatchMs = 20000, pendTickMs = 400, liveStepMs = 350, pendMaxMs = 60 * 60000 }) {
+  statusNow = null, watcher = null, footerMode = null, backgroundNow = () => 0, notify = () => {}, autoWatchMs = 20000, pendTickMs = 400, liveStepMs = 350, pendMaxMs = 60 * 60000 }) {
   const restarting = new Set();
   const pend = new Map();               // terminal id -> { mode?, model?, at, timer, busy, triedLive }
   // A chat that was told it is in Auto: the time. Claude Code checks Auto access after it starts and can drop out of Auto late (plan, model, fast mode or settings), so the
@@ -83,9 +83,9 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
     setImmediate(() => update(w));
     return { op: "model", model: c.model, changed: true, restarted: true };
   }
-  async function model(t, w, m, status) {
+  async function model(t, w, m, status, background) {
     const c = OPS.checkModel(m.model, t.account); if (!c.ok) throw bad(c.error);
-    if (t.p && OPS.changeWaits(status) && statusNow) { queue(t, "model", c.model); return { op: "model", model: c.model, changed: true, queued: true }; }
+    if (t.p && OPS.changeWaits(status, background) && statusNow) { queue(t, "model", c.model); return { op: "model", model: c.model, changed: true, queued: true }; }
     const why = OPS.changeBlocked("model", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
     if ((t.model || (OPS.modelIsFlag(t.account) ? "auto" : "")) === c.model) return { op: "model", model: c.model, changed: false };
@@ -103,10 +103,10 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
     w.model = ""; setImmediate(() => update(w));
     return { op: "model", model: c.model, changed: true };
   }
-  async function mode(t, w, m, status) {
+  async function mode(t, w, m, status, background) {
     const c = OPS.checkMode(m.mode, allowBypass(), t.account); if (!c.ok) throw bad(c.error);
     autoAt.delete(t.id); askedAuto.delete(t.id);                          // a new change replaces whatever was being watched or still to be read
-    if (t.p && OPS.changeWaits(status) && statusNow) { queue(t, "mode", c.mode); return { op: "mode", mode: c.mode, queued: true, ...(m.answered ? { answered: true } : {}) }; }
+    if (t.p && OPS.changeWaits(status, background) && statusNow) { queue(t, "mode", c.mode); return { op: "mode", mode: c.mode, queued: true, ...(m.answered ? { answered: true } : {}) }; }
     const why = OPS.changeBlocked("mode", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
     const old = t.permissionMode, shown = w.permMode || old;
@@ -236,11 +236,12 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
         if (await liveMode(t, w, want)) { log("terminal bridge: " + id + " switched to " + want + " mode while it works"); if (p.mode === want) delete p.mode; }
       }
       if (st === "needs_you") p.triedLive = false;                         // answered later: try live again on the next working stretch
-      if (st === "idle" || st === "failed" || st === "stopped") {
+      const bg = backgroundNow(w);                                         // background work still open: the restart would end it, so the change keeps waiting
+      if ((st === "idle" || st === "failed" || st === "stopped") && !(bg > 0 && st !== "stopped")) {
         if (p.mode) { const v = p.mode; delete p.mode; const r = await mode(t, w, { mode: v }, st).catch((e) => log("terminal bridge: queued mode for " + id + " failed: " + String((e && e.message) || e).slice(0, 160))); if (r && r.notAvailable) say(w, t, r.mode, r.wanted); }      // no ack goes anywhere for a queued change: the note goes to whoever has the chat open
         if (p.model) {
           const v = p.model, st2 = t.p ? statusNow(w, t) : "stopped"; delete p.model;
-          if (OPS.changeWaits(st2)) p.model = v;                            // the mode restart is still settling: next tick
+          if (OPS.changeWaits(st2, backgroundNow(w))) p.model = v;                            // the mode restart is still settling: next tick
           else await model(t, w, { model: v }, st2).catch((e) => log("terminal bridge: queued model for " + id + " failed: " + String((e && e.message) || e).slice(0, 160)));
         }
       }

@@ -309,3 +309,26 @@ test("the chat column grows from 760 px to 1100 px with its pane, by percent (no
   assert.match(css, /\.dock-in \{[^}]*--chat-col: clamp\(760px, 64%, 1100px\)/);
   assert.doesNotMatch(css, /container-type/, "no container query on the chat body or the dock");
 });
+
+
+test("background work: an idle chat with open sub-agents, jobs or monitors is running, and its label lists every kind", async () => {
+  const { terminalStatus, backgroundText, buildAgents, nowText, fleetCounts } = await lib("fleet.js");
+  const idle = (b) => ({ status: "idle", live: true, background: b });
+  assert.equal(terminalStatus(idle({ agents: 0, jobs: 2, monitors: 0 })), "running");
+  assert.equal(terminalStatus(idle({ agents: 0, jobs: 0, monitors: 0 })), "idle", "back to idle when the work ends");
+  assert.equal(terminalStatus({ status: "idle", live: true }), "idle", "a server that sends no background field changes nothing");
+  assert.equal(terminalStatus({ status: "needs_you", background: { agents: 1, jobs: 0, monitors: 0 } }), "needs", "a question still wins");
+  assert.equal(terminalStatus({ status: "stopped", live: false, background: { agents: 1, jobs: 0, monitors: 0 } }), "stopped", "background work does not outlive its process");
+  assert.equal(backgroundText({ background: { agents: 0, jobs: 2, monitors: 0 } }), "2 background jobs");
+  assert.equal(backgroundText({ background: { agents: 1, jobs: 0, monitors: 0 } }), "1 sub-agent");
+  assert.equal(backgroundText({ background: { agents: 0, jobs: 0, monitors: 1 } }), "1 monitor");
+  assert.equal(backgroundText({ background: { agents: 1, jobs: 2, monitors: 0 } }), "1 sub-agent, 2 background jobs");
+  assert.equal(backgroundText({ background: { agents: 2, jobs: 1, monitors: 3 } }), "2 sub-agents, 1 background job, 3 monitors");
+  assert.equal(backgroundText({ background: { agents: 0, jobs: 0, monitors: 0 } }), "");
+  assert.equal(backgroundText({}), ""); assert.equal(backgroundText(null), "");
+  const a = buildAgents({ terminals: [{ id: "t1", name: "x", cwd: "C:\\p", status: "idle", live: true, background: { agents: 1, jobs: 2, monitors: 0 } }, { id: "t2", name: "y", cwd: "C:\\p", status: "idle", live: true }] });
+  assert.deepEqual(a.map((x) => x.status), ["running", "idle"]);
+  assert.equal(nowText(a[0]), "Running · 1 sub-agent, 2 background jobs");
+  assert.equal(nowText({ ...a[0], status: "running", terminal: { status: "running", background: { agents: 0, jobs: 0, monitors: 1 } } }), "Running · 1 monitor", "also while the main turn runs");
+  assert.equal(fleetCounts(a).running, 1, "the Working count includes it");
+});

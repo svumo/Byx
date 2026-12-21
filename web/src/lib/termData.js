@@ -84,14 +84,15 @@ export function reduceTerms(terms, m) {
   const put = (s) => { if (!s || !s.id) return list; const i = list.findIndex((t) => t.id === s.id); const next = list.slice(); if (i < 0) next.push(s); else next[i] = { ...list[i], ...s }; return next; };
   switch (m.type) {
     case "v2_term_list": return Array.isArray(m.terminals) ? m.terminals.slice() : list;
-    case "v2_term_status": case "v2_term_snapshot": return put(m.summary);
-    case "v2_term_created": return put(m.terminal);
+    case "v2_term_status": case "v2_term_snapshot": return put(m.summary && { background: null, ...m.summary });      // a summary leaves background out when there is none: it must clear the old one
+    case "v2_term_created": return put(m.terminal && { background: null, ...m.terminal });
     case "v2_term_state": {
       if (!m.id) return list;
       const patch = { id: m.id, status: m.status, needs: m.needs || null, failure: m.failure || null };
       if (typeof m.turns === "number") patch.turns = m.turns;      // which turn this status belongs to (lib/doneSound.js names a finish by it)
       if (m.name) patch.name = m.name;
       if (m.project !== undefined) patch.project = m.project;
+      patch.background = m.background || null;      // the state message leaves it out when there is none
       return put(patch);
     }
     default: return list;
@@ -102,7 +103,7 @@ export function reduceTerms(terms, m) {
 export function termRows(terms) {
   return (terms || []).filter((t) => t && isTermId(t.id)).map((t) => ({
     id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", running: t.status === "running", alive: t.status !== "stopped",
-    cstatus: t.status || "idle", lastAt: t.lastActiveAt || t.createdAt || 0, started: t.createdAt || 0, acc: t.account || "", kind: "claude", pid: t.pid || null, project: t.project || null,
+    cstatus: t.status || "idle", lastAt: t.lastActiveAt || t.createdAt || 0, started: t.createdAt || 0, acc: t.account || "", kind: "claude", pid: t.pid || null, project: t.project || null, background: t.background || null,
   }));
 }
 

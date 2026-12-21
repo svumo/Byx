@@ -79,6 +79,36 @@ like a pasted picture; at most 4 a result, the rest (or any that is not a real P
 included with `sidechain: true`; fold them under the tool call that started them or hide them. Bookkeeping, hook attachments, `isMeta` lines
 and Claude's own system reminders are never sent.
 
+## Background work (Claude Code)
+
+A chat whose turn is over can still have a **sub-agent** (Agent with `run_in_background`), a **background job** (Bash with `run_in_background`) or a **Monitor** running. The status stays `idle`
+(note delivery, the model chips and the cap all read it); `summary.background = { agents, jobs, monitors }` says what is open, present only while the total is above 0, and the pages show
+such a chat as Running with "Running · 1 sub-agent, 2 background jobs" (agents, jobs, monitors in that order). The same field rides on `v2_term_state`. The ledger is
+`createLedger` in `src/terminals/transcript/claude.ts`, fed by a light scan of the session file in `src/terminals/bridge/transcript-tail.ts` (`readBackground`: whether or not anyone has the chat
+open); the lines it reads are in `test/fixtures/v2-term/claude-background.jsonl` (real line shapes, trimmed and redacted: ids, paths and prompts are made up).
+
+| | Launch line (a user line with a `tool_result`; the field is on the line's `toolUseResult`) | End line |
+|---|---|---|
+| Bash job | `toolUseResult.backgroundTaskId` (the same id is in the result text: "Command running in background with ID: ...") | a `<task-notification>` with that `<task-id>` and a `<status>` |
+| Agent | `toolUseResult.isAsync: true`, `status: "async_launched"`, `agentId` | the same, `<task-id>` = the agent id |
+| Monitor | `toolUseResult.taskId`, `timeoutMs`, `persistent` | the same, when its stream ends or it expires; each event before that is a `<task-notification>` with an `<event>` and **no** `<status>` (the watch goes on) |
+
+The end line is a user line whose `message.content` is the text `<task-notification>\n<task-id>..</task-id>\n<tool-use-id>..</tool-use-id>\n<output-file>..</output-file>\n<status>completed</status>\n<summary>..</summary>\n</task-notification>`
+(`origin.kind: "task-notification"`); when it arrived while a turn ran it is a `{ type: "attachment", attachment: { type: "queued_command", prompt: "<task-notification>..." } }` line instead. Both close the id.
+`<status>` is `completed`, `failed`, `killed` (stopped from /tasks, or by Claude) or `stopped`. The text of a notification is never shown in the chat (base.ts INJECTED).
+Provenance: the line shapes were read from real Claude Code 2.1.x session files (Bash and Agent launches, Monitor start, `completed`, `killed`, `failed` and `stopped` notifications, and the "N background tasks" footer from the captured screens); the fixture is a trimmed, made-up
+chat in those shapes. A fresh live run of a /tasks kill was not recorded, so a kill that writes no end line is covered by the footer guard only.
+A launch older than the process (`terminals.launchedAt`) belongs to an earlier run and is not counted; an exit, a resume and a restart clear the ledger, because background work dies with its process.
+A server start reads the newest 4 MiB of the file.
+
+**Footer guard** (`v2/screen-background.js`): Claude Code's footer line says it too: `⏵⏵ auto mode on · 2 background tasks · /tasks to see subagents · ↓ to manage` (`test/fixtures/v2-term/claude-background-footer.txt`).
+`backgroundOfRows(rows)` reads the counts off it (`null` when no footer is on the screen: a dialog covers it). It can only clear: after the footer is visible with no background words on 3 reads at least 1 s apart, the
+ledger is cleared (a kill from /tasks may write no end line, and an end line may be missed). It never adds work. The footer's word for a Monitor was not captured live.
+
+What this is not: it does not stop background work (use /tasks in the Terminal tab), it polls nothing, and Codex and Copilot are not covered (docs/codex.md, docs/copilot.md).
+A mode or model change asked for while background work runs is queued (`{ queued: true }`) and applied when it has ended (a restart would end it). "Finished its turn" is pushed once per turn: at the Stop when nothing
+is open, otherwise when the last item ends. `keepReason` (capacity.ts) is "background work running" while anything is open, so the idle close, recycling and the memory watchdog leave the chat alone.
+
 ## Status
 
 `status` is one of:
@@ -99,7 +129,7 @@ Dialogs are read from the PTY screen (`v2/screen.js` + `v2/dialog.js`, `@xterm/h
 
 `summary` (used in lists and in every status message):
 `{ id, name, cwd, project, account, model, permissionMode, source, status, needs, failure, live, pid, turns, sid, title, createdAt, lastActiveAt, exitCode, outside, needsLogin }`,
-plus `closedIdle`, `memWarn`, `signedInAt` and `credentialNotes` when there is something to say (`TermSummary` in `src/protocol.ts`).
+plus `closedIdle`, `memWarn`, `signedInAt`, `credentialNotes` and `background` (see Background work) when there is something to say (`TermSummary` in `src/protocol.ts`).
 `project` is the registered project folder name that contains `cwd` (or null).
 `permissionMode` is the mode Claude Code is really in, not only the launch mode: the footer line of the screen (`v2/screen-mode.js`: plan / accept edits / bypass permissions / auto / manual mode on, confirmed by 2 reads) or, with no footer, the hook's `permission_mode`. When it differs from the record, `terms.noteMode` updates and persists it without a restart (answering a plan with another mode, Shift+Tab in the raw tab). It never widens the picker: `modes` still leaves out bypass unless BYX_ALLOW_BYPASS=1 or Byx Desktop's "Allow Bypass perms" switch is on.
 

@@ -27,10 +27,50 @@ export function decisionOf(d: unknown): "once" | "session" | "denied" | null {
 }
 const usageOf = (u: J | null | undefined) => (u && typeof u === "object" ? { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0, cacheRead: u.cache_read_input_tokens || 0 } : null);
 
+/** Background work a chat still has open: sub-agents (Agent with run_in_background), shell jobs (Bash with run_in_background) and Monitor watches. */
+export interface Background { agents: number; jobs: number; monitors: number }
+
+// What Claude Code writes (test/fixtures/v2-term/claude-background.jsonl, v2/terminal-bridge.README.md "Background work"):
+//   launch: the tool_result line's toolUseResult has backgroundTaskId (a Bash job), or isAsync + status "async_launched" + agentId (an Agent), or taskId + timeoutMs + persistent (a Monitor)
+//   end:    a <task-notification> with the same <task-id> and a <status> (completed, failed, killed or stopped), as a user line, or as a queued_command attachment when it arrived mid-turn
+//           (a Monitor's event notification has no <status>: the watch goes on)
+const NOTE_START = /^\s*<task-notification[\s>]/, NOTE_ID = /<task-id>([^<\s]{1,100})<\/task-id>/, NOTE_STATUS = /<status>[A-Za-z_]{1,30}<\/status>/;
+
+/** The open background work of one Claude Code process, read line by line off its transcript. feed(line, since): a launch older than `since` (ms, the process's start) is from an earlier run and is not counted. */
+export function createLedger() {
+  const open = { agents: new Set<string>(), jobs: new Set<string>(), monitors: new Set<string>() };
+  const ended = (text: unknown): void => {
+    if (typeof text !== "string" || !NOTE_START.test(text) || !NOTE_STATUS.test(text)) return;
+    const id = NOTE_ID.exec(text); if (!id) return;
+    for (const s of Object.values(open)) s.delete(id[1]!);
+  };
+  return {
+    feed(raw: unknown, since = 0): void {
+      const j = raw as J | null; if (!j || typeof j !== "object") return;
+      if (j.type === "attachment") { const a = j.attachment; if (a && a.type === "queued_command") ended(a.prompt); return; }
+      if (j.type !== "user" || j.isSidechain) return;
+      const c = j.message && j.message.content;
+      if (typeof c === "string") { ended(c); return; }
+      if (!Array.isArray(c)) return;
+      for (const b of c as J[]) if (b && b.type === "text") ended(b.text);
+      const r = j.toolUseResult; if (!r || typeof r !== "object" || (since > 0 && ts(j) > 0 && ts(j) < since)) return;
+      if (typeof r.backgroundTaskId === "string" && r.backgroundTaskId) open.jobs.add(r.backgroundTaskId);
+      else if (r.isAsync === true && r.status === "async_launched" && typeof r.agentId === "string" && r.agentId) open.agents.add(r.agentId);
+      else if (typeof r.taskId === "string" && r.taskId && typeof r.timeoutMs === "number" && typeof r.persistent === "boolean") open.monitors.add(r.taskId);
+    },
+    /** background work does not outlive its process: a resume, an exit and a restart start from nothing */
+    clear(): void { for (const s of Object.values(open)) s.clear(); },
+    counts: (): Background => ({ agents: open.agents.size, jobs: open.jobs.size, monitors: open.monitors.size }),
+    total: (): number => open.agents.size + open.jobs.size + open.monitors.size,
+  };
+}
+export type Ledger = ReturnType<typeof createLedger>;
+
 function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   const seen = new Set<string>();
   let title: string | null = null;
   const touch = s.touch;
+  const ledger = createLedger();
 
   function userLine(j: J): void {
     if (j.isMeta) return;
@@ -89,6 +129,7 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
       const j = raw as J | null;
       if (!j || typeof j !== "object") return;
       if (j.uuid) { if (seen.has(j.uuid)) return; seen.add(j.uuid); }
+      ledger.feed(j);
       switch (j.type) {
         case "user": return userLine(j);
         case "assistant": return assistantLine(j);
@@ -101,6 +142,7 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
       }
     },
     title: () => title,
+    background: () => ledger.counts(),
   };
 }
 

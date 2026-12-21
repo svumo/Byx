@@ -5,6 +5,7 @@
 //   Both refuse a busy terminal; the chips say why instead of failing.
 import { modelsFor, modelLabel } from "./newChatModels.js";
 import { toolWord } from "./accounts.js";
+import { backgroundTotal } from "./background.js";
 
 export const MODE_LABEL = { default: "Asks first", acceptEdits: "Edits allowed", plan: "Plan only", auto: "Auto", dontAsk: "Never asks", bypassPermissions: "Bypass perms" };
 export const MODE_CHOICES = [
@@ -78,7 +79,7 @@ export function changeBlocked(what, status, kind) {
 }
 
 /** Same as v2/term-ops.js changeWaits: the change is taken now and applied as soon as it can (a mode live while Claude works, a model when the turn ends). */
-export const changeWaits = (status) => status === "running" || status === "needs_you" || status === "starting";
+export const changeWaits = (status, background) => status === "running" || status === "needs_you" || status === "starting" || (status !== "stopped" && backgroundTotal({ background }) > 0);      // background: the chat's open sub-agents, jobs and monitors: a restart would end them
 
 /** The menu rows of the account chip: a new chat on any account. `accounts`: [{ id, label, color, kind }]; `current`: this chat's account id. */
 export const carryOnItems = (accounts, current) => [{ title: "Carry on in a new chat on" }, { note: "The last turns go in as a note. This chat stays as it is." },

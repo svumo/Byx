@@ -2,6 +2,7 @@
 // into what the sidebar and headers show. No DOM, so they are unit-tested in node.
 
 import { seen } from "./seen.js";
+import { backgroundTotal } from "./background.js";
 
 // The account table comes from the server (lib/accounts.js); these are re-exported because every screen already imports them from here.
 export { accountList, startableAccounts, accountIds, accountColor, accountOrDefault, accountKind, modelKind, accountLabel, defaultAccountId, isKnownAccount } from "./accounts.js";
@@ -23,7 +24,7 @@ export function projectOf(cwd, projects) {
 /** running = green, idle = grey, stopped = hollow grey. (needs-you and failed arrive with the approvals phase.) */
 export function statusOf(s) {
   if (!s) return "stopped";
-  if (s.cstatus) { const st = { running: "running", needs_you: "needs", failed: "failed", stopped: "stopped" }[s.cstatus] || "idle"; return st === "idle" && seen.isReady(s.id) ? "ready" : st; }   // a Claude terminal row (see lib/termData.js); ready: finished while you were not looking (lib/seen.js)
+  if (s.cstatus) { const st = { running: "running", needs_you: "needs", failed: "failed", stopped: "stopped" }[s.cstatus] || "idle"; if (st === "idle" && backgroundTotal(s) > 0) return "running"; return st === "idle" && seen.isReady(s.id) ? "ready" : st; }   // a Claude terminal row (see lib/termData.js); ready: finished while you were not looking (lib/seen.js)
   if (s.alive === false) return "stopped";
   return s.running ? "running" : "idle";
 }

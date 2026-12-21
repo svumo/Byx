@@ -26,9 +26,11 @@ const { spendOf } = require("./term-spend");                 // tokens used and 
 const { loadPrices } = require("../server/prices");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
+const { createGuard } = require("./screen-background");        // the background work its footer line shows: a check that can only clear the transcript's ledger
+const { createLedger } = require("../src/terminals/transcript/claude.ts");      // the sub-agents, background jobs and monitors a chat has open, from its transcript
 const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type
-const { readTail, scanTitle, movedOnAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
-const { statusOf, createSummaries } = require("../src/terminals/bridge/status.ts");         // the status and summary the page shows, and web push
+const { readTail, readBackground, scanTitle, movedOnAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
+const { statusOf, backgroundTotal, createSummaries } = require("../src/terminals/bridge/status.ts");         // the status and summary the page shows, and web push
 const { createOps } = require("../src/terminals/bridge/ops.ts");                            // send, attach a picture, stop a turn, answer, resume, stop
 const { createCreate, allowedFolder } = require("../src/terminals/bridge/create.ts");       // a new chat, Continue in Claude Code, Carry on in a new chat
 const { createImages } = require("../src/terminals/bridge/images.ts");                      // chat images
@@ -71,7 +73,7 @@ function createBridge(o) {
     let w = W.get(id); if (w) return w;
     const t = terms.get(id); if (!t) return null;
     w = { id, cop: ACC.isCopilot(t.account) || ACC.isCodex(t.account), cli: ACC.isCodex(t.account) ? "codex" : ACC.isCopilot(t.account) ? "copilot" : null, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
-      markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "",
+      markers: [], title: null, titleAt: 0, titleKey: "", bg: createLedger(), bgFile: null, bgOff: 0, bgRest: Buffer.alloc(0), bgLaunch: undefined, bgGuard: createGuard(), finishOwed: null, last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "",
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
     w.image = (buf, type) => images.saveToolImage(id, buf, type);      // a tool's pictures in its transcript: saved next to the pasted ones, served by name (bridge/images.ts)
     w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") return dropWatcher(id); setImmediate(() => update(w)); };
@@ -114,6 +116,21 @@ function createBridge(o) {
     }
   }
 
+  // Background work (a sub-agent, a background shell job, a Monitor): opened by a launch line in the transcript and closed by its task-notification (a light scan, whether or not anyone
+  // has the chat open). It dies with the process, so an exit or a restart clears it; the footer line can only clear it too (a /tasks kill may write no end line), never add to it.
+  // The status stays "idle": the summary carries the count (status.ts) and t.bgCount lets the cap and idle closing leave the chat alone (capacity.ts keepReason).
+  function followBackground(w, t) {
+    if (w.cop) return;
+    if (!t.p) { w.bg.clear(); w.bgGuard.reset(); w.bgLaunch = undefined; t.bgCount = 0; return; }
+    if (w.bgLaunch !== t.launchedAt) { w.bg.clear(); w.bgGuard.reset(); w.bgLaunch = t.launchedAt; }      // a resume or restart: a new process
+    if (t.transcript) readBackground(w, t.transcript, t.launchedAt || 0);
+    if (w.bg.total() > 0) {
+      const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null;
+      if (rows && w.bgGuard.read(rows, now())) w.bg.clear();
+    } else w.bgGuard.reset();
+    t.bgCount = w.bg.total();
+  }
+
   // ---- transcript tailing (only for terminals someone has open, or asked for in the last minute)
   const hot = (w) => w.subs.size > 0 || now() < w.hotUntil;
   function syncTranscript(w, t, lazy = false) {
@@ -139,6 +156,7 @@ function createBridge(o) {
     readEvents(w, t, lazy);
     try { sn.scan(w, t); } catch (e) { log("terminal bridge: " + w.id + ": screen: " + e.message); }
     try { followMode(w, t); } catch (e) { log("terminal bridge: " + w.id + ": mode: " + e.message); }
+    try { followBackground(w, t); } catch (e) { log("terminal bridge: " + w.id + ": background work: " + e.message); }
     let items = [];
     if (hot(w)) {
       const r = syncTranscript(w, t, lazy);
@@ -154,8 +172,8 @@ function createBridge(o) {
     if (json === w.last) return;
     const prev = w.last ? JSON.parse(w.last) : null; w.last = json;
     toSubs(w, { type: "v2_term_status", id: w.id, summary: s });
-    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
-      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project });
+    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at) || backgroundTotal(prev) !== backgroundTotal(s) || JSON.stringify(prev.background) !== JSON.stringify(s.background))
+      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project, ...(s.background ? { background: s.background } : {}) });
     if (prev) pushFor(w, prev, s);
   }
   // slice / slices: the scheduler's tick (src/terminals/scheduler.ts) updates only the watchers in its slot, and syncs the watcher list on slot 0; a direct tick() does everything
@@ -226,19 +244,20 @@ function createBridge(o) {
   // ---- the model and mode chips: v2/term-restarts.js. A model is typed into the idle TUI as /model, a mode restarts the terminal with a new launch flag.
   const hasTranscript = (t) => { try { return !!t.transcript && fs.existsSync(t.transcript); } catch { return false; } };
   const restarts = createRestarts({ terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs,
+    backgroundNow: (w) => backgroundTotal({ background: w.bg && w.bg.counts() }),
     notify: (w, msg) => toSubs(w, msg), statusNow: (w, t) => statusOf(w, t), watcher: (id) => watcherFor(id), footerMode: (t) => { const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null; return rows ? modeOfRows(rows) : null; },
     ...(o.pendTickMs != null ? { pendTickMs: o.pendTickMs } : {}), ...(o.liveStepMs != null ? { liveStepMs: o.liveStepMs } : {}) });
   // the cap and idle closing (src/terminals/capacity.ts) never close a terminal something here is about to type into
   if (typeof terms.setQueued === "function") terms.setQueued((id) => lockTail.has(id) || notes.owes(id) || restarts.busy(id));
   const capacity = () => (typeof terms.capacity === "function" ? terms.capacity() : undefined);      // "N of 4 running"
-  async function opModel(m) { const { t, w } = need(m.id, { running: true }); return restarts.model(t, w, m, statusOf(w, t)); }
+  async function opModel(m) { const { t, w } = need(m.id, { running: true }); return restarts.model(t, w, m, statusOf(w, t), w.bg.counts()); }
   // Bypass picked while Claude waits on a permission request: the request is allowed first (that is what bypass would have done), then the mode goes in live.
   async function opMode(m) {
     const { t, w } = need(m.id); let answered = false;
     if (m.mode === "bypassPermissions" && t.p && statusOf(w, t) === "needs_you" && OPS.checkMode(m.mode, bypassOn(), t.account).ok) {
       try { await opAnswer({ id: m.id, choice: "allow_once" }); answered = true; } catch (e) { log("terminal bridge: bypass on " + t.id + " left the question open: " + String((e && e.message) || e).slice(0, 120)); }
     }
-    return restarts.mode(t, w, { ...m, answered }, statusOf(w, t));
+    return restarts.mode(t, w, { ...m, answered }, statusOf(w, t), w.bg.counts());
   }
   // Put a chat in another project (the sidebar's right-click). The project is kept in the chat's attachment record (v2/term-attach.js), as when it was made, so the
   // lists, the panel and the project's attachments all follow it; what was already told stays, and the next turn hears about the new project's attachments.

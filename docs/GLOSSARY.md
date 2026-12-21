@@ -87,3 +87,7 @@ _Avoid_: Marker, manifest
 **Demo data**:
 The made-up projects, accounts and chats the fake server serves with `BYX_FAKE_DEMO=1` (`test/fixtures/v2-term/demo-data.js`), which the README pictures are taken from. It has no failures, usage or limit data, and only placeholder names.
 _Avoid_: Sample data, mock data (those are the fake server's other fixtures)
+
+**Background work**:
+A sub-agent, a background shell job or a Monitor that a Claude Code chat still has running after its turn ended. The chat's status stays Idle on the server; pages show it as Running with what runs ("Running · 1 sub-agent, 2 background jobs"), and it goes back to Idle when the work ends. It is counted from the chat's own session file, and it dies with the process. Codex and Copilot chats do not show it.
+_Avoid_: Background task (that is Claude Code's own word for all three together), subprocess

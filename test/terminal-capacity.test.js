@@ -30,6 +30,14 @@ test("background agents: a fresh write under the session's subagents folder keep
   assert.equal(CAP.pickRecycle([term("a", { bgActiveAt: Date.now() }), term("b")], q).id, "b", "a terminal with working agents is not recycled");
 });
 
+test("keepReason: open background work (a sub-agent, a background job, a monitor) keeps a chat that is idle", () => {
+  assert.equal(CAP.keepReason(term("a", { bgCount: 1 }), never), "background work running");
+  assert.equal(CAP.keepReason(term("a", { bgCount: 0 }), never), null);
+  assert.equal(CAP.pickRecycle([term("a", { bgCount: 2, idleSince: 1 }), term("b", { idleSince: 5 })], never).id, "b", "not recycled for a new chat");
+  assert.deepEqual(CAP.idleToClose([term("a", { bgCount: 1, idleSince: 0 })], { now: 10 * 3600000, idleCloseMs: 60000, queued: never }), [], "not closed for being idle");
+  assert.equal(CAP.memoryVerdict([{ t: term("a", { bgCount: 1 }), rss: 5e9 }, { t: term("b"), rss: 1e9 }], { perTerminal: 0, total: 3e9 }, null, { prev: { over: new Map(), totalOver: 1 }, queued: never }).stop[0].id, "b", "the memory watchdog's total stop takes another one");
+});
+
 test("keepReason: busy, starting, waiting on you and queued input are never closed; a plain idle one may be", () => {
   const q = new Set(["tq"]), queued = (id) => q.has(id);
   assert.equal(CAP.keepReason(term("a"), queued), null);

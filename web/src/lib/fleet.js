@@ -4,6 +4,9 @@
 import { groupSessions, baseName, ago } from "./group.js";
 import { remoteRows } from "./machines.js";
 import { summarizeScope, find, EXTRA_KINDS } from "./ticks.js";
+import { backgroundTotal, backgroundText } from "./background.js";
+
+export { backgroundTotal, backgroundText };
 
 /** Claude Code terminal status (from terminals.js) -> the status language used everywhere. */
 export function terminalStatus(t) {
@@ -15,6 +18,7 @@ export function terminalStatus(t) {
   if (t.status === "busy") return "running";
   if (t.status === "starting") return "running";
   if (t.status === "stopped" || t.live === false) return t.exitCode && t.exitCode !== 0 ? "failed" : "stopped";
+  if (backgroundTotal(t) > 0) return "running";      // its turn is over but a sub-agent, a background job or a monitor still works (the server keeps the status idle)
   return "idle";
 }
 
@@ -211,6 +215,8 @@ export function nowText(a, now = Date.now()) {
   if (a.status === "failed") return a.error ? "Failed: " + String(a.error).slice(0, 120) : "Failed";
   if (a.source === "outside" || (a.outsideInfo && !(a.terminal && a.terminal.live))) return "Running in its own terminal, started outside";
   if (a.closedNote) return a.closedNote;
+  const bg = backgroundText(a.terminal);
+  if (a.status === "running" && bg) return "Running · " + bg;      // also while the main turn runs
   if (a.status === "running") return "Working" + (a.turns ? " · turn " + a.turns : "");
   if (a.ready) return "Finished, not looked at yet";
   if (a.status === "idle") return "Waiting for your next message";
