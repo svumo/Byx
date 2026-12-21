@@ -237,5 +237,5 @@ button.ov-cost:focus-visible { outline: 2px solid var(--accl); outline-offset: 2
 .fdl--hunk { color: var(--info); background: var(--infobg); margin: 4px 0; }
 .fdl--hunk .fdl-t { padding-left: 4px; }
 .fdl--note, .fdl--meta { color: var(--tx3); font-style: italic; }
-@media (max-width: 899px) { .ov-copy { width: 44px; height: 44px; } .ov-att { height: 44px; } .ov-att-x { width: 36px; height: 36px; } .ov-stop, .ov-acts .btn, .fback { height: 44px; } }
+@media (max-width: 899px) { .ov-copy { width: 44px; height: 44px; } .ov-att { height: 44px; } .ov-att-x { width: 44px; height: 44px; } .ffind-r { height: 44px; } .ov-stop, .ov-acts .btn, .fback { height: 44px; } }
 @media (max-width: 599px) { .app--sheet .panel { width: 100vw; border-left: 0; } }      /* a phone: the details fill the screen (the DetailsTry mockup) */

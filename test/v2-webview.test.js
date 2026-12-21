@@ -92,7 +92,22 @@ test("details redesign: no page open is one card (address box + Open) and a one-
   assert.match(src, /class: "web-signin"/); assert.match(src, /Agents never type passwords\./);
   assert.ok(!/Recent in this chat/.test(src), "Byx keeps no list of pages a chat opened: no Recent section");
   assert.match(src, /st\.paused \? "Hand back" : "Take over"/);
-  assert.match(src, /You are driving\. The agent waits until you hand back\./); assert.match(src, /The agent is driving\. Take over to sign in or click yourself\./);
+  assert.match(src, /explain\.textContent = explainOf\(st\)/);
   assert.match(src, /class: "iconbtn web-x", "aria-label": "Close the browser"/); assert.match(src, /type: "v2_web_close", id/);
   for (const c of [".web-card", ".web-signin"]) assert.ok(css.includes(c), c + " is styled");
+});
+
+test("explainOf: says the agent is driving only while it is", async () => {
+  const { explainOf } = await import("../web/src/lib/webView.js");
+  assert.match(explainOf({ open: true, paused: true }), /^You are driving\. The agent waits until you hand back\.$/);
+  assert.match(explainOf({ open: true, busy: true }), /^The agent is driving\. Take over to sign in or click yourself\.$/);
+  assert.doesNotMatch(explainOf({ open: true }), /driving/, "nothing drives: it does not say the agent is driving");
+});
+
+test("tap targets: the Overview's attachment X, the Browser's X and arrows and the Files Refresh are 44 px under 900 px", () => {
+  const css = read("web/src/details.css") + "\n" + read("web/src/web.css");
+  const narrow = [...css.matchAll(/@media \(max-width: 899px\) \{([^\n]*)\}/g)].map((m) => m[1]).join(" ");
+  const size = (sel, prop) => { const m = new RegExp("(?:^|[ ,}])" + sel.replace(/\./g, "\\.") + "[^{]*\\{([^}]*)\\}").exec(narrow); const v = m && new RegExp(prop + ":\\s*(\\d+)px").exec(m[1]); return v ? +v[1] : 0; };
+  for (const [sel, props] of [[".ov-att-x", ["width", "height"]], [".web-x", ["width", "height"]], [".web-nav", ["width", "height"]], [".ffind-r", ["height"]]]) for (const p of props) assert.ok(size(sel, p) >= 44, sel + " " + p + " is " + size(sel, p));
+  assert.match(css, /\.web-x \{[^}]*margin-left: 12px/, "the Browser's X keeps away from the address field");
 });

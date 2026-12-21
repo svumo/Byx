@@ -20,7 +20,7 @@ export function createTabContent({ openAttach, useFile, web: webIO, onChange = (
   const web = webIO ? createWebView({ ...webIO, onChange }) : null;          // the live browser's tab: one persistent element, like the Files tab
   const files = createFiles({ useFile, net });          // one persistent element: it keeps its folder and preview while its host redraws
   const overview = createOverview({ openAttach, refreshAttach, actions, net, web, onChange });
-  let chatNote = { id: "", text: "" }, starting = false;
+  let chatNote = { id: "", text: "" }, starting = false, lastTab = "";      // lastTab: the tab drawn last (the Files tab reads its changes again when it comes into view)
 
   // Chats (was Terminals): the other chats in this folder, running first; the whole row opens the chat (a stopped one opens on its Resume); then New chat in this folder.
   function chatsTab(body, session, td) {
@@ -45,9 +45,10 @@ export function createTabContent({ openAttach, useFile, web: webIO, onChange = (
 
   // What one tab shows, drawn into `body`. session: a terminal chat as termAsSession() makes it. td: termPanel.js terminalPanelData().
   function renderTab(tab, body, st, session, td) {
+    const was = lastTab; lastTab = tab;
     if (!session) { body.append(h("div", { class: "empty-note" }, "Open a chat to see what it can use and what it is running.")); return; }
     if (tab === "context" || tab === "process") overview.render(body, st, session, td);
-    else if (tab === "files") { files.show(session.id); body.append(files.el); }
+    else if (tab === "files") { files.show(session.id, { status: session.status, fresh: was !== "files" }); body.append(files.el); }
     else if (tab === "web") {
       if (web) { web.show(session.id, st.conn); body.append(web.el); } else body.append(h("div", { class: "empty-note" }, "The live browser is not available here."));
     } else if (tab === "terminals") chatsTab(body, session, td);

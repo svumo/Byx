@@ -1,5 +1,5 @@
 // The details panel (Overview, Files, Browser, Chats) in a REAL headless Chrome against the fake server (skipped when no Chrome or Edge is installed, or the
-// console is not built): the four tabs, the Overview's cards, the Files tab's "Changed in this chat" and its coloured diff, the Browser tab's empty card and
+// console is not built): the four tabs, the Overview's cards, the Files tab's "Changed in this folder" and its coloured diff, the Browser tab's empty card and
 // the Chats tab's rows, at 1280 px with a mouse and at 390 px as a phone (the panel is a drawer there, opened from the header's menu). Nothing overflows sideways.
 "use strict";
 const test = require("node:test");
@@ -79,10 +79,11 @@ for (const [label, w, phone] of [["1280 px, mouse", 1280, false], ["390 px, phon
       const ov = await p.ev(bodyText);
       for (const k of ["Context is full", "Carry on in a new chat", "Compact now", "Running now", "Main turn", "Sub-agents", "Project", "Attach to this chat", "Process", "PID", "Stop chat"]) assert.ok(ov.includes(k), "the Overview has " + k);
       assert.deepEqual(await p.ev(sideways), { page: false, panel: false }, "the Overview");
-      // Files: Changed in this chat (the fake server's four files), a changed file opens a coloured diff with Back, Use in chat and Open file
+      // Files: Changed in this folder (the fake server's four files), a changed file opens a coloured diff with Back, Use in chat and Open file
       await p.ev(tab("Files"));
       await p.until(BODY + ".querySelectorAll('button.fchg').length === 4", "the changed files");
-      assert.ok((await p.ev(bodyText)).includes("Changed in this chat"));
+      assert.ok((await p.ev(bodyText)).includes("Changed in this folder"));
+      if (phone) assert.ok(await p.ev(BODY + ".querySelector('.ffind-r').getBoundingClientRect().height") >= 44, "Refresh is 44 px tall on a phone");
       await p.ev("[..." + BODY + ".querySelectorAll('button.fchg')].find((b) => b.title === 'web/src/ui/phoneTabs.js').click(), true");
       await p.until("!!" + BODY + ".querySelector('.fdiff .fdl--add')", "the diff");
       const d = await p.ev("(() => { const b = " + BODY + ", add = b.querySelector('.fdl--add'), del = b.querySelector('.fdl--del'); return { add: getComputedStyle(add).backgroundColor, del: del && getComputedStyle(del).backgroundColor, ctx: getComputedStyle(b.querySelector('.fdl--ctx')).backgroundColor, btns: [...b.querySelectorAll('button')].map((x) => x.textContent.trim()) }; })()");

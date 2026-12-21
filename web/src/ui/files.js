@@ -1,5 +1,5 @@
-// The Files tab of the details panel: "Find a file", the folder's name and branch, "Changed in this chat" (git's changes in the chat's folder against HEAD, each
-// opening a diff), then "All files": the folder as an indented tree, read-only. A folder expands and collapses in place (one level is fetched when it is first
+// The Files tab of the details panel: "Find a file", the folder's name and branch, "Changed in this folder" (git's changes in the chat's folder against HEAD, each
+// opening a diff; read again when the tab comes into view and when a turn of the chat ends), then "All files": the folder as an indented tree, read-only. A folder expands and collapses in place (one level is fetched when it is first
 // opened), a file opens a preview (markdown, text, a picture in the lightbox, or "binary") with Back, and "Use in chat" / dragging a row puts `@path` in the
 // composer. In a wide folder (a home folder, a drive) the tree shows names only: no preview, no changes.
 // It is one persistent element: the panel redraws its body on every store change, so this keeps its find box, tree, open folders, preview and diff across those.
@@ -12,23 +12,25 @@ import { FILE_MIME, joinPath, listUrl, fileUrl, changesUrl, diffUrl, fmtSize, pr
 import { changeCounts, matchesFind, parseDiff } from "../lib/detailsView.js";
 import { localNet } from "../lib/net.js";
 
-// A GET that keeps the server's error body (lib/socket.js getJson turns every failure into null, which would lose the reason). An answer that is not JSON
-// (an older server or a proxy with no such route says a plain "not found") is reported by its status, not as "something unexpected".
+// A GET that keeps the server's error body (lib/socket.js getJson turns every failure into null, which would lose the reason). A 404 that carries no code
+// (an older server with no such route answers {ok:false,error:"not found"}, a proxy a plain "not found") is "no_route", not "something unexpected".
 export async function fetchJson(url, net = localNet) {
   try {
     const r = await net.request(url, { cache: "no-store" }); let j = null; try { j = await r.json(); } catch { /* not JSON */ }
-    if (j) return j;
+    if (j && !(r && r.status === 404 && !j.code)) return j;
     return r && r.status === 404 ? { ok: false, code: "no_route", error: "This server cannot show this." } : { ok: false, error: "The server sent something unexpected." };
   } catch { return null; }
 }
 
-const INDENT = 18;                                   // px per level
+const INDENT = 18;
+// The server could not get git's whole answer (v2/file-changes.js error): the list may be incomplete, and the tab says so in one line.
+const GIT_TROUBLE = { timeout: "Git took too long to answer, so this list may be incomplete.", too_big: "Git's answer was too large, so this list may be incomplete.", failed: "Git could not list every change, so this list may be incomplete." };                                   // px per level
 
 /** opts.useFile(relPath): the composer takes `@relPath`. opts.net: where the chat runs (lib/net.js: this computer, or a Linked Server for a chat there). */
 export function createFiles({ useFile, net = localNet } = {}) {
   let id = null, root = "", sel = null, error = "", busy = false, gen = 0, file = null, q = "";
   let dirs = new Map(), open = new Set();            // dirs: relative folder -> { entries, truncated, broad, busy, error }; open: the folders that are expanded
-  let ch = null, diff = null;                        // ch: { loading, files, branch, git, error }; diff: { entry, loading, rows, truncated, error }
+  let ch = null, diff = null, chGen = 0, lastStatus = "";                        // ch: { loading, files, branch, git, error }; diff: { entry, loading, rows, truncated, error }
   const find = h("input", { class: "field ffind-in", type: "search", name: "file-find", placeholder: "Find a file", "aria-label": "Find a file", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   find.addEventListener("input", () => { q = find.value; draw(); });
   const refreshBtn = h("button", { type: "button", class: "iconbtn ffind-r", "aria-label": "Refresh", title: "Refresh", onClick: () => (diff ? openDiff(diff.entry) : sel ? preview(sel.rel, sel.name) : refresh()) }, icon("refresh", 16));
@@ -46,10 +48,10 @@ export function createFiles({ useFile, net = localNet } = {}) {
     draw();
   }
   async function loadChanges() {
-    const tid = id; ch = { ...(ch || {}), loading: true }; draw();
+    const g = ++chGen, tid = id; ch = { ...(ch || {}), loading: true }; draw();
     const j = await fetchJson(changesUrl(tid), net);
-    if (tid !== id) return;
-    ch = j && j.ok ? { loading: false, files: j.files || [], branch: j.branch || "", git: !!j.git, truncated: !!j.truncated, error: "" }
+    if (g !== chGen || tid !== id) return;           // a newer read started (or another chat came on screen): this answer is old
+    ch = j && j.ok ? { loading: false, files: j.files || [], branch: j.branch || "", git: !!j.git, truncated: !!j.truncated, error: "", partial: GIT_TROUBLE[j.error] || "" }
       : { loading: false, files: [], branch: "", git: false, error: j && (j.code === "no_route" || j.code === "too_broad") ? "" : errorText(j) };      // an older server, or a wide folder: no list, no error
     draw();
   }
@@ -115,11 +117,13 @@ export function createFiles({ useFile, net = localNet } = {}) {
   }
   const badge = (s) => h("span", { class: "fst fst--" + (/^[MADT]$/.test(s) ? s : "M"), title: { M: "Modified", A: "Added", D: "Deleted", T: "Type changed" }[s] || s }, s);
   function changedRows() {
-    if (!ch || (ch.loading && !ch.files) || (!ch.loading && !ch.files.length && !ch.error)) return [];      // nothing changed (or not known yet): no section, no jump
+    if (!ch || (ch.loading && !ch.files) || (!ch.loading && !ch.files.length && !ch.error && !ch.partial)) return [];      // nothing changed (or not known yet): no section, no jump
     const shown = (ch.files || []).filter((f) => matchesFind(f.path, q));
-    const out = [h("div", { class: "ov-h" }, h("span", null, "Changed in this chat"), ch.files && ch.files.length ? h("span", { class: "ov-h-n" }, String(ch.files.length)) : null)];
+    const out = [h("div", { class: "ov-h" }, h("span", null, "Changed in this folder"), ch.files && ch.files.length ? h("span", { class: "ov-h-n" }, String(ch.files.length)) : null)];
     if (ch.error) { out.push(h("div", { class: "empty-note" }, ch.error)); return out; }
+    if (ch.partial) out.push(h("div", { class: "empty-note", role: "status" }, ch.partial));
     if (ch.loading && !ch.files) { out.push(h("div", { class: "empty-note" }, "Loading...")); return out; }
+    if (!shown.length && !ch.files.length) return out;
     if (!shown.length) { out.push(h("div", { class: "empty-note" }, "No changed file matches.")); return out; }
     out.push(h("div", { class: "ov-list" }, ...shown.map((f) => dragPath(h("button", { type: "button", class: "fchg", title: f.path, onClick: () => openDiff(f) },
       h("span", { class: "frow-i" }, icon("file", 16)), h("span", { class: "fchg-n" }, f.path), badge(f.status), h("span", { class: "frow-s" }, changeCounts(f))), f.path))));
@@ -186,8 +190,13 @@ export function createFiles({ useFile, net = localNet } = {}) {
 
   return {
     el,
-    /** Called by the panel each time it draws this tab. A different terminal starts at its folder; the same one keeps its tree. */
-    show(termId) {
+    /**
+     * Called by the panel each time it draws this tab. A different terminal starts at its folder; the same one keeps its tree. o.fresh: the tab has just come into
+     * view; o.status: the chat's status (a turn that ends, running -> anything else): both read the changed files again.
+     */
+    show(termId, o = {}) {
+      const was = lastStatus; lastStatus = o.status || "";
+      if (termId === id && id && (o.fresh || (was === "running" && o.status && o.status !== "running"))) loadChanges();
       if (termId !== id) { id = termId; root = ""; dirs = new Map(); open = new Set(); error = ""; sel = null; file = null; diff = null; ch = null; busy = false; gen++; q = ""; find.value = ""; if (id) { load(""); loadChanges(); } else draw(); }
       else if (!body.firstChild) draw();
     },

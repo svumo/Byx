@@ -1,5 +1,5 @@
 "use strict";
-// The Files tab's "Changed in this chat" list and its diff view (v2/file-changes.js, routed by v2/files.js): git's view of the chat's folder against HEAD,
+// The Files tab's "Changed in this folder" list and its diff view (v2/file-changes.js, routed by v2/files.js): git's view of the chat's folder against HEAD,
 // limited to that folder, secrets left out, a diff only for a listed path, and no repository config that can make git run a program.
 const test = require("node:test");
 const assert = require("node:assert/strict");

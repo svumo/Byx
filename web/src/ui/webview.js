@@ -4,7 +4,7 @@
 // One persistent element (like the Files tab): the panel redraws on every store change, so this keeps its address field, focus and picture across those.
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { blank, reduceWeb, statusOf, mapPoint, keyMsg, mouseMsg, wheelMsg, hostOf } from "../lib/webView.js";
+import { blank, reduceWeb, statusOf, explainOf, mapPoint, keyMsg, mouseMsg, wheelMsg, hostOf } from "../lib/webView.js";
 
 /** opts: send(msg) over the /ws, on(type, fn) -> off (the message bus), onChange() when the open/busy/driving state changes (the tab's dot). */
 export function createWebView({ send, on, onChange } = {}) {
@@ -53,7 +53,7 @@ export function createWebView({ send, on, onChange } = {}) {
   const input = (ev) => send({ type: "v2_web_input", id, ev });
   stage.addEventListener("pointerdown", (e) => {
     if (!st.open) return;
-    if (!st.paused) { say("The agent is driving. Press Take over to use the browser yourself."); return; }
+    if (!st.paused) { say(st.busy ? "The agent is driving. Press Take over to use the browser yourself." : "Press Take over to use the browser yourself."); return; }
     e.preventDefault(); stage.focus(); try { stage.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     input(mouseMsg("down", pt(e), e.button, e.detail));
   });
@@ -102,7 +102,7 @@ export function createWebView({ send, on, onChange } = {}) {
     bar.hidden = !st.open; status.hidden = !st.open; fit.hidden = !st.open; actions.hidden = !st.open; explain.hidden = !st.open; logEl.hidden = !st.open || !st.log.length; empty.hidden = st.open;
     dot.className = "dot web-dot web-dot--" + s.kind; statusText.textContent = s.text;
     takeBtn.textContent = st.paused ? "Hand back" : "Take over"; takeBtn.className = "btn btn--primary"; closeX.disabled = !st.open;
-    explain.textContent = st.paused ? "You are driving. The agent waits until you hand back." : "The agent is driving. Take over to sign in or click yourself."; takeBtn.disabled = !open;
+    explain.textContent = explainOf(st); takeBtn.disabled = !open;
     bigBtn.textContent = big ? "Smaller" : "Large view";
     back.disabled = fwd.disabled = reload.disabled = !open;
     stage.classList.toggle("web-stage--you", !!st.paused); stage.classList.toggle("web-stage--wait", !hasFrame);

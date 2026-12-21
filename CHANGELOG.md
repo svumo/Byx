@@ -9,7 +9,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - On an iPhone nothing sits under the notch or the status bar any more (the app, the side drawer, the details panel and dialogs keep clear of it), and the status bar is one solid colour, the same as the bars at the top of the page. The browser colour (theme-color) is now that bar colour in every browser.
 - The Details panel has four tabs: Overview, Files, Browser and Chats. Process is now the end of the Overview.
 - Overview: chips for status, model, account and mode, the folder with Copy, a context card (red when the chat is nearly full, with Carry on in a new chat and Compact now), one cost line with a Breakdown, Running now, the project, Attach chips and Stop chat.
-- Files: Find a file, and "Changed in this chat" (the folder's changes against the last commit). A changed file opens a coloured diff with Use in chat and Open file.
+- Files: Find a file, and "Changed in this folder" (the folder's changes against the last commit). A changed file opens a coloured diff with Use in chat and Open file.
 - Browser: one card with the address box and Open. An open page shows who drives it, with Take over or Hand back, and an X to close it.
 - Chats: the other chats in the same folder as whole rows, and New chat in this folder.
 

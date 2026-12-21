@@ -1,7 +1,7 @@
 "use strict";
 // The details panel redesign's pure parts and its wiring that is not drawing: lib/detailsView.js (chips, context card, limit tiles, Running now, Chats rows,
 // changed-file counts, find, the diff parser), lib/panelActions.js (Compact now, Carry on, New chat in this folder, Copy) and the Files tab (ui/files.js:
-// Changed in this chat, the diff view with Back and Use in chat, Find a file, and a server with no such route said plainly).
+// Changed in this folder, the diff view with Back and Use in chat, Find a file, and a server with no such route said plainly).
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
@@ -69,6 +69,15 @@ function fakeSocket() {
   const sent = [], on = {}, calls = [];
   return { sent, calls, ws: { send: (m) => { sent.push(m); return true; }, call: async (m) => { calls.push(m); return { type: "v2_term_ack", ok: true }; } }, bus: { on: (t, fn) => { on[t] = fn; } }, emit: (t, m) => on[t](m) };
 }
+test("panelActions: Carry on and New chat here settle with an error when the server's answer never comes (no button stuck on Starting...)", async () => {
+  const { createPanelActions } = await imp("lib/panelActions.js");
+  const navs = [], a = createPanelActions({ ws: { send: () => true, call: async () => null }, bus: { on() {} }, nav: (x) => navs.push(x), waitMs: 30 });
+  const r = await Promise.race([a.newChat({ id: "t1", cwd: "/p", account: "" }), new Promise((res) => setTimeout(() => res("still waiting"), 500))]);
+  assert.equal(r.ok, false); assert.match(r.error, /did not answer/);
+  const c = await Promise.race([a.carryOn({ id: "t1", account: "" }), new Promise((res) => setTimeout(() => res("still waiting"), 500))]);
+  assert.equal(c.ok, false); assert.deepEqual(navs, []);
+});
+
 test("panelActions: Compact now sends /compact; Carry on and New chat here send one message each and open the chat the server answers with", async () => {
   const { createPanelActions } = await imp("lib/panelActions.js");
   const f = fakeSocket(), went = [], copied = [];
@@ -92,7 +101,7 @@ function fakeNet(routes) {
   const asked = [];
   return { asked, net: { remote: false, request: async (url) => { asked.push(url); const u = new URL("http://x" + url), r = routes(u.pathname, u.searchParams); return { status: r ? r[0] : 404, json: async () => { if (!r || typeof r[1] === "string") throw new Error("not json"); return r[1]; } }; }, mediaSrc() {} } };
 }
-test("Files tab: Changed in this chat above the tree, a changed file opens its diff (Back, Use in chat), Find a file filters both", async (t) => {
+test("Files tab: Changed in this folder above the tree, a changed file opens its diff (Back, Use in chat), Find a file filters both", async (t) => {
   const restore = dom.install(); t.after(restore);
   const { createFiles } = await imp("ui/files.js");
   const used = [];
@@ -105,8 +114,8 @@ test("Files tab: Changed in this chat above the tree, a changed file opens its d
   const f = createFiles({ useFile: (r) => used.push(r), net });
   document.body.append(f.el); f.show("t1"); await tick(); await tick(); await tick();
   const s = text(f.el);
-  for (const k of ["Changed in this chat", "src/a.js", "+2 -1", "new.txt", "All files", "README.md", "app", "main"]) assert.ok(s.includes(k), "has " + k);
-  assert.ok(s.indexOf("Changed in this chat") < s.indexOf("All files"), "the changes come first");
+  for (const k of ["Changed in this folder", "src/a.js", "+2 -1", "new.txt", "All files", "README.md", "app", "main"]) assert.ok(s.includes(k), "has " + k);
+  assert.ok(s.indexOf("Changed in this folder") < s.indexOf("All files"), "the changes come first");
   const find = f.el.querySelector("input.ffind-in"); find.value = "panel"; find.dispatchEvent(dom.makeEvent("input"));
   assert.deepEqual(f.el.querySelectorAll(".ftree .frow-n").map(text), ["panel.js"], "the tree shows only matches"); assert.match(text(f.el), /No changed file matches/);
   find.value = ""; find.dispatchEvent(dom.makeEvent("input"));
@@ -118,12 +127,42 @@ test("Files tab: Changed in this chat above the tree, a changed file opens its d
   assert.ok(text(f.el).includes("All files"), "Back returns to the list");
 });
 
-test("Files tab: a server with no such route (a plain 404) is said plainly, and an older server without /changes shows no changes section", async (t) => {
+test("Files tab: a server with no such route (its JSON 404 with no code, or a plain 404) is said plainly, and an older server without /changes shows no changes section", async (t) => {
   const restore = dom.install(); t.after(restore);
   const { createFiles, fetchJson } = await imp("ui/files.js");
-  const { net } = fakeNet(() => null);
+  assert.deepEqual(await fetchJson("/x", fakeNet(() => null).net), { ok: false, code: "no_route", error: "This server cannot show this." }, "a plain 404");
+  const { net } = fakeNet(() => [404, { ok: false, error: "not found" }]);      // what an older server's router answers for a route it does not have
   assert.deepEqual(await fetchJson("/api/v2/term/t1/files", net), { ok: false, code: "no_route", error: "This server cannot show this." });
   const f = createFiles({ net }); document.body.append(f.el); f.show("t1"); await tick(); await tick(); await tick();
   const s = text(f.el);
-  assert.doesNotMatch(s, /something unexpected/); assert.doesNotMatch(s, /Changed in this chat/); assert.match(s, /This server cannot show this\./);
+  assert.doesNotMatch(s, /something unexpected/); assert.doesNotMatch(s, /Changed in this folder/); assert.match(s, /This server cannot show this\./); assert.doesNotMatch(s, /not found/);
+});
+
+test("Files tab: the changes are read again when the tab comes into view and when a turn ends; an older answer never replaces a newer one; a git that could not answer in full is said", async (t) => {
+  const restore = dom.install(); t.after(restore);
+  const { createFiles } = await imp("ui/files.js");
+  let n = 0, hold = null, partial = "";
+  const { net, asked } = fakeNet((p) => {
+    if (p.endsWith("/files")) return [200, { ok: true, root: "app", entries: [] }];
+    if (p.endsWith("/changes")) { n++; return [200, { ok: true, git: true, branch: "main", files: [{ path: "v" + n + ".txt", status: "A", add: 1, del: 0 }], ...(partial ? { error: partial } : {}) }]; }
+    return null;
+  });
+  const slowNet = { ...net, request: async (url) => { const r = await net.request(url); if (hold && url.includes("/changes")) await hold; return r; } };
+  const f = createFiles({ net: slowNet }); document.body.append(f.el);
+  const count = () => asked.filter((u) => u.includes("/changes")).length;
+  f.show("t1", { status: "running", fresh: true }); for (let i = 0; i < 4; i++) await tick();
+  assert.equal(count(), 1); assert.match(text(f.el), /v1\.txt/);
+  f.show("t1", { status: "running" }); await tick(); assert.equal(count(), 1, "a redraw alone reads nothing");
+  f.show("t1", { status: "idle" }); for (let i = 0; i < 4; i++) await tick();
+  assert.equal(count(), 2, "the turn ended"); assert.match(text(f.el), /v2\.txt/);
+  f.show("t1", { status: "idle", fresh: true }); for (let i = 0; i < 4; i++) await tick();
+  assert.equal(count(), 3, "the tab came into view"); assert.match(text(f.el), /v3\.txt/);
+  // two reads in flight: the first one's answer comes last and is dropped
+  let release; hold = new Promise((r) => { release = r; });
+  f.show("t1", { fresh: true }); await tick();
+  hold = null; f.show("t1", { fresh: true }); for (let i = 0; i < 4; i++) await tick();
+  assert.match(text(f.el), /v5\.txt/); release(); for (let i = 0; i < 4; i++) await tick();
+  assert.match(text(f.el), /v5\.txt/, "the older answer (v4) did not replace it"); assert.doesNotMatch(text(f.el), /v4\.txt/);
+  partial = "timeout"; f.show("t1", { fresh: true }); for (let i = 0; i < 4; i++) await tick();
+  assert.match(text(f.el), /Git took too long to answer, so this list may be incomplete\./);
 });

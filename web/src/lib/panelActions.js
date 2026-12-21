@@ -5,15 +5,16 @@
 //   carryOn(session)   "Carry on in a new chat" on the chat's own account (v2_term_carry_on: a new chat with a note of the last turns, the header's account menu does the same)
 //   newChat(session)   a new chat in the same folder, on the same account (v2_term_create with cwd; lib/newChatModels.js newChatMessage)
 //   copy(text)         the clipboard
-// Each resolves { ok, error? }; carryOn and newChat open the new chat when the server answers with its id.
+// Each resolves { ok, error? }; carryOn and newChat open the new chat when the server answers with its id, and settle with an error when no answer comes
+// within waitMs (a lost reply must not leave the button on "Starting...").
 import { carryOnMessage } from "./termControls.js";
 import { newChatMessage } from "./newChatModels.js";
 import { accountKind } from "./accounts.js";
 
 const rid = (p) => p + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
 
-/** deps: { ws: { send(m) -> bool, call(m, ms) -> Promise }, bus: { on(type, fn) }, nav(hash), clipboard? } */
-export function createPanelActions({ ws, bus, nav, clipboard = (typeof navigator !== "undefined" && navigator.clipboard) || null }) {
+/** deps: { ws: { send(m) -> bool, call(m, ms) -> Promise }, bus: { on(type, fn) }, nav(hash), clipboard?, waitMs? } */
+export function createPanelActions({ ws, bus, nav, clipboard = (typeof navigator !== "undefined" && navigator.clipboard) || null, waitMs = 20000 }) {
   const waiting = new Map();      // rid -> resolve: a carry-on or new chat waiting for the server's answer
   const settle = (m, ok) => {
     const done = m && waiting.get(m.rid); if (!done) return;
@@ -23,8 +24,10 @@ export function createPanelActions({ ws, bus, nav, clipboard = (typeof navigator
   };
   if (bus) { bus.on("v2_term_created", (m) => settle(m, true)); bus.on("v2_term_error", (m) => settle(m, false)); }
   const start = (msg) => new Promise((resolve) => {
-    waiting.set(msg.rid, resolve);
-    if (!ws.send(msg)) { waiting.delete(msg.rid); resolve({ ok: false, error: "Not connected to the server. Try again in a moment." }); }
+    const timer = setTimeout(() => { if (waiting.get(msg.rid) !== done) return; waiting.delete(msg.rid); resolve({ ok: false, error: "The server did not answer. The chat may still start: look for it in the chat list." }); }, waitMs);
+    const done = (r) => { clearTimeout(timer); resolve(r); };
+    waiting.set(msg.rid, done);
+    if (!ws.send(msg)) { waiting.delete(msg.rid); done({ ok: false, error: "Not connected to the server. Try again in a moment." }); }
   });
   return {
     async compact(id) {
