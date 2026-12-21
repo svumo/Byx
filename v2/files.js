@@ -185,14 +185,19 @@ function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined 
       res.setHeader("Cache-Control", "no-store");
       if (m[2] === "files") return sendJson(res, 200, { ok: true, ...browse(root, rel, protectNow()) });
       if (m[2] === "changes" || m[2] === "diff") {      // the chat's changes against HEAD (v2/file-changes.js): a project folder only, as for reading a file
-        const { real: rootReal } = resolve(root, "", { protect: protectNow() });
-        const list = await changes.listChanges(rootReal, { denied, run: gitRun });
-        if (m[2] === "changes") return sendJson(res, 200, { ok: true, ...list, files: list.files.map(({ untracked, ...f }) => f) });
+        const protect = protectNow(), { real: rootReal } = resolve(root, "", { protect });
+        const hidden = (p) => protect.length > 0 && isProtected(path.join(rootReal, ...p.split("/")), protect);      // a protected folder inside the chat's folder: left out, as in the explorer
+        if (m[2] === "changes") {
+          const list = await changes.listChanges(rootReal, { denied, hidden, run: gitRun });
+          return sendJson(res, 200, { ok: true, ...list, files: list.files.map(({ untracked, ...f }) => f) });
+        }
         const segs = cleanRel(rel); if (!segs.length) throw err("bad_path");
         if (denied(segs)) throw err("denied");
-        const entry = list.files.find((f) => f.path === segs.join("/")); if (!entry) throw err("not_found");      // only a path git lists as changed
-        if (entry.untracked) resolve(root, entry.path, { protect: protectNow() });      // a new file is read from the disk: the same link and secret checks as the explorer
-        const d = await changes.fileDiff(rootReal, entry, { head: list.head, run: gitRun });
+        const found = await changes.findChange(rootReal, segs.join("/"), { run: gitRun }), entry = found.entry;      // only a path git reports as changed (that path alone is asked)
+        if (!entry) throw err("not_found");
+        if (hidden(entry.path)) throw err("denied");
+        if (fs.existsSync(path.join(rootReal, ...segs))) resolve(root, entry.path, { protect });      // a file on the disk (new or changed): the same link and secret checks as the explorer
+        const d = await changes.fileDiff(rootReal, entry, { head: found.head, run: gitRun, pre: found.pre });
         return sendJson(res, 200, { ok: true, path: entry.path, status: entry.status, ...d });
       }
       if (url.searchParams.get("raw") === "1") {

@@ -73,3 +73,87 @@ test("git runs with no pager, external diff, textconv or fsmonitor, and no optio
   const src = fs.readFileSync(path.join(__dirname, "..", "v2", "file-changes.js"), "utf8");
   assert.match(src, /"--no-ext-diff", "--no-textconv"/);
 });
+
+test("paths are literal to git: a diff of p/[id].js is that file only, and a file named * never brings in other files (a tracked .env stays out)", { skip: !hasGit && "no git here" }, async (t) => {
+  const d = repo(); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const star = process.platform !== "win32";      // Windows has no file named *
+  w(path.join(d, "p", "i.js"), "i\n"); w(path.join(d, "p", "[id].js"), "id\n"); w(path.join(d, ".env"), "SECRET=1\n"); if (star) w(path.join(d, "*"), "star\n");
+  g(d, "add", "-A", "-f"); g(d, "commit", "-q", "-m", "more");
+  w(path.join(d, "p", "i.js"), "I CHANGED\n"); w(path.join(d, "p", "[id].js"), "id changed\n"); w(path.join(d, ".env"), "SECRET=2\n"); if (star) w(path.join(d, "*"), "star changed\n");
+  const files = F.createFiles({ rootOf: () => d });
+  const r = await call(files, "/api/v2/term/t1/diff", "path=" + encodeURIComponent("p/[id].js"));
+  assert.equal(r.status, 200); assert.match(r.json.text, /^\+id changed$/m); assert.doesNotMatch(r.json.text, /I CHANGED/, "p/i.js is not part of it");
+  if (star) {
+    const s = await call(files, "/api/v2/term/t1/diff", "path=" + encodeURIComponent("*"));
+    assert.equal(s.status, 200); assert.match(s.json.text, /^\+star changed$/m); assert.doesNotMatch(s.json.text, /SECRET|I CHANGED|id changed/, "only the file named *");
+  }
+});
+
+test("listChanges reads the disk only for the files it keeps: the list is cut to MAX_FILES before new files have their lines counted", { skip: !hasGit && "no git here" }, async (t) => {
+  const d = repo(); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  for (let i = 0; i < C.MAX_FILES + 60; i++) w(path.join(d, "many", "f" + String(i).padStart(4, "0") + ".txt"), "a\nb\n");
+  const sync = fs.openSync, prom = fs.promises.open; let opened = 0;
+  fs.openSync = (...a) => { opened++; return sync(...a); }; fs.promises.open = (...a) => { opened++; return prom(...a); };
+  try {
+    const r = await C.listChanges(d, { denied: F.denied });
+    assert.equal(r.files.length, C.MAX_FILES); assert.equal(r.truncated, true); assert.equal(r.files[0].add, 2);
+  } finally { fs.openSync = sync; fs.promises.open = prom; }
+  assert.ok(opened <= C.MAX_FILES, "opened " + opened + " files for a list of " + C.MAX_FILES);
+});
+
+test("a diff asks git about that one path: it does not list the whole folder again", { skip: !hasGit && "no git here" }, async (t) => {
+  const d = repo(); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  w(path.join(d, "app", "a.js"), "one\nTWO\nthree\n"); w(path.join(d, "new.txt"), "hello\n");
+  const calls = [], gitRun = (bin, args, opts, cb) => { calls.push(args.join(" ")); return cp.execFile(bin, args, opts, cb); };
+  const files = F.createFiles({ rootOf: () => d, gitRun });
+  for (const p of ["app/a.js", "new.txt"]) {
+    calls.length = 0;
+    const r = await call(files, "/api/v2/term/t1/diff", "path=" + encodeURIComponent(p)); assert.equal(r.status, 200, p);
+    assert.ok(!calls.some((c) => / -- \.$/.test(c)), "no whole-folder listing for " + p + ": " + calls.join(" | "));
+  }
+});
+
+test("a filter driver from the repository's config or .gitattributes does not run while listing or diffing (no program runs)", { skip: !hasGit && "no git here" }, async (t) => {
+  const d = repo(), marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "byx-changes-marker-")), "ran"); t.after(() => { fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(path.dirname(marker), { recursive: true, force: true }); });
+  const cmd = JSON.stringify(process.execPath).replace(/\\\\/g, "/") + " -e \"require('fs').writeFileSync('" + marker.replace(/\\/g, "/") + "','x');process.stdin.pipe(process.stdout)\"";
+  g(d, "config", "filter.mark.clean", cmd); g(d, "config", "filter.mark.smudge", cmd); g(d, "config", "filter.mark.required", "true");
+  g(d, "config", "filter.other.process", cmd);
+  w(path.join(d, ".gitattributes"), "*.js filter=mark\n"); w(path.join(d, ".git", "info", "attributes"), "*.md filter=other\n*.txt filter=mark\n");
+  w(path.join(d, "app", "a.js"), "one\nTWO\nthree\n"); w(path.join(d, "top.md"), "# changed\n"); w(path.join(d, "new.txt"), "n\n");
+  fs.utimesSync(path.join(d, "app", "a.js"), new Date(0), new Date(0));      // a stale stat makes git re-read (and so clean) the file
+  const r = await C.listChanges(d, { denied: F.denied });
+  assert.deepEqual(r.files.map((f) => f.path), [".gitattributes", "app/a.js", "new.txt", "top.md"]);
+  for (const f of r.files) await C.fileDiff(d, f, { head: true });
+  const files = F.createFiles({ rootOf: () => d }); await call(files, "/api/v2/term/t1/diff", "path=app%2Fa.js");
+  assert.equal(fs.existsSync(marker), false, "the filter program ran");
+});
+
+test("countLines: a link or anything that is not a plain file is not read (a pipe would block)", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-changes-lnk-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  w(path.join(dir, "real.txt"), "a\nb\nc\n");
+  assert.equal(await C.countLines(path.join(dir, "real.txt")), 3);
+  try { fs.symlinkSync(path.join(dir, "real.txt"), path.join(dir, "link.txt")); assert.equal(await C.countLines(path.join(dir, "link.txt")), null); } catch (e) { if (e.code !== "EPERM") throw e; }
+  if (process.platform !== "win32") { cp.execFileSync("mkfifo", [path.join(dir, "pipe")]); assert.equal(await C.countLines(path.join(dir, "pipe")), null); }
+});
+
+test("a protected folder inside the chat's folder is left out of the list and its files get no diff", { skip: !hasGit && "no git here" }, async (t) => {
+  const d = repo(); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  w(path.join(d, "keep", "k.txt"), "k\n"); g(d, "add", "-A"); g(d, "commit", "-q", "-m", "k");
+  w(path.join(d, "keep", "k.txt"), "k2\n"); w(path.join(d, "app", "a.js"), "changed\n"); fs.rmSync(path.join(d, "app", "gone.txt"));
+  const files = F.createFiles({ rootOf: () => d, protect: [path.join(d, "keep")] });
+  const c = await call(files, "/api/v2/term/t1/changes"); assert.equal(c.status, 200);
+  assert.deepEqual(c.json.files.map((f) => f.path), ["app/a.js", "app/gone.txt"]);
+  const r = await call(files, "/api/v2/term/t1/diff", "path=keep%2Fk.txt"); assert.deepEqual([r.status, r.json.code], [403, "denied"]);
+});
+
+test("a git that times out or answers too much is reported (error), not shown as a short or empty list", { skip: !hasGit && "no git here" }, async (t) => {
+  const d = repo(); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  w(path.join(d, "app", "a.js"), "changed\n");
+  const slow = (bin, args, opts, cb) => (args.includes("ls-files") ? cb(Object.assign(new Error("killed"), { killed: true, signal: "SIGTERM" }), Buffer.from("")) : cp.execFile(bin, args, opts, cb));
+  assert.equal((await C.listChanges(d, { run: slow })).error, "timeout");
+  const big = (bin, args, opts, cb) => (args.includes("--numstat") ? cb(Object.assign(new Error("stdout maxBuffer length exceeded"), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }), Buffer.from("")) : cp.execFile(bin, args, opts, cb));
+  assert.equal((await C.listChanges(d, { run: big })).error, "too_big");
+  const fine = await C.listChanges(d); assert.equal(fine.error, undefined);
+  const r1 = await C.listChanges(d, { run: (bin, args, opts, cb) => (args.includes("--is-inside-work-tree") ? cb(Object.assign(new Error("killed"), { killed: true }), Buffer.from("")) : cp.execFile(bin, args, opts, cb)) });
+  assert.deepEqual([r1.git, r1.error], [false, "timeout"]);
+});
