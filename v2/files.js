@@ -77,6 +77,15 @@ const isProtected = (p, protect) => {
   });
 };
 
+/**
+ * isProtected for many paths inside one real folder (the Files tab's changed-file list): the protected folders' real paths are worked out once, and each path is
+ * compared as it is, with no realpath per path. Only for paths git lists under a real root: git does not walk into a linked folder, so their folders are real.
+ */
+const protectedCheck = (protect) => {
+  const rs = (protect || []).map((q) => (!q ? null : typeof q === "string" ? { dir: real(q), except: [] } : q.dir ? { dir: real(q.dir), except: (q.except || []).filter(Boolean).map(real) } : null)).filter(Boolean);
+  return (abs) => rs.some((r) => isInside(abs, r.dir) && !r.except.some((e) => below(abs, e)));
+};
+
 /** Below a folder that a { dir, except } entry makes an exception for (the folder itself is not). */
 const excepted = (p, protect) => !isInside(real(os.homedir()), p) && (protect || []).some((q) => q && typeof q === "object" && (q.except || []).some((e) => e && below(p, real(e))));
 
@@ -186,7 +195,8 @@ function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined 
       if (m[2] === "files") return sendJson(res, 200, { ok: true, ...browse(root, rel, protectNow()) });
       if (m[2] === "changes" || m[2] === "diff") {      // the chat's changes against HEAD (v2/file-changes.js): a project folder only, as for reading a file
         const protect = protectNow(), { real: rootReal } = resolve(root, "", { protect });
-        const hidden = (p) => protect.length > 0 && isProtected(path.join(rootReal, ...p.split("/")), protect);      // a protected folder inside the chat's folder: left out, as in the explorer
+        const inProtected = protect.length ? protectedCheck(protect) : null;      // worked out once for this request
+        const hidden = (p) => !!inProtected && inProtected(path.join(rootReal, ...p.split("/")));      // a protected folder inside the chat's folder: left out, as in the explorer
         if (m[2] === "changes") {
           const list = await changes.listChanges(rootReal, { denied, hidden, run: gitRun });
           return sendJson(res, 200, { ok: true, ...list, files: list.files.map(({ untracked, ...f }) => f) });

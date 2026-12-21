@@ -14,7 +14,9 @@ const cp = require("child_process"), fs = require("fs"), path = require("path");
 
 const MAX_FILES = 300, MAX_DIFF = 512 * 1024, MAX_COUNT = 256 * 1024, TIMEOUT = 8000;
 const SAFE = ["-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "diff.external=", "-c", "core.pager=cat", "--no-pager"];
-const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative"];
+// --ignore-submodules=dirty: a submodule is listed when its commit moved, but git does not look inside it for edits (that runs status in the submodule, with the
+// submodule's own config and filter drivers, which the -c settings here do not reach).
+const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=dirty", "--relative"];
 
 /** Run git in a folder: { code, out, big, slow } (never throws; code is non-zero when it failed or is not there). pre: extra -c settings (the switched-off filters). */
 function git(cwd, args, { max = 4 * 1024 * 1024, run = cp.execFile, pre = [] } = {}) {
@@ -35,6 +37,7 @@ const zsplit = (buf) => buf.toString("utf8").split("\0").filter((s, i, a) => s !
  */
 async function noFilters(root, o) {
   const r = await git(root, ["config", "-z", "--name-only", "--get-regexp", "^filter\\."], o);
+  if (r.slow || r.big || (r.code !== 0 && r.code !== 1)) return { bad: true };      // exit 1 is "no such key"; anything else and the filters are not known: git is not run
   const names = new Set();
   for (const key of zsplit(r.out)) { const m = /^filter\.(.+)\.[^.]+$/s.exec(key); if (m) names.add(m[1]); }
   const pre = [];

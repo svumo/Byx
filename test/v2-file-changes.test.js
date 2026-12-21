@@ -157,3 +157,43 @@ test("a git that times out or answers too much is reported (error), not shown as
   const r1 = await C.listChanges(d, { run: (bin, args, opts, cb) => (args.includes("--is-inside-work-tree") ? cb(Object.assign(new Error("killed"), { killed: true }), Buffer.from("")) : cp.execFile(bin, args, opts, cb)) });
   assert.deepEqual([r1.git, r1.error], [false, "timeout"]);
 });
+
+test("a submodule's own filter driver does not run: git does not look inside a submodule for edits, a moved submodule commit is still listed", { skip: !hasGit && "no git here" }, async (t) => {
+  const d = repo(), sub = repo(), marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "byx-changes-marker-")), "ran");
+  t.after(() => { for (const x of [d, sub, path.dirname(marker)]) fs.rmSync(x, { recursive: true, force: true }); });
+  g(d, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sm"); g(d, "commit", "-q", "-m", "sm");
+  const smGit = path.join(d, ".git", "modules", "sm"), cmd = JSON.stringify(process.execPath).replace(/\\\\/g, "/") + " -e \"require('fs').writeFileSync('" + marker.replace(/\\/g, "/") + "','x');process.stdin.pipe(process.stdout)\"";
+  cp.execFileSync("git", ["--git-dir", smGit, "config", "filter.mark.clean", cmd]);
+  w(path.join(smGit, "info", "attributes"), "* filter=mark\n");
+  w(path.join(d, "sm", "app", "a.js"), "edited in the submodule\n"); fs.utimesSync(path.join(d, "sm", "app", "a.js"), new Date(0), new Date(0));
+  let r = await C.listChanges(d, { denied: F.denied });
+  assert.equal(fs.existsSync(marker), false, "the submodule's filter ran");
+  assert.ok(!r.files.some((f) => f.path === "sm"), "an edit inside the submodule is not looked for");
+  g(path.join(d, "sm"), "add", "-A"); fs.rmSync(marker, { force: true });
+  g(path.join(d, "sm"), "-c", "filter.mark.clean=", "commit", "-q", "-m", "moved");
+  r = await C.listChanges(d, { denied: F.denied });
+  assert.ok(r.files.some((f) => f.path === "sm" && f.status === "M"), "a moved submodule commit is listed: " + JSON.stringify(r.files));
+  assert.equal(fs.existsSync(marker), false, "the submodule's filter ran");
+});
+
+test("a git config read that fails (not just 'no such key') leaves the filters unknown: git is not run for the changes, and the list says so", { skip: !hasGit && "no git here" }, async (t) => {
+  const d = repo(); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  w(path.join(d, "app", "a.js"), "changed\n");
+  const seen = [], run = (bin, args, opts, cb) => { seen.push(args.join(" ")); return args.includes("--get-regexp") ? cb(Object.assign(new Error("killed"), { killed: true }), Buffer.from("")) : cp.execFile(bin, args, opts, cb); };
+  const r = await C.listChanges(d, { run });
+  assert.equal(r.error, "failed"); assert.deepEqual(r.files, []);
+  assert.ok(!seen.some((a) => / diff /.test(" " + a + " ")), "no diff ran: " + seen.join(" | "));
+  const run2 = (bin, args, opts, cb) => (args.includes("--get-regexp") ? cb(Object.assign(new Error("bad config"), { code: 3 }), Buffer.from("")) : cp.execFile(bin, args, opts, cb));
+  assert.equal((await C.listChanges(d, { run: run2 })).error, "failed");
+});
+
+test("a protected folder full of changed files is checked without a realpath per file", { skip: !hasGit && "no git here" }, async (t) => {
+  const d = repo(); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  for (let i = 0; i < 200; i++) w(path.join(d, "keep", "k" + i + ".txt"), "k\n");
+  w(path.join(d, "app", "a.js"), "changed\n");
+  const files = F.createFiles({ rootOf: () => d, protect: [path.join(d, "keep"), { dir: path.join(d, "other"), except: [path.join(d, "other", "x")] }] });
+  const orig = fs.realpathSync.native; let calls = 0; fs.realpathSync.native = (...a) => { calls++; return orig(...a); };
+  let c; try { c = await call(files, "/api/v2/term/t1/changes"); } finally { fs.realpathSync.native = orig; }
+  assert.deepEqual(c.json.files.map((f) => f.path), ["app/a.js"]);
+  assert.ok(calls < 20, calls + " realpath calls for 201 files");
+});
