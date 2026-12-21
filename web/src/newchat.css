@@ -1,4 +1,5 @@
-/* New chat (spec 6.2, concept #new / #firstrun): the hero, the chip row, Pick up where you left off, the CLIs (first-run cards or the short list), the folder sheet.
+/* New chat (spec 6.2, concept #new / #firstrun): the hero, the chip row, Open chats, Pick up where you left off, the CLIs (first-run cards, the short list, or one
+   line once set up), the folder sheet.
    Colours come from tokens.css only. */
 /* ---- new chat */
 .newchat { display: flex; flex-direction: column; min-height: 0; }
@@ -28,6 +29,13 @@ a.li.nc-pu:only-child { border-radius: 12px; }
 .li .li-t b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .li .li-t small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fr-hows { display: grid; gap: 8px; padding: 0 14px 12px; }
+/* Open chats (N running): back to the open chat tabs; full width on a phone */
+.nc-open-row { width: min(680px, 100%); display: flex; justify-content: center; }
+.nc-open-row[hidden] { display: none; }
+.nc-open { min-height: 44px; height: auto; padding: 0 18px; font-size: 13.5px; }
+/* Set up: the CLIs as one line, the Settings link a full tap target */
+.fr-sum { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; font: var(--t-small); color: var(--tx2); }
+.fr-sum-a { min-height: 44px; display: inline-flex; align-items: center; padding: 0 8px; }
 
 /* Byx Desktop's first run (ui/firstRun.js): three CLI cards, whose sign-in it is, the accounts, Check again */
 .frw { width: min(880px, 100%); display: grid; gap: 12px; }
@@ -66,6 +74,7 @@ a.li.nc-pu:only-child { border-radius: 12px; }
 
 /* ---- the project picker box (ui/projectPicker.js, concept #states Pickers): the concept's surface and heading. Base rules are in components.css (R22 moves these there) */
 
+@media (max-width: 599px) { .nc-open { width: 100%; } }
 @media (max-width: 1099px) { .frcards { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 899px) {
   .nc-body { padding: 0 14px 28px; gap: 18px; }
