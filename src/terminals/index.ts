@@ -31,7 +31,7 @@ import type { OutsideSource } from "./outside.ts";
 import { createPtyRunner } from "./pty-runner.ts";
 import { createSessionStore } from "./session-store.ts";
 import { createStatus } from "./status.ts";
-import { counts, fullMessage, idleSince, idleToClose, memState, memoryVerdict, MEM_SAMPLE_MS, noteBgWork, pickRecycle, pressureMessage, readLimits, readMemLimits, sizeText } from "./capacity.ts";
+import { counts, fullMessage, idleSince, idleToClose, memState, memoryVerdict, MEM_SAMPLE_MS, noteBgWork, noteTranscript, pickRecycle, pressureMessage, readLimits, readMemLimits, sizeText } from "./capacity.ts";
 import type { MemSample } from "./capacity.ts";
 import { ptyMembers } from "../platform/posix-kill.ts";
 import { createTmux, instanceLock, serverProfile, tmuxWanted } from "./tmux.ts";
@@ -245,22 +245,21 @@ export function createTerminals(o: TerminalsOpts) {
       status.permPoll(t, o);
       const a = agentOf(t); if (a.watch) a.watch(t, core);
     }
-    if (slice === 0 && limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; noteBackground(); noteTranscripts(); for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
+    if (slice === 0 && limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; noteBackground(); for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
     if (slice === 0 && memOn && Date.now() >= memAt) { memAt = Date.now() + memEvery; memWatch(); }
   }
-  /** Each idle-looking terminal's session file time (transcriptAt, capacity.ts idleSince): a turn kept going by a Stop hook still writes there. */
-  function noteTranscripts() { for (const t of T.values()) if (t.p && t.status === "idle" && t.transcript) { try { const m = fs.statSync(t.transcript).mtimeMs; if (m > (t.transcriptAt || 0)) t.transcriptAt = m; } catch { /* gone: nothing to note */ } } }
   const tell = (what: string) => { log("terminals: " + what); try { audit({ kind: "terminal", what, who: "byx", res: "ok" }); } catch { /* the audit tap must never break a close */ } };
   // Byx closes a terminal by itself (idle too long, to make room for a new chat, or for memory): the process goes, the row stays and says so ("closed (idle), resume to continue"), and the audit log gets a line.
   function closeBy(t: Term, why: "idle" | "recycled" | "memory", what: string) {
     t.closedIdle = { at: Date.now(), why }; t.memWarn = null; runner.stop(t); persist(); notify(t, { type: "state", info: info(t) });
     tell(what);
   }
-  // Background agents of an idle Claude terminal: the newest write under <transcript without .jsonl>/subagents (subagent and workflow transcripts). A bounded walk
+  // Also each idle terminal's session file time (transcriptAt). Background agents of an idle Claude terminal: the newest write under <transcript without .jsonl>/subagents (subagent and workflow transcripts). A bounded walk
   // (3 levels; folders first, then only the .jsonl files, at most 1000 of them and folders together), for idle terminals with a transcript, when idle closing, a recycle
   // or the memory watchdog asks (every 15 s at most); a folder that is not there means none. The meta files next to each transcript are not looked at.
   function noteBackground() {
     for (const t of T.values()) {
+      noteTranscript(t, fs); // the session file's own last write (capacity.ts transcriptBusy): a turn a Stop hook kept going still writes there
       if (!counts(t) || t.status !== "idle" || !t.transcript || !/\.jsonl$/.test(t.transcript)) continue;
       const newest = newestWrite(t.transcript.slice(0, -6) + path.sep + "subagents", 3, { left: 1000 });
       if (newest > (t.bgActiveAt || 0)) t.bgActiveAt = newest;

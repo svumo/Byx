@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- A chat that keeps working after its turn would have ended (a goal or a loop that carries on by itself) is no longer closed while it still works: its session file's last write counts as activity, so it is not closed for idling, not recycled to make room for a new chat, and not closed by the memory watchdog's total-memory stop or critical-pressure close (its per-chat memory limit is unchanged).
+
 ## [2.3.0] - 2026-12-21
 
 ### Changed
@@ -24,7 +27,6 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Sidebar menus: right click a project for New chat here and Colour (the colours open as their own menu), and right click a section head for its own actions first (New space; New project, Live only, Reorder), then Collapse all and Expand all (the Chats, Earlier chats and Archived heads no longer offer New chat). The ... button of a chat sits on the title's line. Page headers wrap instead of running off the screen when the back-to-chat row shows.
 
 ### Fixed
-- A chat that keeps working after its turn would have ended (a goal or a loop that carries on by itself) is no longer closed as idle after 30 minutes while it still works.
 - The Terminal tab no longer hides its last row (such as Claude Code's status line) under the key dock. The terminal screen's padding was counted when fitting rows, so it fitted one row too many, on phones and on desktop. The size is also sent again when you come back to the tab, the page or the window, so a size another window set no longer sticks; new output keeps the view at the bottom when it was there; and on a phone the page fits above the on-screen keyboard.
 
 ## [2.2.1] - 2026-12-21
