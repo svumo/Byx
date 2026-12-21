@@ -67,8 +67,11 @@ test("CSS: keys and the Chat | Terminal tabs are 44 px on a phone; the keys are 
   const ph = phoneBlocks(src("chat.css"));
   assert.match(ph, /\.pkeys \{[^}]*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/);
   assert.match(ph, /\.pkeys button \{[^}]*min-height: 44px/);
-  assert.match(ph, /\.tchat \.ctabs \.seg \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/, "two equal segments");
-  assert.match(ph, /\.tchat \.ctabs \.seg button \{[^}]*min-height: 44px/);
+  assert.match(ph, /\.tchat \.chat-head\.chd-phone \.seg button \{[^}]*min-width: 44px[^}]*min-height: 44px/, "the switch sits in the header row: 44 x 44 px segments");
+  // 600 to 899 px: the switch is the strip under the header row, two equal 44 px segments (spec 6.14)
+  assert.match(ph, /\.tchat \.ctabs \.seg \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/, "the strip: two equal segments");
+  assert.match(ph, /\.tchat \.ctabs \.seg button \{[^}]*min-height: 44px/, "the strip's segments are 44 px tall");
+  assert.match(ph, /\.tchat \.chat-head\.chd-phone \.seg \.seg-t \{[^}]*clip-path: inset\(50%\)/, "under 600 px the words are kept for screen readers and the icons show");
   assert.match(ph, /\.raw-mini-in \{[^}]*height: 44px[^}]*font: 16px/);
   assert.doesNotMatch(src("chat.css"), /#[0-9a-fA-F]{3,8}\b/, "colours come from tokens.css only");
 });
@@ -81,12 +84,15 @@ test("the phone's chat and terminal screens show no private-only trace without t
   assert.doesNotMatch(txt, /workflow|tasks?\b|\/btw|move (this chat )?to (another )?account|5h|7d|usage/i);
 });
 
-test("the phone header's + (Open another chat, phone tabs) is in the narrow branch before Details and is a 44 px icon button", () => {
+test("the phone header (under 600 px): Open another chat (phone tabs) is in its ... menu, not a + in the row; the Linked Server header keeps its 44 px +", () => {
   const th = src("ui/termHead.js");
-  const narrow = th.slice(th.indexOf("} else if (v.narrow.matches) {"), th.indexOf("// Desktop (spec 6.3)"));
-  assert.match(narrow, /aria-label": "Open another chat"[^\n]*onSplit\(e\.currentTarget, v\.id\(\)\)[^\n]*icon\("plus", 18\)/, "calls onSplit with the chat's id");
-  assert.match(narrow, /onSplit \? h\("button", \{ class: "iconbtn hd-add"/, "only when onSplit is set");
-  assert.ok(narrow.indexOf("addBtn, panelBtn") > 0, "before the Details button");
+  const narrow = th.slice(th.indexOf("} else if (phone) {"), th.indexOf("} else if (v.narrow.matches) {"));
+  assert.ok(th.indexOf("} else if (phone) {") > 0 && narrow.length > 0, "the phone branch comes before the 600-899 px one");
+  assert.match(narrow, /\.\.\.\(onSplit \? \[\{ label: "Open another chat", value: "add" \}\] : \[\]\)/, "in the ... menu, only when onSplit is set");
+  assert.match(narrow, /it\.value === "add" \? onSplit\(at, v\.id\(\)\)/, "calls onSplit with the chat's id");
+  assert.doesNotMatch(narrow, /hd-add/, "no + in the row (it squeezed the title beside Stop)");
+  assert.ok(narrow.indexOf("stopBtn, tabs, moreBtn") > 0, "the row: Stop, the Chat | Terminal switch and the ... menu");
+  assert.match(narrow, /value: "panel"[^\n]*\}\],\n[^\n]*onTogglePanel\(\)/, "the ... menu opens the details panel");
   const comp = src("components.css"), block = comp.slice(comp.indexOf("@media (max-width: 899px)"));
   assert.match(block, /\.btn, \.iconbtn, [^{]*\{ min-height: 44px; \}/); assert.match(block, /\.iconbtn \{ min-width: 44px; \}/, ".iconbtn is 44 x 44 on touch screens");
   assert.match(src("ui/remoteChat.js"), /class: "iconbtn hd-add", type: "button", "aria-label": "Open another chat", title: "Open another chat"[^\n]*icon\("plus", 18\)/, "the Linked Server chat header has the same button for a phone");

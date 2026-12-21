@@ -92,7 +92,7 @@
 
 @media (max-width: 899px) {
   .app--sb-off .sidebar { display: flex; }          /* the folded flag is a desktop setting: a phone still has its drawer */
-  .sidebar { position: fixed; inset: 0 auto 0 0; width: min(86vw, 320px); z-index: 30; transform: translateX(-100%); transition: transform .18s; }
+  .sidebar { position: fixed; inset: 0 auto 0 0; width: min(86vw, 320px); z-index: 30; transform: translateX(-100%); transition: transform .18s; box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); }      /* clear of an iPhone's notch */
   .app--drawer .sidebar { transform: none; }
   .app--drawer .sb-scrim { display: block; position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
   .nav-item, .srv, .srow, .ph-name, .sb-more, .ptab, .swatch { min-height: 44px; }

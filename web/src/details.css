@@ -73,7 +73,7 @@ dl.kv.kv--sub { padding-left: 10px; font-size: 12px; }
 .panel-dh { align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .panel-dh-t { flex: 1; min-width: 0; font-weight: 600; }
 @media (max-width: 1099px) {
-  .app--sheet .panel { display: flex; position: fixed; inset: 0 0 0 auto; width: min(var(--panel-w, 320px), 86vw); z-index: 40; border-left: 1px solid var(--line2); box-shadow: -14px 0 40px var(--shadow); }
+  .app--sheet .panel { display: flex; position: fixed; inset: 0 0 0 auto; box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); width: min(var(--panel-w, 320px), 86vw); z-index: 40; border-left: 1px solid var(--line2); box-shadow: -14px 0 40px var(--shadow); }
   .app--sheet .pn-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: var(--scrim); }
   .app--sheet .panel-dh { display: flex; flex: none; }
   .app--sheet .panel-x { display: inline-flex; flex: none; }

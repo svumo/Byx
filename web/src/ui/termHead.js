@@ -1,7 +1,8 @@
 // The header of a terminal chat (ui/termView.js), spec 6.3. Desktop: the project square, the title and the project name, then the account chip
 // (its menu: "Carry on in a new chat on ..."), the status pill with its running clock, Stop with its Esc hint while a turn runs, Split, and at the far
 // right the details pane toggle (the left sidebar toggle's mirror). The model and mode are the composer's chips, not repeated here. The Chat | Terminal tab list sits under it (tabsBar). Context and cost are in the details panel's Context tab.
-// Two other layouts keep today's shape: a split window (compact: one slim row with the switch in it) and a phone (title, Stop, the switch in the row).
+// Three other layouts: a split window (compact: one slim row with the switch in it), a narrow window of 600 to 899 px (title, Stop, zoom, details, the switch in the
+// strip under the row) and a phone under 600 px (one row: title, Stop, the switch as icons, a ... menu with zoom and details; no strip).
 import { chatName } from "../lib/group.js";
 import { h, clear, put } from "../lib/dom.js";
 import { projColor } from "../lib/projColor.js";
@@ -45,7 +46,7 @@ export function createCarryOn(v) {
 
 /**
  * v: the chat view's shared state and actions (viewContext in termView.js). tabsBar: the strip under the header that holds the Chat | Terminal tab list on a
- * desktop and on a phone (hidden in a split window, which keeps the switch in its header row). panelOpen(): whether the details panel shows (the pane toggle is pressed).
+ * desktop and from 600 to 899 px (hidden in a split window and under 600 px, which keep the switch in the header row). panelOpen(): whether the details panel shows (the pane toggle is pressed).
  */
 export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, onSplit, compact, panelOpen = () => false }) {
   let since = null, runText = null, timer = 0;
@@ -67,10 +68,11 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     const acct = s.account || "", stats = v.doc().stats, det = !!panelOpen();
     since = s.status === "running" ? runningSince(v.doc().items) || since || Date.now() : null;
     if (since && !timer) timer = setInterval(tick, 1000);     // the clock ticks only while a turn runs: an idle window has no timer waking it every second
-    const wide = !compact && !v.narrow.matches;
-    if (!v.changed("head", [v.narrow.matches, s.status, s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, v.zoomLevel(), v.zoomTab(), compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
+    const wide = !compact && !v.narrow.matches, phone = !compact && !!(v.phone && v.phone.matches);
+    if (!v.changed("head", [v.narrow.matches, phone, s.status, s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, v.zoomLevel(), v.zoomTab(), compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
     clear(head); runText = null;
     head.classList.toggle("chd", wide);
+    head.classList.toggle("chd-phone", phone);      // the phone row (under 600 px): its Chat | Terminal switch shows icons (chat.css)
     const info = statusInfo(s.status);
     const label = s.status === "running" ? "Running" : info.label;
     const pill = h("span", { class: "pill pill--" + info.pill, "aria-live": "polite" }, h("span", { class: "dot dot--" + info.dot }), (runText = h("span", null, label)));
@@ -80,19 +82,32 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     const stopBtn = s.status === "running" ? h("button", { class: "btn btn--stop", type: "button", title: "Interrupt: stops " + v.who(s) + "'s current turn (Esc)", "aria-label": "Stop", "aria-keyshortcuts": "Escape", onClick: stop },
       icon("stop", 14), h("span", { class: "btn-t" }, "Stop"), wide ? h("span", { class: "chd-kbd mono", "aria-hidden": "true" }, "Esc") : null) : null;
     const menuBtn = sidebarToggle();
-    if (tabsBar) { clear(tabsBar); tabsBar.hidden = !!compact; }      // the strip under the header: desktop and phone (spec 6.14); a split window keeps the switch in its row
+    if (tabsBar) { clear(tabsBar); tabsBar.hidden = !!compact || phone; }      // the strip under the header: desktop and 600-899 px (spec 6.14); a split window and a phone keep the switch in the row
     if (compact) {
       // A multiplexer window: status, context and cost, Stop and the Chat/Terminal switch. Title, close and the window's tabs are the bar above.
       const usageBits = [];
       if (stats && stats.window) usageBits.push(h("span", { class: "hu hu--ctx", title: Math.round(stats.tokens / 1000) + "k of " + Math.round(stats.window / 1000) + "k tokens" + (stats.partial ? " (only the newest part of a very large session was read)" : "") }, meter(stats.pct), stats.pct + "% context"));
       if (stats && stats.usd != null) usageBits.push(h("span", { class: "hu hu--ctx mono", title: stats.aic.toFixed(2) + " AI credits this session" + (stats.estimated ? " (estimated)" : "") }, (stats.estimated ? "~$" : "$") + stats.usd.toFixed(2)));
       put(head, pill, ...usageBits, h("span", { class: "grow" }), stopBtn, ...zoomBits(), tabs);
+    } else if (phone) {
+      // Phone (under 600 px): one row. The title with project + status under it, Stop, the Chat | Terminal switch (icons) and a ... menu for zoom (its level when not 100%) and the details panel.
+      // The switch used to be a 44 px strip under the row; it moved up so the chat starts higher. The model, mode and account are the chips under the composer.
+      const lv = v.zoomLevel(), what = v.zoomTab() === "term" ? "Terminal" : "Chat";
+      // no N% chip in this row (at 360-390 px with Stop it squeezed the title away): the menu's first line says the level, and Reset to 100% is in it
+      const moreBtn = h("button", { class: "iconbtn chd-more" + (lv === 1 ? "" : " on"), type: "button", "aria-haspopup": "menu", "aria-label": "More: zoom" + (lv === 1 ? "" : " (" + pct(lv) + ")") + " and details", title: "Zoom and details",
+        onClick: (e) => { const at = e.currentTarget; menu(at, [{ title: what + " tab: " + pct(lv) },
+          { label: "Zoom out", value: "out", disabled: lv <= MIN }, { label: "Reset to 100%", value: "reset", disabled: lv === 1 }, { label: "Zoom in", value: "in", disabled: lv >= MAX },
+          ...(onSplit ? [{ label: "Open another chat", value: "add" }] : []),      // the second chat of the phone tabs (app.js besideMenu); the strip has its own + from two chats on
+          { label: "Details and files", value: "panel" }],
+          (it) => (it.value === "panel" ? onTogglePanel() : it.value === "add" ? onSplit(at, v.id()) : v.doZoom(it.value))); } }, icon("dots", 18));
+      const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? projColor(s.cwd) : "var(--tx3)", dotTitle: proj || null, title: s.cwd });
+      // no + in this row (with Stop showing it squeezed the title to about 55 px at 381-420 px): "Open another chat" is in the ... menu
+      put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, tabs, moreBtn);
     } else if (v.narrow.matches) {
-      // Phone: the title with project + status under it, Stop and the details button; the Chat | Terminal switch is the 44 px strip under the row (spec 6.14). The model, mode and account are the chips under the composer.
+      // 600 to 899 px (a tablet, a narrow window): the title with project + status under it, Stop, zoom and the details button; the Chat | Terminal switch is the 44 px strip under the row (spec 6.14).
       const panelBtn = h("button", { class: "iconbtn", type: "button", "aria-label": "Details: files, context, processes", title: "Details and files", onClick: onTogglePanel }, icon("panel", 18));
       const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? projColor(s.cwd) : "var(--tx3)", dotTitle: proj || null, title: s.cwd });
-      const addBtn = onSplit ? h("button", { class: "iconbtn hd-add", type: "button", "aria-label": "Open another chat", title: "Open another chat", onClick: (e) => onSplit(e.currentTarget, v.id()) }, icon("plus", 18)) : null;      // the second chat of the phone tabs (app.js besideMenu): chat.css shows it under 600 px with one chat open only, the strip has its own + from two chats on
-      put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, ...zoomBits(), addBtn, panelBtn, tabsBar ? null : tabs);
+      put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, ...zoomBits(), panelBtn, tabsBar ? null : tabs);
       if (tabsBar) put(tabsBar, tabs);
     } else {
       // Desktop (spec 6.3): who and where on the left, then what it runs on and what you act on.

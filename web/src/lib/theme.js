@@ -3,8 +3,9 @@
 // desktop match): the same two-step as the accent colour.
 export const THEMES = ["dark", "light", "system"];
 export const LABELS = { dark: "Dark", light: "Light", system: "System" };
-// The browser chrome (address bar, PWA title bar) colour: --bg0 of each palette in tokens.css.
-export const CHROME = { dark: "#0c0d10", light: "#f4f3ef" };
+// The browser chrome (address bar, status bar under an iPhone's notch, PWA title bar) colour: --bg1 of each palette in tokens.css, the colour of the bars at the
+// top of every screen (the phone tabs, the chat header). With --bg0 the iPhone blended two colours under the notch and the top of the page looked blurred.
+export const CHROME = { dark: "#121317", light: "#fbfaf7" };
 const KEY = "byx.v2.theme";
 
 export const normalize = (v) => (typeof v === "string" && THEMES.includes(v) ? v : "dark");

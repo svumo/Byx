@@ -7,6 +7,6 @@
     var t = p === "system" ? (window.matchMedia && !window.matchMedia("(prefers-color-scheme: dark)").matches ? "light" : "dark") : p;
     document.documentElement.setAttribute("data-theme", t);
     var m = document.querySelector('meta[name="theme-color"]');
-    if (m) m.setAttribute("content", t === "light" ? "#f4f3ef" : "#0c0d10");
+    if (m) m.setAttribute("content", t === "light" ? "#fbfaf7" : "#121317");
   } catch (e) { /* storage blocked: the stylesheet's default (dark) stands */ }
 })();
