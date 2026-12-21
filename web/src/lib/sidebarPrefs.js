@@ -5,6 +5,7 @@
 //   serverFolders ["name", ...]           the folders in the SSH hosts section, in order
 //   serverIn      ["alias=folder", ...]   which folder a server sits in (an ssh alias has no "=")
 //   projectColors ["<project path>=#rrggbb"] a project's own colour (its folder icon, chips, the dot of its running chats)
+//                                         the key is the project's folder; a Memory hub that is not a project is kept as "memory-hub:<hub id>=#rrggbb" (shown in Memory only)
 
 import { readSpaces } from "./spaces.js";
 

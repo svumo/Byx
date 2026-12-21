@@ -219,11 +219,12 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
           return h("a", { class: "fl-run", href: a.href || "#/sessions/" + encodeURIComponent(a.id) }, h("span", { class: "dot " + DOT[ps] }),
             h("span", { class: "fl-mmain" }, h("span", { class: "fl-mname" }, a.title), h("span", { class: "fl-msub" }, [a.account || "default", p ? p.name : baseName(a.cwd) || "Home", PILL_LABEL[ps]].join(" · ")))); }),
           here.length > 30 ? h("p", { class: "tk-hint fl-runmore" }, "and " + (here.length - 30) + " more on the Agents tab") : null));
-        const set = liveSet(here);
-        if (set.total) put(body, fk(armedButton({ label: "Stop all here", confirmLabel: "Tap again to stop " + set.total, variant: "danger", arms, armKey: "stophere:" + key + ":" + set.total, onConfirm: async () => {
-          say("Stopping…"); const res = []; for (const a of [...set.terminals, ...set.outside]) { const tg = stopTarget(a); res.push(tg.kind === "outside" ? await killOutsideTerminal(tg.sid) : await terminalAction("kill", tg.id)); }
+        const set = liveSet(here), n = set.terminals.length;      // like Stop all above: a Claude Code running outside Byx is left alone (Kill terminals outside Byx, or its own Stop, closes it)
+        if (n) put(body, fk(armedButton({ label: "Stop all here", confirmLabel: "Tap again to stop " + n, variant: "danger", arms, armKey: "stophere:" + key + ":" + n, onConfirm: async () => {
+          say("Stopping…"); const res = []; for (const a of set.terminals) { const tg = stopTarget(a); res.push(await terminalAction("kill", tg.id)); }
           const bad = res.filter((r) => !r || !r.ok).length; say(bad ? bad + " of " + res.length + " could not be stopped." : "Stopped " + res.length + "."); refreshTerms();
         } }), "stophere:" + key));
+        if (set.outside.length) put(body, h("p", { class: "tk-hint" }, ...byxText(set.outside.length + " running outside Byx " + (set.outside.length === 1 ? "is" : "are") + " not stopped here. Stop one from its own row, or use Kill terminals outside Byx in the Fleet menu.")));
       } else put(body, h("p", { class: "tk-hint" }, v.state === "up" ? "Nothing running on this machine." : "Nothing known: it is not connected."));
     } else if (mc.kind === "device") put(body, h("p", { class: "tk-hint" }, "A paired desktop app's chats run on that PC. Its synced records are on the Agents tab."));
     else put(body, h("p", { class: "tk-hint" }, ...byxText("Byx does not list the chats on an SSH host. New chat here opens one on it where that is supported.")));

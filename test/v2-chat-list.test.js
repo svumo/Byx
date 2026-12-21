@@ -204,6 +204,21 @@ test("sidebar: a search finds a chat by its folder's name too (a folder that is 
   } finally { r.bits.restore(); restore(); }
 });
 
+test("sidebar: Escape clears the text first; Escape in the empty box puts the chip back to All and hides the chips", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true })] }));
+  try {
+    const area = r.el.querySelector(".sb-chips"), search = r.el.querySelector(".sb-search"), esc = () => { const e = dom.makeEvent("keydown"); e.key = "Escape"; search.dispatchEvent(e); };
+    search.focus(); search.dispatchEvent(dom.makeEvent("focus"));
+    click(r.el.querySelectorAll(".sb-chip")[1]); assert.deepEqual(listed(r.el), ["Chat 2"], "Running is on");
+    search.value = "chat"; search.dispatchEvent(dom.makeEvent("input"));
+    esc(); assert.equal(search.value, "", "the first Escape clears the text"); assert.equal(area.hidden, false, "the chips stay while a chip is on");
+    esc(); await new Promise((res) => setTimeout(res, 5));
+    assert.equal(area.hidden, true, "the second Escape hides the chips");
+    assert.deepEqual(listed(r.el), ["Chat 2", "Chat 1"], "every chat shows again: the chip is back to All");
+  } finally { r.bits.restore(); restore(); }
+});
+
 test("sidebar: Tab from the search box onto a chip keeps the chips up; they go when the focus leaves them (an empty box, All on)", async () => {
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true })] }));

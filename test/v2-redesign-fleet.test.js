@@ -270,3 +270,20 @@ test("a removed host picked from Show removed hosts still has its detail (not 'N
     assert.match(pane.textContent, /nas/);
   } finally { bits.restore(); }
 });
+
+test("this computer's Stop all here stops the terminals Byx runs and leaves a session running outside Byx alone", async () => {
+  const bits = browserBits();
+  try {
+    const f = await page(state({ route: { dest: "fleet", id: "home" } }));
+    const stop = btn(f.el, /^Stop all here/);
+    assert.ok(stop, "the button is there");
+    assert.match(f.el.textContent, /1 running outside Byx is not stopped here/);
+    click(stop); await settle();
+    const armed = btn(f.el, /Tap again to stop/); assert.ok(armed, "two presses");
+    assert.match(armed.textContent, /stop 3$/, "the three terminals Byx runs, not the one outside");
+    click(armed); await settle(); await settle();
+    const kills = bits.calls.filter((c) => /\/api\/terminals\//.test(c.url)).map((c) => c.url.replace(/^.*\/api\/terminals\//, "") + " " + c.body);
+    assert.equal(kills.filter((k) => /^kill /.test(k)).length, 3, "three terminals stopped: " + kills);
+    assert.ok(!kills.some((k) => /kill-outside/.test(k)), "nothing outside was closed: " + kills);
+  } finally { bits.restore(); }
+});

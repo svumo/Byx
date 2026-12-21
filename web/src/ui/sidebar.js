@@ -85,8 +85,8 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
 
   const search = h("input", { class: "sb-search", type: "search", name: "q", placeholder: "Search", "aria-label": "Search chats and projects", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   search.addEventListener("input", () => { q = search.value; draw(store.get()); });
-  // Esc clears the search (a second Esc leaves the box); Ctrl/⌘K focuses it from anywhere (app.js opens the drawer or a folded sidebar first: byx:search-focus)
-  search.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (search.value) { e.preventDefault(); e.stopPropagation(); search.value = ""; q = ""; draw(store.get()); } else { search.blur(); setSearch(false); } });
+  // Esc clears the search (a second Esc clears the chip and leaves the box); Ctrl/⌘K focuses it from anywhere (app.js opens the drawer or a folded sidebar first: byx:search-focus)
+  search.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (search.value) { e.preventDefault(); e.stopPropagation(); search.value = ""; q = ""; draw(store.get()); } else { chip = "all"; search.blur(); setSearch(false); } });      // Esc in an empty box also puts the chip back to All and hides the chips
   addEventListener("keydown", (e) => { if (!isSearchKey(e)) return; e.preventDefault(); document.dispatchEvent(new CustomEvent("byx:search-focus")); if (!searchOpen) setSearch(true); search.focus(); search.select(); });
   const platform = (typeof navigator !== "undefined" && ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform)) || "";
 
