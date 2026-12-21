@@ -9,6 +9,7 @@ import { createStore } from "./lib/store.js";
 import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
+import { createTabsSync } from "./lib/tabsSync.js";
 import { loadAttach, loadTerminals } from "./lib/data.js";
 import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder, newChatHash } from "./lib/group.js";
 import { trapTab } from "./components.js";
@@ -120,6 +121,9 @@ export function start(root) {
         if (m.settings && m.settings.theme && Theme.normalize(m.settings.theme) !== theme) setTheme(m.settings.theme, false);
         if (m.settings && m.settings.sidebar) setSidebar({ ...store.get().sidebar, ...m.settings.sidebar }, false);
         if (m.settings && m.settings.panelTabs) setPanelTabs(readPanelTabs(m.settings.panelTabs), false);
+        if (m.settings) tabsSync.heard(m.settings.tabs || null);
+      } else if (m.type === "v2_tabs") {
+        tabsSync.heard(m.tabs || null);
       } else if (m.type === "attach_note" || m.type === "attach_pending") {
         if (m.type === "attach_note") refreshAttach();
         for (const n of m.type === "attach_pending" ? m.pending || [] : [m]) if (isTermId(String(n.chat))) { views.term.attachNote(n); views.mux.attachNote(n); }     // a terminal chat's chips are drawn by its own view
@@ -136,7 +140,10 @@ export function start(root) {
 
   // ---- the multiplexer: several chats open at once, one window each. State and rules in lib/mux.js (saved per browser); the windows are drawn by ui/mux.js.
   const hashOf = (id) => "#/sessions/" + encodeURIComponent(muxChatOf(id));      // a panel window (lib/mux.js panelRef) routes to its chat
-  const setMux = (next, extra) => { if (next === store.get().mux && !extra) return; ls.set("byx.v2.mux", saveMux(next)); store.set({ mux: next, ...(extra || {}) }); };
+  const setMux = (next, extra) => { if (next === store.get().mux && !extra) return; const before = saveMux(store.get().mux), now = saveMux(next); ls.set("byx.v2.mux", now); store.set({ mux: next, ...(extra || {}) }); if (now !== before) tabsSync.changed(); };
+  // The open tabs are shared through the server (v2/settings.js tabs): every browser of this login, phone and desktop, shows the same chats open. The phone reads the
+  // same state as one row of tabs (lib/phoneTabs.js). Window sizes stay per browser. Nothing is sent before the server's copy was heard, so a stale page cannot overwrite it.
+  const tabsSync = createTabsSync({ read: () => saveMux(store.get().mux), apply: (raw) => setMux(readMux(raw)), post: (tabs) => postJson("/api/v2/settings", { tabs }) });
   // Moves the page to a chat and changes the windows in one step (the route is set with them, so nothing draws a half-changed state while the hash event is on its way).
   const go = (hash, next) => { location.hash = hash; setMux(next, { route: parseRoute(hash) }); };
   // ---- which panel tabs each chat shows (lib/panelTabs.js): the details panel, each split window and Settings › General share these
