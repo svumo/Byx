@@ -4,6 +4,16 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-21
+
+### Changed
+- The page opens faster: the built scripts and styles are cached by the browser for a year (their names change with every build) and sent compressed, so a reload, above all on a phone, no longer downloads them again.
+- Once you are set up (a CLI signed in and at least one chat), New chat shows an Open chats button that goes back to your open chat tabs, with one line about your CLIs and a link to Settings underneath, instead of the full list of CLIs.
+- New chat shows that button and line at once on a reload, from what this browser remembered, instead of "Looking for…" while the lists load.
+
+### Added
+- Your open chat tabs are shared between your phone and your computer through the Server: open or close a tab on one and the other follows. Each device keeps its own window sizes.
+
 ## [2.2.0] - 2026-12-16
 
 ### Added
