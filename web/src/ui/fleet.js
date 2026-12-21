@@ -12,7 +12,7 @@ import { icon } from "../lib/icons.js";
 import { armedButton, button, statusDot, modal, switchEl, segmented, topbar, pill, tag, ptag, acct, card, item, kv, sec, empty, banner, menu } from "../components.js";
 import { createArms } from "../lib/armed.js";
 import { relTime, ago, duration, projectOf, sessionProject, baseName, accountColor } from "../lib/group.js";
-import { buildAgents, remoteAgents, filterAgents, syncFleetFilters, stopTarget, liveSet, stopAllMessage, closedWhy, markReady, pillState, PILL_LABEL, groupFleet, GROUPINGS, nowText, outsideOf, killOutsideMessage, withActivity, fleetPill, fleetTabCounts, FLEET_TABS, isFolded, agentMachineKey } from "../lib/fleet.js";
+import { machineView, buildAgents, remoteAgents, filterAgents, syncFleetFilters, stopTarget, liveSet, stopAllMessage, closedWhy, markReady, pillState, PILL_LABEL, groupFleet, GROUPINGS, nowText, outsideOf, killOutsideMessage, withActivity, fleetPill, fleetTabCounts, FLEET_TABS, isFolded, agentMachineKey } from "../lib/fleet.js";
 import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, killOrphan, checkServer, loadServerDetail } from "../lib/data.js";
 import { showMachineDetail } from "./sidebarMachines.js";
 import { serverState } from "../lib/servers.js";
@@ -193,7 +193,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
   // ---- the picked machine's detail: state pill and last check, name, kind, the red note, New chat here / Terminal / Check now, Running here, Stop all here
   function drawDetail(st, agents, views, key) {
     clear(pane);
-    const mc = tree.machine(st, key), v = views.get(key);
+    const mc = tree.machine(st, key), v = views.get(key) || (mc ? machineView(mc, { agents }) : null);      // a removed host (Show removed hosts) is not in views, its detail still reads
     put(pane, h("a", { class: "tk-back", href: "#/fleet" }, icon("chevron", 16), "Fleet"));
     if (!mc || !v) { put(pane, h("div", { class: "empty tk-empty" }, h("b", null, "Not here any more"), h("p", null, "This machine was removed or is not linked now."), h("a", { class: "btn", href: "#/fleet" }, "Back to Fleet"))); return; }
     const body = h("div", { class: "tk-dbody fl-dbody" });

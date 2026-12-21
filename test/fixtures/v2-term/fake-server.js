@@ -128,7 +128,7 @@ if (KINDS) {
     t33: { ...kb, id: "t33", name: "No Auto chat", title: "No Auto chat", account: "work", model: "claude-sonnet-5-5", pid: 4133, sid: "k33", noAuto: true },
   });
 }
-// BYX_FAKE_LIBRARY=big: the Library at a real owner's scale (the Library page screenshots, scripts/parity/shots-wf.js): 49 skills found in three accounts (most of
+// BYX_FAKE_LIBRARY=big: the Library at a large Library (for screenshots of the page): 49 skills found in three accounts (most of
 // them a vendor's family, attached nowhere), three projects with 100+ chats each, skills on everywhere, on a project and on single chats. Neutral names.
 const BIG_LIB = process.env.BYX_FAKE_LIBRARY === "big";
 const BIG_PROJECTS = [{ name: "byx", path: "C:\\work\\byx", branch: "main" }, { name: "web-shop", path: "C:\\work\\web-shop", branch: "main" }, { name: "docs-site", path: "C:\\work\\docs-site", branch: "main" }];
@@ -141,13 +141,13 @@ if (BIG_LIB) {
   }
   const ACC = [{ kind: "user", root: ".claude" }, { kind: "user", root: ".claude-work" }, { kind: "user", root: ".claude-spare" }];
   const vendor = ["amazon-bedrock", "aws-ai-ml", "aws-amplify", "aws-app-monetization", "aws-auth", "aws-billing-and-cost-management", "aws-cdk", "aws-cdk-blocks", "aws-cloudformation", "aws-compute", "aws-containers", "aws-database", "aws-deployment", "aws-iam", "aws-investigation", "aws-messaging-and-streaming", "aws-networking", "aws-observability", "aws-sdk-js-v3-usage", "aws-serverless", "aws-storage", "launch-with-aws", "signing-in-to-aws"];
-  const general = ["codebase-design", "diagnosing-bugs", "domain-modeling", "graph-notes", "grill-handoff", "grilling", "handoff", "move-chat", "my-browser", "resolving-merge-conflicts", "reverse-engineer-anything", "threat-model", "tldr", "ui-check", "spec-to-pr", "prototype", "tdd", "research", "writing-for-agents", "release-notes", "frontend-review"];
-  const own = ["idea-intake", "pr-review", "web-shop-intake", "web-shop-triage", "docs-site-links"];
+  const general = ["codebase-design", "diagnosing-bugs", "domain-modeling", "write-docs", "grill-handoff", "grilling", "handoff", "tidy-imports", "lint-fix", "resolving-merge-conflicts", "reverse-engineer-anything", "threat-model", "tldr", "ui-check", "spec-to-pr", "prototype", "tdd", "research", "writing-for-agents", "release-notes", "frontend-review"];
+  const own = ["release-checklist", "test-helper", "web-shop-intake", "web-shop-triage", "docs-site-links"];
   const about = (id) => id.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) + ": what it does, in one line, as its SKILL.md says it.";
   FAKE_LIB["/api/v2/skills"] = { ok: true, skills: [...vendor, ...general, ...own].slice(0, 49).map((id) => ({ id, name: id, description: about(id), sources: ACC })) };
   FAKE_LIB["/api/v2/attachments"] = { ok: true, data: {
     everywhere: [{ type: "skill", id: "tldr", mode: "on" }, { type: "skill", id: "spec-to-pr", mode: "on" }, { type: "skill", id: "handoff", mode: "on" }, { type: "skill", id: "grilling", mode: "on" }],
-    "project:byx": [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "idea-intake", mode: "on" }, { type: "skill", id: "handoff", mode: "off" }],
+    "project:byx": [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "release-checklist", mode: "on" }, { type: "skill", id: "handoff", mode: "off" }],
     "project:web-shop": [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "web-shop-intake", mode: "on" }],
     "project:docs-site": [{ type: "skill", id: "ui-check", mode: "on" }],
     "chat:t1003": [{ type: "skill", id: "release-notes", mode: "on" }], "chat:t1140": [{ type: "skill", id: "release-notes", mode: "on" }],
@@ -157,7 +157,7 @@ const MAX = 4, capacity = () => ({ running: Object.values(T_).filter((t) => t.li
 let orphans = CAP ? [{ name: "byx-t9", pid: 7001, id: "t9" }] : [];
 const GUARD = DEMO ? {} : { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour", percent: 94, resetsAt: "", at: now, compacted: true, error: null } };
 const accounts = DEMO ? D.accounts.map((a) => ({ name: a.id, loggedIn: true })) : [{ name: "default", loggedIn: true },{ name: "work", loggedIn: true }, { name: "spare", loggedIn: true }, ...(KINDS ? [{ name: "cop", loggedIn: true, modes: ["plan", "default"] }, { name: "rt", loggedIn: true, modes: ["plan", "acceptEdits", "default"] }] : [])];      // the real server lists each account's own modes (v2/terminal-bridge.js accountRows)
-// BYX_FAKE_SERVERS=fleet (the Fleet screenshots, scripts/parity/shots-wf.js): SSH hosts as GET /api/servers sends them after checks (online with the system it found, offline with
+// BYX_FAKE_SERVERS=fleet (for screenshots of the Fleet page): SSH hosts as GET /api/servers sends them after checks (online with the system it found, offline with
 // the reason, one never checked), sorted into two folders the way the machine tree saves them (lib/fleetTree.js: "f" a folder, "i" a machine placed in one).
 const FLEET_SERVERS = [
   { alias: "studio-pc", status: { state: "offline", error: "Unreachable (timed out)", at: now - 180e3, since: now - 7200e3, fails: 4, lastOk: now - 9000e3 } },

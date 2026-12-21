@@ -129,13 +129,18 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   }
 
   // ---- the header and the tabs
+  let headIn = null;      // where the search box sits now (true: in the header, false: its own row); the header is built again only when that changes, so typing keeps the focus
   function drawHead() {
-    clear(headSlot);
     const inHead = !narrow();
+    if (headIn === inHead) return;
+    headIn = inHead;
+    const had = typeof document !== "undefined" && document.activeElement === search, at = had ? [search.selectionStart, search.selectionEnd] : null;
+    clear(headSlot);
     clear(qRow); qRow.hidden = inHead;
     const add = fk(h("button", { class: "btn btn--primary wf-new tk-new lb-add", type: "button", "aria-label": "Add to the Library", onClick: () => openAdd(null) }, icon("plus", 15), h("span", { class: "tk-new-l" }, "Add"), h("span", { class: "tk-new-s" }, "Add")), "add");
     put(headSlot, topbar({ title: "Library", sub: SUB }, inHead ? search : null, add));
     if (!inHead) qRow.append(search);
+    if (had) { search.focus(); try { search.setSelectionRange(at[0], at[1]); } catch { /* not a text field */ } }
   }
   function drawTabs(st) {
     clear(tabsEl);

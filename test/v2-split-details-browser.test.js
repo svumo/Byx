@@ -1,5 +1,5 @@
 // The details panel beside the split view, in a REAL headless Chrome (skipped when no Chrome or Edge is installed, or the console is not built).
-// Owner ask 2026-12-21: the single chat's right-hand details panel (Overview, Files, Browser, Chats) as an option in split view too.
+// The single chat's right-hand details panel (Overview, Files, Browser, Chats) as an option in split view too.
 // The split view's header has its own panel button (aria-pressed, kept in localStorage byx.v2.splitPanel); the one panel (app.js) shows the focused
 // window's chat and names it at its top; focusing another window or picking another chat tab re-points it. Under 1100 px it opens as a sheet with a close button.
 "use strict";

@@ -47,10 +47,11 @@ class Elem {
     if (m) { const e = new Elem(this.ownerDocument, m[1]); for (const a of m[2].matchAll(/([a-z-]+)="([^"]*)"/gi)) e.setAttribute(a[1], a[2]); t._add(e); }
   }
   _add(n) { if (n.parentNode) n.parentNode._drop(n); n.parentNode = this; this.childNodes.push(n); }
-  _drop(n) { const i = this.childNodes.indexOf(n); if (i >= 0) this.childNodes.splice(i, 1); n.parentNode = null; }
+  _blurIn(n) { const d = this.ownerDocument; if (d && d.activeElement && n.contains && n.contains(d.activeElement)) d.activeElement = d.body; }      // a browser drops the focus of an element that leaves the page
+  _drop(n) { const i = this.childNodes.indexOf(n); if (i >= 0) this.childNodes.splice(i, 1); this._blurIn(n); n.parentNode = null; }
   append(...kids) { for (const k of kids) this._add(k && k.nodeType ? k : new Text(k)); }
   appendChild(k) { this._add(k); return k; }
-  replaceChildren(...kids) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; this.append(...kids); }
+  replaceChildren(...kids) { for (const c of this.childNodes) { this._blurIn(c); c.parentNode = null; } this.childNodes = []; this.append(...kids); }
   insertBefore(k, ref) { if (!ref) return this.appendChild(k); if (k.parentNode) k.parentNode._drop(k); const i = this.childNodes.indexOf(ref); k.parentNode = this; if (i < 0) this.childNodes.push(k); else this.childNodes.splice(i, 0, k); return k; }
   get nextSibling() { const p = this.parentNode; if (!p) return null; const i = p.childNodes.indexOf(this); return p.childNodes[i + 1] || null; }
   prepend(...kids) { const cur = this.childNodes.slice(); this.childNodes = []; this.append(...kids); for (const c of cur) this.childNodes.push(c); }
@@ -58,7 +59,7 @@ class Elem {
   replaceWith(n) { const p = this.parentNode; if (!p) return; p.insertBefore(n, this); p._drop(this); }
   contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
   get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
-  set textContent(v) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; if (v !== "" && v != null) this._add(new Text(v)); }
+  set textContent(v) { for (const c of this.childNodes) { this._blurIn(c); c.parentNode = null; } this.childNodes = []; if (v !== "" && v != null) this._add(new Text(v)); }
   addEventListener(t, f) { (this._ls[t] = this._ls[t] || []).push(f); }
   removeEventListener(t, f) { this._ls[t] = (this._ls[t] || []).filter((x) => x !== f); }
   dispatchEvent(e) {

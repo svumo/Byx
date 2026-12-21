@@ -92,7 +92,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
 
   const hideBtn = h("button", { class: "iconbtn sb-hide", type: "button", "aria-label": "Hide the sidebar", title: "Hide the sidebar (Ctrl+\\)", hidden: true, onClick: () => setLayout({ hidden: true }) }, icon("sidebar", 19));
   // The lockup (mark + name) starts a fresh New chat; the hide button shows only where the page has no chat header with its own toggle
-  // The top (the earlier look, kept by the owner's call over the redesign's compact row): the lockup in the middle with the hide button, New chat across the
+  // The top (the earlier look, kept over the redesign's compact row): the lockup in the middle with the hide button, New chat across the
   // width, the search box. The chat list's filter chips (All, Running, Needs you, a project) show under the box while it is in use or a chip is on.
   const chipsEl = h("div", { class: "sb-chips", role: "group", "aria-label": "Show these chats", id: "sb-searcharea", hidden: true });
   chipsEl.addEventListener("pointerdown", (e) => { if (e.target.closest && e.target.closest(".sb-chip")) e.preventDefault(); });      // a chip keeps the box's focus, so the chips stay up while one is picked
@@ -104,7 +104,9 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   }
   let boxFocused = false;
   search.addEventListener("focus", () => { boxFocused = true; setSearch(true); });
-  search.addEventListener("blur", () => { boxFocused = false; setTimeout(() => { if (!boxFocused) setSearch(false); }, 0); });
+  const inChips = () => typeof document !== "undefined" && !!document.activeElement && chipsEl.contains(document.activeElement);      // Tab from the box moves on to a chip: the chips stay up
+  search.addEventListener("blur", () => { boxFocused = false; setTimeout(() => { if (!boxFocused && !inChips()) setSearch(false); }, 0); });
+  chipsEl.addEventListener("focusout", () => { setTimeout(() => { if (!boxFocused && !inChips()) setSearch(false); }, 0); });      // and they go when the focus leaves them too
   const top = h("div", { class: "sb-top" },
     h("div", { class: "sb-toprow" },
       h("a", { class: "sb-brand", href: "#/new", title: "Start a new chat", "aria-label": "Byx: start a new chat", onClick: freshNew }, mark(26, { tight: true }), h("span", { class: "sb-word", "aria-hidden": "true" }, ...byxText("Byx"))),

@@ -272,11 +272,11 @@ export function createClaudeMemory({ extra = null, layout = null, setLayout = nu
     const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text || "");
     const box = h("div", { class: "mm-prev", tabindex: "0", role: "region", "aria-label": "Note preview" });
     if (m) box.append(h("div", { class: "mm-front mono" }, m[1]));
-    const md = h("div", { class: "mm-md" }); renderMarkdown(h, md, m ? text.slice(m[0].length) : text || ""); box.append(md);
+    const md = h("div", { class: "mm-md" }); renderMarkdown(h, md, m ? text.slice(m[0].length) : text || "", { noteLinks: true }); box.append(md);
     box.addEventListener("click", (e) => {
       const a = e.target.closest && e.target.closest("a"); if (!a) return;
       const href = a.getAttribute("href") || "";
-      if (/^[^:/?#]+\.md$/i.test(href)) { const hit = (notes || []).find((x) => x.file === href); if (hit) { e.preventDefault(); pickNote(hit.file, false); } }
+      if (/^[^:/?#]+\.md$/i.test(href)) { e.preventDefault(); const hit = (notes || []).find((x) => x.file === href); if (hit) pickNote(hit.file, false); }      // never a page load: a note that is not here just does nothing
     });
     return box;
   }

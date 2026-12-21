@@ -281,3 +281,19 @@ test("memory: a hub's project is inferred from another machine's folder names (r
   assert.equal(of("C--Users-me-Documents-github"), "", "a general folder is no project");
   assert.equal(of("C--Users-me-Desktop"), "");
 });
+
+test("memory preview: a link to another note in the folder opens that note; other links to files are plain text, and an address with a path, a scheme or .. is never a link", async () => {
+  const text = "# Index\n\nSee [the tone note](tone.md) and [a site](https://example.test/a).\n\n[up](../secret.md) [dir](sub/tone.md) [js](javascript:alert(1)) [data](data:text/html,x.md) [abs](/etc/x.md)\n";
+  const p = await page({ text }), raf = globalThis.requestAnimationFrame; globalThis.requestAnimationFrame = (f) => setTimeout(f, 0);
+  try {
+    await openInvoice(p);
+    globalThis.localStorage = { getItem: (k) => (k === "byx.v2.mem.view" ? "preview" : null), setItem() {}, removeItem() {} };      // the page remembers the choice here
+    click(btn(p.el, "Preview")); await settle();
+    const links = () => [...p.el.querySelectorAll(".mm-md a")];
+    assert.deepEqual(links().map((a) => a.getAttribute("href")), ["tone.md", "https://example.test/a"], "only the note link and the https link are links");
+    assert.equal(links()[0].getAttribute("target"), null, "a note link stays in the page");
+    assert.match(p.el.querySelector(".mm-md").textContent, /up.*dir.*js.*data.*abs/, "the others show as plain words");
+    click(links()[0]); await settle();
+    assert.equal(p.el.querySelector(".mm-edcard .det-h b").textContent, "Tone", "the linked note is open");
+  } finally { p.bits.restore(); if (raf) globalThis.requestAnimationFrame = raf; else delete globalThis.requestAnimationFrame; }
+});

@@ -204,6 +204,20 @@ test("sidebar: a search finds a chat by its folder's name too (a folder that is 
   } finally { r.bits.restore(); restore(); }
 });
 
+test("sidebar: Tab from the search box onto a chip keeps the chips up; they go when the focus leaves them (an empty box, All on)", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true })] }));
+  try {
+    const area = r.el.querySelector(".sb-chips"), search = r.el.querySelector(".sb-search"), wait = () => new Promise((res) => setTimeout(res, 5));
+    search.focus(); search.dispatchEvent(dom.makeEvent("focus")); assert.equal(area.hidden, false);
+    const chip = r.el.querySelectorAll(".sb-chip")[0]; chip.focus();      // the keyboard moves on to a chip
+    search.dispatchEvent(dom.makeEvent("blur")); await wait();
+    assert.equal(area.hidden, false, "the focus is on a chip: the chips stay");
+    r.el.querySelectorAll(".sb-chip")[0].blur(); area.dispatchEvent(dom.makeEvent("focusout", { bubbles: true })); await wait();
+    assert.equal(area.hidden, true, "the focus is gone from the chips and the box: they go");
+  } finally { r.bits.restore(); restore(); }
+});
+
 test("sidebar: the top keeps the lockup, New chat and the search box; the box in use shows the chips (All, Running, Needs you, one per project); a chip filters; leaving an empty box hides them", async () => {
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true }), chat(3, { cstatus: "needs_you" }), chat(4, { cwd: "/w/notes" })] }));

@@ -253,7 +253,7 @@ test("the empty Library: each kind is its one-line heading on the Overview; its 
 
 test("the tab of a kind a build adds shows only when featureOn allows it", async () => {
   (await lib("lib/ticks.js")).addKind({ type: "widget", gate: "workflows", section: "widgets", label: "Widgets" });
-  const attach = { ...ATTACH, "project:web-shop": [...ATTACH["project:web-shop"], { type: "widget", id: "pr-review", mode: "on" }] };
+  const attach = { ...ATTACH, "project:web-shop": [...ATTACH["project:web-shop"], { type: "widget", id: "widget-a", mode: "on" }] };
   for (const [name, ctx] of Object.entries(gate.CTX)) {
     const { featureOn } = await gate.features();
     const p = await page(state({ attach, features: ctx.features, mode: ctx.mode, gate: ctx }));
@@ -261,7 +261,7 @@ test("the tab of a kind a build adds shows only when featureOn allows it", async
       const tabs = tabsOf(p.lib.el);
       const on = featureOn("workflows", ctx);
       assert.equal(tabs.some(([l, n]) => l === "Widgets" && n === "1"), on, name + ": tab " + (on ? "shown" : "hidden"));
-      if (!on) assert.doesNotMatch(p.lib.el.textContent, /Widgets|pr-review/, name + ": nothing of the added kind");
+      if (!on) assert.doesNotMatch(p.lib.el.textContent, /Widgets|widget-a/, name + ": nothing of the added kind");
       const r = await gate.render(() => p.lib.el, ctx);
       await gate.assertNoTrace(r, "Library " + name, ctx);
     } finally { p.bits.restore(); }
@@ -298,4 +298,18 @@ test("Credentials: the tab, an entry's detail (reference, read command, status, 
   assert.ok(!V.pageTabs(s).some((t) => t.value === "credentials@m1"), "no tab of its own: it shows under Credentials");
   assert.equal(V.pageTabs(s).find((t) => t.value === "credentials").n, 1, "and counts there");
   assert.equal(V.inTab(grp, "credentials"), true);
+});
+
+test("typing in the Library search keeps the focus and the caret in the box (the header is not drawn again for each key)", async () => {
+  const p = await page(state());
+  try {
+    const q = p.lib.el.querySelector("input.lb-q");
+    q.focus(); assert.equal(document.activeElement, q);
+    for (const v of ["u", "ui", "ui-"]) {
+      q.value = v; q.dispatchEvent(dom.makeEvent("input"));
+      assert.equal(document.activeElement, q, "after typing " + JSON.stringify(v) + " the search box still has the focus");
+      assert.equal(p.lib.el.querySelector("input.lb-q"), q, "and it is the same box");
+    }
+    assert.ok(p.lib.el.contains(q), "the box is still on the page");
+  } finally { p.bits.restore(); }
 });

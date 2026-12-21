@@ -258,3 +258,15 @@ test("fleet.js keeps the rules: text only, every two-press button keyed, the liv
   assert.match(css, /@media \(max-width: 899px\) \{[\s\S]*\.fl-checkall, \.fl-treemore, \.fl-gmore, \.fl-ainfo, \.fl-hmore \{ min-height: 44px; min-width: 44px; \}/);
   assert.match(css, /@media \(max-width: 599px\) \{[\s\S]*\.fl-tabs \.tab \{ flex: 1 1 auto;/);
 });
+
+test("a removed host picked from Show removed hosts still has its detail (not 'Not here any more')", async () => {
+  const bits = browserBits();
+  try {
+    const st = state({ servers: [{ alias: "nas", status: "up" }], sidebar: { machineTree: ["h\tssh:nas"] }, route: { dest: "fleet", id: "ssh%3Anas" } });
+    const f = await page(st);
+    const pane = f.el.querySelector(".fl-detail, .tk-detail");
+    assert.ok(pane, "a detail pane");
+    assert.doesNotMatch(pane.textContent, /Not here any more/, "the removed host still reads");
+    assert.match(pane.textContent, /nas/);
+  } finally { bits.restore(); }
+});
