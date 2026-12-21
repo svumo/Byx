@@ -60,8 +60,7 @@ export function noteTranscript(t: Term, fsx: { statSync(p: string): { mtimeMs: n
 }
 
 /** Since when it has been idle (ms). The end of its background work counts too: the idle clock starts again then (bgEndedAt). */
-// transcriptAt: the session file last grew. A turn a Stop hook kept going (/goal, a loop) fires no new UserPromptSubmit, so its status reads idle while it still works;
-// its transcript still grows, so it is not closed for idling while it does (a terminal closed that way mid-turn, 2026-12-21).
+// The newest of the turn's end, background agent writes and the session file's last write (transcriptAt, see above).
 export const idleSince = (t: Term): number => Math.max(turnEnded(t), t.bgActiveAt || 0, t.bgEndedAt || 0, t.transcriptAt || 0);
 
 /**

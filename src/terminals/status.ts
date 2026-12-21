@@ -45,7 +45,7 @@ export function createStatus(d: StatusDeps) {
       t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; t.needsLogin = false; t.turns++; t.lastText = typeof ev.last_assistant_message === "string" ? ev.last_assistant_message : t.lastText; touch(t);
     }
     else if (k === "StopFailure") {
-      t.status = "idle"; t.needsInput = null; const msg = failureMessage(ev), kind = failureKind(ev); t.lastError = msg.slice(0, 500);
+      t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; const msg = failureMessage(ev), kind = failureKind(ev); t.lastError = msg.slice(0, 500);      // the turn ended here too (idle closing and recycling count from it)
       if (kind === "auth") t.needsLogin = true;
     }
     else if (k === "Notification") {

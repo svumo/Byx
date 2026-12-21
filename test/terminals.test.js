@@ -449,3 +449,16 @@ test("noteMode: records the mode a running terminal is really in, no restart; by
   S.h().p.kill(); const stopped = S.m.noteMode(t.id, "plan"); assert.equal(stopped, false, "a stopped terminal has no real mode to note");
   S.m.resume(t.id); assert.equal(S.h(1).args[S.h(1).args.indexOf("--permission-mode") + 1], "default", "a launch never starts in bypass unless BYX_ALLOW_BYPASS");
 });
+
+test("a failed turn (StopFailure: a usage limit, an API error) ends the turn like Stop: the idle clock starts there, so its last session-file writes do not hold it from being recycled", async () => {
+  const CAP = require("../src/terminals/capacity.ts");
+  const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "fail-turn" }); await ready(S, t);
+  const tr = path.join(S.dir, "fail-turn.jsonl"); fs.writeFileSync(tr, "{}\n");
+  const T = S.m._T.get(t.id); T.idleSince = Date.now() - 40 * 60000; T.transcript = tr;      // a long turn: idle clock from 40 minutes ago
+  S.ev(t, { hook_event_name: "UserPromptSubmit" }); await sleep(100);
+  S.ev(t, { hook_event_name: "StopFailure", error_details: "usage limit" }); await sleep(150);
+  assert.equal(T.status, "idle"); assert.ok(Date.now() - T.idleSince < 5000, "the failed turn's end is when the idle clock starts");
+  CAP.noteTranscript(T, fs);      // its last write landed as the turn failed
+  assert.equal(CAP.keepReason(T, () => false), null, "a chat whose turn just failed can give way at once");
+  S.m.stop();
+});
