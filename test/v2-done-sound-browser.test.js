@@ -163,6 +163,8 @@ test("on: a real running -> idle plays one chime; the context is suspended after
   const p = await page(null);
   try {
     await p.clickSel(SW1);
+    // the click re-draws the group a moment later: wait for the sub-switch row instead of reading the page at once (a loaded machine read it too early)
+    await p.until(async () => { const x = await p.sound(); return x && x.rows.length === 3 ? x : null; }, "the sub-switch to show after the switch went on");
     const s = await p.sound();
     assert.equal(s.rows.length, 3); assert.equal(s.rows[0].sw, "true"); assert.equal(s.rows[1].title, "Also for the chat I'm viewing"); assert.equal(s.rows[1].sw, "false"); assert.match(s.ls, /"on":true/);
     assert.equal(chimes(await p.audio()), 0, "turning it on plays nothing");
