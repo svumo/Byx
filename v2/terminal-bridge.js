@@ -28,6 +28,7 @@ const { createScreenNeeds } = require("./screen-needs");      // what a terminal
 const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
 const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type
 const { readTail, scanTitle, movedOnAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
+const { followActivity, total: workTotal } = require("../src/terminals/bridge/activity.ts");     // sub-agents, background jobs and monitors still running (every chat, open or not)
 const { statusOf, createSummaries } = require("../src/terminals/bridge/status.ts");         // the status and summary the page shows, and web push
 const { createOps } = require("../src/terminals/bridge/ops.ts");                            // send, attach a picture, stop a turn, answer, resume, stop
 const { createCreate, allowedFolder } = require("../src/terminals/bridge/create.ts");       // a new chat, Continue in Claude Code, Carry on in a new chat
@@ -139,6 +140,9 @@ function createBridge(o) {
     readEvents(w, t, lazy);
     try { sn.scan(w, t); } catch (e) { log("terminal bridge: " + w.id + ": screen: " + e.message); }
     try { followMode(w, t); } catch (e) { log("terminal bridge: " + w.id + ": mode: " + e.message); }
+    // background work: read for every chat (not only the open ones), so the lists can say "Running · 1 monitor" after the main turn ended; terminals.js keeps such a chat open
+    try { w.activity = w.cli ? null : followActivity(w, t.transcript || null, { now: now(), since: t.launchedAt || 0, live: !!t.p, rows: w.modeRows || null }); if (typeof terms.noteWork === "function") terms.noteWork(t.id, workTotal(w.activity)); }
+    catch (e) { w.activity = null; log("terminal bridge: " + w.id + ": activity: " + e.message); }
     let items = [];
     if (hot(w)) {
       const r = syncTranscript(w, t, lazy);
@@ -154,8 +158,8 @@ function createBridge(o) {
     if (json === w.last) return;
     const prev = w.last ? JSON.parse(w.last) : null; w.last = json;
     toSubs(w, { type: "v2_term_status", id: w.id, summary: s });
-    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
-      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project });
+    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || JSON.stringify(prev.activity || null) !== JSON.stringify(s.activity || null) || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
+      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project, activity: s.activity || null });
     if (prev) pushFor(w, prev, s);
   }
   // slice / slices: the scheduler's tick (src/terminals/scheduler.ts) updates only the watchers in its slot, and syncs the watcher list on slot 0; a direct tick() does everything

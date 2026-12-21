@@ -34,6 +34,7 @@ export function keepReason(t: Term, queued: (id: string) => boolean, now: number
   if (t.needsInput || t.permReq) return "waiting on you";
   if (t.changing || (t.typing || 0) > 0 || queued(t.id)) return "has a message queued";
   if (t.status !== "idle") return t.status;
+  if ((t.bgWork || 0) > 0) return "background work running";      // sub-agents, background jobs or monitors the bridge reads in its session file
   if (t.bgActiveAt && now - t.bgActiveAt < BG_FRESH_MS) return "background agents running";
   return null;
 }

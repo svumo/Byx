@@ -20,11 +20,12 @@ export function createSummaries(d: StatusDeps) {
     const i = terms.info(t), status = statusOf(w, t);
     const rec = told.get(t.id);                                               // the project a chat was made in is kept with it: a worktree's folder is not inside the project
     return { id: t.id, name: i.name, cwd: i.cwd, project: rec ? rec.project : projectOf(i.cwd), account: i.account || "", model: i.model || w.model || "", permissionMode: w.permMode || i.permissionMode, source: i.source, status,
-      needs: status === "needs_you" ? sn.needsOf(w, t) : null, failure: status === "failed" ? w.failure : null, live: !!i.live, pid: i.pid || null, turns: i.turns || 0, sid: i.sid || null,
+      needs: status === "needs_you" ? sn.needsOf(w, t) : null, failure: status === "failed" ? w.failure : null, ...(w.activity ? { activity: w.activity } : {}), live: !!i.live, pid: i.pid || null, turns: i.turns || 0, sid: i.sid || null,
       title: w.title || null, createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || null, exitCode: i.exitCode == null ? null : i.exitCode, outside: i.outside || null, needsLogin: !!i.needsLogin, ...(i.closedIdle ? { closedIdle: i.closedIdle } : {}), ...(i.memWarn ? { memWarn: i.memWarn } : {}), ...(i.signedInAt ? { signedInAt: i.signedInAt } : {}), ...(Array.isArray(i.credentialNotes) && i.credentialNotes.length ? { credentialNotes: i.credentialNotes } : {}) };      // credentialNotes: a credential that was not loaded at its start (names and why, never a value); needsLogin: the tool is showing its own sign-in screen (Byx only reads that off the screen)
   }
   function pushFor(w: Any, prev: Any, s: Any): void {                  // the first look at a terminal (server start) never notifies
     if (w.quiet && (now() > w.quiet.until || s.turns > w.quiet.turn)) w.quiet = null;     // the note's turn did not happen as expected: the silence ends, a real "finished" is never dropped later
+    if (s.status === "running" || s.status === "stopped") w.owedFinish = null;
     if (!push) return;
     const name = s.name || s.project || s.id, acct = s.account ? " (" + s.account + ")" : "";
     const url = "/v2/#/sessions/" + encodeURIComponent(s.id);          // a tap on the notification opens this chat, not push.js's default page
@@ -33,6 +34,11 @@ export function createSummaries(d: StatusDeps) {
       go({ kind: "needs_you", title: name + acct, body: s.needs.kind === "question" ? "Has a question for you" : "Needs your approval", tag: s.id + ":needs:" + s.needs.at, url });
     else if (s.status === "failed" && (prev.status !== "failed" || (prev.failure && prev.failure.at) !== s.failure.at))
       go({ kind: "failed", title: name + acct, body: failBody(s.failure), tag: s.id + ":failed:" + s.failure.at, url });
+    else if (s.status === "idle" && prev.status === "running" && s.activity) w.owedFinish = s.turns;      // background work still runs: "Finished" waits for it (once, when everything is done)
+    else if (s.status === "idle" && !s.activity && prev.activity && w.owedFinish != null) {
+      const turn = w.owedFinish; w.owedFinish = null;
+      go({ kind: "finished", title: name + acct, body: "Finished its turn", tag: s.id + ":finished:" + turn, url });
+    }
     else if (s.status === "idle" && prev.status === "running") {
       // The turn that only answered an attachment note: nothing to tell the person. Only when that really was the turn that just ended (its prompt is the note).
       if (w.quiet && s.turns === w.quiet.turn) { const t = terms.get(w.id), mine = !!t && /^\[Byx note\]/.test(String(t.lastPrompt || "")); w.quiet = null; if (mine) return; }

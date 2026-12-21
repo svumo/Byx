@@ -1,0 +1,151 @@
+// Background work of a Claude Code chat, read from its session file: sub-agents, background shell jobs and monitors. A chat whose main turn ended
+// can still have them going, and Byx shows it as running ("Running · 1 sub-agent") until they end (src/terminals/bridge/status.ts summaryOf, web/src/lib/activity.js).
+//
+// What the transcript says (Claude Code 2.x):
+//   - a sub-agent in the foreground: an Agent (or Task) tool_use with no tool_result yet. One in the background (run_in_background, or one that went async):
+//     its tool_result comes at once, with toolUseResult { isAsync, status: "async_launched", agentId }.
+//   - a background shell (Bash or PowerShell with run_in_background): its tool_result comes at once, with toolUseResult.backgroundTaskId.
+//   - a Monitor: its tool_result comes at once, with toolUseResult { taskId, timeoutMs, persistent }; it ends by itself after timeoutMs unless persistent.
+//   - the end of any of them: a <task-notification> with that <task-id> and a <status> (completed, failed, stopped, killed ...), as a user line or a
+//     queue-operation line. A monitor's events are task-notifications with no <status>: they do not end it. TaskStop / KillShell on an id ends it too.
+// Work that started before the process did (a resumed chat, a restart) died with the old process: counts() leaves out what is older than `since`.
+// footerWork(rows) reads Claude Code's footer (" · 1 background task · ", " · 1 monitor · ", a sub-agent row "◯ general-purpose ..."). The bridge uses it only
+// to clear a count the footer no longer shows (an end that wrote no line, such as a kill from the /tasks dialog), never to add one. followActivity is the
+// bridge's side (it reads the file); the rest is pure. test/v2-activity.test.js.
+
+import fs from "node:fs";
+type Any = any;
+export interface Activity { subagents: number; background: number; monitors: number }
+type Kind = keyof Activity;
+interface Open { kind: Kind; at: number; until: number; use: string }
+
+const KIND_OF: Record<string, Kind> = { Agent: "subagents", Task: "subagents", Bash: "background", PowerShell: "background", Monitor: "monitors" };
+const STOPS = new Set(["TaskStop", "KillShell", "KillBash"]);
+const ENDED = /^(completed|complete|done|failed|failure|error|errored|stopped|killed|cancelled|canceled|timeout|timed[_ ]out|finished|exited)$/i;
+const NOTE = /<task-notification>([\s\S]*?)(?:<\/task-notification>|$)/g;
+const tag = (s: string, k: string) => { const m = new RegExp("<" + k + ">\\s*([^<]*?)\\s*</" + k + ">").exec(s); return m ? m[1] || "" : ""; };
+const when = (e: Any) => { const n = Date.parse(e && e.timestamp); return Number.isFinite(n) ? n : 0; };
+const textOf = (c: Any): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b: Any) => (b && typeof b.text === "string" ? b.text : typeof b === "string" ? b : "")).join("\n") : "");
+
+export const ZERO: Activity = Object.freeze({ subagents: 0, background: 0, monitors: 0 }) as Activity;
+export const total = (a: Activity | null | undefined): number => (a ? (a.subagents || 0) + (a.background || 0) + (a.monitors || 0) : 0);
+
+/** One chat's ledger. push(text): more of the session file (whole lines; a cut line waits for the rest). counts({ now, since }): what runs now. */
+export function createActivity() {
+  const pend = new Map<string, { kind: Kind | "stop"; at: number; fg: boolean; target: string; timeout: number; persistent: boolean }>();      // tool_use id -> a call waiting for its result
+  const open = new Map<string, Open>();                                                   // task id -> background work that has not ended
+  let rest = "";
+  const end = (id: string) => { if (id) open.delete(id); };
+  function notes(text: string) {
+    if (!text || text.indexOf("<task-notification>") < 0) return;
+    NOTE.lastIndex = 0; let m: RegExpExecArray | null;
+    while ((m = NOTE.exec(text))) {
+      const body = m[1] || "", status = tag(body, "status"), id = tag(body, "task-id"), use = tag(body, "tool-use-id");
+      if (!status || !ENDED.test(status)) continue;                                        // a monitor's event, or a progress note: still running
+      end(id);
+      if (use) for (const [k, o] of open) if (o.use === use) open.delete(k);
+    }
+  }
+  function launched(p: Any, e: Any, b: Any) {
+    const r = e.toolUseResult && typeof e.toolUseResult === "object" ? e.toolUseResult : {}, txt = textOf(b.content), at = when(e) || p.at;
+    if (b.is_error) return;
+    if (p.kind === "subagents") {
+      const id = r.agentId && (r.isAsync || r.status === "async_launched") ? String(r.agentId) : (/agentId:\s*([\w-]+)/.exec(txt) && /async|background/i.test(txt) ? /agentId:\s*([\w-]+)/.exec(txt)![1] : "");
+      if (id) open.set(id, { kind: "subagents", at, until: 0, use: b.tool_use_id });
+    } else if (p.kind === "background") {
+      const id = r.backgroundTaskId ? String(r.backgroundTaskId) : ((/running in background with ID:\s*([\w-]+)/i.exec(txt) || [])[1] || "");
+      if (id) open.set(id, { kind: "background", at, until: 0, use: b.tool_use_id });
+    } else if (p.kind === "monitors") {
+      const id = r.taskId ? String(r.taskId) : "", ms = Number(r.timeoutMs || p.timeout) || 0, persistent = r.persistent != null ? !!r.persistent : p.persistent;
+      if (id) open.set(id, { kind: "monitors", at, until: !persistent && ms > 0 ? at + ms : 0, use: b.tool_use_id });
+    }
+  }
+  function line(l: string) {
+    if (!l || (l.indexOf("tool_use") < 0 && l.indexOf("task-notification") < 0)) return;      // most lines are neither: skip the parse
+    let e: Any; try { e = JSON.parse(l); } catch { return; }
+    if (!e || e.isSidechain) return;                                                        // a sub-agent's own lines (older files keep them inline)
+    if (e.type === "queue-operation") { notes(typeof e.content === "string" ? e.content : ""); return; }
+    const c = e.message && e.message.content;
+    if (e.type === "user") notes(textOf(c));
+    if (!Array.isArray(c)) return;
+    for (const b of c) {
+      if (!b || typeof b !== "object") continue;
+      if (b.type === "tool_use" && e.type === "assistant") {
+        const inp = b.input && typeof b.input === "object" ? b.input : {}, kind = KIND_OF[b.name];
+        if (STOPS.has(b.name)) pend.set(b.id, { kind: "stop", at: when(e), fg: false, target: String(inp.task_id || inp.shell_id || inp.bash_id || ""), timeout: 0, persistent: false });
+        else if (kind === "subagents") pend.set(b.id, { kind, at: when(e), fg: !inp.run_in_background, target: "", timeout: 0, persistent: false });
+        else if (kind === "background" && inp.run_in_background) pend.set(b.id, { kind, at: when(e), fg: false, target: "", timeout: 0, persistent: false });
+        else if (kind === "monitors") pend.set(b.id, { kind, at: when(e), fg: false, target: "", timeout: Number(inp.timeout_ms) || 0, persistent: !!inp.persistent });
+      } else if (b.type === "tool_result" && pend.has(b.tool_use_id)) {
+        const p = pend.get(b.tool_use_id)!; pend.delete(b.tool_use_id);
+        if (p.kind === "stop") end(p.target); else launched(p, e, b);
+      }
+    }
+  }
+  return {
+    push(text: string) {
+      const all = rest + text, cut = all.lastIndexOf("\n");
+      if (cut < 0) { rest = all.length > (4 << 20) ? "" : all; return; }                      // one line longer than 4 MB is not ours to keep
+      rest = all.slice(cut + 1);
+      for (const l of all.slice(0, cut).split("\n")) line(l);
+    },
+    /** now: for monitors that time out; since: the process's start (older work died with an older process). */
+    counts({ now = Date.now(), since = 0 }: { now?: number; since?: number } = {}): Activity {
+      const out = { subagents: 0, background: 0, monitors: 0 };
+      for (const p of pend.values()) if (p.kind === "subagents" && p.fg && p.at >= since) out.subagents++;
+      for (const [k, o] of open) {
+        if (o.until && now > o.until) { open.delete(k); continue; }
+        if (o.at >= since) out[o.kind]++;
+      }
+      return out;
+    },
+    /** The footer says nothing runs in the background: forget the background ones (a foreground sub-agent is part of the turn, not the footer's). */
+    clearBackground() { open.clear(); },
+    /** for tests */ get size() { return pend.size + open.size; },
+  };
+}
+export type ActivityLedger = ReturnType<typeof createActivity>;
+
+const WORK = /\b(\d+)\s+(background tasks?|background jobs?|monitors?|shells?|bash(?:es)?|local agents?|agents?|sub-?agents?)\b/i;
+const BORDER = /^\s*[\u2500\u2501\u2550-]{12,}\s*$/;
+const AGENT_ROW = /^\s*\u25EF\s+\S/;      // "◯ general-purpose  17m 20s · ↓ 222.9k tokens": a sub-agent's row under the footer
+
+/**
+ * What Claude Code's footer says about background work: true (it names some), false (a whole footer with none), null (no footer on the screen, or one cut short).
+ * The footer is the rows under the prompt box's bottom border.
+ */
+export function footerWork(rows: readonly unknown[] | null | undefined): boolean | null {
+  if (!Array.isArray(rows)) return null;
+  let i = rows.length - 1; while (i >= 0 && !String(rows[i] || "").trim()) i--;
+  let b = -1; for (let k = i; k >= 0 && k >= i - 12; k--) if (BORDER.test(String(rows[k] || ""))) { b = k; break; }
+  if (b < 0) return null;
+  const foot = rows.slice(b + 1, i + 1).map((r) => String(r || ""));
+  if (!foot.length) return null;
+  if (foot.some((r) => WORK.test(r) || AGENT_ROW.test(r))) return true;
+  if (foot.some((r) => /\u2026\s*$/.test(r))) return null;                                   // cut short: the words may be in the part not drawn
+  return false;
+}
+
+// ---- the bridge's side: follow one chat's session file from where the last call stopped (a new or shorter file starts over, from its last START_BYTES),
+// and the footer guard. w: the bridge's watcher (it keeps the fields below). Returns the counts, or null when nothing runs (or the process is not running).
+export const START_BYTES = 4 << 20, READ_MAX = 8 << 20, FOOTER_QUIET_MS = 4000;
+export interface ActState { act?: ActivityLedger | null; actFile?: string | null; actOff?: number; actQuiet?: number; actFootSeen?: boolean }
+export function followActivity(w: ActState, file: string | null, o: { now: number; since: number; live: boolean; rows?: readonly unknown[] | null; quietMs?: number }): Activity | null {
+  if (!file) { w.act = null; w.actFile = null; w.actOff = 0; return null; }
+  let st: fs.Stats; try { st = fs.statSync(file); } catch { return null; }
+  if (!w.act || w.actFile !== file || st.size < (w.actOff || 0)) { w.act = createActivity(); w.actFile = file; w.actOff = st.size > START_BYTES ? st.size - START_BYTES : 0; w.actQuiet = 0; }
+  if (st.size > (w.actOff || 0)) {
+    let fd = -1;
+    try { fd = fs.openSync(file, "r"); const len = Math.min(st.size - (w.actOff || 0), READ_MAX), b = Buffer.alloc(len), n = fs.readSync(fd, b, 0, len, w.actOff || 0); w.actOff = (w.actOff || 0) + n; w.act.push(b.slice(0, n).toString("utf8")); }
+    catch { /* read again next time */ } finally { if (fd >= 0) fs.closeSync(fd); }
+  }
+  if (!o.live) { w.actQuiet = 0; return null; }
+  let c = w.act.counts({ now: o.now, since: o.since });
+  const foot = footerWork(o.rows || null);
+  if (foot === true) { w.actFootSeen = true; w.actQuiet = 0; }
+  else if (foot === false && w.actFootSeen && c.background + c.monitors + c.subagents > 0) {      // this Claude Code shows its background work in the footer, and now shows none
+    if (!w.actQuiet) w.actQuiet = o.now;
+    else if (o.now - w.actQuiet >= (o.quietMs != null ? o.quietMs : FOOTER_QUIET_MS)) { w.act.clearBackground(); w.actQuiet = 0; c = w.act.counts({ now: o.now, since: o.since }); }
+  } else w.actQuiet = 0;
+  return total(c) > 0 ? c : null;
+}
