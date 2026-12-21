@@ -6,6 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
+  { date: "2026-12-21", kind: "new", text: "Version 2.3.0: phone chat tabs, a Details panel with Files, Browser and Chats (also in split view), background work counts as running, a Terminal tab that keeps its last row in view, and redone Fleet, Library and Memory pages." },
   { date: "2026-12-21", kind: "new", text: "Version 2.2.1: the app opens faster, above all on a phone; New chat goes straight to an Open chats button once you are set up; and your open chat tabs match between your phone and your computer." },
   { date: "2026-12-16", kind: "new", text: "Version 2.2.0: Auto in the permission picker, a colour for each Space, New chat in right-click menus and straight into a Space, an optional chime when a chat finishes, New chat on a Linked Server with that Server's accounts and models, and the desktop app tells you when a new version is out." },
   { date: "2026-12-15", kind: "fix", text: "Version 2.1.1: every project in your project folders is listed, also on a big or slow disk, and the help pages say exactly what chat history is read." },

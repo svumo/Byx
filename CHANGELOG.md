@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-21
+
 ### Changed
 - Phone chat tabs (under 600 px wide): each open chat is a pill in one sideways row, with a count button that opens an Open chats list (pick a chat or close it) and a + that stay at the right. The chat header is one row: the title, Stop, Chat | Terminal as icons and a ⋯ menu with zoom, Open another chat and Details and files. From 600 to 899 px the header keeps its Zoom and Details buttons and the Chat | Terminal strip under it.
 - On an iPhone nothing sits under the notch or the status bar any more (the app, the side drawer, the details panel and dialogs keep clear of it), and the status bar is one solid colour, the same as the bars at the top of the page. The browser colour (theme-color) is now that bar colour in every browser.
