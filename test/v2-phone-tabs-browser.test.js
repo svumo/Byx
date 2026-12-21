@@ -1,7 +1,7 @@
 // The phone chat tabs and the chat header at each width, in a REAL headless Chrome (skipped when no Chrome or Edge is installed, or the console is not built).
 // It serves the built public/v2 with the fake server (test/fixtures/v2-term/fake-server.js), so nothing live is touched. test/v2-phone-tabs.test.js and
 // test/v2-redesign-chat.test.js check the same parts in the mini DOM; this one checks what only a browser can: the layout really fits.
-//   under 600 px: the strip of open chats, the Open chats sheet, and one header row (title, Stop, the zoom chip, Chat | Terminal as icons, the ... menu);
+//   under 600 px: the strip of open chats, the Open chats sheet, and one header row (title, Stop, Chat | Terminal as icons, the ... menu with zoom, Open another chat and details);
 //   600-899 px: the header keeps zoom and the details button, and Chat | Terminal is the strip under it, words only;
 //   a desktop: no strip under the status bar (.app::before is for iPhone and iPad only).
 "use strict";
@@ -66,7 +66,8 @@ const HEAD = `(() => {
     titleW: title ? Math.round(title.getBoundingClientRect().width) : 0, stop: shown(".btn--stop"), chip: shown(".chd-zoomchip"), more: shown(".chd-more"), zoom: shown(".chd-zoom"),
     panelBtn: !![...head.querySelectorAll("button")].find((b) => b.title === "Details and files" && b.offsetParent), phone: head.classList.contains("chd-phone"),
     inHead: !!head.querySelector("[role=tablist]"), strip: !!strip && !strip.hidden && strip.offsetParent !== null, segSvg, segWords,
-    small: [...head.querySelectorAll("button")].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect()).filter((b) => b.width < 40 || b.height < 40).length,
+    small: [...head.querySelectorAll("button")].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect()).filter((b) => b.width < 44 || b.height < 44).length,
+    stripSmall: strip && !strip.hidden ? [...strip.querySelectorAll("button")].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect()).filter((b) => b.width < 44 || b.height < 44).length : -1,
     pageOver: document.documentElement.scrollWidth > innerWidth };
 })()`;
 
@@ -77,7 +78,7 @@ test("under 600 px: the strip of open chats, 44 px targets, the count opens the 
     const strip = await p.ev(`(() => { const e = document.querySelector('.ptabs'); const r = e.getBoundingClientRect(); const btns = [...e.querySelectorAll('button')].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect());
       return { tabs: e.querySelectorAll('.ptab').length, on: (e.querySelector('.ptab.on') || {}).textContent || '', right: Math.round(r.right), minH: Math.round(Math.min(...btns.map((b) => b.height))), pinVisible: e.querySelector('.ptabs-pin').getBoundingClientRect().right <= innerWidth + 0.5, over: document.documentElement.scrollWidth > innerWidth }; })()`);
     assert.equal(strip.tabs, 4); assert.ok(strip.on.length > 0, "a tab is the showing one");
-    assert.ok(strip.minH >= 40, "every button in the strip is at least 40 px tall (44 px pills): " + strip.minH);
+    assert.ok(strip.minH >= 44, "every button in the strip is at least 44 px tall: " + strip.minH);
     assert.ok(strip.pinVisible, "the count and the + stay on screen"); assert.equal(strip.over, false, "the page does not scroll sideways");
     await p.ev("document.querySelector('.ptab-all').click()");
     assert.ok(await p.waitFor("document.querySelectorAll('.pts-row').length === 4"), "the Open chats sheet lists the four chats");
@@ -86,23 +87,24 @@ test("under 600 px: the strip of open chats, 44 px targets, the count opens the 
   } finally { await p.close(); }
 });
 
-for (const w of [360, 390]) {
+for (const w of [360, 381, 390, 430]) {
   test("the phone header at " + w + " px with Stop, zoomed to 130%: one row, nothing spills out, the title keeps room, Chat | Terminal as icons only, the level on the ... menu", { skip: SKIP, timeout: 120000 }, async () => {
     const p = await page("#/sessions/t6", w, { "byx.v2.zoom": JSON.stringify([["t6", 1.3, 1]]) });
     try {
       await p.waitFor("!!document.querySelector('.tchat .chat-head .btn--stop')");
       const hd = await p.ev(HEAD);
       assert.ok(hd, "a chat header");
-      assert.ok(hd.phone, "the phone row"); assert.ok(hd.stop, "Stop shows (t6 is running)"); assert.ok(!hd.chip, "no N% chip in the row (it squeezed the title at 360-390 px)"); assert.ok(hd.more, "the ... menu");
+      assert.ok(hd.phone, "the phone row"); assert.ok(hd.stop, "Stop shows (t6 is running)"); assert.ok(!hd.chip, "no N% chip in the row (it squeezed the title beside Stop)"); assert.ok(hd.more, "the ... menu");
       assert.ok(hd.inHead && !hd.strip, "Chat | Terminal is in the row, no strip under it");
       assert.equal(hd.segWords, 0, "no words beside the icons"); assert.equal(hd.segSvg, 2, "the two icons show");
       assert.ok(hd.h <= 64, "one row: " + hd.h + " px tall"); assert.ok(hd.maxRight <= hd.right + 0.5, "nothing spills past the right edge: " + hd.maxRight + " > " + hd.right);
-      assert.ok(hd.titleW >= 60, "the title keeps at least 60 px: " + hd.titleW); assert.equal(hd.small, 0, "every header button is a 40 px or larger target");
+      assert.ok(hd.titleW >= 90, "the title keeps at least 90 px beside Stop: " + hd.titleW); assert.equal(hd.small, 0, "every header button (and the Chat | Terminal segments) is a 44 px or larger target");
+      assert.equal(await p.ev("[...document.querySelectorAll('.tchat .chat-head .hd-add')].filter((b) => b.offsetParent).length"), 0, "no + in the row: it is in the ... menu");
       assert.equal(hd.pageOver, false, "the page does not scroll sideways");
       assert.equal(await p.ev("document.querySelector('.chd-more').getAttribute('aria-label')"), "More: zoom (130%) and details", "the ... menu says the level");
       await p.ev("document.querySelector('.chd-more').click()");
       assert.ok(await p.waitFor("[...document.querySelectorAll('[role=menuitem]')].some((x) => /Reset to 100%/.test(x.textContent))"), "Reset to 100% is in the menu");
-      assert.ok(await p.ev("[...document.querySelectorAll('[role=menuitem]')].some((x) => /Open another chat/.test(x.textContent))"), "Open another chat is in the menu (the header's + is hidden at 380 px and under)");
+      assert.ok(await p.ev("[...document.querySelectorAll('[role=menuitem]')].some((x) => /Open another chat/.test(x.textContent))"), "Open another chat is in the menu (no + in the row)");
     } finally { await p.close(); }
   });
 }
@@ -114,6 +116,8 @@ test("600 to 899 px (768): the header keeps zoom and the details button, Chat | 
     const hd = await p.ev(HEAD);
     assert.ok(!hd.phone, "not the phone row"); assert.ok(hd.zoom, "the Zoom button"); assert.ok(hd.panelBtn, "the details button"); assert.ok(!hd.more, "no ... menu");
     assert.ok(hd.strip && !hd.inHead, "the strip under the row holds Chat | Terminal");
+    assert.equal(hd.stripSmall, 0, "the strip's two segments are 44 px or larger targets"); assert.equal(hd.small, 0, "every header button is a 44 px or larger target");
+    assert.ok(await p.ev("(() => { const b = [...document.querySelectorAll('.tchat .ctabs .seg button')].filter((x) => x.offsetParent).map((x) => Math.round(x.getBoundingClientRect().width)); return b.length === 2 && Math.abs(b[0] - b[1]) <= 1; })()"), "two equal segments");
     assert.equal(hd.segSvg, 0, "words only: no icons beside them"); assert.equal(await p.ev("document.querySelector('.ptabs') ? getComputedStyle(document.querySelector('.ptabs')).display : 'none'"), "none", "no phone strip of chats");
     assert.equal(hd.pageOver, false);
   } finally { await p.close(); }

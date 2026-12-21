@@ -376,7 +376,7 @@ pre code { background: none; padding: 0; }
   .tchat .ctabs .seg button { min-height: 44px; font-size: 13px; }
   .tchat .ctabs .seg button::after { content: none; }
   .tchat .chat-head.chd-phone .seg { height: auto; padding: 2px; border-radius: 10px; }
-  .tchat .chat-head.chd-phone .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 40px; border-radius: 8px; }
+  .tchat .chat-head.chd-phone .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; border-radius: 8px; }
   .tchat .chat-head.chd-phone .seg button::after { content: none; }
   .tchat .chat-head .chd-more { flex: none; }
   .tchat .chat-head .chd-more.on { background: var(--accbg); color: var(--accl); }      /* zoomed (not 100%): the level is in its menu, the row has no N% chip */
@@ -459,7 +459,7 @@ pre code { background: none; padding: 0; }
   .ptab-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .ptab-x, .ptab-add { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--tx3); cursor: pointer; }
   .ptab-x { margin-left: -8px; }      /* sits tight against its pill, still a 44 px target */
-  .ptab-all { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: 40px; padding: 0 9px; border: 0; border-radius: 10px; background: var(--bg2); color: var(--tx); font: 700 13px var(--font); font-variant-numeric: tabular-nums; cursor: pointer; }
+  .ptab-all { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: 44px; padding: 0 9px; border: 0; border-radius: 10px; background: var(--bg2); color: var(--tx); font: 700 13px var(--font); font-variant-numeric: tabular-nums; cursor: pointer; }
   .ptab-x:hover, .ptab-add:hover, .ptab-all:hover { background: var(--bg3); color: var(--tx); }
   /* the sheet of every open chat: one 56 px row each, the showing one tinted */
   .ptabs-sheet { display: flex; flex-direction: column; gap: 2px; }
@@ -475,8 +475,7 @@ pre code { background: none; padding: 0; }
   /* the header's Chat | Terminal switch: icons only on a phone (the words stay as the buttons' text for screen readers) */
   .tchat .chat-head.chd-phone .seg .seg-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-/* 380 px and under (a 360 px phone): tighter gaps, and the + goes to the ... menu (termHead.js), so the title keeps room beside Stop, the switch and the menu */
+/* 380 px and under (a 360 px phone): tighter gaps, so the title keeps room beside Stop, the switch and the ... menu */
 @media (max-width: 380px) {
   .tchat .chat-head.chd-phone { gap: 4px; padding-left: 6px; padding-right: 6px; }
-  .tchat .chat-head.chd-phone .iconbtn.hd-add { display: none; }
 }

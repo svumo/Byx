@@ -97,12 +97,12 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
       const moreBtn = h("button", { class: "iconbtn chd-more" + (lv === 1 ? "" : " on"), type: "button", "aria-haspopup": "menu", "aria-label": "More: zoom" + (lv === 1 ? "" : " (" + pct(lv) + ")") + " and details", title: "Zoom and details",
         onClick: (e) => { const at = e.currentTarget; menu(at, [{ title: what + " tab: " + pct(lv) },
           { label: "Zoom out", value: "out", disabled: lv <= MIN }, { label: "Reset to 100%", value: "reset", disabled: lv === 1 }, { label: "Zoom in", value: "in", disabled: lv >= MAX },
-          ...(onSplit ? [{ label: "Open another chat", value: "add" }] : []),      // the header's + is hidden at 380 px and under (chat.css): it is here too
+          ...(onSplit ? [{ label: "Open another chat", value: "add" }] : []),      // the second chat of the phone tabs (app.js besideMenu); the strip has its own + from two chats on
           { label: "Details and files", value: "panel" }],
           (it) => (it.value === "panel" ? onTogglePanel() : it.value === "add" ? onSplit(at, v.id()) : v.doZoom(it.value))); } }, icon("dots", 18));
       const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? projColor(s.cwd) : "var(--tx3)", dotTitle: proj || null, title: s.cwd });
-      const addBtn = onSplit ? h("button", { class: "iconbtn hd-add", type: "button", "aria-label": "Open another chat", title: "Open another chat", onClick: (e) => onSplit(e.currentTarget, v.id()) }, icon("plus", 18)) : null;      // the second chat of the phone tabs (app.js besideMenu): chat.css shows it under 600 px with one chat open only, the strip has its own + from two chats on
-      put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, addBtn, tabs, moreBtn);
+      // no + in this row (with Stop showing it squeezed the title to about 55 px at 381-420 px): "Open another chat" is in the ... menu
+      put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, tabs, moreBtn);
     } else if (v.narrow.matches) {
       // 600 to 899 px (a tablet, a narrow window): the title with project + status under it, Stop, zoom and the details button; the Chat | Terminal switch is the 44 px strip under the row (spec 6.14).
       const panelBtn = h("button", { class: "iconbtn", type: "button", "aria-label": "Details: files, context, processes", title: "Details and files", onClick: onTogglePanel }, icon("panel", 18));

@@ -200,7 +200,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const chips = createTermChips(ctx, { composer });
   const needs = createTermNeeds(ctx, { needsHost });
   const followUps = createFollowUps(ctx, { queueHost });
-  for (const mq of [narrow, phone]) if (mq.addEventListener) mq.addEventListener("change", () => { if (curId) draw(getState()); });
+  for (const mq of compact ? [narrow] : [narrow, phone]) if (mq.addEventListener) mq.addEventListener("change", () => { if (curId) draw(getState()); });
 
   function setTab(v) {
     tab = v; tabs.setValue(v); chatPane.hidden = v !== "chat"; rawPane.hidden = v !== "term"; dock.hidden = v !== "chat";

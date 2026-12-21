@@ -137,9 +137,9 @@ test("app.js wiring: the strip sits after linkBar, shows only on a phone with 2+
   assert.match(app, /besideMenu\(anchor, store\.get\(\)\.mux\.focus\)/);
 });
 
-test("the phone chat header has a 44 px + (Open another chat) for one chat, in termHead and remoteChat", () => {
+test("Open another chat on a phone with one chat: the ... menu of the chat header (termHead), a 44 px + in the Linked Server chat header (remoteChat)", () => {
   const th = src("ui/termHead.js"), rc = src("ui/remoteChat.js");
-  assert.match(th, /class: "iconbtn hd-add"[^\n]*aria-label": "Open another chat"[^\n]*onSplit\(e\.currentTarget, v\.id\(\)\)[^\n]*icon\("plus"/);
+  assert.match(th, /\{ label: "Open another chat", value: "add" \}/, "termHead: in the ... menu (a + in the row squeezed the title beside Stop)"); assert.doesNotMatch(th, /hd-add/);
   assert.match(rc, /class: "iconbtn hd-add"[^\n]*aria-label": "Open another chat"[^\n]*icon\("plus"/);
   assert.match(rc, /class: "iconbtn hd-add-wide"[^\n]*aria-label": "Open another chat beside this one"[^\n]*icon\("layout"/, "desktop keeps its layout icon and label");
   const css = src("chat.css"), { inside, outside } = phoneBlock(css), clean = (c) => c.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -231,4 +231,35 @@ test("CSS: the strip under the status bar (.app::before) is iPhone/iPad only, ne
   assert.doesNotMatch(outside, /\.app::before/, "no strip outside the iOS-only block");
   assert.match(src("lib/theme.js"), /CHROME = \{ dark: "#121317", light: "#fbfaf7" \}/, "the theme-color (browser chrome) is --bg1 of each palette");
   assert.match(src("tokens.css"), /--bg1: #121317/i, "the dark theme-color is --bg1"); assert.match(src("tokens.css"), /--bg1: #fbfaf7/i, "the light theme-color is --bg1");
+});
+
+test("ui/phoneTabs: a background chat changing status rebuilds the row without re-centring it; a pick in the sheet puts the focus on the new showing tab; a window grown past 600 px closes the sheet", async (t) => {
+  const restore = dom.install(); t.after(restore);
+  const scrolls = [], mqs = [];
+  const hadWin = Object.getOwnPropertyDescriptor(globalThis, "window");
+  globalThis.window = { matchMedia: (q) => { const mq = { matches: true, media: q, fns: [], addEventListener(_, f) { this.fns.push(f); } }; mqs.push(mq); return mq; } };
+  t.after(() => { if (hadWin) Object.defineProperty(globalThis, "window", hadWin); else delete globalThis.window; });
+  const ce = document.createElement; document.createElement = (tag) => { const e = ce.call(document, tag); e.style.setProperty = function (k, v) { this[k] = v; }; e.scrollIntoView = (o) => scrolls.push(e.getAttribute("data-id")); return e; };
+  const { createPhoneTabs } = await imp("ui/phoneTabs.js");
+  let p; const picks = [];
+  p = createPhoneTabs({ onSelect: (id) => { picks.push(id); p.update({ v2terms: terms, machines: [], mux: mux([{ chats: ["t1", "t2", "t3"], active: id }], id) }, id); }, onClose() {}, onAdd() {} });
+  const m = mux([{ chats: ["t1", "t2", "t3"], active: "t1" }], "t1");
+  p.update({ v2terms: terms, machines: [], mux: m }, "t1");
+  assert.deepEqual(scrolls, ["t1"]);
+  const first = p.el.querySelector("button.ptab");
+  p.update({ v2terms: terms.map((x) => (x.id === "t3" ? { ...x, status: "needs_you" } : x)), machines: [], mux: m }, "t1");
+  assert.notEqual(p.el.querySelector("button.ptab"), first, "the row was rebuilt (a dot changed)");
+  assert.deepEqual(scrolls, ["t1"], "but not scrolled: the showing chat is the same and not cut off");
+  const before = p.el.querySelector("button.ptab");
+  p.update({ v2terms: terms.map((x) => (x.id === "t3" ? { ...x, status: "needs_you", project: "other" } : x)), machines: [], mux: m }, "t1");
+  assert.notEqual(p.el.querySelector("button.ptab"), before, "a new project name rebuilds the row too");
+  p.el.querySelector("button.ptab-all").click();
+  document.body.querySelectorAll(".pts-pick")[1].click();
+  assert.deepEqual(picks, ["t2"]);
+  assert.equal(document.activeElement, p.el.querySelector(".ptab.on"), "the focus is on the picked chat's tab, not lost to the page");
+  assert.equal(document.activeElement.getAttribute("data-id"), "t2"); assert.equal(scrolls.at(-1), "t2", "another showing chat: scrolled to it");
+  p.el.querySelector("button.ptab-all").click();
+  assert.equal(document.body.querySelectorAll(".pts-row").length, 3);
+  const phoneMq = mqs.find((q) => q.media === "(max-width: 599px)"); phoneMq.matches = false; phoneMq.fns.forEach((f) => f());
+  assert.equal(document.body.querySelectorAll(".pts-row").length, 0, "the sheet is for a phone only: it closes when the window grows past 600 px");
 });

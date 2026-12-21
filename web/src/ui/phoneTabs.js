@@ -16,13 +16,16 @@ const word = (dot) => WORDS[dot] || "Idle";
 export function createPhoneTabs({ onSelect, onClose, onAdd }) {
   const el = h("div", { class: "ptabs", hidden: true }), list = h("div", { class: "ptabs-list", role: "tablist", "aria-label": "Open chats" });      // the count and the + are buttons of the row, not tabs: they sit beside the tablist
   const pin = h("div", { class: "ptabs-pin" });
-  let sig = "", rows = [], open = null, sheetBody = null;
+  let sig = "", rows = [], open = null, sheetBody = null, lastActive = "", refocus = false;
+  // The sheet is styled for a phone only (chat.css, under 600 px): a window that grows past that closes it
+  const phoneMq = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(max-width: 599px)") : null;
+  if (phoneMq && phoneMq.addEventListener) phoneMq.addEventListener("change", () => { if (!phoneMq.matches && open) open.close(); });
   /** The rows of the open-chats sheet: a row picks it (and closes the sheet), its X closes that chat. Refilled in place when the open chats change while it shows. */
   function fill(body) {
     const had = body.contains(document.activeElement);
     clear(body);
     for (const r of rows) {
-      const pickBtn = h("button", { class: "pts-pick", type: "button", "aria-current": r.active ? "true" : null, onClick: () => { if (open) open.close(); onSelect(r.id); } },
+      const pickBtn = h("button", { class: "pts-pick", type: "button", "aria-current": r.active ? "true" : null, onClick: () => { refocus = true; if (open) open.close(); onSelect(r.id); } },      // the count button that opened the sheet is rebuilt: the focus goes to the picked tab
         chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "pts-t" }, h("b", null, r.title), h("span", { class: "pts-s" }, [r.proj, word(r.dot)].filter(Boolean).join(" \u00b7 "))));
       body.append(h("div", { class: "pts-row" + (r.active ? " on" : "") }, pickBtn,
         h("button", { class: "iconbtn pts-x", type: "button", "aria-label": "Close " + r.title, title: "Close this chat", onClick: () => { if (open) open.close(); onClose(r.id); } }, icon("x", 16))));
@@ -42,8 +45,9 @@ export function createPhoneTabs({ onSelect, onClose, onAdd }) {
     if (tabs.length < 2) { hide(); return; }
     el.hidden = false;
     rows = tabs.map((t) => ({ ...t, ...chatRow(st, t.id) }));
-    const next = rows.map((r) => [r.id, r.active ? 1 : 0, r.title, r.dot, r.pc].join("|")).join("\n");
+    const next = rows.map((r) => [r.id, r.active ? 1 : 0, r.title, r.dot, r.pc, r.proj].join("|")).join("\n");
     if (next === sig) return;      // nothing changed: no rebuild (a rebuild between a press and a release would lose the tap)
+    if (el.contains(document.activeElement)) refocus = true;      // a rebuild under the focus (a tap on a tab, the X): it goes to the showing tab
     sig = next; clear(el); clear(list); clear(pin); el.append(list, pin);
     if (open && sheetBody) fill(sheetBody);      // the open-chats sheet shows: it lists the chats as they are now (one closed or opened elsewhere, a new title or status)
     for (const r of rows) {
@@ -55,10 +59,21 @@ export function createPhoneTabs({ onSelect, onClose, onAdd }) {
     }
     pin.append(h("button", { class: "ptab-all", type: "button", "aria-haspopup": "dialog", "aria-label": "All open chats (" + rows.length + ")", title: "All open chats", onClick: all }, icon("grid", 15), h("span", null, String(rows.length))),
       h("button", { class: "ptab-add", type: "button", "aria-label": "Open another chat", title: "Open another chat", onClick: (e) => onAdd(e.currentTarget) }, icon("plus", 16)));
-    const on = list.querySelector(".ptab.on");
-    if (on && on.scrollIntoView) on.scrollIntoView({ inline: "center", block: "nearest" });      // centred: clear of the fade at the row's right edge
+    const on = list.querySelector(".ptab.on"), activeId = on ? on.getAttribute("data-id") : "";
+    // Scrolled (centred, clear of the fade at the row's right edge) only when another chat became the showing one or it is cut off: a background chat
+    // changing its status rebuilds the row too, and re-centring then would move the row under a finger that is scrolling it
+    if (on && on.scrollIntoView && (activeId !== lastActive || clipped(on))) on.scrollIntoView({ inline: "center", block: "nearest" });
+    lastActive = activeId;
+    if (refocus) { refocus = false; if (on && on.focus) on.focus(); }
+  }
+  /** Whether the showing tab is cut off by the row's edges or sits under the pinned count and + (rects unknown, as in node: not cut off). */
+  function clipped(on) {
+    if (!on.getBoundingClientRect || !list.getBoundingClientRect || !pin.getBoundingClientRect) return false;
+    const a = on.getBoundingClientRect(), l = list.getBoundingClientRect(), p = pin.getBoundingClientRect();
+    if (!a.width && !l.width) return false;
+    return a.left < l.left || a.right > Math.min(l.right, p.width ? p.left : l.right);
   }
   /** Hide the row and forget what it drew: when it shows again it is built and scrolled to the active tab again. */
-  function hide() { el.hidden = true; sig = ""; if (open) open.close(); }
+  function hide() { el.hidden = true; sig = ""; lastActive = ""; if (open) open.close(); }
   return { el, update, hide };
 }
