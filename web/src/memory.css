@@ -78,3 +78,30 @@
 /* Library > Credentials in a note (ui/claudeMemory.js): its "credential: <name>" links, and the warning when a line looks like it holds a value */
 .mm-creds { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .mm-secret { margin-top: 6px; }
+
+/* Edit | Preview toggle in the note's header, and the formatted preview (ui/claudeMemory.js previewOf) */
+.mm-view { display: inline-flex; flex: none; padding: 2px; gap: 2px; border-radius: var(--r-m); background: var(--bg2); }
+.mm-vbtn { min-height: 30px; padding: 0 12px; border: 0; border-radius: calc(var(--r-m) - 2px); background: transparent; color: var(--tx2); font: 600 13px var(--font); cursor: pointer; }
+.mm-vbtn.on { background: var(--bg1); color: var(--tx); box-shadow: 0 0 0 1px var(--line); }
+.mm-vbtn:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
+.mm-prev { box-sizing: border-box; width: 100%; min-height: 240px; max-height: 60vh; overflow: auto; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
+.mm-prev:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
+.mm-front { white-space: pre-wrap; font-size: 12px; line-height: 1.5; color: var(--tx3); padding: 8px 10px; margin-bottom: 12px; border-radius: 8px; background: var(--bg2); overflow-wrap: anywhere; }
+.mm-md { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; color: var(--tx); }
+.mm-md > :first-child { margin-top: 0; }
+.mm-md h1, .mm-md h2, .mm-md h3 { margin: 18px 0 8px; line-height: 1.3; }
+.mm-md h1 { font-size: 20px; } .mm-md h2 { font-size: 17px; } .mm-md h3 { font-size: 15px; }
+.mm-md p, .mm-md ul, .mm-md ol { margin: 0 0 10px; }
+.mm-md ul, .mm-md ol { padding-left: 22px; }
+.mm-md li { margin: 3px 0; }
+.mm-md code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--bg2); }
+.mm-md pre { padding: 10px 12px; border-radius: 8px; background: var(--bg2); overflow: auto; }
+.mm-md pre code { padding: 0; background: none; }
+.mm-md a { color: var(--acc); }
+@media (max-width: 899px) { .mm-vbtn { min-height: 44px; } .mm-prev { max-height: none; } }
+
+/* the project colour button beside the notes column's title (ui/claudeMemory.js colourMenu) */
+.mm-colour { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--bg1); color: var(--tx2); font: 600 12px var(--font); cursor: pointer; }
+.mm-colour:hover { background: var(--bg2); color: var(--tx); }
+.mm-colour:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
+@media (max-width: 899px) { .mm-colour { min-height: 44px; } }

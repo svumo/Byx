@@ -18,6 +18,9 @@ import { typeLabel, filterNotes, noteCountText, sizeText, isDirty, slugFile, new
 
 import { credentialLinks, secretHints, prefillFrom } from "../lib/credentialsView.js";
 import { byxText } from "../lib/brand.js";
+import { renderMarkdown } from "../lib/markdown.js";
+import { projectForHub } from "../lib/projColor.js";
+import { projectColourMenu } from "./projColourMenu.js";
 
 const SUB = "What every chat reads, per project. Saving never overwrites a note that changed underneath you.";
 // Library > Credentials from a note: "credential: <name>" opens that entry in the Library; a line that looks like it holds a value gets a warning and "Turn this into a
@@ -30,7 +33,7 @@ const wide = () => { try { return typeof matchMedia === "function" && matchMedia
 /**
  * opts.extra: a second tab a build adds beside Notes: { gate, label, body(): Node, update?(st) }. It shows only while featureOn(gate) holds for the Server.
  */
-export function createClaudeMemory({ extra = null } = {}) {
+export function createClaudeMemory({ extra = null, layout = null, setLayout = null } = {}) {
   let hubs = null, available = true, hub = null, notes = null, note = null, q = "", hits = null, err = "", info = "", busy = false, adding = false,
     newForm = { name: "", description: "", type: "reference" }, hist = null, histOpen = false, viewing = null, confirmDel = false, loading = false, warned = false,
     stale = false, conflict = null, comparing = false, tab = "notes", gate = null, focusNext = "", folder = "", creating = false;
@@ -158,13 +161,26 @@ export function createClaudeMemory({ extra = null } = {}) {
     e.preventDefault(); if (list[j] && list[j].focus) list[j].focus();
   }
 
+  // A project's colour, set from here as from the sidebar (right click a project, or the colour button by its name). Only a real project (one with a folder)
+  // has a colour to set; "All projects" and folders that are not projects have none.
+  // Every hub gets a colour: a hub that is a Byx project's (lib/projColor.js projectForHub) shares that project's colour everywhere; any other hub keeps its own,
+  // saved under "memory-hub:<id>" in the same list, so it shows only here.
+  const hubKey = (x) => { if (!x || isEverywhere(x)) return ""; const p = projectForHub(x.id, x.title); return p ? p.path : "memory-hub:" + x.id; };
+  const hubColour = (x) => (isEverywhere(x) ? "var(--tx3)" : projColor(hubKey(x)));
+  const colourPath = (x) => (layout && setLayout ? hubKey(x) : "");
+  function colourMenu(anchor, x, at) {
+    const path = colourPath(x); if (!path) return false;
+    const p = projectForHub(x.id, x.title);
+    return projectColourMenu(anchor, { name: p ? p.name || x.title : hubLabel(x), path, layout: layout(), setLayout: (q) => { setLayout(q); setTimeout(draw, 0); }, at });
+  }
   // ---- columns
   function hubsCol() {
     return h("nav", { class: "card mm-hubs", "aria-label": "Projects" }, ...orderHubs(hubs).map((x) => {
       const on = !!hub && hub.id === x.id;
       return h("button", { class: "mm-hub" + (on ? " on" : ""), type: "button", "aria-current": on ? "true" : null, title: x.title, dataset: { hub: x.id },
-        onClick: () => { if (!on) pickHub(x); }, onKeydown: (e) => arrows(e, ".mm-hub") },
-      h("i", { class: "mm-sq", "aria-hidden": "true", style: { background: isEverywhere(x) ? "var(--tx3)" : projColor(x.title) } }), h("b", null, hubLabel(x)), h("span", { "aria-label": noteCountText(x.notes) }, String(x.notes)));
+        onClick: () => { if (!on) pickHub(x); }, onKeydown: (e) => arrows(e, ".mm-hub"),
+        onContextmenu: (e) => { if (colourPath(x)) { e.preventDefault(); colourMenu(e.currentTarget, x); } } },
+      h("i", { class: "mm-sq", "aria-hidden": "true", style: { background: hubColour(x) } }), h("b", null, hubLabel(x)), h("span", { "aria-label": noteCountText(x.notes) }, String(x.notes)));
     }));
   }
   const noteRow = (n, extra) => {
@@ -184,7 +200,9 @@ export function createClaudeMemory({ extra = null } = {}) {
     }
     const shown = notes ? filterNotes(notes, "") : null;
     return h("div", { class: "mm-notes" },
-      h("div", { class: "mm-colh" }, h("b", null, hub ? hubLabel(hub) : "Notes"), notes ? tag(String(notes.length)) : null, h("span", { class: "grow" }),
+      h("div", { class: "mm-colh" }, h("b", null, hub ? hubLabel(hub) : "Notes"), notes ? tag(String(notes.length)) : null,
+        colourPath(hub) ? h("button", { class: "mm-colour", type: "button", title: "Project colour", "aria-label": "Colour of " + hub.title, onClick: (e) => colourMenu(e.currentTarget, hub) }, h("i", { class: "mm-sq", "aria-hidden": "true", style: { background: hubColour(hub) } }), "Colour") : null,
+        h("span", { class: "grow" }),
         hub ? h("button", { class: "btn sm", type: "button", onClick: () => guarded(() => { adding = true; note = null; err = ""; info = ""; draw(); }) }, "New note") : null),
       h("div", { class: "card list mm-list", role: "group", "aria-label": "Notes" + (hub ? " in " + hubLabel(hub) : "") },
         ...(!shown ? [h("p", { class: "mm-empty" }, "Loading…")] : shown.length ? shown.map((n) => noteRow(n)) : [h("p", { class: "mm-empty" }, "No notes here yet.")])));
@@ -201,7 +219,7 @@ export function createClaudeMemory({ extra = null } = {}) {
       if ((notes || []).some((n) => n.file === f)) { err = "A note called " + f + " already exists here."; draw(); return; }
       newForm = { name: name.value, description: desc.value, type: type.value }; openNote(f, { isNew: true, text: newNoteText(newForm) });
     } }, "Create and edit");
-    return h("div", { class: "card det mm-edcard" }, h("div", { class: "det-h" }, h("b", null, "New note"), ptag(hubLabel(hub), isEverywhere(hub) ? "var(--tx3)" : projColor(hub.title))),
+    return h("div", { class: "card det mm-edcard" }, h("div", { class: "det-h" }, h("b", null, "New note"), ptag(hubLabel(hub), hubColour(hub))),
       h("label", { class: "fl" }, "Title", name), h("label", { class: "fl" }, "When it is useful", desc), h("div", { class: "fl" }, "Type", type),
       h("div", { class: "popa" }, h("button", { class: "btn", type: "button", onClick: () => { adding = false; err = ""; draw(); } }, "Cancel"), go));
   }
@@ -238,16 +256,45 @@ export function createClaudeMemory({ extra = null } = {}) {
     }
     return out;
   }
+  // Switching Edit / Preview keeps the reader at the same place: the scroll position as a fraction of the old view, applied to the new one (no focus jump).
+  let viewAt = 0, pageAt = [];
+  const scrollers = (el) => { const out = []; for (let p = el; p; p = p.parentElement) if (p.scrollTop) out.push([p, p.scrollTop]); const se = document.scrollingElement; if (se && se.scrollTop) out.push([se, se.scrollTop]); return out; };
+  function keepViewAt() {
+    const el = body.querySelector(".mm-prev, .mm-text"); if (!el) return;
+    const apply = () => { el.scrollTop = viewAt * Math.max(0, el.scrollHeight - el.clientHeight); };
+    const page = () => { for (const [p, t] of pageAt) p.scrollTop = t; };      // the page around it stays put too
+    apply(); page(); requestAnimationFrame(() => { apply(); page(); });
+    if (el.tagName === "TEXTAREA") { try { el.setSelectionRange(0, 0); } catch { /* ignore */ } }
+  }
+  function memView() { try { return localStorage.getItem("byx.v2.mem.view") || "edit"; } catch { return "edit"; } }
+  function setMemView(v) { try { localStorage.setItem("byx.v2.mem.view", v); } catch { /* ignore */ } }
+  function previewOf(text) {
+    const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text || "");
+    const box = h("div", { class: "mm-prev", tabindex: "0", role: "region", "aria-label": "Note preview" });
+    if (m) box.append(h("div", { class: "mm-front mono" }, m[1]));
+    const md = h("div", { class: "mm-md" }); renderMarkdown(h, md, m ? text.slice(m[0].length) : text || ""); box.append(md);
+    box.addEventListener("click", (e) => {
+      const a = e.target.closest && e.target.closest("a"); if (!a) return;
+      const href = a.getAttribute("href") || "";
+      if (/^[^:/?#]+\.md$/i.test(href)) { const hit = (notes || []).find((x) => x.file === href); if (hit) { e.preventDefault(); pickNote(hit.file, false); } }
+    });
+    return box;
+  }
   function editorCard() {
     const n = (notes || []).find((x) => x.file === note.file);
     const title = note.isNew ? noteTitle({ name: newForm.name, file: note.file }) : noteTitle(n || { file: note.file });
+    // Edit | Preview (remembered): Preview draws the note as formatted markdown, its front matter as a small muted block, and a link to another note
+    // in this project ([x](other.md)) opens that note. A new note, or a note in conflict, is always edited.
+    const canPreview = !note.isNew && !conflict, showPreview = canPreview && memView() === "preview";
+    const viewSeg = canPreview ? h("div", { class: "mm-view", role: "group", "aria-label": "Show the note as" },
+      ...[["edit", "Edit"], ["preview", "Preview"]].map(([k, l]) => h("button", { type: "button", class: "mm-vbtn" + ((showPreview ? "preview" : "edit") === k ? " on" : ""), "aria-pressed": String((showPreview ? "preview" : "edit") === k), onClick: () => { const cur = body.querySelector(".mm-prev, .mm-text"); pageAt = scrollers(body); viewAt = cur && cur.scrollHeight > cur.clientHeight ? cur.scrollTop / (cur.scrollHeight - cur.clientHeight) : 0; setMemView(k); focusNext = ""; draw(); keepViewAt(); } }, l))) : null;
     const area = h("textarea", { class: "mm-text", name: "note-text", spellcheck: "false", autocapitalize: "off", "aria-label": "Note text (" + note.file + ")" });
     area.value = note.text;
     const saveBtn = h("button", { class: "btn pri", type: "button", disabled: busy || !isDirty(note.text, note.orig) || null, onClick: () => save() }, busy ? "Saving…" : note.isNew ? "Create note" : "Save");
     const discard = h("button", { class: "btn ghost", type: "button", hidden: !dirty() || null, onClick: () => { note.text = note.orig; conflict = null; comparing = false; draw(); } }, "Discard edits");
     area.addEventListener("input", () => { note.text = area.value; warned = false; saveBtn.disabled = busy || !isDirty(note.text, note.orig); discard.hidden = !dirty(); });
     area.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); const row = [...body.querySelectorAll(".mm-note")].find((r) => r.dataset.file === note.file); if (row) row.focus(); } else if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); if (dirty()) save(); } });
-    const kids = [h("div", { class: "det-h" }, h("b", null, title), ptag(hubLabel(hub), isEverywhere(hub) ? "var(--tx3)" : projColor(hub.title)),
+    const kids = [h("div", { class: "det-h" }, h("b", null, title), ptag(hubLabel(hub), hubColour(hub)), viewSeg,
       note.isNew ? null : h("button", { class: "btn", type: "button", onClick: () => { histOpen = true; viewing = null; if (!hist) loadHistory(); draw(); } }, "History"), saveBtn)];
     if (conflict) {
       const c = conflictText(conflict, ago);
@@ -256,7 +303,7 @@ export function createClaudeMemory({ extra = null } = {}) {
       kids.push(h("div", { class: "mm-conflict" }, banner("need", c.title, c.text, acts)));
       if (comparing && conflict.theirs) { kids.push(h("span", { class: "muted mm-small" }, "From the saved text (-) to yours (+)")); kids.push(diffView(lineDiff(conflict.theirs.text, note.text))); }
     }
-    kids.push(area);
+    kids.push(showPreview ? previewOf(note.text) : area);
     kids.push(...credentialBits(title));
     const meta = note.isNew ? "New note, not saved yet" : hist && hist.length ? savedLine(hist, ago) : note.updatedAt ? "Saved " + agoText(ago, note.updatedAt) : "";
     kids.push(h("div", { class: "mm-meta" }, h("span", { class: "muted mm-small" }, meta + (note.isNew ? "" : (meta ? " · " : "") + sizeText(new Blob([note.text]).size))),

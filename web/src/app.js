@@ -289,7 +289,7 @@ export function start(root) {
       onTogglePanel: () => onTogglePanel(), panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().splitPanel) }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced(), setLayout: (p) => setLayout(p), machines: machineActions }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), sessionOf }),
-    memory: createClaudeMemory(),
+    memory: createClaudeMemory({ layout: () => store.get().sidebar, setLayout: (p) => setLayout(p) }),      // layout: Memory sets a project's colour too
     changelog: createChangelog({ updates }),
     soon: createPlaceholder(),
     srv: createServerPage({ getState: () => store.get(), tokenFor, storage: localStorage, onChanged: (o) => srvPages.refresh(o), nav, theme: resolved }),      // a Linked Server's own page (Byx Desktop)
