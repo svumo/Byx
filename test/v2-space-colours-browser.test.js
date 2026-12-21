@@ -128,8 +128,8 @@ async function pageSetup(route, w, h, theme, cdp, made) {
     await S("Input.insertText", { text: name }); await key("Enter", 13, { text: "\r" }); await waitFor("!!__h.row(" + JSON.stringify(name) + ")");
   };
   P.type = (t) => S("Input.insertText", { text: t });
-  // a redraw of the sidebar (a poll or a chat's status does it; here another section is folded or unfolded, from a script so no pointer or focus moves): every row is a new element afterwards
-  P.redraw = async (name) => { await ev("window.__old = __h.row(" + JSON.stringify(name) + "); [...document.querySelectorAll('.sec-toggle')].find((b) => !b.closest('.sb-sec--spaces')).click(); true"); await waitFor("__h.row(" + JSON.stringify(name) + ") !== window.__old"); assert.equal(await ev("document.body.contains(window.__old)"), false, "the old row left the page"); };
+  // a redraw of the sidebar (a poll or a chat's status does it; here another section, not Spaces or Projects, is folded or unfolded, from a script so no pointer or focus moves): every row is a new element afterwards
+  P.redraw = async (name) => { await ev("window.__old = __h.row(" + JSON.stringify(name) + "); [...document.querySelectorAll('.sec-toggle')].find((b) => !b.closest('.sb-sec--spaces') && !b.closest('.sb-sec--projects')).click(); true"); await waitFor("__h.row(" + JSON.stringify(name) + ") !== window.__old"); assert.equal(await ev("document.body.contains(window.__old)"), false, "the old row left the page"); };
   P.focused = () => ev("(() => { const a = document.activeElement, r = a.closest && a.closest('.ph'); return { tag: a.tagName, cls: a.className, inRow: r ? (r.querySelector('.ph-t') || {}).textContent : null }; })()");
   return P;
 }
