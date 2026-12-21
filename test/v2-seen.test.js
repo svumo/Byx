@@ -183,6 +183,9 @@ test("settleMs: a finish after background work is Ready only once it has stayed 
   t += 5000; assert.equal(s.observe([quiet], [], true), false); assert.equal(s.isReady("t1"), false, "held"); assert.equal(s.nextDue(), 3000);
   t += 140; s.observe([{ id: "t1", status: "running" }], [], true); assert.equal(s.isReady("t1"), false); assert.equal(s.nextDue(), null, "ran again: nothing waits");
   t += 20000; assert.equal(s.observe([quiet], [], true), true); assert.equal(s.isReady("t1"), true, "that turn had no background work: Ready at once"); assert.equal(s.nextDue(), null);
+  // a foreground sub-agent during the turn is not background work: Ready at once
+  s.observe([{ id: "t1", status: "running" }], ["t1"], true); t += 1000; s.observe([{ id: "t1", status: "running", activity: { subagents: 1, background: 0, monitors: 0 } }], [], true);
+  t += 1000; assert.equal(s.observe([quiet], [], true), true); assert.equal(s.isReady("t1"), true, "a foreground sub-agent in the turn: no hold"); assert.equal(s.nextDue(), null);
   // work again, then a long quiet: Ready after 3 s
   s.observe([{ id: "t1", status: "running" }], ["t1"], true); t += 1000; s.observe([work], [], true); t += 1000; s.observe([quiet], [], true);
   t += 2999; s.observe([quiet], [], true); assert.equal(s.isReady("t1"), false, "not yet");

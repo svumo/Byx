@@ -141,7 +141,7 @@ export function createDoneSound({ storage = defaultStorage(), now = () => Date.n
       for (const t of terms || []) {
         if (!t || t.id == null) continue;
         const id = String(t.id), prev = last.get(id), s = liveStatus(t);      // a chat whose sub-agents or background jobs still run is still running: no ding yet
-        if (activityOf(t)) worked.add(id);
+        if (t.status !== "running" && activityOf(t)) worked.add(id);      // only work that outlives the main turn (a foreground sub-agent during the turn holds nothing)
         if (prev === "running" && STOP.has(s) && !settling.has(id)) settling.set(id, now() + (worked.has(id) && s !== "needs_you" ? settleMs : 0));
         if (!STOP.has(s)) { if (settling.delete(id)) worked.delete(id); continue; }      // it ran again (the next turn right after its last job) or stopped for good: nothing to play
         const due = settling.get(id); if (due === undefined || now() < due) continue;      // not stopped long enough yet (nextDue says when)

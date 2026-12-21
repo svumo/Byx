@@ -45,7 +45,7 @@ export function createSeen({ storage, now = () => Date.now(), settleMs = 0 } = {
       for (const t of terms || []) {
         if (!t || !t.id) continue;
         const id = String(t.id), s = liveStatus(t), prev = last.get(id); live.add(id);      // background work still running: not Ready yet
-        if (activityOf(t)) worked.add(id);
+        if (t.status !== "running" && activityOf(t)) worked.add(id);      // only work that outlives the main turn (a foreground sub-agent during the turn holds nothing)
         if (prev === "running" && (s === "idle" || s === "failed") && !settling.has(id)) settling.set(id, now() + (worked.has(id) ? settleMs : 0));
         if (vis.has(id)) { if (settling.delete(id)) worked.delete(id); data.seen[id] = now(); seenMoved = true; if (ready.delete(id)) changed = true; }
         else if (s === "running" || s === "needs_you" || s === "starting") { if (settling.delete(id)) worked.delete(id); if (ready.delete(id)) changed = true; }      // ran again in the gap: no Ready flash

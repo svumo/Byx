@@ -412,4 +412,8 @@ test("settleMs: a finish after background work dings only once the chat has stay
   await d.observe([T("a", "running")], [], false); clock.t += 5000; await d.observe([work], [], false); clock.t += 5000;
   assert.deepEqual(await d.observe([T("a", "needs_you")], [], false), ["a"], "needs you: at once");
   d.prime([T("a", "running")]); d.prime([quiet]); assert.equal(d.nextDue(), null, "with the sound off nothing is held");
+  // a foreground sub-agent during the turn is not background work: the plain finish dings at once
+  clock.t += 20000; await d.observe([T("a", "running")], [], false);
+  clock.t += 2000; await d.observe([{ id: "a", status: "running", activity: { subagents: 1, background: 0, monitors: 0 } }], [], false);
+  clock.t += 2000; assert.deepEqual(await d.observe([quiet], [], false), ["a"], "a foreground sub-agent in the turn: no hold");
 });
