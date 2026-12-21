@@ -6,10 +6,12 @@
 //                                          (noteFolderPicked; also kept in memory for the page, so a webview with no working localStorage can still start chats)
 //   safeExternal(url)                      the https URL a link may open in the system browser, else "" (the shell checks it again, desktop/src-tauri/src/policy.rs external_url)
 //   openExternal(url, win)                 hands it to the shell's one command for that (open_external); false when it was not sent
-//   setupDone({ cards, accounts, sessions }) set up: a CLI is found and signed in (cliLine state "ready") and a chat exists. New chat then shows one line, not the list
-//   cliSummary(cards, accounts)            that line's words: "Claude Code ready, 2 need sign-in", "Claude Code and Codex ready", "1 not installed"
 //   linksOutside(doc, win)                 Desktop: a click on a link to another site opens it in the system browser (https only) instead of in the app's window, which may not leave
 //                                          the bundled console (the shell's navigation lock refuses it and every new window anyway)
+//   setupDone({ cards, accounts, sessions }) set up: a CLI is found and signed in (cliLine state "ready") and a chat exists. New chat then shows one line, not the list
+//   cliSummary(cards, accounts)            that line's words: "Claude Code ready, 2 need sign-in", "Claude Code and Codex ready", "1 not installed"
+//   rememberSetup(line, store) / setupLine(store)  the last set-up line, kept per browser, so a reload shows it at once instead of "Looking for…" while the engine and
+//                                          the chat list answer ("" forgets it: no CLI was ready)
 
 import { ago } from "./group.js";
 
@@ -141,6 +143,11 @@ export function cliLine(card, accounts = []) {
   const parts = card.found ? [card.bin, card.version || "version not known", n ? n + (n === 1 ? " account" : " accounts") : ""] : [card.bin, "not found"];
   return { title: card.name, sub: parts.filter(Boolean).join(" · "), found: card.found, state };
 }
+
+const SETUP_LINE = "byx.v2.setupLine";
+const pageStore = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+export function rememberSetup(line, store = pageStore()) { try { if (!store) return; if (line) store.setItem(SETUP_LINE, String(line).slice(0, 200)); else store.removeItem(SETUP_LINE); } catch { /* no storage */ } }
+export function setupLine(store = pageStore()) { try { return (store && store.getItem(SETUP_LINE)) || ""; } catch { return ""; } }
 
 /** Set up: at least one CLI found and signed in (cliLine "ready") and at least one chat. New chat then swaps the short list for one line (cliSummary). */
 export function setupDone({ cards = [], accounts = [], sessions = [] } = {}) {
