@@ -226,7 +226,7 @@ test("server: panelTabs is checked strictly, kept per login and read back from t
 test("wiring: the panel, the split windows and Settings get the same prefs; saved on the server like the sidebar, cached for the first paint", () => {
   const app = src("app.js");
   assert.match(app, /createPanel\(\{[^\n]*tabPrefs, actions: panelActions, refreshAttach \}\)/);
-  assert.match(app, /createMux\(\{[^\n]*tabPrefs, actions: panelActions, refreshAttach \}\)/);
+  assert.match(app, /createMux\(\{[^\n]*tabPrefs, actions: panelActions, refreshAttach,/);
   assert.match(app, /panelTabs: \{ tp: tabPrefs, existing:/);
   assert.match(app, /postJson\("\/api\/v2\/settings", \{ panelTabs:/);
   assert.match(app, /s\.panelTabs\) setPanelTabs\(readPanelTabs\(s\.panelTabs\), false\)/, "loaded from the server");

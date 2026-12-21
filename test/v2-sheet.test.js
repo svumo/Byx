@@ -21,7 +21,7 @@ test("below 1100px the panel opens as a fixed slide-over with a scrim and a clos
   assert.match(css, /\.app--sheet \.pn-scrim \{ display: block/); assert.match(css, /\.app--sheet \.panel-x \{ display: inline-flex/);
   assert.match(app, /e\.key === "Escape" && sheet/); assert.match(app, /onClick: \(\) => setSheet\(false\)/);
   assert.match(app, /sheetFor !== r\.id\)\) sheet = false/, "a different chat or page closes it");
-  assert.match(app, /narrowPanel\.matches\) setSheet\(!sheet\); else togglePanel\(\)/, "desktop keeps its remembered toggle");
+  assert.match(app, /narrowPanel\.matches\) setSheet\(!sheet\); else if \(inSplit\(\)\) toggleSplitPanel\(\); else togglePanel\(\)/, "desktop keeps its remembered toggle (the split view its own)");
 });
 
 test("the panel tabs fit the default 340px panel (a narrower one scrolls them): the tab row never overflows the page", () => {
