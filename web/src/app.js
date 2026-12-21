@@ -480,7 +480,7 @@ export function start(root) {
     shownNow = onScreen; publishView();
     if (!sndNow || !sndNow.on) doneSound.prime(seenTerms);
     else doneSound.observe(seenTerms, onScreen, lookedAt, { alsoViewed: sndNow.alsoViewed, canPlay: canPlayNow }).then((ids) => { if (ids.length) playChime(); }, () => {});
-    // a chat that stopped a moment ago dings and shows Ready only once it has stayed stopped (SETTLE_MS): draw again when the next one is due, as no update may come
+    // a chat whose background work just ended dings and shows Ready only once it has stayed stopped (SETTLE_MS): draw again when the next one is due, as no update may come
     const due = [seen.nextDue(), sndNow && sndNow.on ? doneSound.nextDue() : null].filter((d) => d !== null);
     clearTimeout(settleTimer); settleTimer = due.length ? setTimeout(() => render(store.get()), Math.min(...due) + 50) : 0;
     if (st.switching) toasts.prune((id) => { const x = findRemote(st.machines, id); return !!x && x.chat.status === "needs_you" && x.machine.status === "connected" && !onScreen.includes(id); });

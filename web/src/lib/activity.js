@@ -30,7 +30,8 @@ export function activityText(a) {
 export const runningText = (a) => { const t = activityText(a); return "Running" + (t ? " \u00b7 " + t : ""); };
 
 /**
- * How long a chat must stay stopped (no turn, no background work) before the done sound plays or it is "Ready to view" (lib/doneSound.js, lib/seen.js).
+ * How long a chat whose background work just ended must stay stopped before the done sound plays or it is "Ready to view" (lib/doneSound.js, lib/seen.js;
+ * a finish with no background work, and a question, are told at once).
  * The next turn often starts a moment after the last background job ends (a median of about 0.14 s in real session files), so a status read in that gap
  * would ding twice or flash Ready. Build choice: 3 s, the same as the hold on the server's Finished notice (src/terminals/bridge/status.ts).
  */

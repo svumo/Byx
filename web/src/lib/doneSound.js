@@ -1,7 +1,7 @@
 // "Done sound": an optional chime in the open Byx window when a chat stops working (running -> idle, needs_you or failed). Off by default, kept per device.
 // Pure apart from the storage it is given (localStorage in the page); the chime itself is lib/chime.js. One shared instance for the page (app.js render()).
 // Same family as lib/seen.js: it watches the terminal summaries ({ id, status }) and remembers each chat's last status in memory.
-import { liveStatus, SETTLE_MS } from "./activity.js";
+import { activityOf, liveStatus, SETTLE_MS } from "./activity.js";
 
 const PREFS_KEY = "byx.v2.doneSound";
 const CLAIM = "byx.v2.dingClaim:", VIEW = "byx.v2.dingView:";      // lock names (Web Locks); an older build also kept entries under these names in storage
@@ -45,7 +45,8 @@ export const sharedSoundPrefs = () => shared || (shared = createSoundPrefs());
 
 /**
  * createDoneSound({ storage, now, claimMaxMs, gapMs, settleMs, locks, wait, trace }) -> { path, prime(terms), viewing(ids), observe(terms, onScreenIds, viewing, { alsoViewed, canPlay }) -> Promise<ids[]>, nextDue() }
- *  settleMs: a chat plays only once it has stayed stopped that long (lib/activity.js SETTLE_MS in the page; 0 plays at once).
+ *  settleMs: a chat whose background work was seen since its last finish plays only once it has stayed idle (or failed) that long, as the end note usually
+ *  starts the next turn (lib/activity.js SETTLE_MS in the page; 0 plays at once). A finish with no background work, and a question (needs_you), play at once.
  *  prime(terms): note every chat's status and return nothing (used while the setting is off, so turning it on does not ding for older changes).
  *  observe(...): the ids of chats seen going running -> idle, needs_you or failed since the last call (a promise: the cross-tab checks below take a moment). The caller plays at most one chime for the whole list.
  *   A chat seen for the first time never counts. viewing = the page is visible and the window has focus: a chat on screen then stays quiet unless alsoViewed.
@@ -66,7 +67,7 @@ export const sharedSoundPrefs = () => shared || (shared = createSoundPrefs());
  */
 export function createDoneSound({ storage = defaultStorage(), now = () => Date.now(), claimMaxMs = 3600000, gapMs = 1500, settleMs = 0, locks = defaultLocks(), trace = null, wait = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t && t.unref) t.unref(); }) } = {}) {
   const last = new Map(), holds = new Map(), shown = new Map(), me = Math.random().toString(36).slice(2, 8);
-  const settling = new Map();      // chat id -> when it was first seen stopped after running: it plays once it has stayed stopped for settleMs
+  const settling = new Map(), worked = new Set();      // settling: chat id -> when its finish may play; worked: chats whose background work was seen since their last finish
   const path = locks ? "locks" : "none";
   let lastDing = -Infinity, pending = null;      // pending: the finishes of the check that is running now
   const note = (ev, o) => { if (trace) { try { trace({ at: now(), tab: me, ev, ...o }); } catch { /* a trace must not break the sound */ } } };
@@ -78,6 +79,7 @@ export function createDoneSound({ storage = defaultStorage(), now = () => Date.n
     for (const t of terms || []) if (t && t.id != null) { const id = String(t.id), st = liveStatus(t); live.add(id); last.set(id, st); if (st === "running") letGo(id); }
     for (const id of [...last.keys()]) if (!live.has(id)) { last.delete(id); letGo(id); }
     for (const id of [...settling.keys()]) if (!live.has(id)) settling.delete(id);
+    for (const id of [...worked]) if (!live.has(id)) worked.delete(id);
   };
   const keys = (prefix) => { const out = []; if (!storage || !storage.key || typeof storage.length !== "number") return out; for (let i = 0; i < storage.length; i++) { const k = storage.key(i); if (k && k.startsWith(prefix)) out.push(k); } return out; };
   if (storage) { try { for (const k of [...keys(CLAIM), ...keys(VIEW)]) storage.removeItem(k); } catch { /* storage off: nothing to clean */ } }      // entries of older builds (the storage claim and the storage heartbeat are gone)
@@ -120,9 +122,9 @@ export function createDoneSound({ storage = defaultStorage(), now = () => Date.n
   }
   return {
     path,
-    prime(terms) { settling.clear(); remember(terms); },
+    prime(terms) { settling.clear(); worked.clear(); remember(terms); },
     /** ms until the next held finish has stayed stopped for settleMs (the page draws again then), or null when none waits. */
-    nextDue() { let m = null; for (const at of settling.values()) { const d = Math.max(0, at + settleMs - now()); if (m === null || d < m) m = d; } return m; },
+    nextDue() { let m = null; for (const due of settling.values()) { const d = Math.max(0, due - now()); if (m === null || d < m) m = d; } return m; },
     viewing(ids) {
       if (!locks) return;
       const want = new Set((ids || []).map(String));
@@ -139,10 +141,11 @@ export function createDoneSound({ storage = defaultStorage(), now = () => Date.n
       for (const t of terms || []) {
         if (!t || t.id == null) continue;
         const id = String(t.id), prev = last.get(id), s = liveStatus(t);      // a chat whose sub-agents or background jobs still run is still running: no ding yet
-        if (prev === "running" && STOP.has(s) && !settling.has(id)) settling.set(id, now());
-        if (!STOP.has(s)) { settling.delete(id); continue; }      // it ran again (the next turn right after its last job) or stopped for good: nothing to play
-        const since = settling.get(id); if (since === undefined || now() - since < settleMs) continue;      // not stopped long enough yet (nextDue says when)
-        settling.delete(id);
+        if (activityOf(t)) worked.add(id);
+        if (prev === "running" && STOP.has(s) && !settling.has(id)) settling.set(id, now() + (worked.has(id) && s !== "needs_you" ? settleMs : 0));
+        if (!STOP.has(s)) { if (settling.delete(id)) worked.delete(id); continue; }      // it ran again (the next turn right after its last job) or stopped for good: nothing to play
+        const due = settling.get(id); if (due === undefined || now() < due) continue;      // not stopped long enough yet (nextDue says when)
+        settling.delete(id); worked.delete(id);
         const c = { id, status: t.status, turn: turnKey(t), alsoViewed: !!alsoViewed };
         if (!alsoViewed && viewing && screen.has(id)) looked.push(c);      // this tab shows it to someone: quiet here
         else found.push(c);
