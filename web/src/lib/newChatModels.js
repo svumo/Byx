@@ -1,9 +1,12 @@
 // The new-chat screen's model choices, folder rule, start tracking and the `v2_term_create` message it sends (pure, unit-tested in node).
 // A new chat is a Claude Code terminal (a Claude account takes Claude Code's own aliases: sonnet, fable, opus, haiku), a GitHub Copilot CLI terminal, an OpenAI Codex CLI terminal (Auto = the model in its own config),
 // or a Claude Code terminal pointed at a provider added in Settings (which takes that provider's own model names, passed to `claude --model` as they are).
+// Also what the screen shows under the composer: the Open chats button (openChatsTarget), the pick-up list (pickUpChats, pickUpBeside) and the chip row (contextChips).
 
 import { accountModelList } from "./accounts.js";
 import { statusOf, sessionTitle, sessionProject, baseName, relTime } from "./group.js";
+import { isMulti, chatOf } from "./mux.js";
+import { tabsOf } from "./phoneTabs.js";
 
 export const MODELS = {
   claude: [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.1"], ["opus", "Opus 5.5"], ["haiku", "Haiku"]],
@@ -110,6 +113,38 @@ export function pickUpChats(sessions, { projects = [], max = PICKUP_MAX, now = D
       const p = sessionProject(s, projects), at = lastOf(s);
       return { id: s.id, title: sessionTitle(s), sub: [p ? p.name : baseName(s.cwd) || "Default folder", s.acc || "", at ? relTime(at, now) : ""].filter(Boolean).join(" · "), pill: PICKUP[st][1], word: PICKUP[st][2], status: st };
     });
+}
+
+/**
+ * The "Open chats" button above the pick-up list: back to the chat tabs that are open. mux: the split view (lib/mux.js, st.mux); last: the last chat shown (app.js keeps it in localStorage); sessions: the chat rows.
+ * open: with a split, its tabs (lib/phoneTabs.js tabsOf, the phone reads the same) that are still chats; without one, the last chat if it still exists.
+ * id: the focused open chat, else the first open one; with none open, the newest chat that is running or needs you. null when there is nowhere to go.
+ * running: the chats running now (all of them). label: "Open chats (3 running)", "Open chats (2 open)" with none running; "Open chat (1 running)" / "Open chat" only
+ * when one chat is open (or targeted) and at most one runs.
+ * loaded: false while the chat list has not arrived yet (a phone opening the page): the saved tabs and last chat are trusted as they are, so the button shows at once
+ * (no running count yet); it is checked against the real list as soon as that arrives.
+ * -> null | { id, open: [ids], running, label }
+ */
+export function openChatsTarget({ mux = null, last = "", sessions = [], loaded = true } = {}) {
+  if (!loaded) sessions = [...(mux && isMulti(mux) ? tabsOf(mux, "").map((t) => t.id) : []), ...(last ? [last] : [])].map((id) => ({ id }));
+  const rows = (sessions || []).filter((s) => s && s.id), live = new Set(rows.map((s) => s.id));
+  const open = mux && isMulti(mux) ? tabsOf(mux, "").map((t) => t.id).filter((id) => live.has(id)) : last && live.has(last) ? [last] : [];
+  const focus = mux && mux.focus ? chatOf(mux.focus) : "";
+  let id = open.includes(focus) ? focus : open[0] || "";
+  if (!id) { const busy = rows.filter((s) => { const st = statusOf(s); return st === "running" || st === "needs"; }).sort((a, b) => lastOf(b) - lastOf(a))[0]; id = busy ? busy.id : ""; }
+  if (!id) return null;
+  const running = rows.filter((s) => statusOf(s) === "running").length, n = Math.max(open.length, 1);
+  const word = n > 1 || running > 1 ? "Open chats" : "Open chat";      // never "Open chat (3 running)"
+  return { id, open, running, label: running ? word + " (" + running + " running)" : n > 1 ? word + " (" + n + " open)" : word };
+}
+
+/** The pick-up list beside the Open chats button: at most this many rows (build choice: 3). */
+export const PICKUP_BESIDE = 3;
+/** The pick-up rows with the button showing (target not null): without the chat the button opens and the tabs it brings back (target.open), then at most 3. */
+export function pickUpBeside(rows, target) {
+  if (!target) return rows || [];
+  const skip = new Set([target.id, ...(target.open || [])]);
+  return (rows || []).filter((r) => r && !skip.has(r.id)).slice(0, PICKUP_BESIDE);
 }
 
 /** The line under the chips while Desktop's first chat still needs its folder picked. */

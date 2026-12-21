@@ -43,7 +43,8 @@ export const viewContext = (/** @type {any} */ c) => c;
 export function createTermView({ ws, bus, getState, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, setStats = () => {}, compact = false, onSplit = null, panelOpen = () => false,
   net = localNet, readOnly = () => "", accounts = null, lead = null, attachSheet = true, zoomKey = (id) => id }) {
   let wantTerm = false, curId = null, tab = "chat", opened = false, flashTimer = 0, moreBusy = false, wantLimit = 300;      // wantLimit: how far back the person has paged (kept across a reconnect)
-  const narrow = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };    // phone layout: one slim header row, the Chat/Terminal switch inside it, one row of chips under the composer
+  const narrow = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };    // narrow layout: one slim header row, one row of chips under the composer
+  const phone = window.matchMedia ? window.matchMedia("(max-width: 599px)") : { matches: false };     // a phone (the phone chat tabs' width): the header row holds the Chat/Terminal switch as icons and a ... menu; 600-899 px keeps the strip under the row
   const who = (s) => toolWord(accountKind((s && s.account) || ""));      // "Claude", "Copilot" or "Codex": the tool this chat runs, for every sentence that names it
   const queue = createFollowQueue();   // follow-ups typed while Claude works
   let doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" };
@@ -69,8 +70,8 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const flashEl = h("div", { class: "tflash", role: "status", hidden: true });
   const needsHost = h("div", { class: "tneeds-host" }), queueHost = h("div", { class: "tqueue-host" }), notesHost = h("div", { class: "tnotes-host", "aria-label": "Attachment changes" });
   const dock = h("div", { class: "dock" }, h("div", { class: "dock-in" }, needsHost, notesHost, flashEl, queueHost, composer.el));
-  // Chat | Terminal is a tab list (spec 5.6.5): arrows move and switch, Home/End jump. On a desktop it is the strip under the header (spec 6.3).
-  const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", tabs: true, label: "Chat or Terminal", controls: (v) => uid + "-" + v, onChange: (v) => setTab(v) });
+  // Chat | Terminal is a tab list (spec 5.6.5): arrows move and switch, Home/End jump. On a desktop and from 600 to 899 px it is the strip under the header (spec 6.3, 6.14); under 600 px it sits in the header row as icons.
+  const tabs = segmented({ options: [{ value: "chat", label: "Chat", icon: "chat" }, { value: "term", label: "Terminal", icon: "term" }], value: "chat", tabs: true, label: "Chat or Terminal", controls: (v) => uid + "-" + v, onChange: (v) => setTab(v) });
   const tabsBar = h("div", { class: "ctabs", hidden: true });
   const el = h("section", { class: "chat tchat", tabindex: "-1", "aria-label": "Terminal chat" }, head, tabsBar, lead, banners, body, dock);      // banners under the Chat | Terminal strip, over the transcript (spec 6.3)
   composer.dropOn(chatPane);      // files dropped anywhere on the conversation are attached to the message (the box lights up)
@@ -176,7 +177,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (which === "chat") paintZoom(); else raw.setScale(next);
     const inHead = head.contains(document.activeElement);
     draw(getState());      // the header's N% chip
-    const again = inHead ? head.querySelector(".chd-zoom") : null;      // the header was rebuilt under the focus: it goes to the new Zoom button
+    const again = inHead ? head.querySelector(".chd-zoom, .chd-more") : null;      // the header was rebuilt under the focus: it goes to the new Zoom button (a phone: the ... menu that holds zoom)
     if (again) again.focus();
   }
   const onScreen = () => { if (!curId || !document.body.contains(el)) return false; for (let n = el; n && n !== document.body; n = n.parentNode) if (n.hidden) return false; return true; };
@@ -189,7 +190,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     wheelAt = now; doZoom(a);
   }, { capture: true, passive: false });
 
-  const ctx = viewContext({ ws, getState, nav, narrow, readOnly, accounts, compact, queue, who, summary, changed, flash, call, errText, setTab,
+  const ctx = viewContext({ ws, getState, nav, narrow, phone, readOnly, accounts, compact, queue, who, summary, changed, flash, call, errText, setTab,
     planFb: () => planFb, setPlanFb: (x) => { planFb = x; draw(getState()); if (x) composer.focus(); },
     zoomLevel: () => zoom[zoomTab()], zoomTab, doZoom,
     id: () => curId, tab: () => tab, doc: () => doc, lastErr: () => lastErr, redraw: () => draw(getState()), drawQueue: () => followUps.draw() });
@@ -199,7 +200,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const chips = createTermChips(ctx, { composer });
   const needs = createTermNeeds(ctx, { needsHost });
   const followUps = createFollowUps(ctx, { queueHost });
-  if (narrow.addEventListener) narrow.addEventListener("change", () => { if (curId) draw(getState()); });
+  for (const mq of compact ? [narrow] : [narrow, phone]) if (mq.addEventListener) mq.addEventListener("change", () => { if (curId) draw(getState()); });
 
   function setTab(v) {
     tab = v; tabs.setValue(v); chatPane.hidden = v !== "chat"; rawPane.hidden = v !== "term"; dock.hidden = v !== "chat";

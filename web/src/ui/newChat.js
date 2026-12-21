@@ -1,7 +1,11 @@
 // New chat (spec 6.2, concept #new / #firstrun): the page header, the hero (the 46 px lockup and "What should <project> work on?"), the full composer with
 // Agent | Plan, model and account on it, and the chip row under it: where it runs, the folder, worktree, permissions (lib/newChatModels.js contextChips).
-// Below: "Pick up where you left off" (running / needs you / ready, at most 5: pickUpChats) and the CLIs (ui/firstRun.js): on Byx Desktop the three cards
-// while this computer has no chats yet, then a short list; on a Server's console always the short list, "CLIs on this Server". A new chat is always a Claude Code terminal: Start sends
+// Below: "Open chats (N running)" (lib/newChatModels.js openChatsTarget), a link straight back to the open chat tabs (the split view, st.mux, or the last chat; with
+// none open, the newest chat running or needing you), shown whenever it has somewhere to go and not on the first run. Until the chat list arrives it shows from the saved
+// tabs and last chat (no running count yet). Then "Pick up where you left off" (running / needs you / ready, at most 5: pickUpChats; beside the button it leaves out the
+// chats the button opens and shows at most 3: pickUpBeside, build choice). Then the CLIs (ui/firstRun.js): on Byx Desktop the three cards while this computer has no
+// chats yet, then a short list; on a Server's console always the short list, "CLIs on this Server"; once set up (a CLI signed in and a chat exists) one line with a
+// Settings link, remembered per browser so a reload shows it at once. A new chat is always a Claude Code terminal: Start sends
 // `v2_term_create` (account, folder, model, mode and the first message in one go) and opens the terminal chat it answers with.
 // Plan mode starts the terminal in plan mode. The model choices and the message shape live in lib/newChatModels.js.
 import { h, clear, put } from "../lib/dom.js";
@@ -13,7 +17,7 @@ import { lockup, byxText } from "../lib/brand.js";
 import { startableAccounts, accountColor, accountOrDefault, baseName, projectOf } from "../lib/group.js";
 import { modelKind } from "../lib/accounts.js";
 import { LOCAL_ID, whereOptions, machineOf, startRefusal, switchingAvailable } from "../lib/machines.js";
-import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker, pickUpChats, contextChips, PICK_FIRST } from "../lib/newChatModels.js";
+import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker, pickUpChats, contextChips, PICK_FIRST, openChatsTarget, pickUpBeside } from "../lib/newChatModels.js";
 import { transportMode } from "../lib/transport.js";
 import { postJson } from "../lib/socket.js";
 import { readSpaces, moveChat, chatKey } from "../lib/spaces.js";
@@ -79,14 +83,15 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   const noteLine = h("p", { class: "nc-pick", role: "status" });      // "That Server is no longer linked, so this chat starts on This computer in the default folder."
   const msg = h("div", { class: "hero-msg", role: "status" });
   const pickUp = h("section", { class: "recent nc-pickup", "aria-label": "Pick up where you left off" });
+  const openRow = h("div", { class: "nc-open-row" });      // "Open chats (N running)": back to the open chat tabs (drawOpen)
   // Byx Desktop only (lib/firstRun.js): the CLI cards and accounts under the composer, and the first chat needs a folder picked on purpose.
   // A Server's console keeps its default folder and shows only the short list of the Server's own CLIs.
   const desktop = firstRunOn(transportMode());
-  const firstRun = createFirstRun({ nav, onProjects, where: desktop ? "this computer" : "this Server", compact: () => !desktop || !firstRunNow(getState()) });
+  const firstRun = createFirstRun({ nav, onProjects, where: desktop ? "this computer" : "this Server", compact: () => !desktop || !firstRunNow(getState()), chats: () => chatsOf(getState()), loaded: () => { const st = getState(); return !st || st.termsLoaded !== false; } });
   const ncBody = h("div", { class: "nc-body" });
   composer.dropOn(ncBody);      // files dropped anywhere on the page are attached to the first message
   const el = h("section", { class: "newchat", "aria-label": "New chat" }, topbar({ title: "New chat" }), put(ncBody,
-    h("div", { class: "hero" }, lockup(46), title, h("div", { class: "nc-comp" }, composer.el, ctxRow, pickLine, noteLine, msg)), pickUp, firstRun.el));
+    h("div", { class: "hero" }, lockup(46), title, h("div", { class: "nc-comp" }, composer.el, ctxRow, pickLine, noteLine, msg)), openRow, pickUp, firstRun.el));
 
   function flash(kind, text) { msg.className = "hero-msg " + kind; msg.textContent = text; }
 
@@ -248,6 +253,14 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     pickUp.append(sec("Pick up where you left off"), card(rows.map((r) => h("a", { class: "li nc-pu", href: "#/sessions/" + encodeURIComponent(r.id) },
       h("div", { class: "li-t" }, h("b", null, r.title), h("small", null, r.sub)), pill(r.pill, r.word))), { list: true }));
   }
+  // The Open chats button: a plain link to the chat; app.js keeps the split view, so its tabs (or the phone's chat tabs) show around it. Before the chat list arrives it
+  // is built from the saved tabs and last chat (loaded: false), and checked against the real list once that arrives.
+  const targetOf = (st) => (firstRunNow(st) ? null : openChatsTarget({ mux: st.mux, last: ls.get("byx.v2.last", ""), sessions: chatsOf(st), loaded: st.termsLoaded !== false }));
+  function drawOpen(t) {
+    clear(openRow); openRow.hidden = !t;
+    if (t) openRow.append(h("a", { class: "btn btn--primary nc-open", href: "#/sessions/" + encodeURIComponent(t.id) }, t.label));
+  }
+  const pickUpRows = (st, t) => pickUpBeside(pickUpChats(chatsOf(st), { projects: st.projects, max: t ? Infinity : undefined }), t);      // beside the button: cut after the open chats are left out
   function pickFolder() {
     const st = getState();
     // A repo outside every project folder typed in the sheet: remembered on the server as an extra project (Settings › Project folders), then picked as its path
@@ -259,7 +272,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     };
     openFolderPicker({ projects: st.projects, projectsOnly: true, onAdd, current: folderIssue(project, st.projects) ? "" : project, onPick: (p) => { project = p; ls.set("byx.v2.project", p); noteFolderPicked(store()); flash("", ""); redraw(); composer.focus(); } });
   }
-  function redraw() { lastSig = ""; const st = getState(); drawTitle(st); drawChips(); drawCtx(st); drawPickUp(pickUpChats(chatsOf(st), { projects: st.projects })); }
+  function redraw() { lastSig = ""; const st = getState(), t = targetOf(st); drawTitle(st); drawChips(); drawCtx(st); drawOpen(t); drawPickUp(pickUpRows(st, t)); }
   function drawTitle(st) {
     const proj = projectOf(project, st.projects);
     title.replaceChildren(...byxText("What should " + (proj ? proj.name : project ? baseName(project) : "Byx") + " work on?"));      // every Byx in the font, including a project that has the name in it
@@ -283,14 +296,14 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
       settleLink(st);
       if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");
-      const rows = pickUpChats(chatsOf(st), { projects: st.projects });
+      const target = targetOf(st), rows = pickUpRows(st, target);
       const rn = remoteNow(st).c;      // a Linked Server's list arriving (or its accounts changing) redraws the chips
       const rsig = rn ? rn.state + ":" + (rn.state === "ready" ? rn.names.join(",") + ":" + rn.modes.map((x) => x.value).join(",") + ":" + rn.account + "/" + rn.model + "/" + rn.permission : "") : "";
       const sig = [key, project, account, mode, modelId(), rsig, startableAccounts().length, st.projects.length, folderNeeded(transportMode(), store()), where, unlinkedNote, spaceNow(st), spacesOf(st).map((x) => x.id + ":" + x.name).join(","), remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
-        firstRunNow(st), rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
+        firstRunNow(st), st.termsLoaded !== false, chatsOf(st).length > 0, target ? target.id + ":" + target.label : "", rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
       if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table; the cards turn into the short list once there is a chat
       if (sig === lastSig) return;               // nothing this screen shows changed: don't rebuild (keeps open menus anchored)
-      lastSig = sig; drawTitle(st); drawChips(); drawCtx(st); drawPickUp(rows);
+      lastSig = sig; drawTitle(st); drawChips(); drawCtx(st); drawOpen(target); drawPickUp(rows);
     },
     focus: () => composer.focus(),
     nav,

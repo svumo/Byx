@@ -71,7 +71,16 @@ export function readMux(raw) {
   const preview = typeof v.preview === "string" && (open.includes(v.preview) || (!open.length && isChatId(v.preview))) ? v.preview : "";
   return { ids, groups, focus: ids.includes(v.focus) ? v.focus : ids[0] || "", tree, tabs, preview };
 }
-export const saveMux = (m) => JSON.stringify({ ids: m.ids, groups: groupsOf(m).map((g) => ({ u: g.u, chats: g.chats, active: g.active })), focus: m.focus, tree: m.tree ? layoutOf(m) : null, tabs: m.tabs, preview: m.preview || "" });
+const savedOf = (m) => ({ ids: m.ids, groups: groupsOf(m).map((g) => ({ u: g.u, chats: g.chats, active: g.active })), focus: m.focus, tree: m.tree ? layoutOf(m) : null, tabs: m.tabs, preview: m.preview || "" });
+export const saveMux = (m) => JSON.stringify(savedOf(m));
+// What several browsers of one login share (lib/tabsSync.js): the saved state without the window sizes, which stay per browser.
+const unsized = (n) => (n && typeof n === "object" && Array.isArray(n.k) ? { d: n.d, k: n.k.map(unsized) } : n);
+export const shareMux = (m) => { const v = savedOf(m); return JSON.stringify({ ...v, tree: unsized(v.tree) }); };
+/** The shared text from another browser -> a state; if its windows are laid out the way ours already are, our own sizes are kept. */
+export function adoptShared(local, raw) {
+  const next = readMux(raw);
+  return local && local.tree && next.tree && JSON.stringify(unsized(layoutOf(local))) === JSON.stringify(unsized(layoutOf(next))) ? { ...next, tree: local.tree } : next;
+}
 
 /** The split view is showing: two or more windows, or one window with two or more chats behind tabs. */
 export function isMulti(m) { if (!m) return false; const gs = groupsOf(m); return gs.length >= 2 || (gs.length === 1 && gs[0].chats.length >= 2); }

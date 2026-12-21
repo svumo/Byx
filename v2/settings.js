@@ -77,6 +77,19 @@ function validatePanelTabs(v) {
 
 const loginKey = (login) => String(login || "").toLowerCase().replace(/[^\w.@+-]/g, "_").slice(0, 120) || "local";
 
+// The open chat tabs (web/src/lib/mux.js saveMux, the split view the phone's tab row reads too), shared by every browser of this login so phone and desktop match.
+// Sent whole: { mux: the saved JSON, cid: the page that sent it (so it ignores its own echo) }; the server stamps at.
+const TABS_MAX = 16384;
+function validateTabs(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "tabs must be an object" };
+  for (const k of Object.keys(v)) if (k !== "mux" && k !== "cid" && k !== "at") return { ok: false, error: "unknown tabs setting: " + String(k).slice(0, 40) };
+  if (typeof v.mux !== "string" || v.mux.length > TABS_MAX) return { ok: false, error: "tabs.mux must be a string of at most " + TABS_MAX + " characters" };
+  let o; try { o = JSON.parse(v.mux); } catch { return { ok: false, error: "tabs.mux must be JSON" }; }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return { ok: false, error: "tabs.mux must be a JSON object" };
+  if (v.cid !== undefined && (typeof v.cid !== "string" || !/^[\w-]{1,40}$/.test(v.cid))) return { ok: false, error: "tabs.cid must be a short id" };
+  return { ok: true, value: { mux: v.mux, cid: v.cid || "", ...(Number.isFinite(v.at) ? { at: v.at } : {}) } };
+}
+
 // Strict: only known keys, exact value shapes. -> { ok: true, value } | { ok: false, error }
 function validate(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return { ok: false, error: "settings must be an object" };
@@ -85,6 +98,7 @@ function validate(patch) {
     if (k === "sidebar") { const r = validateSidebar(v); if (!r.ok) return r; value.sidebar = r.value; }
     else if (k === "notify") { const r = validateNotify(v); if (!r.ok) return r; value.notify = r.value; }
     else if (k === "panelTabs") { const r = validatePanelTabs(v); if (!r.ok) return r; value.panelTabs = r.value; }
+    else if (k === "tabs") { const r = validateTabs(v); if (!r.ok) return r; value.tabs = r.value; }
     else if (k === "accent") { if (typeof v !== "string" || !HEX.test(v)) return { ok: false, error: "accent must be a #rrggbb colour" }; value.accent = v.toLowerCase(); }
     else if (ENUMS[k]) { if (!ENUMS[k].includes(v)) return { ok: false, error: k + " must be one of " + ENUMS[k].join(", ") }; value[k] = v; }
     else return { ok: false, error: "unknown setting: " + String(k).slice(0, 40) };
@@ -101,7 +115,7 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
   } catch (e) { if (e.code !== "ENOENT") log("settings: could not read " + file + ": " + e.message); }
   function pick(v) {            // keep only values that still validate, so a hand-edited file cannot inject anything
     const out = {}; if (!v || typeof v !== "object") return out;
-    for (const k of ["accent", "theme", "density", "notify", "sidebar", "panelTabs"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
+    for (const k of ["accent", "theme", "density", "notify", "sidebar", "panelTabs", "tabs"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
     if (Number.isFinite(v.updatedAt)) out.updatedAt = v.updatedAt;
     return out;
   }
@@ -114,6 +128,7 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
     all[k] = { ...old, ...r.value, updatedAt: now() };
     if (r.value.sidebar) all[k].sidebar = { ...(old.sidebar || {}), ...r.value.sidebar };      // one list can change without the other
     if (r.value.notify) all[k].notify = { ...(old.notify || {}), ...r.value.notify };      // a subset changes only those switches
+    if (r.value.tabs) all[k].tabs = { mux: r.value.tabs.mux, cid: r.value.tabs.cid, at: Math.max(now(), ((old.tabs && old.tabs.at) || 0) + 1) };      // the server's clock orders the changes
     save();
     return { ok: true, settings: get(login) };
   }

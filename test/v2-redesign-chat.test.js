@@ -18,9 +18,9 @@ const text = (el) => gate.visibleText(el);
 const all = (el, sel) => el.querySelectorAll(sel);
 
 /** A chat view context like termView.js gives its parts. */
-function ctx(sum, { narrow = false, opens = [] } = {}) {
+function ctx(sum, { narrow = false, phone = false, opens = [] } = {}) {
   let s = sum;
-  return { set: (x) => { s = x; }, v: { doc: () => ({ stats: { pct: 40, tokens: 80000, window: 200000, usd: 1.5, aic: 1.5 }, items: [] }), changed: () => true, narrow: { matches: narrow },
+  return { set: (x) => { s = x; }, v: { doc: () => ({ stats: { pct: 40, tokens: 80000, window: 200000, usd: 1.5, aic: 1.5 }, items: [] }), changed: () => true, narrow: { matches: narrow || phone }, phone: { matches: phone },
     summary: () => s, who: () => "Claude", id: () => "t1", queue: { size: () => 0, pause() {} }, call: async () => null, flash() {}, zoomLevel: () => 1, zoomTab: () => "chat", doZoom() {},
     carry: { open: (anchor, x) => opens.push([anchor, x]) } } };
 }
@@ -75,27 +75,42 @@ test("desktop header: the pane toggle says Hide details while the panel shows; a
   assert.equal(head.querySelector(".chd-acct"), null); assert.ok(all(head, ".tag").some((x) => text(x) === "account unknown"));
 });
 
-test("a phone puts the Chat | Terminal switch in the strip under the header row (R13, spec 6.14); the account chip is under the composer", async (t) => {
-  const phone = await header(t, { ...SUM, status: "running" }, { narrow: true });
-  assert.equal(phone.tabsBar.hidden, false); assert.equal(all(phone.tabsBar, "[role=tablist]").length, 1); assert.equal(all(phone.head, "[role=tablist]").length, 0); assert.ok(!phone.head.classList.contains("chd"));
+test("a phone puts the Chat | Terminal switch in its one header row (the strip under it is gone, so the chat starts higher); the account chip is under the composer", async (t) => {
+  const phone = await header(t, { ...SUM, status: "running" }, { phone: true });
+  assert.equal(phone.tabsBar.hidden, true); assert.equal(all(phone.head, "[role=tablist]").length, 1); assert.ok(!phone.head.classList.contains("chd")); assert.ok(phone.head.classList.contains("chd-phone"));
+  assert.ok(phone.head.querySelector(".chd-more"), "zoom and details are in the ... menu");
   assert.equal(phone.head.querySelector(".chd-acct"), null, "a phone has the account chip under the composer");
+});
+test("600 to 899 px keeps the strip under the header row: words, not icons; zoom and the details button in the row, no ... menu", async (t) => {
+  const mid = await header(t, { ...SUM, status: "running" }, { narrow: true });
+  assert.equal(mid.tabsBar.hidden, false); assert.equal(all(mid.tabsBar, "[role=tablist]").length, 1); assert.equal(all(mid.head, "[role=tablist]").length, 0);
+  assert.ok(!mid.head.classList.contains("chd-phone"), "no phone row: the switch's icons stay hidden (chat.css)"); assert.ok(!mid.head.classList.contains("chd"));
+  assert.ok(mid.head.querySelector(".chd-zoom"), "the Zoom button"); assert.equal(mid.head.querySelector(".chd-more"), null, "no ... menu");
+  assert.ok(all(mid.head, "button").some((b) => b.getAttribute("title") === "Details and files"), "the details button");
+  assert.ok(mid.head.querySelector(".btn--stop"), "Stop while running");
 });
 test("a split window keeps the Chat | Terminal switch in its slim header row", async (t) => {
   const mux = await header(t, { ...SUM, status: "running" }, { compact: true });
   assert.equal(mux.tabsBar.hidden, true); assert.equal(all(mux.head, "[role=tablist]").length, 1);
 });
 
-test("the header's Zoom button and N% chip: no chip at 100%, a chip that resets while zoomed, in every layout", async (t) => {
+test("the header's Zoom button and N% chip: no chip at 100%, a chip that resets while zoomed; a phone's ... menu says the level instead (no chip in its one row)", async (t) => {
   const restore = dom.install(); t.after(restore);
   const { createTermHead } = await imp("ui/termHead.js");
-  for (const [name, o] of [["desktop", {}], ["phone", { narrow: true }], ["split window", { compact: true }]]) {
+  for (const [name, o] of [["desktop", {}], ["600-899 px", { narrow: true }], ["phone", { phone: true }], ["split window", { compact: true }]]) {
     let level = 1; const did = [];
     const c = ctx(SUM, o); c.v.zoomLevel = () => level; c.v.doZoom = (a) => did.push(a);
     const head = document.createElement("header"), hd = createTermHead(c.v, { head, tabs: document.createElement("div"), tabsBar: document.createElement("div"), compact: !!o.compact, onTogglePanel() {}, onSplit() {} });
     hd.draw(SUM);
-    assert.equal(head.querySelector(".chd-zoom").getAttribute("aria-label"), "Zoom the Chat tab", name);
+    if (o.phone) assert.equal(head.querySelector(".chd-more").getAttribute("aria-label"), "More: zoom and details", name);      // a phone: zoom is in the ... menu
+    else assert.equal(head.querySelector(".chd-zoom").getAttribute("aria-label"), "Zoom the Chat tab", name);
     assert.equal(head.querySelector(".chd-zoomchip"), null, name + ": no chip at 100%");
     level = 1.3; hd.draw(SUM);
+    if (o.phone) {
+      assert.equal(head.querySelector(".chd-zoomchip"), null, "phone: no chip, it squeezed the title at 360-390 px with Stop");
+      const more = head.querySelector(".chd-more"); assert.equal(more.getAttribute("aria-label"), "More: zoom (130%) and details"); assert.ok(more.classList.contains("on"), "the ... button is marked while zoomed");
+      continue;
+    }
     const chip = head.querySelector(".chd-zoomchip");
     assert.equal(text(chip), "130%", name); assert.equal(chip.getAttribute("aria-label"), "Zoom 130%, click to reset to 100%");
     chip.click(); assert.deepEqual(did, ["reset"], name);
@@ -143,7 +158,7 @@ test("Chat | Terminal tab list: tab roles, arrows switch and move focus, Home / 
   dom.key(document.activeElement, "ArrowLeft"); assert.deepEqual(seen, ["term", "chat", "term", "chat"]);
   // the chat view builds its switch as that tab list, points it at its panes and puts it in the strip under the header
   const tv = src("ui/termView.js");
-  assert.match(tv, /segmented\(\{ options: \[\{ value: "chat", label: "Chat" \}, \{ value: "term", label: "Terminal" \}\], value: "chat", tabs: true,/);
+  assert.match(tv, /segmented\(\{ options: \[\{ value: "chat", label: "Chat", icon: "chat" \}, \{ value: "term", label: "Terminal", icon: "term" \}\], value: "chat", tabs: true,/);
   assert.match(tv, /role: "tabpanel"/); assert.match(tv, /class: "ctabs"/);
 });
 

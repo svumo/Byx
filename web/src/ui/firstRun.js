@@ -5,6 +5,9 @@
 //     folders already on the computer that are not accounts yet (~/.claude-<name> and the like, GET /api/v2/logins found) with Add for each; Check again with "Checked just now."
 //   - After that (compact): the short "CLIs on this computer" list, one row per CLI: version and accounts, then Ready (signed in), Sign in (to Settings › Accounts), or
 //     for a missing one How to install, which opens the same command in place. Shown again after New chat was left (reopen), it asks the engine and the account table again.
+//   - Set up (lib/firstRun.js setupDone: a CLI found and signed in, and a chat exists): no list, one line instead, "CLIs: Claude Code ready, 2 need sign-in." and a Settings
+//     link to Settings › Accounts (cliSummary). Check again shows only with a note. The line is remembered per browser (rememberSetup), so a reload shows it at once while the
+//     engine and the chat list answer, not "Looking for…"; it is forgotten when no CLI is ready.
 // Nothing here installs a CLI or touches a login: a CLI signs in in its own terminal (Settings › Accounts › Sign in). Add only names a folder that is already there as an account.
 // Everything the engine sends goes in as text.
 import { h, clear } from "../lib/dom.js";
@@ -13,13 +16,14 @@ import { getJson, postJson } from "../lib/socket.js";
 import { accountList, loadAccounts } from "../lib/accounts.js";
 import { toolName, adoptBody, identityText } from "../lib/loginsData.js";
 import { byxText } from "../lib/brand.js";
-import { cliCards, anyFound, osOf, openExternal, cliLine } from "../lib/firstRun.js";
+import { cliCards, anyFound, osOf, openExternal, cliLine, setupDone, cliSummary, rememberSetup, setupLine } from "../lib/firstRun.js";
 import { createDiscoverList } from "./discoverList.js";
 
 const URL_ = "/api/v2/clis";
 
-/** nav(hash): go to a screen. compact(): true once this computer has chats (the short list instead of the cards). where: whose CLIs ("this computer", "this Server"). */
-export function createFirstRun({ nav = (hash) => { location.hash = hash; }, compact = () => false, where = "this computer", onProjects = () => {} } = {}) {
+/** nav(hash): go to a screen. compact(): true once this computer has chats (the short list instead of the cards). where: whose CLIs ("this computer", "this Server").
+ *  chats(): the chat rows, for the one line once set up (setupDone). loaded(): false while the chat list has not arrived. */
+export function createFirstRun({ nav = (hash) => { location.hash = hash; }, compact = () => false, where = "this computer", onProjects = () => {}, chats = () => [], loaded = () => true } = {}) {
   let cards = null, failed = false, busy = false, note = "", focusKind = "", found = [], adding = "", foundAsked = false;
   const open = new Set();      // the CLIs whose How to install is open in the short list
   const browserOs = osOf();      // the engine says its own OS (the CLI is installed there); the browser's is the fallback for an older engine
@@ -83,6 +87,12 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
     return [item(l.title, l.sub, b), on ? h("div", { class: "fr-hows" }, ...how(c)) : null];
   }
 
+  // set up: the whole list as one line, with Settings › Accounts one tap away
+  function summary(line) {
+    return h("p", { class: "fr-sum" }, h("span", null, "CLIs: " + line + "."),
+      h("a", { class: "linkbtn fr-sum-a", href: "#/settings/accounts", onClick: (e) => { e.preventDefault(); nav("#/settings/accounts"); } }, "Settings"));
+  }
+
   function accounts() {
     const rows = accountList();
     if (!rows.length && !found.length) return null;
@@ -103,6 +113,13 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
     if (!short && !foundAsked) setTimeout(loadFound, 0);      // the first run can begin once the chat list has arrived: ask then
     if (!short) projects.start();
     el.className = short ? "recent fr-short" : "frw";
+    // Set up: one line. Known now (the engine and the chat list answered), or remembered from the last visit while they have not (no "Looking for…" flash on every load)
+    const done = short && cards && setupDone({ cards: list, accounts: accountList(), sessions: chats() });
+    if (done) rememberSetup(cliSummary(list, accountList()));
+    else if (cards && !failed && !list.some((c) => { const l = cliLine(c, accountList()); return l && l.state === "ready"; })) rememberSetup("");      // no CLI ready any more
+    const known = setupLine(), waiting = !cards || !loaded();
+    const line = done ? cliSummary(list, accountList()) : short && known && waiting ? known : "";
+    if (line) { el.className = "recent fr-short fr-done"; el.append(...[summary(line), note ? h("p", { class: "fr-p", role: "status" }, note) : null].filter(Boolean)); return; }
     // Element.append writes a null as the text "null": the parts that are not shown are dropped first
     el.append(...[sec(heading),
       !cards && !failed ? h("p", { class: "fr-p" }, "Looking for claude, codex and copilot…") : null,
