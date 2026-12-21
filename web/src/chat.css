@@ -281,10 +281,10 @@ pre code { background: none; padding: 0; }
 .tqueue-c, .tqueue-n { height: 26px; padding: 0 9px; flex: none; font-size: 12px; }
 .tqueue-c:hover:not([disabled]) { color: var(--err); }
 
-/* raw terminal */
+/* raw terminal. .raw-screen is content-box: FitAddon reads the parent's computed height and width, which border-box (the global rule) would count with the padding, so it fitted up to a row too many and the last row sat under the dock. */
 .raw { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .raw-msg { position: absolute; inset: 0 0 auto 0; z-index: 1; padding: 14px 20px; color: var(--tx3); font-size: 13px; background: var(--bg1); }
-.raw-screen { background: var(--term-bg); flex: 1; min-height: 0; min-width: 0; padding: 8px 10px; overflow: hidden; touch-action: none; overscroll-behavior: contain; }   /* a swipe is handled in termRaw.js (it sends wheel events) */
+.raw-screen { box-sizing: content-box; background: var(--term-bg); flex: 1; min-height: 0; min-width: 0; padding: 8px 10px; overflow: hidden; touch-action: none; overscroll-behavior: contain; }   /* a swipe is handled in termRaw.js (it sends wheel events) */
 /* the 12 terminal keys and the mini composer under the screen (spec 6.14, termRaw.js): one row on a desktop, a 6 x 2 grid of 44 px keys on a phone */
 .raw-dock { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--bg0); }
 .pkeys { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }

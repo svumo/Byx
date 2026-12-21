@@ -114,7 +114,7 @@ function vvRig({ narrow, vv }) {
   const props = {};
   const root = { style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: (k) => { delete props[k]; } } };
   const vvls = {};
-  const visualViewport = vv ? { height: vv, addEventListener: (t, f) => { (vvls[t] = vvls[t] || []).push(f); }, removeEventListener: (t, f) => { vvls[t] = (vvls[t] || []).filter((x) => x !== f); } } : undefined;
+  const visualViewport = vv ? { height: vv, scale: 1, addEventListener: (t, f) => { (vvls[t] = vvls[t] || []).push(f); }, removeEventListener: (t, f) => { vvls[t] = (vvls[t] || []).filter((x) => x !== f); } } : undefined;
   const win = { matchMedia: (q) => { assert.equal(q, "(max-width: 899px)"); return mq; }, visualViewport };
   return { mq, props, root, win, vvls, setMatch(m) { mq.matches = m; for (const f of mq.ls.slice()) f({ matches: m }); }, fireVv(type, h) { visualViewport.height = h; for (const f of (vvls[type] || []).slice()) f({ type }); } };
 }
@@ -137,6 +137,18 @@ test("startViewportHeight: narrow sets --vvh to the visual viewport's height and
   assert.deepEqual(n.props, {}, "no visualViewport: never set");
 });
 
+test("startViewportHeight: while the page is pinch-zoomed the last value stays, and it follows again at 100%", async () => {
+  const { startViewportHeight } = await imp("lib/viewportHeight.js");
+  const a = vvRig({ narrow: true, vv: 844 });
+  startViewportHeight(a.win, a.root);
+  assert.equal(a.props["--vvh"], "844px");
+  a.win.visualViewport.scale = 2; a.fireVv("resize", 422);
+  assert.equal(a.props["--vvh"], "844px", "zoomed in: the app keeps its height");
+  a.fireVv("scroll", 422); assert.equal(a.props["--vvh"], "844px");
+  a.win.visualViewport.scale = 1.01; a.fireVv("resize", 500); assert.equal(a.props["--vvh"], "500px", "a rounding error around 1 is not a zoom");
+  a.win.visualViewport.scale = 1; a.fireVv("resize", 844); assert.equal(a.props["--vvh"], "844px");
+});
+
 test("CSS: .app takes var(--vvh, 100dvh) only inside the 899 px block (with the title bar subtracted); app.js starts it once", () => {
   const css = src("shell.css");
   const phone = css.split("@media (max-width: 899px)").slice(1).join("\n");
@@ -146,4 +158,8 @@ test("CSS: .app takes var(--vvh, 100dvh) only inside the 899 px block (with the 
   assert.doesNotMatch(wide, /--vvh/, "desktop rules are unchanged");
   const app = src("app.js");
   assert.equal((app.match(/startViewportHeight\(/g) || []).length, 1);
+});
+
+test("CSS: .raw-screen is content-box, so the fit does not count its padding", () => {
+  assert.match(src("chat.css"), /\.raw-screen \{ box-sizing: content-box;/);
 });
