@@ -5,8 +5,18 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Changed
-- Phone chat tabs (under 600 px wide): each open chat is a pill in one sideways row, with a count button that opens an Open chats list (pick a chat or close it) and a + that stay at the right. The chat header is one row: the title, Stop, Chat | Terminal as icons and a ⋯ menu with zoom and Details and files. From 600 to 899 px the header keeps its Zoom and Details buttons and the Chat | Terminal strip under it.
+- Phone chat tabs (under 600 px wide): each open chat is a pill in one sideways row, with a count button that opens an Open chats list (pick a chat or close it) and a + that stay at the right. The chat header is one row: the title, Stop, Chat | Terminal as icons and a ⋯ menu with zoom, Open another chat and Details and files. From 600 to 899 px the header keeps its Zoom and Details buttons and the Chat | Terminal strip under it.
 - On an iPhone nothing sits under the notch or the status bar any more (the app, the side drawer, the details panel and dialogs keep clear of it), and the status bar is one solid colour, the same as the bars at the top of the page. The browser colour (theme-color) is now that bar colour in every browser.
+
+## [2.2.1] - 2026-12-21
+
+### Changed
+- The page opens faster: the built scripts and styles are cached by the browser for a year (their names change with every build) and sent compressed, so a reload, above all on a phone, no longer downloads them again.
+- Once you are set up (a CLI signed in and at least one chat), New chat shows an Open chats button that goes back to your open chat tabs, with one line about your CLIs and a link to Settings underneath, instead of the full list of CLIs.
+- New chat shows that button and line at once on a reload, from what this browser remembered, instead of "Looking for…" while the lists load.
+
+### Added
+- Your open chat tabs are shared between your phone and your computer through the Server: open or close a tab on one and the other follows. Each device keeps its own window sizes.
 
 ## [2.2.0] - 2026-12-16
 
