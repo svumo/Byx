@@ -396,6 +396,9 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .hd-backrow { order: -1; flex: 0 0 100%; display: flex; min-width: 0; margin: -4px 0 -6px; }
 .hd-backrow[hidden] { display: none; }
 .chat-head:has(> .hd-backrow:not([hidden])) { flex-wrap: wrap; }
+/* a page header that keeps one row (Fleet and Library use nowrap) still wraps when the back-to-chat row shows, else that full-width row pushed
+   the title and buttons off the right edge */
+.hd:has(> .hd-backrow:not([hidden])) { flex-wrap: wrap; }
 .hd-backchat { display: inline-flex; margin-left: -9px; align-items: center; gap: 5px; max-width: 360px; min-width: 0; flex: 0 1 auto; height: 28px; padding: 0 9px 0 7px; margin-right: 4px; border-radius: var(--r-pill, 999px); color: var(--tx3); font-size: 12.5px; text-decoration: none; white-space: nowrap; }
 .hd-backchat:hover { color: var(--tx); background: var(--bg2); }
 .hd-backchat:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
@@ -432,7 +435,7 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sb-ghead svg { flex: none; transition: transform .15s; }
 .sb-ghead[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .sb-ghead-n { font-weight: 500; color: var(--tx3); font-variant-numeric: tabular-nums; }
-/* a row is a grid: the dot | the title over the second line | the icons (machine, open in a tab) | the time | ... (a mouse only: touch has the long press).
+/* a row is a grid: the dot | the title over the second line | the icons (machine) | the time | ... (a mouse only: touch has the long press).
    With a mouse the time sits on the title's line, so the icons and ... keep the right edge and the second line gets the width (build choice). */
 .srow.srow--two { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; grid-template-areas: "dot t ic m" "dot s ic m"; align-items: center; column-gap: 10px; row-gap: 1px; min-height: 52px; padding: 6px 8px 6px 10px; border-radius: 12px; color: var(--tx); }
 .srow--two.on { background: var(--accbg); }
@@ -447,7 +450,7 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
   .srow.srow--two { position: relative; grid-template-columns: 10px minmax(0, 1fr) auto auto; grid-template-areas: "dot t ic m" "dot s s s"; column-gap: 6px; }
   .srow--two > .dot { margin-right: 4px; }
   .srow--two > .srow-m { justify-self: end; }
-  .srow--two > .srow-more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); opacity: 0; pointer-events: none; }
+  .srow--two > .srow-more { grid-area: 1 / 4; justify-self: end; align-self: center; margin: -4px -4px -4px 0; opacity: 0; pointer-events: none; }      /* on the title's line, where the time is (was centred on the whole row, below the title) */
   .srow--two:hover > .srow-more, .srow--two:focus-within > .srow-more, .srow--two > .srow-more[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
   .srow--two:hover > .srow-m, .srow--two:focus-within > .srow-m { visibility: hidden; }
 }
@@ -458,7 +461,7 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .srow-sub.failed { color: var(--err); }
 .srow-sub.ready { color: var(--info); }
 .srow-tab { flex: none; display: flex; color: var(--tx3); }
-.srow--two.srow--split { box-shadow: none; }      /* open in a tab: the small tab icon says so (the redesign), not the accent edge of split.css */
+.srow--two.srow--split { box-shadow: none; }      /* open in a tab: the second line says so (the redesign), not the accent edge of split.css */
 .srow--two .srow-m { flex: none; font-size: 11.5px; }
 .srow--two .srow-more { width: 26px; height: 26px; margin: 0; }
 @media not ((hover: hover) and (pointer: fine)) { .srow--two .srow-more { display: none; } }      /* touch: the long press opens the same menu */

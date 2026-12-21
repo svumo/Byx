@@ -115,11 +115,14 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const foot = h("div", { class: "sb-foot" });
   const linkBox = h("div", { class: "sb-linkwrap" });
   const el = h("aside", { class: "sidebar", "aria-label": "Sidebar" }, top, navEl, scroll, linkBox, foot);      // the destinations are one short row of tiles: no handle under them
-  // right click on any section header (Chats, Spaces, Projects, Earlier chats, Archived): New chat, Collapse all, Expand all
+  // right click on any section header (Chats, Spaces, Projects, Earlier chats, Archived): the section's own actions first (a head's _menu: New space,
+  // New project, Live only, Reorder), then Collapse all / Expand all
   el.addEventListener("contextmenu", (e) => {
     const sec = e.target && e.target.closest ? e.target.closest(".sb-sec") : null; if (!sec) return;
     e.preventDefault();
-    menu(sec, [{ label: "New chat", value: "n" }, { label: "Collapse all", value: "c", disabled: !anyOpen() }, { label: "Expand all", value: "e" }], (it) => (it.value === "n" ? newChat("") : foldAll(it.value === "c")), { at: { x: e.clientX, y: e.clientY } });
+    const own = Array.isArray(sec._menu) ? sec._menu : [];
+    menu(sec, [...own.map((x, i) => ({ label: x.label, icon: x.icon, check: x.check, value: "own" + i })), { label: "Collapse all", value: "c", disabled: !anyOpen() }, { label: "Expand all", value: "e" }],
+      (it) => { const i = /^own(\d+)$/.exec(it.value || ""); if (i) return own[+i[1]].run(); foldAll(it.value === "c"); }, { at: { x: e.clientX, y: e.clientY } });
   });
   const hideLink = () => { linkHidden = true; dismissLink(); draw(store.get()); };
   try { globalThis.addEventListener(LINK_HIDE_EVENT, () => { if (!linkHidden) { linkHidden = true; draw(store.get()); } }); } catch { /* no window events */ }      // dismissed in Settings
@@ -223,11 +226,14 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
       return { g, model: m, heads: g.local ? applyOrder(projectItems(m), lay.order) : projectItems(m), keys: g.local ? applyOrder(projectItems(groupSessions(mine, projs)), lay.order).map((i) => i.key) : null };
     });
     const listed = (x) => x.heads.length + x.model.others.length;      // every project listed, with chats or not (counting only those with chats showed 0 on a fresh install)
-    pj.append(groups.dragSection(h("div", { class: "sb-sec sb-sec--projects" }, toggles.secToggle("projects", "Projects", projSecs.reduce((n, x) => n + listed(x), 0)),
+    const pjHead = h("div", { class: "sb-sec sb-sec--projects" }, toggles.secToggle("projects", "Projects", projSecs.reduce((n, x) => n + listed(x), 0)),
       h("span", { class: "sb-sec-tools" },
         reorder ? groups.secMove("projects", "Projects") : h("button", { class: "sb-add sb-live" + (liveOnly ? " on" : ""), type: "button", "aria-pressed": String(liveOnly), title: liveOnly ? "Showing live chats only. Show all chats" : "Show only live chats and their projects", onClick: () => toggles.setLiveOnly(!liveOnly) }, "Live only"),
         h("button", { class: "sb-add sb-reorder" + (reorder ? " on" : ""), type: "button", "aria-pressed": String(reorder), title: "Move projects and sections up and down (with a mouse, drag them)", onClick: () => { reorder = !reorder; draw(store.get()); } }, reorder ? "Done" : "Reorder"),
-        h("button", { class: "sb-plus", type: "button", "aria-label": "New project", title: "New project", onClick: () => { adding = !adding; addErr = ""; if (adding) toggles.unfold("projects"); draw(store.get()); if (adding) addInput.focus(); } }, icon("plus", 15)))), "projects"));
+        h("button", { class: "sb-plus", type: "button", "aria-label": "New project", title: "New project", onClick: () => { adding = !adding; addErr = ""; if (adding) toggles.unfold("projects"); draw(store.get()); if (adding) addInput.focus(); } }, icon("plus", 15))));
+    pjHead._menu = [{ label: "New project", icon: "plus", run: () => { if (!adding) { adding = true; addErr = ""; toggles.unfold("projects"); draw(store.get()); addInput.focus(); } } },
+      { label: "Live only", check: !!liveOnly, run: () => toggles.setLiveOnly(!liveOnly) }, { label: reorder ? "Done reordering" : "Reorder", run: () => { reorder = !reorder; draw(store.get()); } }];
+    pj.append(groups.dragSection(pjHead, "projects"));
     if (adding) pj.append(h("div", { class: "sb-newproj" }, h("div", { class: "sb-newproj-row" }, addInput,
         h("button", { class: "iconbtn sb-newproj-x", type: "button", "aria-label": "Cancel new project", title: "Cancel (Esc)", onClick: () => { adding = false; addErr = ""; addInput.value = ""; draw(store.get()); } }, icon("x", 14))),
       h("span", { class: "sb-newproj-m" }, addBusy ? "Creating…" : "Enter to create, Esc to cancel"),

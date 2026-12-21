@@ -160,19 +160,19 @@ test("sidebar: Running (with a chat whose only work left is a monitor), Needs yo
     assert.equal(more.getAttribute("aria-expanded"), "false");
     click(more); assert.equal(more.getAttribute("aria-expanded"), "true", "open: the ... stays shown (sidebar.css)"); assert.ok(document.body.querySelector(".menu"));
     (await lib("components.js")).closeMenu(); assert.equal(more.getAttribute("aria-expanded"), "false", "closed again");
-    assert.equal(rows[2].querySelector(".srow-tab"), null, "not open in a tab: no tab icon");
+    assert.ok(!/in a tab/.test(rows[2].querySelector(".srow-sub").textContent), "not open in a tab: not said");
   } finally { r.bits.restore(); restore(); }
 });
 
-test("sidebar: a chat open in a tab shows the small tab icon (not the accent edge); a group folds and the fold is kept; a search shows folded groups' matches", async () => {
+test("sidebar: a chat open in a tab says so on its second line (not the accent edge); a group folds and the fold is kept; a search shows folded groups' matches", async () => {
   const restore = dom.install();
   const mux = { ids: ["t1", "t2"], groups: [{ u: "t1", chats: ["t1"], active: "t1" }, { u: "t2", chats: ["t2"], active: "t2" }], focus: "t1", tree: null, tabs: {} };
   const r = await build(baseState({ sessions: [chat(1), chat(2), chat(3)], mux }));
   try {
     const rows = r.el.querySelectorAll(".sb-block--recent .srow");
-    assert.ok(rows[0].querySelector(".srow-tab"), "t1 is open in a tab"); assert.equal(rows[0].querySelector(".srow-tab").getAttribute("aria-label"), "Open in a tab");
-    assert.equal(rows[2].querySelector(".srow-tab"), null);
-    assert.match(src("sidebar.css"), /\.srow--two\.srow--split \{ box-shadow: none; \}/, "the tab icon replaces the accent edge");
+    assert.match(rows[0].querySelector(".srow-sub").textContent, / · in a tab$/, "t1 is open in a tab: said on its second line"); assert.equal(rows[0].querySelector(".srow-tab"), null, "no tab icon by the title");
+    assert.ok(!/in a tab/.test(rows[2].querySelector(".srow-sub").textContent));
+    assert.match(src("sidebar.css"), /\.srow--two\.srow--split \{ box-shadow: none; \}/, "the words replace the accent edge");
     click(r.el.querySelector(".sb-ghead--recent"));
     assert.deepEqual(listed(r.el), []); assert.equal(r.bits.store["byx.v2.sidebar.chatGroupsClosed"], '["recent"]');
     const search = r.el.querySelector(".sb-search"); search.dispatchEvent(dom.makeEvent("focus")); search.value = "Chat 3"; search.dispatchEvent(dom.makeEvent("input"));
@@ -180,14 +180,14 @@ test("sidebar: a chat open in a tab shows the small tab icon (not the accent edg
   } finally { r.bits.restore(); restore(); }
 });
 
-test("sidebar: the tab icon shows for a chat open in a tab also when it is the only tab left", async () => {
+test("sidebar: a chat open in a tab says so also when it is the only tab left", async () => {
   const restore = dom.install();
   const one = { ids: ["t1"], groups: [{ u: "t1", chats: ["t1"], active: "t1" }], focus: "t1", tree: null, tabs: {} };
   const r = await build(baseState({ sessions: [chat(1), chat(2)], mux: one }));
   try {
     const row = (n) => r.el.querySelectorAll(".sb-block--recent .srow").find((x) => x.querySelector(".srow-t").textContent === n);
-    assert.ok(row("Chat 1").querySelector(".srow-tab"), "the only tab"); assert.equal(row("Chat 1").classList.contains("srow--split"), false, "no split edge");
-    assert.equal(row("Chat 2").querySelector(".srow-tab"), null);
+    assert.match(row("Chat 1").querySelector(".srow-sub").textContent, / · in a tab$/, "the only tab"); assert.equal(row("Chat 1").querySelector(".srow-tab"), null, "no tab icon"); assert.equal(row("Chat 1").classList.contains("srow--split"), false, "no split edge");
+    assert.ok(!/in a tab/.test(row("Chat 2").querySelector(".srow-sub").textContent));
   } finally { r.bits.restore(); restore(); }
 });
 
@@ -266,4 +266,19 @@ test("phone tabs: the Open chats sheet and a tab's title say what runs; the chat
   const head = src("ui/termHead.js");
   assert.ok(head.includes("runningText(act)") && head.includes("liveStatus(s)"), "the header's pill: Running and what runs, for an idle chat with work left too");
   assert.ok(head.includes("activityText(activityOf(s))"), "and it is redrawn when the work changes");
+});
+
+test("sidebar: right click on a project offers New chat here (where a chat can start there), then its colours", () => {
+  const s = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "sidebarGroups.js"), "utf8");
+  assert.match(s, /\.\.\.\(startsHere\(g\) \? \[\{ label: "New chat here", value: "\+new", icon: "plus" \}\]/);
+  assert.match(s, /\{ label: "Colour", value: "\+colour"/, "the colours are one item that opens them");
+  assert.match(s, /it\.value === "\+new" \? sb\.newChat\(g\.path\)/);
+});
+
+test("sidebar: right click on the Spaces head offers New space (opens the same name box as its +)", () => {
+  const s = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "sidebarSpaces.js"), "utf8");
+  assert.match(s, /head\._menu = sb\.reorder\(\) \? \[\] : \[\{ label: "New space", icon: "plus", run: \(\) => \{ if \(!adding\) toggleAdding\(\); \} \}\]/);
+  const sbs = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "sidebar.js"), "utf8");
+  assert.match(sbs, /const own = Array\.isArray\(sec\._menu\) \? sec\._menu : \[\]/, "one section menu: the head's own actions, then Collapse all / Expand all");
+  assert.match(sbs, /pjHead\._menu = \[\{ label: "New project"/);
 });

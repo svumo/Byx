@@ -70,7 +70,7 @@ export function createSidebarRows(sb) {
   }
   /**
    * A row of the chat list (the redesign's Running / Needs you / Recent groups): the status dot in the project's colour, two lines (the title; the project, the
-   * status and what runs: "demo · Running · 1 sub-agent", lib/chatList.js rowSub), a small tab icon while the chat is open in a tab, and the time. Archive and
+   * status and what runs: "demo · Running · 1 sub-agent", lib/chatList.js rowSub, then "in a tab" while the chat is open in a tab), and the time. Archive and
    * the rest are in its menu (right click, a long press, or the ... button). opts.project: the project's name ("" for none).
    */
   function listRow(s, route, opts = {}) {
@@ -85,8 +85,8 @@ export function createSidebarRows(sb) {
       onDragstart: (e) => { e.stopPropagation(); setDragChat(s.id); try { e.dataTransfer.setData("application/x-byx-chat", s.id); e.dataTransfer.effectAllowed = "copyMove"; } catch { /* ignore */ } },
       onDragend: () => setDragChat("") },
       chatDot(st, s),
-      h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-sub" + subCls }, rowSub(s, opts.project || "")),
-      h("span", { class: "srow-ic" }, loc ? oneTag(loc) : null, inTab ? h("span", { class: "srow-tab", title: "Open in a tab", "aria-label": "Open in a tab", role: "img" }, icon("tab", 14)) : null),
+      h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-sub" + subCls }, rowSub(s, opts.project || "") + (inTab ? " · in a tab" : "")),      // open in the split view: said in words (a tab icon by the title read like an "add to a tab" button)
+      h("span", { class: "srow-ic" }, loc ? oneTag(loc) : null),
       h("span", { class: "srow-m" }, relTime(s.lastAt || s.started)),
       more);      // a grid (sidebar.css): the dot, the title over the second line, the icons, the time, the ... button
     wire(row, s, { loc, inSplit, st });

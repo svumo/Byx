@@ -63,6 +63,8 @@ export function createSidebarSpaces(sb, rows) {
     const head = h("div", { class: "sb-sec sb-sec--spaces" }, sb.toggles.secToggle("spaces", "Spaces", spaces.length),
       h("span", { class: "sb-sec-tools" }, sb.reorder() ? sb.groups.secMove("spaces", "Spaces")
         : h("button", { class: "sb-plus", type: "button", "aria-label": "New space", title: "New space", onClick: toggleAdding }, icon("plus", 15))));
+    // right click (or the context-menu key) on the head, the collapser included: New space, as its + does
+    head._menu = sb.reorder() ? [] : [{ label: "New space", icon: "plus", run: () => { if (!adding) toggleAdding(); } }];      // the sidebar's section menu (ui/sidebar.js) puts it first
     box.append(sb.groups.dragSection(head, "spaces"));
     if (!sb.toggles.open("spaces")) return;
     if (adding) box.append(h("div", { class: "sb-newproj sb-newspace" }, h("div", { class: "sb-newproj-row" }, input,

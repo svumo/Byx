@@ -254,7 +254,7 @@ test("memory: a project's colour is set from here too (right click a project, or
   assert.match(src, /onContextmenu: \(e\) => \{ if \(colourPath\(x\)\)/);
   assert.match(src, /class: "mm-colour"/);
   const menuSrc = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "projColourMenu.js"), "utf8");
-  assert.match(menuSrc, /setProjectColor\(layout \|\| \{\}, path, hex \|\| null\)/);
+  assert.match(menuSrc, /colourMenu\(anchor, \{ title: name \+ ": colour"/); assert.match(menuSrc, /setProjectColor\(lay, path, hex \|\| null\)/);
   const app = fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
   assert.match(app, /createClaudeMemory\(\{ layout: \(\) => store\.get\(\)\.sidebar, setLayout:/);
 });

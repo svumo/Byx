@@ -2,8 +2,8 @@
 // and the two folders at the bottom: Earlier chats (read-only history) and Archived (with one-tap clean-up of old stopped chats).
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { statusDot, tag } from "../components.js";
-import { setProjectColor, colorMap, normPath, customColors } from "../lib/sidebarPrefs.js";
+import { statusDot, tag, menu } from "../components.js";
+import { setProjectColor, colorMap, normPath, customColors, PROJECT_COLORS } from "../lib/sidebarPrefs.js";
 import { colourMenu, rowBy } from "./colourMenu.js";
 import { projColor } from "../lib/projColor.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats } from "../lib/earlierChats.js";
@@ -52,11 +52,16 @@ export function createSidebarGroups(sb) {
           h("button", { class: "pm", type: "button", "aria-label": "Move " + g.name + " down", disabled: orderKeys[orderKeys.length - 1] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, 1)) }, icon("chevron", 15)))
         : [h("span", { class: "pc" }, String(count)),
           startsHere(g) ? h("button", { class: "pl", type: "button", "aria-label": "New chat in " + g.name, title: "New chat in " + g.name, onClick: () => sb.newChat(g.path) }, icon("plus", 14)) : null]);
-    // right click (or the context-menu key): New chat here, and pick the project's colour. It is used wherever the project shows (projColor), and fills the dot of its running chats.
+    // right click (or the context-menu key): New chat here, then its colour. The colour is used wherever the project shows (projColor), and fills the dot of its running chats.
     if (g.project && g.path) ph.addEventListener("contextmenu", (e) => {
       e.preventDefault(); const cur = colorMap(sb.layout()).get(normPath(g.path)) || "";
       const set = (hex) => sb.setLayout(setProjectColor(sb.layout(), g.path, hex || null));
-      colourMenu(ph, { title: g.name + ": colour", lead: startsHere(g) ? [{ label: "New chat", run: () => sb.newChat(g.path) }] : [], current: cur, customs: customColors(sb.layout()), onSet: set, live: () => rowBy("data-key", g.key) });
+      // a short menu (New chat here, Colour ›); Colour opens the colours as their own menu at the same spot, so the first menu is not one long list of colours
+      const at = { x: e.clientX, y: e.clientY }, named = PROJECT_COLORS.find((c) => c.hex === cur);
+      const colours = () => colourMenu(ph, { title: g.name + ": colour", current: cur, customs: customColors(sb.layout()), onSet: set, at, live: () => rowBy("data-key", g.key) });
+      menu(ph, [{ title: g.name }, ...(startsHere(g) ? [{ label: "New chat here", value: "+new", icon: "plus" }] : []),
+        { label: "Colour", value: "+colour", dot: cur || "var(--proj)", hint: (named ? named.name : cur ? "Custom" : "Default") + " \u203a" }],
+        (it) => (it.value === "+new" ? sb.newChat(g.path) : setTimeout(colours, 0)), { at });
     });
     if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there (above it from its top half, below it from its bottom half); touch uses Reorder
       dropZone(ph, "project", g.key);
