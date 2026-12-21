@@ -28,7 +28,7 @@ const OPEN_DRAWER = "if (innerWidth < 900) document.querySelector('.app').classL
 const SCREENS = {
   // the chat list redesign (BYX_FAKE_ACTIVITY=1 is set below): the drawer / sidebar, with the search chips open, a chat with only a monitor left, the tabs sheet
   chats: ["#/sessions/t6", { ...TH, "byx.v2.mux": AMUX }, "js:(async () => { " + OPEN_DRAWER + " await new Promise((r) => setTimeout(r, 400)); return true; })()"],
-  "chats-search": ["#/sessions/t6", { ...TH, "byx.v2.mux": AMUX }, "js:(async () => { " + OPEN_DRAWER + " document.querySelector('.sb-searchbtn').click(); await new Promise((r) => setTimeout(r, 300)); const c = [...document.querySelectorAll('.sb-chip')].find((x) => x.textContent === 'Running'); if (c) c.click(); await new Promise((r) => setTimeout(r, 300)); document.activeElement && document.activeElement.blur(); return true; })()"],
+  "chats-search": ["#/sessions/t6", { ...TH, "byx.v2.mux": AMUX }, "js:(async () => { " + OPEN_DRAWER + " const sb = document.querySelector('.sb-searchbtn'); if (sb) sb.click(); await new Promise((r) => setTimeout(r, 300)); const c = [...document.querySelectorAll('.sb-chip')].find((x) => x.textContent === 'Running'); if (c) c.click(); await new Promise((r) => setTimeout(r, 300)); document.activeElement && document.activeElement.blur(); return true; })()"],
   "chats-fold": ["#/sessions/t6", { ...TH, "byx.v2.sidebar.chatGroupsClosed": JSON.stringify(["recent"]) }, "js:(async () => { " + OPEN_DRAWER + " await new Promise((r) => setTimeout(r, 400)); return true; })()"],
   "chats-head": ["#/sessions/t8", { ...TH, "byx.v2.mux": AMUX }, null],
   "chats-tabs": ["#/sessions/t6", { ...TH, "byx.v2.mux": AMUX }, "js:(() => { const b = document.querySelector('.ptab-all'); if (b) b.click(); return true; })()"],
