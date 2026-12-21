@@ -419,7 +419,7 @@ function gzipped(f) {
   try {
     if (fs.statSync(f).size > 8 << 20) return null;
     const body = require("zlib").gzipSync(fs.readFileSync(f), { level: 9 });
-    if (GZ.size > 50) GZ.clear();      // old builds' names
+    if (GZ.size >= 50) GZ.clear();      // old builds' names; at most 50 are kept
     GZ.set(f, body); return body;
   } catch { return null; }
 }

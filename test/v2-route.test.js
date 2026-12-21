@@ -25,6 +25,16 @@ function ensureBuild(t) {
   return m[1];
 }
 
+// A copy of the server's own files with no public/v2, in a temp folder that is removed afterwards. A test that writes build files writes them here, never into the real public/v2.
+function copyRoot(t, prefix) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix)), src = path.join(__dirname, "..");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const skip = new Set(["node_modules", "web", "test", "docs", "scripts", "data", ".git", "local"]);
+  for (const e of fs.readdirSync(src, { withFileTypes: true })) if (!skip.has(e.name)) fs.cpSync(path.join(src, e.name), path.join(root, e.name), { recursive: true, filter: (s) => path.relative(src, s).replace(/\\/g, "/") !== "public/v2" });
+  fs.symlinkSync(path.join(src, "node_modules"), path.join(root, "node_modules"), "junction");
+  return root;
+}
+
 async function boot(t, { totp, root } = {}) {
   const { port } = await startServer(t, {
     prefix: "byx-v2-", root, factor: !totp,
@@ -82,11 +92,7 @@ test("only the service worker file may claim scope /: Service-Worker-Allowed is 
 
 test("with no public/v2 build, / answers 503 and says to run the build; it does not fall back to anything else", async (t) => {
   // A copy of the server's own files with no public/v2 (the real folder is never touched, other tests may be using it).
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "byx-nobuild-")), src = path.join(__dirname, "..");
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const skip = new Set(["node_modules", "web", "test", "docs", "scripts", "data", ".git", "local"]);
-  for (const e of fs.readdirSync(src, { withFileTypes: true })) if (!skip.has(e.name)) fs.cpSync(path.join(src, e.name), path.join(root, e.name), { recursive: true, filter: (s) => path.relative(src, s).replace(/\\/g, "/") !== "public/v2" });
-  fs.symlinkSync(path.join(src, "node_modules"), path.join(root, "node_modules"), "junction");
+  const root = copyRoot(t, "byx-nobuild-");
   const port = await boot(t, { root });
   const r = await req(port, "/", { ...ID, accept: "text/html" });
   assert.equal(r.status, 503); assert.match(r.headers["content-type"], /^text\/html/); assert.match(r.body, /npm run web:build/); assert.equal(r.headers["cache-control"], "no-store");
@@ -134,13 +140,15 @@ const rawGet = (port, p, headers = {}) => new Promise((resolve, reject) => {
 
 test("the build's hashed assets are cached for a year (private, immutable) and gzipped when asked, kept in memory by name; the page and unhashed files stay no-store", async (t) => {
   const zlib = require("zlib");
-  ensureBuild(t);
-  const dir = path.join(V2, "assets"), made = [];
-  const put = (name, content) => { const f = path.join(dir, name); fs.writeFileSync(f, content); if (!made.includes(f)) made.push(f); return f; };
-  t.after(() => { for (const f of made) fs.rmSync(f, { force: true }); });
+  // Runs on a copy of the checkout with its own public/v2: the files this test writes (about 55, one of 9 MB) are never in the real build folder that other tests scan.
+  const root = copyRoot(t, "byx-gz-"), v2 = path.join(root, "public", "v2"), dir = path.join(v2, "assets");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(v2, "index.html"), '<!doctype html><html><head><title>Byx</title></head><body><script type="module" src="/v2/assets/stub-test.js"></script></body></html>');
+  fs.writeFileSync(path.join(dir, "stub-test.js"), "export {};\n"); fs.writeFileSync(path.join(v2, "sw.js"), "// stub worker\n");
+  const put = (name, content) => { const f = path.join(dir, name); fs.writeFileSync(f, content); return f; };
   const js = "export const x = " + JSON.stringify("a".repeat(5000)) + ";\n", name = "zz-test-AbCd1234.js";
   put(name, js);
-  const port = await boot(t), GZIP = { "accept-encoding": "gzip, br" };
+  const port = await boot(t, { root }), GZIP = { "accept-encoding": "gzip, br" };
 
   const gz = await rawGet(port, "/v2/assets/" + name, GZIP);
   assert.equal(gz.status, 200); assert.equal(gz.headers["cache-control"], "private, max-age=31536000, immutable");
@@ -168,7 +176,7 @@ test("the build's hashed assets are cached for a year (private, immutable) and g
   const page = await rawGet(port, "/", { accept: "text/html", ...GZIP });
   assert.equal(page.headers["cache-control"], "no-store"); assert.equal(page.headers["content-encoding"], undefined);
   const stub = await rawGet(port, "/v2/assets/stub-test.js", GZIP);
-  if (stub.status === 200) { assert.equal(stub.headers["cache-control"], "no-store"); assert.equal(stub.headers["content-encoding"], undefined); }
+  assert.equal(stub.status, 200); assert.equal(stub.headers["cache-control"], "no-store"); assert.equal(stub.headers["content-encoding"], undefined);
   assert.equal((await rawGet(port, "/manifest.json", GZIP)).headers["cache-control"], "no-store");
   assert.equal((await rawGet(port, "/v2/sw.js", GZIP)).headers["cache-control"] || "no-store", "no-store");
 
