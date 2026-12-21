@@ -109,49 +109,6 @@ test("cliLine state: Ready only when an account of that CLI is signed in (has wh
   }
 });
 
-test("setupDone and cliSummary: set up once a CLI is signed in and a chat exists; the one line names the ready CLIs and counts the rest", async () => {
-  const F = await imp("lib/firstRun.js");
-  const all = F.cliCards({ ok: true, clis: [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: true }, { kind: "copilot", found: false }] });
-  const signed = [{ kind: "claude", who: "you@example.com" }];
-  assert.equal(F.setupDone({ cards: all, accounts: signed, sessions: [row("a", "idle", 1)] }), true);
-  assert.equal(F.setupDone({ cards: all, accounts: signed, sessions: [] }), false, "no chat yet");
-  assert.equal(F.setupDone({ cards: all, accounts: [], sessions: [row("a", "idle", 1)] }), false, "found but not signed in");
-  assert.equal(F.setupDone({ cards: F.cliCards(CLIS_NONE), accounts: signed, sessions: [row("a", "idle", 1)] }), false, "nothing installed");
-  assert.equal(F.setupDone({}), false);
-  assert.equal(F.cliSummary(all, signed), "Claude Code ready, 1 needs sign-in, 1 not installed");
-  assert.equal(F.cliSummary(all, [...signed, { kind: "codex", signedIn: true }]), "Claude Code and Codex ready, 1 not installed");
-  const three = F.cliCards({ ok: true, clis: [{ kind: "claude", found: true }, { kind: "codex", found: true }, { kind: "copilot", found: true }] });
-  assert.equal(F.cliSummary(three, signed), "Claude Code ready, 2 need sign-in");
-  assert.equal(F.cliSummary(three, [...signed, { kind: "codex", who: "x" }, { kind: "copilot", who: "y" }]), "Claude Code, Codex and Copilot ready");
-  assert.equal(F.cliSummary(F.cliCards(CLIS_NONE), []), "3 not installed");
-  assert.equal(F.cliSummary([], []), "");
-  assert.doesNotMatch(F.cliSummary(all, signed), /\u2014/, "no em dash");
-});
-
-test("New chat once set up: the CLI list is one line with a Settings link to Settings › Accounts", async (t) => {
-  withDom(t, { accounts: () => [{ id: "work", kind: "claude", who: "you@example.com" }] });
-  const A = await imp("lib/accounts.js");
-  A.setAccounts([{ id: "work", kind: "claude", who: "you@example.com" }]); t.after(() => A.setAccounts([]));
-  const state = { route: { dest: "sessions", id: null, draft: true, project: "" }, projects: PROJECTS, sessions: [row("a", "idle", 1)], conn: "open", switching: false, machines: [], termsLoaded: true, v2terms: [] };
-  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
-  const { createNewChat } = await imp("ui/newChat.js");
-  const went = [];
-  const nc = createNewChat({ ws: { send: () => true }, bus: { on: () => () => {} }, getState: () => state, nav: (h) => went.push(h) });
-  document.body.append(nc.el); nc.update(state); await flush(); await flush();
-  const fr = nc.el.querySelector(".fr-short.fr-done");
-  assert.ok(fr, "the one-line form");
-  assert.equal(fr.querySelectorAll(".li").length, 0, "no list rows");
-  assert.equal(fr.querySelector(".sec"), null, "no heading");
-  assert.equal(text(fr.querySelector(".fr-sum")).replace(/\s+/g, " ").trim(), "CLIs: Claude Code ready, 2 not installed. Settings");
-  const a = fr.querySelector("a.fr-sum-a");
-  assert.equal(a.getAttribute("href"), "#/settings/accounts");
-  a.dispatchEvent(new Event("click", { cancelable: true }));
-  assert.deepEqual(went, ["#/settings/accounts"]);
-  assert.equal(nc.el.querySelector(".nc-open-row").hidden, true, "an idle chat and nothing open: no Open chats button");
-  const css = src("newchat.css");
-  assert.match(css, /\.fr-sum-a \{[^}]*min-height: 44px/); assert.match(css, /\.nc-open \{[^}]*min-height: 44px/);
-});
-
 test("New chat's CLI list: Ready only for a signed-in CLI, else Sign in that opens Settings › Accounts; opening New chat again asks again", async (t) => {
   let served = [{ id: "work", kind: "claude", who: "you@example.com" }, { id: "copilot", kind: "copilot" }, { id: "codex", kind: "codex", signedIn: true }];
   const asked = withDom(t, { accounts: () => served, clis: { ok: true, clis: [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: true, version: "0.9.0" }, { kind: "copilot", found: true, version: "1.0.0" }] } });
@@ -192,13 +149,14 @@ test("New chat on a Server's console: header, hero, On the Server, folder chip, 
   assert.equal(el.querySelector(".nc-pick").hidden, true);
   const open = el.querySelector(".nc-open-row a.btn.nc-open");
   assert.ok(open && !el.querySelector(".nc-open-row").hidden, "the Open chats button");
-  assert.equal(text(open), "Open chat (7 running)", "nothing open: the newest chat running or needing you");
+  assert.equal(text(open), "Open chats (7 running)", "nothing open: the newest chat running or needing you; more than one running, so Open chats");
   assert.equal(open.getAttribute("href"), "#/sessions/a");
   const pu = el.querySelector(".nc-pickup");
   assert.equal(pu.hidden, false);
   assert.match(text(pu.querySelector(".sec")), /Pick up where you left off/);
   const rows = pu.querySelectorAll("a.li");
   assert.equal(rows.length, 3, "at most 3 beside the Open chats button");
+  assert.ok(!rows.some((r) => r.getAttribute("href") === "#/sessions/a"), "not the chat the button opens");
   assert.equal(rows[0].getAttribute("href"), "#/sessions/b", "needs you first");
   assert.ok(rows.every((r) => r.querySelector(".pill")), "each with its pill");
   assert.ok(!rows.some((r) => r.getAttribute("href") === "#/sessions/c"), "an idle chat is not offered");
@@ -802,4 +760,108 @@ test("New chat: a link to a Linked Server that is not in the list (switching on,
   assert.match(whereText(s).join("|"), /This computer/);
   assert.match(noteText(s), /no longer linked/);
   assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[0].path, "the saved folder is left alone here too");
+});
+
+test("setupDone and cliSummary: set up once a CLI is signed in and a chat exists; the one line names the ready CLIs and counts the rest", async () => {
+  const F = await imp("lib/firstRun.js");
+  const all = F.cliCards({ ok: true, clis: [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: true }, { kind: "copilot", found: false }] });
+  const signed = [{ kind: "claude", who: "you@example.com" }];
+  assert.equal(F.setupDone({ cards: all, accounts: signed, sessions: [row("a", "idle", 1)] }), true);
+  assert.equal(F.setupDone({ cards: all, accounts: signed, sessions: [] }), false, "no chat yet");
+  assert.equal(F.setupDone({ cards: all, accounts: [], sessions: [row("a", "idle", 1)] }), false, "found but not signed in");
+  assert.equal(F.setupDone({ cards: F.cliCards(CLIS_NONE), accounts: signed, sessions: [row("a", "idle", 1)] }), false, "nothing installed");
+  assert.equal(F.setupDone({}), false);
+  assert.equal(F.cliSummary(all, signed), "Claude Code ready, 1 needs sign-in, 1 not installed");
+  assert.equal(F.cliSummary(all, [...signed, { kind: "codex", signedIn: true }]), "Claude Code and Codex ready, 1 not installed");
+  const three = F.cliCards({ ok: true, clis: [{ kind: "claude", found: true }, { kind: "codex", found: true }, { kind: "copilot", found: true }] });
+  assert.equal(F.cliSummary(three, signed), "Claude Code ready, 2 need sign-in");
+  assert.equal(F.cliSummary(three, [...signed, { kind: "codex", who: "x" }, { kind: "copilot", who: "y" }]), "Claude Code, Codex and Copilot ready");
+  assert.equal(F.cliSummary(F.cliCards(CLIS_NONE), []), "3 not installed");
+  assert.equal(F.cliSummary([], []), "");
+});
+
+test("New chat once set up: the CLI list is one line with a Settings link to Settings › Accounts", async (t) => {
+  withDom(t, { accounts: () => [{ id: "work", kind: "claude", who: "you@example.com" }] });
+  const A = await imp("lib/accounts.js");
+  A.setAccounts([{ id: "work", kind: "claude", who: "you@example.com" }]); t.after(() => A.setAccounts([]));
+  const F = await imp("lib/firstRun.js");
+  const mem = new Map(), had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) } });
+  t.after(() => { if (had) Object.defineProperty(globalThis, "localStorage", had); else delete globalThis.localStorage; });
+  const state = { route: { dest: "sessions", id: null, draft: true, project: "" }, projects: PROJECTS, sessions: [row("a", "idle", 1)], conn: "open", switching: false, machines: [], termsLoaded: true, v2terms: [] };
+  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const went = [];
+  const nc = createNewChat({ ws: { send: () => true }, bus: { on: () => () => {} }, getState: () => state, nav: (h) => went.push(h) });
+  document.body.append(nc.el); nc.update(state); await flush(); await flush();
+  const fr = nc.el.querySelector(".fr-short.fr-done");
+  assert.ok(fr, "the one-line form");
+  assert.equal(fr.querySelectorAll(".li").length, 0, "no list rows");
+  assert.equal(fr.querySelector(".sec"), null, "no heading");
+  assert.equal(text(fr.querySelector(".fr-sum")).replace(/\s+/g, " ").trim(), "CLIs: Claude Code ready, 2 not installed. Settings");
+  assert.equal(F.setupLine(), "Claude Code ready, 2 not installed", "the line is kept in this browser");
+  assert.equal(mem.get("byx.v2.setupLine"), "Claude Code ready, 2 not installed");
+  const a = fr.querySelector("a.fr-sum-a");
+  assert.equal(a.getAttribute("href"), "#/settings/accounts");
+  a.dispatchEvent(new Event("click", { cancelable: true }));
+  assert.deepEqual(went, ["#/settings/accounts"]);
+  assert.equal(nc.el.querySelector(".nc-open-row").hidden, true, "an idle chat and nothing open: no Open chats button");
+  const css = src("newchat.css");
+  assert.match(css, /\.fr-sum-a \{[^}]*min-height: 44px/); assert.match(css, /\.nc-open \{[^}]*min-height: 44px/);
+});
+
+test("New chat on a reload: the remembered set-up line and Open chats button show at once while the CLIs and the chat list load, not 'Looking for…'; a gone chat goes once the list is in", async (t) => {
+  withDom(t, { accounts: () => [{ id: "work", kind: "claude", who: "you@example.com" }] });
+  const A = await imp("lib/accounts.js");
+  A.setAccounts([{ id: "work", kind: "claude", who: "you@example.com" }]); t.after(() => A.setAccounts([]));
+  const F = await imp("lib/firstRun.js");
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), mem = new Map();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) } });
+  t.after(() => { if (had) Object.defineProperty(globalThis, "localStorage", had); else delete globalThis.localStorage; });
+  localStorage.setItem("byx.v2.last", "t5");   F.rememberSetup("Claude Code ready");
+  const state = { route: { dest: "sessions", id: null, draft: true, project: "" }, projects: PROJECTS, conn: "open", switching: false, machines: [], termsLoaded: false, v2terms: [] };
+  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const nc = createNewChat({ ws: { send: () => true }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
+  document.body.append(nc.el); nc.update(state);
+  assert.doesNotMatch(text(nc.el), /Looking for/, "no CLI list flash");
+  assert.equal(text(nc.el.querySelector(".fr-sum")).replace(/\s+/g, " ").trim(), "CLIs: Claude Code ready. Settings");
+  const open = nc.el.querySelector(".nc-open-row");
+  assert.equal(open.hidden, false, "Open chat shows from the saved last chat before the list arrives");
+  assert.equal(open.querySelector("a").getAttribute("href"), "#/sessions/t5");
+  assert.equal(text(open.querySelector("a")), "Open chat", "no running count yet");
+  await flush(); await flush();
+  assert.match(text(nc.el.querySelector(".fr-sum")), /Claude Code ready/, "still one line once the CLIs answered and the chat list is still loading");
+  state.termsLoaded = true; state.v2terms = [{ id: "t1", title: "Other", status: "idle", cwd: PROJECTS[0].path, lastActiveAt: NOW, createdAt: NOW }];
+  nc.update(state);
+  assert.equal(nc.el.querySelector(".nc-open-row").hidden, true, "the saved chat is not in the list: the button goes");
+  assert.equal(text(nc.el.querySelector(".fr-sum")).replace(/\s+/g, " ").trim(), "CLIs: Claude Code ready, 2 not installed. Settings", "now from the real answers");
+  assert.equal(F.setupLine(), "Claude Code ready, 2 not installed");
+});
+
+test("The remembered set-up line: kept and read per browser, forgotten with an empty line, and cleared once no CLI is ready", async (t) => {
+  const F = await imp("lib/firstRun.js");
+  const mem = new Map(), store = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  assert.equal(F.setupLine(store), "");
+  F.rememberSetup("Claude Code ready", store);
+  assert.equal(mem.get("byx.v2.setupLine"), "Claude Code ready"); assert.equal(F.setupLine(store), "Claude Code ready");
+  F.rememberSetup("", store); assert.equal(mem.has("byx.v2.setupLine"), false); assert.equal(F.setupLine(store), "");
+  assert.doesNotThrow(() => { F.rememberSetup("x", null); F.rememberSetup("x", { setItem() { throw new Error("full"); } }); }, "no storage: nothing to keep");
+  assert.equal(F.setupLine({ getItem() { throw new Error("denied"); } }), "");
+
+  // no CLI ready (the engine answered, nothing found): the saved line goes and the list shows
+  withDom(t, { clis: CLIS_NONE });
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: store });
+  t.after(() => { if (had) Object.defineProperty(globalThis, "localStorage", had); else delete globalThis.localStorage; });
+  F.rememberSetup("Claude Code ready", store);
+  const state = { route: { dest: "sessions", id: null, draft: true, project: "" }, projects: PROJECTS, conn: "open", switching: false, machines: [], termsLoaded: false, v2terms: [] };
+  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const nc = createNewChat({ ws: { send: () => true }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
+  document.body.append(nc.el); nc.update(state);
+  assert.match(text(nc.el.querySelector(".fr-sum")), /Claude Code ready/, "remembered while the engine has not answered");
+  await flush(); await flush(); nc.update(state);
+  assert.equal(F.setupLine(), "", "no CLI ready: forgotten");
+  assert.equal(nc.el.querySelector(".fr-sum"), null, "the list shows instead of the old line");
 });
