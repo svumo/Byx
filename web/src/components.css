@@ -340,9 +340,11 @@ label.prow { cursor: pointer; }
 .dnd-on, .dnd-on * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
 .dnd-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 220px; padding: 4px 10px; border-radius: 8px; background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); color: var(--tx); font: 600 12px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* the model picker (ui/modelMenu.js) */
-.mm { display: grid; gap: 2px; min-width: 0; }
+.mm-pop { display: flex; flex-direction: column; }      /* on a short screen the rows give way and scroll, not the whole box */
+.mm { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; }
 .mm-search { width: 100%; box-sizing: border-box; min-height: 34px; padding: 6px 10px; border: 1px solid var(--line2); border-radius: var(--r-s); background: var(--bg0); color: var(--tx); font: 13.5px var(--font); }
-.mm-rows { display: grid; gap: 1px; max-height: min(52vh, 420px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.mm-search, .mm-foot { flex: none; }
+.mm-rows { display: grid; gap: 1px; min-height: 88px; max-height: min(52vh, 420px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .mm-foot { border-top: 1px solid var(--line2); padding-top: 2px; }
 .mm-foot:empty { display: none; }
 .mm-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 34px; padding: 5px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx); font: 13.5px var(--font); text-align: left; cursor: pointer; }

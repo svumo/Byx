@@ -10,7 +10,7 @@
 // Plan mode starts the terminal in plan mode. The model choices and the message shape live in lib/newChatModels.js.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, segmented, menu, topbar, tag, sec, card, pill } from "../components.js";
+import { chip, keptChip, segmented, menu, topbar, tag, sec, card, pill } from "../components.js";
 import { createComposer } from "./composer.js";
 import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
@@ -153,6 +153,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   });
   bus.on("v2_term_error", (m) => { if (tracker.failure(m)) ended(m.error || "Could not start the chat"); });
 
+  const modelChip = keptChip();      // one element for good: the model menu hangs from it, and the chips are redrawn while it is open (a list arriving does)
   function drawChips() {
     const c = composer.chipsEl; clear(c);
     account = pick();
@@ -162,7 +163,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     put(c,      // put, not append: append writes a null slot as the text "null"
       segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, onChange: (v) => { mode = v; } }),
       h("span", { class: "grow" }),
-      chip({ label: [modelLabel(), " ", icon("chevron", 12)], onClick: (e) => openModelMenu(e.currentTarget, { link: localLink, account, fallback: modelsFor(kind()), current: modelId(), onPick: (v) => { saveChoice(ls, account, v); redraw(); } }), title: "Model" }),
+      modelChip({ label: [modelLabel(), " ", icon("chevron", 12)], onClick: (at) => openModelMenu(at, { link: localLink, account, fallback: modelsFor(kind()), current: modelId(), onPick: (v) => { saveChoice(ls, account, v); redraw(); } }), title: "Model" }),
       accounts.length > 1
         ? chip({ label: [account, " ", icon("chevron", 12)], dot: accountColor(account), title: "The login for this chat (a Claude, GitHub Copilot or OpenAI Codex account). It stays fixed for the whole chat.",
           onClick: (e) => menu(e.currentTarget, accounts.map((a) => ({ label: a.id, dot: a.color, selected: account === a.id, value: a.id, hint: a.who || "" })), (it) => { pref = it.value; ls.set("byx.v2.accountPref", pref); account = pick(); redraw(); }) })
@@ -192,7 +193,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     if (!p) { put(c, seg, grow, heldNow() ? noteChip(heldNote(st), heldWhy(st)) : null); return; }
     if (p.state !== "ready") { const n = remoteNote(p); put(c, seg, grow, noteChip(n.text, n.title)); return; }      // Waiting is only for a Server that is connecting; a dropped one says so
     put(c, seg, grow,
-      chip({ label: [labelOf(p.kind, p.model, listFor(p.origin, p.account)), " ", icon("chevron", 12)], title: "Model", onClick: (e) => openModelMenu(e.currentTarget, { link: linkOf(sessionOf(where)), account: p.account, fallback: modelsFor(p.kind), current: p.model, onPick: (v) => { remoteSaveModel(p.origin, p.account, v); redraw(); } }) }),
+      modelChip({ label: [labelOf(p.kind, p.model, listFor(p.origin, p.account)), " ", icon("chevron", 12)], title: "Model", onClick: (at) => openModelMenu(at, { link: linkOf(sessionOf(where)), account: p.account, fallback: modelsFor(p.kind), current: p.model, onPick: (v) => { remoteSaveModel(p.origin, p.account, v); redraw(); } }) }),
       p.names.length > 1
         ? chip({ label: [p.account, " ", icon("chevron", 12)], dot: SERVER_DOT, title: "The login on " + p.name + " for this chat. It stays fixed for the whole chat.",
           onClick: (e) => menu(e.currentTarget, p.names.map((n) => ({ label: n, dot: SERVER_DOT, selected: n === p.account, value: n })), (it) => { remoteSave(m.baseUrl, { account: it.value }); redraw(); }) })

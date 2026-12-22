@@ -3,7 +3,7 @@
 // header (spec 6.3). Each change goes to the server as one v2_term_* message.
 import { clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, menu, segmented } from "../components.js";
+import { chip, keptChip, menu, segmented } from "../components.js";
 import { chatModeItems, modelChipLabel, modeLabel, changeBlocked, changeWaits, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
 import { modelKind } from "../lib/accounts.js";
 import { modelsFor } from "../lib/newChatModels.js";
@@ -14,6 +14,7 @@ import { accountColor } from "../lib/group.js";
 /** v: the chat view's shared state and actions (viewContext in termView.js). composer: its chipsEl is the row this draws. */
 export function createTermChips(v, { composer }) {
   const lastAgent = new Map();      // terminal id -> its last mode that was not plan (Agent goes back to it; R9)
+  const modelChip = keptChip();      // one element for good: the model menu hangs from it, and the chips are redrawn while it is open
   // The rows of the mode menu for a chat (termControls.js chatModeItems): on a Linked Server (v.accounts is set) that Server's own list for the chat's account decides when it sent one.
   const modeRows = (s) => { const st = (v.getState && v.getState()) || {}; return chatModeItems(s.permissionMode, st.termModes, st.termAccounts, s.account || "", !!v.accounts, modelKind(s.account || "")); };
   // Agent | Plan (spec 5.6 item 12): Plan is the plan permission mode, Agent the mode it had before. A change goes through today's mode change (the terminal
@@ -43,7 +44,7 @@ export function createTermChips(v, { composer }) {
     const modelWhy = waits ? "" : changeBlocked("model", s.status, kind), modeWhy = waits ? "" : changeBlocked("mode", s.status, kind);
     put(c,
       v.narrow.matches || v.compact ? null : planSeg(s, kind, modeWhy),      // the mini form (phone, split window) keeps the mode chip only
-      chip({ label: [modelChipLabel(s.model, kind, list), " ", icon("chevron", 12)], title: modelWhy || (flag ? "Change the model (the terminal restarts and the conversation carries on)" : "Change the model (typed into the terminal as /model)"), onClick: (e) => (modelWhy ? v.flash("err", modelWhy) : openModelMenu(e.currentTarget, s)) }),
+      modelChip({ label: [modelChipLabel(s.model, kind, list), " ", icon("chevron", 12)], title: modelWhy || (flag ? "Change the model (the terminal restarts and the conversation carries on)" : "Change the model (typed into the terminal as /model)"), onClick: (at) => (modelWhy ? v.flash("err", modelWhy) : openModelMenu(at, s)) }),
       chip({ label: [modeLabel(s.permissionMode), " ", icon("chevron", 12)], title: modeWhy || "Change the permission mode (the terminal restarts and the conversation carries on)", onClick: (e) => (modeWhy ? v.flash("err", modeWhy) : openModeMenu(e.currentTarget, s)) }),
       !(v.narrow.matches || v.compact) ? null      // a desktop has the account chip in the header (termHead.js)
         : acct ? chip({ label: [acct, " ", icon("chevron", 12)], dot: accountColor(acct), title: "The " + v.who(s) + " account this chat runs on, for good. Open to carry the chat on in a NEW chat on another account", onClick: (e) => v.carry.open(e.currentTarget, s) })
