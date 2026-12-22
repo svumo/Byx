@@ -5,7 +5,7 @@
 // A page opens as that Server's own console page in a frame (ui/serverPage.js): FRAMED_PATH on the Server's origin, cross-origin to this app, so the page holds no
 // handle to this app's shell or its other Servers. The page asks this window for the device's access token by postMessage (FRAME_MSG; checked on both sides by origin
 // and window) and every request it makes carries that token, so the Server checks the device and its scope (Full control or Read only) on each one.
-//   readPages(json)                  a Server's answer, checked: pages [{ id, label, hash, gate, badge }] and chat actions [{ id, label, hash, gate }]
+//   readPages(json)                  a Server's answer, checked: pages [{ id, label, hash, gate, icon, badge }] (icon: a name in lib/icons.js, or "") and chat actions [{ id, label, hash, gate }]
 //   serverNav(machines, got, storage) the sidebar's entries for every Linked Server whose pages may show (dest "srv/<machine>/<page>")
 //   pageOf(st, storage)              the page the route names, when it may show: { machine, page } or null
 //   chatActions(m, got, storage)     a chat's actions on that Server ("{term}" in the hash is the chat's terminal id)
@@ -22,10 +22,11 @@ export const ROUTE = "srv";
 const ID_RE = /^[a-z][a-z0-9-]{0,30}$/;
 const HASH_RE = /^#\/[A-Za-z0-9._~/?=&%{}-]{0,200}$/;
 const TERM_RE = /^t\d{1,8}$/;
+const ICON_RE = /^[a-z][a-zA-Z0-9]{0,20}$/;
 const text = (/** @type {unknown} */ v, /** @type {number} */ max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max) : "");
 
 /** @typedef {{ text: string, kind: "need" | "live" | "", hash: string }} Badge */
-/** @typedef {{ id: string, label: string, hash: string, gate: string, badge: Badge | null }} Page */
+/** @typedef {{ id: string, label: string, hash: string, gate: string, icon: string, badge: Badge | null }} Page */
 /** @typedef {{ id: string, label: string, hash: string, gate: string }} Action */
 /** @typedef {{ pages: Page[], actions: Action[] }} Pages */
 
@@ -42,7 +43,7 @@ export function readPages(j) {
     if (!p || typeof p !== "object" || typeof p.id !== "string" || !ID_RE.test(p.id) || ids.has(p.id)) continue;
     const label = text(p.label, 40), hash = typeof p.hash === "string" && HASH_RE.test(p.hash) && !p.hash.includes("{") ? p.hash : "";
     if (!label || !hash || typeof p.gate !== "string") continue;
-    ids.add(p.id); out.pages.push({ id: p.id, label, hash, gate: p.gate, badge: badgeOf(p.badge) });
+    ids.add(p.id); out.pages.push({ id: p.id, label, hash, gate: p.gate, icon: typeof p.icon === "string" && ICON_RE.test(p.icon) ? p.icon : "", badge: badgeOf(p.badge) });
     if (out.pages.length >= 8) break;
   }
   for (const a of j && Array.isArray(j.actions) ? j.actions : []) {
@@ -78,7 +79,7 @@ export function serverNav(machines, got, storage) {
     const g = serverGate(m, storage), pages = got[serverOrigin(m)].pages.filter((p) => featureOn(p.gate, g));
     if (pages.length) shown.push({ m, pages });
   }
-  return shown.flatMap(({ m, pages }) => pages.map((p) => ({ dest: ROUTE + "/" + m.id + "/" + p.id, href: pageHash(m.id, p.id), label: p.label, sub: m.name, title: p.label + " on " + m.name,
+  return shown.flatMap(({ m, pages }) => pages.map((p) => ({ dest: ROUTE + "/" + m.id + "/" + p.id, href: pageHash(m.id, p.id), label: p.label, icon: p.icon, sub: m.name, title: p.label + " on " + m.name,
     badge: m.status === "connected" ? p.badge : null, badgeHref: p.badge && p.badge.hash ? pageHash(m.id, p.id) + "?to=" + encodeURIComponent(p.badge.hash) : "", machine: m.id, page: p.id })));
 }
 

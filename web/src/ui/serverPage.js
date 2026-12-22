@@ -37,8 +37,12 @@ export function frameLink({ frame, origin, tokenFor, on = () => {}, theme = () =
   return { stop: () => win.removeEventListener("message", listener) };
 }
 
-/** The frame for a Server page. @param {string} title @param {string} src */
-const frameEl = (title, src) => h("iframe", { class: "srvpage-frame", title, src, sandbox: SANDBOX, referrerpolicy: "no-referrer", allow: "clipboard-write" });
+/** The frame for a Server page. Not shown until its page has loaded with its styles: until then the browser paints an empty frame white. @param {string} title @param {string} src */
+const frameEl = (title, src) => {
+  const f = h("iframe", { class: "srvpage-frame srvpage-frame--loading", title, src, sandbox: SANDBOX, referrerpolicy: "no-referrer", allow: "clipboard-write" });
+  f.addEventListener("load", () => f.classList.remove("srvpage-frame--loading"));
+  return f;
+};
 
 /**
  * getState: the app's state (route, machines, serverPages). tokenFor: as frameLink. storage: where the per-Server switches are (localStorage).

@@ -23,7 +23,7 @@ const machine = (o = {}) => ({ id: "home", name: "home", baseUrl: ORIGIN, status
 // What a private Server answers at GET /api/v2/server-pages (neutral data; the words are the Server's)
 const ANSWER = {
   pages: [
-    { id: "tasks", label: "Tasks", hash: "#/tasks", gate: "tasks", badge: { text: "2 need you", kind: "need", hash: "#/needs" } },
+    { id: "tasks", label: "Tasks", hash: "#/tasks", gate: "tasks", icon: "tasks", badge: { text: "2 need you", kind: "need", hash: "#/needs" } },
     { id: "workflows", label: "Workflows", hash: "#/workflows", gate: "workflows" },
     { id: "usage", label: "Usage", hash: "#/settings/accounts", gate: "usage", badge: { text: "5h 41%" } },
   ],
@@ -67,6 +67,8 @@ test("readPages: the Server's answer is checked; framedUrl and actionHash only m
   assert.deepEqual(got.pages.map((p) => p.id), ["tasks", "workflows", "usage"]);
   assert.deepEqual(got.pages[0].badge, { text: "2 need you", kind: "need", hash: "#/needs" });
   assert.deepEqual(got.pages[2].badge, { text: "5h 41%", kind: "", hash: "" });
+  assert.deepEqual(got.pages.map((p) => p.icon), ["tasks", "", ""], "the Server's icon name, or none");
+  assert.equal(P.readPages({ pages: [{ id: "x", label: "X", hash: "#/x", gate: "tasks", icon: "<svg onload=1>" }] }).pages[0].icon, "", "only a plain name");
   assert.deepEqual(got.actions, [{ id: "move", label: "Move to another account", hash: "#/sessions/{term}?move=1", gate: "move" }]);
   const bad = P.readPages({ pages: [{ id: "Bad Id", label: "x", hash: "#/x", gate: "tasks" }, { id: "js", label: "x", hash: "javascript:alert(1)", gate: "tasks" }, { id: "nogate", label: "x", hash: "#/x" },
     { id: "nolabel", label: "\u0007", hash: "#/x", gate: "tasks" }, { id: "dup", label: "a", hash: "#/a", gate: "tasks" }, { id: "dup", label: "b", hash: "#/b", gate: "tasks" }, { id: "brace", label: "x", hash: "#/x/{term}", gate: "tasks" }],
@@ -93,6 +95,9 @@ test("serverNav: nothing when unlinked, linked to a public Server, or the switch
   assert.deepEqual(P.serverNav([machine()], {}, on), [], "no answer from the Server yet");
   const nav = P.serverNav([machine()], got, on);
   assert.deepEqual(nav.map((x) => [x.label, x.sub, x.href]), [["Tasks", "home", "#/srv/home/tasks"], ["Workflows", "home", "#/srv/home/workflows"], ["Usage", "home", "#/srv/home/usage"]]);
+  assert.deepEqual(nav.map((x) => x.icon), ["tasks", "", ""], "the Server's icon name goes with it");
+  const { hasIcon } = await imp("lib/icons.js");
+  assert.ok(hasIcon("tasks")); for (const n of ["", undefined, "nope", "constructor"]) assert.equal(hasIcon(n), false, "no such icon (the tile then shows the server icon): " + n);
   assert.deepEqual(nav[0].badge, { text: "2 need you", kind: "need", hash: "#/needs" }); assert.equal(nav[0].badgeHref, "#/srv/home/tasks?to=%23%2Fneeds");
   assert.deepEqual(P.serverNav([machine({ features: ["pairing", "tasks"] })], got, on).map((x) => x.label), ["Tasks"], "each page needs its own capability in the Server's hello");
   assert.equal(P.serverNav([machine({ status: "reconnecting" })], got, on)[0].badge, null, "no badge while not connected");
@@ -146,7 +151,7 @@ async function navFor(c, sessions = []) {
 test("sidebar (ui/sidebarNav.js): no trace when unlinked, linked to a public Server or the switch is off; the Server's pages with its badge when on", async () => {
   for (const [name, c] of Object.entries(CASES)) {
     const r = await gate.render(() => navFor(c), gate.CTX.publicDesktop);
-    assert.deepEqual(r.nav.slice(0, 3), ["Fleet", "Library", "Memory"], name + ": the public destinations always");
+    assert.deepEqual(r.nav.slice(-3), ["Fleet", "Library", "Memory"], name + ": the public destinations always, after a Server's own pages (the order that Server shows them in)");
     if (name !== "privateOn") { await gate.assertNoTrace(r, "sidebar, " + name, gate.CTX.publicDesktop); assert.equal(r.el.querySelectorAll(".nav-item--srv").length, 0, name); continue; }
     assert.deepEqual([...r.traces].sort(), ["tasks", "workflows"], "on: the Server's Tasks and Workflows show");
     assert.deepEqual(r.el.querySelectorAll(".nav-item--srv").map((a) => a.getAttribute("href")), ["#/srv/home/tasks", "#/srv/home/workflows", "#/srv/home/usage"]);
@@ -182,6 +187,8 @@ test("the page (ui/serverPage.js): nothing of it without the switch; on, the Ser
     assert.ok(!sb.some((x) => /top-navigation|popups/.test(x)), "it never moves this window or opens one");
     assert.equal(frame.getAttribute("referrerpolicy"), "no-referrer");
     assert.match(r.text, /Workflows/); assert.equal(win.count(), 1);
+    assert.ok(frame.classList.contains("srvpage-frame--loading"), "not shown while its page loads (an empty frame is white)");
+    frame.dispatchEvent(dom.makeEvent("load")); assert.ok(!frame.classList.contains("srvpage-frame--loading"), "shown once it has loaded");
   }
 });
 

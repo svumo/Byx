@@ -1,10 +1,10 @@
 // The sidebar's destinations (ui/sidebar.js): one row of icon tiles with a count badge each (the redesign's chat list): Fleet (the chats that need you, amber, else the
 // ones working, green), Library and Memory. Security moved to Settings (spec 6.9). Entries that only a private engine has come in through `extra` and each shows
 // only when lib/features.js featureOn() says so (spec 4): public Byx passes none. Byx Desktop: a Linked Server's own pages (st.serverNav, lib/serverPages.js
-// serverNav: already through featureOn for that Server and its switch) come after them, each with the Server's own name for it and its badge's number.
+// serverNav: already through featureOn for that Server and its switch) come before them, as on that Server, each with the Server's own name and icon for it and its badge's number.
 import { h, clear } from "../lib/dom.js";
 import { isLive, statusOf } from "../lib/group.js";
-import { icon } from "../lib/icons.js";
+import { icon, hasIcon } from "../lib/icons.js";
 import { featureOn } from "../lib/features.js";
 
 export const NAV = [
@@ -56,7 +56,7 @@ export function createSidebarNav({ extra = [] } = {}) {
     const on = route.dest === "srv" && route.id === x.machine && route.sub === x.page, b = x.badge, k = b ? badgeCount(b.text) : 0;
     const say = x.label + (x.sub ? " (" + x.sub + ")" : "") + (b ? ": " + b.text : "");
     return h("a", { class: "nav-item nav-tile nav-item--srv" + (on ? " on" : ""), href: x.href, title: say + " · " + x.title, "aria-label": say, "aria-current": on ? "page" : null },
-      h("span", { class: "nav-ic", "aria-hidden": "true" }, icon("server", 20)), h("span", { class: "nav-label" }, x.label), badge(k > 0 ? { n: k, kind: b.kind === "need" ? "need" : b.kind ? "live" : "" } : null));
+      h("span", { class: "nav-ic", "aria-hidden": "true" }, icon(hasIcon(x.icon) ? x.icon : "server", 20)), h("span", { class: "nav-label" }, x.label), badge(k > 0 ? { n: k, kind: b.kind === "need" ? "need" : b.kind ? "live" : "" } : null));
   }
   /** The destinations on screen: the public ones, with each private one the gate allows put before the one it names (or first). */
   const entries = (st) => {
@@ -66,7 +66,7 @@ export function createSidebarNav({ extra = [] } = {}) {
   };
   // Rebuilt on every draw: the badges count the live chats.
   function draw(st, route) {
-    clear(navEl); entries(st).forEach((n) => navEl.append(navItem(n, st, route))); (st.serverNav || []).forEach((x) => navEl.append(serverItem(x, route)));
+    clear(navEl); (st.serverNav || []).forEach((x) => navEl.append(serverItem(x, route))); entries(st).forEach((n) => navEl.append(navItem(n, st, route)));
   }
   return { navEl, draw };
 }

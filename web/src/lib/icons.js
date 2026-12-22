@@ -45,7 +45,9 @@ const P = {
   refresh: '<path d="M20 11a8 8 0 00-14.9-3M4 5v4h4M4 13a8 8 0 0014.9 3M20 19v-4h-4"/>',
 };
 
+/** Is there an icon of this name? An own name only: "constructor" or "__proto__" is not an icon. */
+export const hasIcon = (name) => Object.prototype.hasOwnProperty.call(P, name);
 export function icon(name, size = 16) {
-  const shapes = Object.prototype.hasOwnProperty.call(P, name) ? P[name] : "";      // an own name only: "constructor" or "__proto__" is not an icon
+  const shapes = hasIcon(name) ? P[name] : "";
   return svgEl("", size, "0 0 24 24", shapes, ' fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"');
 }
