@@ -370,3 +370,11 @@ test("a finished script whose calls are listed is hidden across cards, and sameE
   const same = buildTimeline([msg("m1", use("s1", "REPL", { script: { state: "ended" } }), use("r", "Read"))]);
   assert.equal(sameEntry(same[0], { ...same[0], hide: ["s1"] }), false);
 });
+
+test("runningStep: the newest running call of this turn; one an earlier turn left without a result is not running", async () => {
+  const { runningStep } = await lib("termData.js");
+  const msg = (role, ...blocks) => ({ type: "message", id: role + blocks[0].type, role, blocks }), call = { type: "tool_use", id: "1", name: "Bash", input: {}, status: "running" };
+  assert.equal(runningStep([msg("user", { type: "text", text: "go" }), msg("assistant", call)]), call);
+  assert.equal(runningStep([msg("assistant", call), msg("user", { type: "text", text: "go on" })]), null);
+  assert.equal(runningStep([msg("assistant", call), { type: "turn_end", id: "e" }]), null);
+});

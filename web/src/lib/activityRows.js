@@ -92,9 +92,9 @@ function stated(s) {
 
 const time = (s) => (!isInner(s) && s.startedAt && s.endedAt ? Math.max(0, s.endedAt - s.startedAt) : null);
 function itemOf(s, kind, live, now) {
-  const state = isRunning(s) && (live || (s.status === "running" && live)) ? "running" : s.status === "running" ? "noresult" : isFailed(s) ? "failed" : "done";
+  const state = isRunning(s) && live ? "running" : s.status === "running" ? "noresult" : isFailed(s) ? "failed" : "done";
   const ms = state === "running" ? (s.startedAt && !isInner(s) ? Math.max(0, now - s.startedAt) : null) : state === "noresult" ? null : time(s);
-  return { id: s.id, step: s, name: nameOf(s, kind), state, time: ms, lines: s.lines || null, note: stated(s) };
+  return { id: s.id, step: s, name: nameOf(s, kind), state, time: ms, lines: (state === "done" && s.lines) || null, note: stated(s) };      // an edit that failed or has not finished changed nothing yet
 }
 
 function sumLines(items) {
@@ -102,7 +102,8 @@ function sumLines(items) {
   if (!done.length || !done.every((i) => i.lines)) return null;
   return done.reduce((a, i) => ({ add: a.add + i.lines.add, del: a.del + i.lines.del }), { add: 0, del: 0 });
 }
-const filesIn = (items) => { const seen = new Set(); for (const i of items) { const p = pathsOf(i.step); if (p.length) p.forEach((x) => seen.add(x)); else seen.add(i.id); } return seen.size; };
+/** How many files: each once by its full path. On Windows one file can come as C:\a\b and C:/a/b. */
+const filesIn = (items) => { const seen = new Set(); for (const i of items) { const p = pathsOf(i.step); if (p.length) p.forEach((x) => seen.add(String(x).replace(/\\/g, "/"))); else seen.add(i.id); } return seen.size; };
 function shortList(names) { const u = [...new Set(names)]; return u.length > 3 ? u.slice(0, 2).join(", ") + ", " + (u.length - 2) + " more" : u.join(", "); }
 
 function rowOf(key, kind, items) {

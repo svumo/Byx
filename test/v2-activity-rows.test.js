@@ -85,3 +85,11 @@ test("Poll and ToolSearch: hidden once finished, shown while running or failed; 
   assert.deepEqual(kinds(activityCard([running("Poll")], { live: true })), ["other"]);
   assert.deepEqual(kinds(activityCard([failed("Poll")], {})), ["other"]);
 });
+
+test("one Windows file named with both kinds of slash counts once; an edit that failed shows no +/-", async () => {
+  const { activityCard } = await lib();
+  const two = activityCard([call("Read", { file_path: "C:\\w\\a.js" }), call("Read", { file_path: "C:/w/a.js" })], {});
+  assert.equal(two.rows[0].count, 1); assert.equal(two.rows[0].names, "a.js");
+  const bad = activityCard([call("apply_patch", {}, { files: ["a.js"], lines: { add: 3, del: 1 }, status: "error", result: { text: "no", isError: true } })], {});
+  assert.equal(bad.rows[0].lines, null); assert.equal(bad.rows[0].items[0].lines, null);
+});

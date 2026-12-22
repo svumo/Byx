@@ -266,11 +266,14 @@ export function pendingTool(items) {
   return null;
 }
 
-/** The call the live line talks about: the newest one with no result yet, or a script that still runs. */
+/** The call the live line talks about: the newest one of this turn with no result yet, or a script that still runs. A call an earlier turn left without a result is not running. */
 export function runningStep(items) {
   for (let i = (items || []).length - 1; i >= 0; i--) {
     const it = items[i];
-    if (it.type !== "message" || it.role !== "assistant" || it.sidechain) continue;
+    if (it.type === "turn_end") return null;
+    if (it.type !== "message" || it.sidechain) continue;
+    if (it.role === "user" && it.blocks.some((b) => b.type === "text")) return null;
+    if (it.role !== "assistant") continue;
     for (let j = it.blocks.length - 1; j >= 0; j--) { const b = it.blocks[j]; if (b.type === "tool_use" && isRunning(b)) return b; }
   }
   return null;

@@ -60,3 +60,41 @@ test("live times run on one timer that stops when the work ends or the log leave
   log.sync([entry(r)], null, { live: false });
   assert.equal(cleared, 2, "the chat stopped"); assert.equal(row("run").querySelector(".tact-word").textContent, "No result");
 });
+
+test("a call an earlier turn left without a result does not start ticking again when the chat works on", async (t) => {
+  const { log, row } = await setup(t);
+  const lost = running("1", "Bash", { command: "npm test" }, { startedAt: Date.now() - 9000 });
+  log.sync([entry(lost), { kind: "user", key: "u", text: "go on", src: [] }], null, { live: true });
+  assert.equal(row("run").querySelector(".tact-word").textContent, "No result"); assert.equal(log.el.querySelector(".tact").getAttribute("data-state"), "done");
+});
+
+test("clocks: whole seconds, never 60 of them, and not read out by a screen reader", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  const { log, row } = await setup(t);
+  log.sync([entry(running("1", "Bash", { command: "npm test" }, { startedAt: 1_000_000 - 119_700 }))], null, { live: true });
+  assert.equal(row("run").querySelector(".tact-count").textContent, "1m 59s"); assert.equal(row("run").querySelector(".tact-count").getAttribute("aria-live"), "off");
+  assert.equal(log.el.querySelector(".tact-top .tact-t").getAttribute("aria-live"), "off");
+  log.sync([entry(use("1", "Bash", { command: "npm test" }, { startedAt: 1, endedAt: 119_701 }))], null, { live: true });
+  row("run").setAttribute("open", ""); toggle(row("run"), true);
+  assert.equal(row("run").querySelector(".tstep .tact-t").textContent, "2m 00s");
+  log.sync([], null);
+});
+
+test("Agents: the hidden subagent messages are counted on the Agents row, or on the top line without one", async (t) => {
+  const { log, row } = await setup(t);
+  const task = use("1", "Task", { description: "look around" }), read = use("2", "Read", { file_path: "/w/a.js" });
+  log.sync([{ ...entry(task, read), side: 3 }, { ...entry(use("9", "Read", { file_path: "/w/b.js" })), side: 2 }], null);
+  assert.equal(row("agent").querySelector(".tact-count").textContent, "1 agent · +3 subagent");
+  const tops = log.el.querySelectorAll(".tact-side").map((x) => x.textContent); assert.deepEqual(tops, ["", "+2 subagent"]);
+});
+
+test("questions, plans, denied tags, input and output can all be reached from their row; items without the new fields draw", async (t) => {
+  const { log, row } = await setup(t);
+  const plan = use("1", "ExitPlanMode", { plan: "Step one" }), no = use("2", "Bash", { command: "rm x" }, { status: "error", result: { text: "refused", isError: true, decision: "denied" } });
+  const ask = use("3", "AskUserQuestion", { questions: [{ question: "Which one?", header: "Pick", options: [{ label: "A" }, { label: "B" }] }] }), old = use("4", "mcp__docs__find", { q: "x" });
+  log.sync([entry(plan, no, ask, old)], null);
+  for (const k of ["other", "run", "mcp:docs"]) { row(k).setAttribute("open", ""); toggle(row(k), true); }
+  assert.match(row("other").textContent, /Step one/); assert.match(row("other").textContent, /Which one\?/);
+  assert.equal(row("run").querySelector(".tdec--no").textContent, "denied"); assert.match(row("run").textContent, /rm x[\s\S]*refused/);
+  assert.equal(row("mcp:docs").querySelector(".tact-word").textContent, "docs"); assert.equal(row("mcp:docs").querySelector(".tstep .tact-t").textContent, "", "no time: none shown");
+});

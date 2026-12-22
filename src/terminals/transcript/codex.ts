@@ -151,7 +151,11 @@ function codexHooks(s: Store, opts: ReaderOptions = {}): Hooks {
             case "function_call": return toolMessage(j, str(p.call_id) || nid("call"), str(p.name), parseArgs(p.arguments), undefined, str(p.namespace));
             case "custom_tool_call": return toolMessage(j, str(p.call_id) || nid("call"), str(p.name), p.name === "apply_patch" ? { input: str(p.input) } : { input: clip(str(p.input), 4000) }, str(p.input));
             case "local_shell_call": return toolMessage(j, str(p.call_id) || nid("call"), "shell", { command: p.action && p.action.command });
-            case "web_search_call": return toolMessage(j, nid("search"), "web_search", { query: p.action && p.action.query });
+            case "web_search_call": {      // no output line follows: the call's own status says it is over
+              const id = nid("search"); toolMessage(j, id, "web_search", { query: p.action && p.action.query });
+              if (p.status === "completed") s.setBlock(id, (b) => ({ ...b, status: "done" }));
+              return;
+            }
             case "function_call_output": case "custom_tool_call_output": return toolDone(j, str(p.call_id), p.output);
             default: return;
           }

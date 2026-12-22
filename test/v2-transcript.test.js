@@ -218,3 +218,11 @@ test("facts: a script with a synchronous result ends at once, and its inner call
   const n = read(call("s1", "REPL", {}, 1) + call("repl_1", "Bash", { command: "ls" }, 1, { isVirtual: true, parentUuid: "a-s1", uuid: "v1" }) + done("s1", 4));
   assert.deepEqual(block(n, "s1").script, { state: "ended" }); assert.ok(block(n, "s1").endedAt); assert.equal(block(n, "repl_1").scriptId, "s1");
 });
+
+test("facts: a chat read line by line as it grows gives the same items as one read whole (live and after a reload)", () => {
+  const all = call("s1", "REPL", {}, 1) + started("s1", 1, 2) + poll([1], "r-s1", 5) + call("repl_1", "Edit", { file_path: "/w/i" }, 5, { isVirtual: true, parentUuid: "p" + k, uuid: "v1" }) +
+    done("repl_1", 5, { isVirtual: true, parentUuid: "v1", toolUseResult: { structuredPatch: [{ lines: ["+a"] }] } }) + call("b1", "Bash", { command: "npm test" }, 6) + done("b1", 8);
+  const live = T.createNormalizer(); for (const l of all.split("\n").filter(Boolean)) live.push(l + "\n");
+  assert.deepEqual(live.items(), read(all).items());
+  assert.deepEqual(block(live, "repl_1").lines, { add: 1, del: 0 }); assert.equal(block(live, "repl_1").scriptId, "s1");
+});

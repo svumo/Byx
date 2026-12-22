@@ -174,3 +174,12 @@ test("codex transcript: activity card facts: times, every patched file with exac
   assert.deepEqual(b.p1.files, ["src/a.js", "b.js"]); assert.deepEqual(b.p1.lines, { add: 3, del: 1 }); assert.ok(b.p1.endedAt > b.p1.startedAt);
   assert.deepEqual(b.m1.mcp, { server: "git_hub", tool: "list" }); assert.ok(!("mcp" in b.m2) && !("endedAt" in b.m2)); assert.deepEqual(b.m3.mcp, { server: "docs", tool: "search" });
 });
+
+test("codex transcript: a completed web search is done (no output line follows it), and a patch with Windows line ends names clean paths", () => {
+  const x = createNormalizer();
+  x.push(item("web_search_call", { status: "completed", action: { type: "search", query: "node 24" } }) +
+    item("custom_tool_call", { name: "apply_patch", input: "*** Begin Patch\r\n*** Update File: src\\a.js\r\n@@\r\n-old\r\n+new\r\n*** End Patch\r\n", call_id: "p" }));
+  const [web, patch] = x.items().map((i) => i.blocks[0]);
+  assert.equal(web.status, "done"); assert.ok(!("endedAt" in web), "the file gives no end time");
+  assert.deepEqual(patch.files, ["src\\a.js"]); assert.deepEqual(patch.lines, { add: 1, del: 1 });
+});

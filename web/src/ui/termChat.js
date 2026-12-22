@@ -27,7 +27,7 @@ export function stepDiff(name, input) {
   else if (name === "Write" && typeof i.content === "string") lines = diffLines("", i.content);
   else if ((name === "edit" || name === "str_replace_editor") && typeof i.old_str === "string" && typeof i.new_str === "string") lines = diffLines(i.old_str, i.new_str);
   else if ((name === "create" || name === "str_replace_editor") && typeof i.file_text === "string") lines = diffLines("", i.file_text);
-  else if (name === "apply_patch" && typeof (i.input || i.patch) === "string") lines = String(i.input || i.patch).split("\n").filter((l) => l && !/^\*\*\* (Begin|End)/.test(l)).map((l) => (l[0] === "+" || l[0] === "-" ? { t: l[0], s: l.slice(1) } : { t: " ", s: l.replace(/^ /, "") }));
+  else if (name === "apply_patch" && typeof (i.input || i.patch) === "string") lines = String(i.input || i.patch).split(/\r?\n/).filter((l) => l && !/^\*\*\* (Begin|End)/.test(l)).map((l) => (l[0] === "+" || l[0] === "-" ? { t: l[0], s: l.slice(1) } : { t: " ", s: l.replace(/^ /, "") }));
   if (!lines || !lines.length) return null;
   const changed = lines.filter((l) => l.t !== " ");
   if (!changed.length) return null;
@@ -43,8 +43,12 @@ function diffEl(d, shortened) {
     d.more ? h("div", { class: "tdiff-m" }, d.more + " more line" + (d.more > 1 ? "s" : "")) : null);
 }
 
-const dur = (ms) => (ms >= 3600000 ? Math.floor(ms / 3600000) + "h " + Math.floor((ms % 3600000) / 60000) + "m" : ms >= 60000 ? Math.floor(ms / 60000) + "m " + String(Math.round((ms % 60000) / 1000)).padStart(2, "0") + "s" : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + "s");
-const secs = (ms) => (ms == null ? "" : dur(ms).replace(/\.\ds$/, "s"));      // a running clock counts whole seconds
+function dur(ms) {
+  if (ms < 10000) return (ms / 1000).toFixed(1) + "s";
+  const s = Math.round(ms / 1000);      // rounded once, so no clock ever says "1m 60s"
+  return s >= 3600 ? Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m" : s >= 60 ? Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s" : s + "s";
+}
+const secs = (ms) => (ms == null ? "" : dur(Math.floor(ms / 1000) * 1000).replace(/\.\ds$/, "s"));      // a running clock counts whole seconds
 const glyph = { failed: "x", running: "…", noresult: "–", done: "✓" };
 
 // One call, opened from its row. o: the item as the card sorted it ({ state, time, lines, name }).
@@ -56,7 +60,7 @@ function stepEl(s, o) {
       h("span", { class: "tglyph tglyph--" + (o.state === "failed" ? "error" : o.state), "aria-hidden": "true" }, glyph[o.state]), h("span", { class: "lbl" }, s.script ? "script" : s.name || "tool"), h("span", { class: "tlab" }, label || ""),
       dec ? h("span", { class: "tdec" + (s.result.decision === "denied" ? " tdec--no" : "") }, dec) : null,
       o.lines ? linesEl(o.lines) : null,
-      h("span", { class: "tact-t" }, o.state === "noresult" ? "No result" : o.state === "running" ? secs(o.time) || "running" : o.time == null ? "" : dur(o.time))));
+      h("span", { class: "tact-t", "aria-live": "off" }, o.state === "noresult" ? "No result" : o.state === "running" ? secs(o.time) || "running" : o.time == null ? "" : dur(o.time))));
   const ask = s.name === "AskUserQuestion" ? askView(s) : null;       // Claude's own questions and plan read as text, the raw input stays one click away
   if (ask) d.append(h("div", { class: "task" }, ...ask.map((q) => h("div", { class: "task-q" },
     h("div", { class: "task-t" }, q.header ? h("span", { class: "qf-chip" }, q.header) : null, q.question),
@@ -71,7 +75,7 @@ function stepEl(s, o) {
     const bad = !!s.result.isError;
     d.append(h("details", { class: "tio" + (bad ? " bad" : "") }, h("summary", null, "Output" + (bad ? " · failed" : "") + (s.result.truncated ? " (shortened)" : "")),
       h("pre", null, h("code", null, s.result.text && s.result.text.trim() ? s.result.text : bad ? "(failed)" : "(no output)"))));
-  } else d.append(h("div", { class: "tpend" }, o.state === "noresult" ? "No result" : "Waiting for the result"));
+  } else if (o.state !== "done") d.append(h("div", { class: "tpend" }, o.state === "noresult" ? "No result" : "Waiting for the result"));
   return d;
 }
 
@@ -83,7 +87,7 @@ const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
  * only when its calls changed, and its items are built when it is first opened, so what the person opened, focused or scrolled stays.
  */
 export function createActivityCard() {
-  const head = h("b", { class: "tact-head" }), sub = h("span", { class: "tact-sub" }), side = h("span", { class: "tact-side" }), time = h("span", { class: "tact-t" });
+  const head = h("b", { class: "tact-head" }), sub = h("span", { class: "tact-sub" }), side = h("span", { class: "tact-side" }), time = h("span", { class: "tact-t", "aria-live": "off" });      // the log is a live region: a ticking clock must not be read out every second
   const top = h("div", { class: "tact-top" }, h("span", { class: "tact-dot", "aria-hidden": "true" }), head, sub, side, time);
   const el = h("div", { class: "tact" }, top), rows = new Map();
   let ticking = false;
@@ -113,7 +117,7 @@ export function createActivityCard() {
   }
 
   function makeRow(row) {
-    const word = h("span", { class: "tact-word" }), names = h("span", { class: "tact-names" }), count = h("span", { class: "tact-count" }), box = h("div", { class: "tact-items" });
+    const word = h("span", { class: "tact-word" }), names = h("span", { class: "tact-names" }), count = h("span", { class: "tact-count", "aria-live": "off" }), box = h("div", { class: "tact-items" });
     const d = h("details", { class: "tact-row tact-row--" + row.kind, dataset: { key: row.key } }, h("summary", null, icon("act-" + row.kind, 18), word, names, count), box);
     const rec = { el: d, word, names, count, box, items: new Map(), sig: null, row, built: false, opened: false };
     d.addEventListener("toggle", () => { if (d.open && !rec.built) { rec.built = true; fill(rec); } });
@@ -145,7 +149,7 @@ export function createActivityCard() {
     ticking = !!(card && card.ticking);
     if (el.getAttribute("data-state") !== state) { el.setAttribute("data-state", state); el.className = "tact tact--" + state; }
     setText(head, card ? card.headline : "Finished"); setText(sub, card ? card.sub : "");
-    setText(time, card && card.elapsed != null ? secs(card.elapsed) : "");
+    setText(time, !card || card.elapsed == null ? "" : card.ticking || card.elapsed >= 1000 ? secs(card.elapsed) : dur(card.elapsed));
     const list = card ? card.rows : [], agents = list.some((r) => r.key === "agent");
     setText(side, e.side && !agents ? "+" + e.side + " subagent" : "");
     if (e.side) side.setAttribute("title", e.side + " subagent message" + (e.side > 1 ? "s" : "") + " hidden");
@@ -220,13 +224,14 @@ export function createTermLog({ media = mediaSrc } = {}) {
     el,
     /** entries: from buildTimeline. tailEl: node kept last (the "Running on ..." line) or null. live: the chat is running. */
     sync(entries, tailEl, { live = false } = {}) {
-      const stick = pinned; const keep = new Set(); let prev = null, dirty = false, current = "";
+      const stick = pinned; const keep = new Set(); let prev = null, dirty = false, current = "", turn = entries.length;
+      while (turn > 0 && entries[turn - 1].kind !== "user" && entries[turn - 1].kind !== "turn") turn--;      // where this turn begins: a call an earlier one left without a result is not running, even when the chat is
       for (let i = entries.length - 1; i >= 0; i--) { const k = entries[i].kind; if (k === "shots" || k === "note") continue; if (k === "tools") current = entries[i].key; break; }      // the card the chat is working in: nothing came after it
-      for (const e of entries) {
+      for (const [i, e] of entries.entries()) {
         keep.add(e.key);
         let r = rows.get(e.key);
         if (e.kind === "tools") {
-          const at = { live, current: e.key === current };
+          const at = { live: live && i >= turn, current: e.key === current };
           if (!r) { r = { e, at, card: createActivityCard() }; r.el = r.card.el; r.card.update(e, at); rows.set(e.key, r); dirty = true; }
           else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current) { r.e = e; r.at = at; r.card.update(e, at); dirty = true; }
           else r.e = e;
@@ -264,7 +269,7 @@ export function createRunTail() {
     if (!el.isConnected) { clearInterval(timer); timer = 0; return; }
     const now = Date.now();
     if (now - shownAt > 3200) { i++; shownAt = now; const w = pick() + "…"; if (word.textContent !== w) { word.classList.remove("in"); void word.offsetWidth; word.textContent = w; word.classList.add("in"); } }
-    time.textContent = since ? dur(Math.max(0, now - since)).replace(/\.\ds$/, "s") : "";
+    time.textContent = since ? secs(Math.max(0, now - since)) : "";
   }
   return {
     el,
