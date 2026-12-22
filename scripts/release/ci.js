@@ -139,7 +139,17 @@ function draft(ctx, { outDir, version, conf }) {
   // A release is there. The one case that goes on: our own draft that still waits for its macOS files (its SHA256SUMS lists none).
   const refuse = () => new Error(tag + " already has a release on " + REPO + ": delete it by hand first if it is a failed draft");
   const assets = (existing.assets || []).map((a) => a.name), rest = releaseNames(version).filter((n) => !mac.includes(n));
-  if (!existing.isDraft || !assets.includes("SHA256SUMS") || rest.some((n) => !assets.includes(n))) throw refuse();
+  if (!existing.isDraft || rest.some((n) => !assets.includes(n))) throw refuse();
+  if (!assets.includes("SHA256SUMS")) {
+    // An earlier try replaced SHA256SUMS and broke between deleting the old one and uploading the new one. With every file of this build at hand the
+    // draft is made whole from them; with no macOS files there is nothing to check the draft's files against.
+    if (withoutMac) throw refuse();
+    run(ctx, ["gh", "release", "upload", tag, ...releaseNames(version).map(at), "--repo", REPO, "--clobber"]);
+    run(ctx, ["gh", "release", "edit", tag, "--repo", REPO, "--notes", notes]);
+    run(ctx, ["gh", "release", "upload", tag, at("SHA256SUMS"), "--repo", REPO, "--clobber"]);
+    ctx.log("the draft release " + tag + " had lost its SHA256SUMS: every file was uploaded again from this build and SHA256SUMS lists them all. Nobody's app sees it: smoke-test it, then run the promote workflow with version " + version);
+    return;
+  }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "byx-draft-"));
   try {
     run(ctx, ["gh", "release", "download", tag, "--repo", REPO, "--pattern", "SHA256SUMS", "--dir", tmp]);

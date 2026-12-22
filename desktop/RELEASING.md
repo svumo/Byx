@@ -82,6 +82,7 @@ jobs started looks the same as a dropped one, so point it only at runs you want 
 | `RESULT: PASS` | the run is green | 0 |
 | `RESULT: REAL_FAILURE` | a job ran and failed: read its log | 1 |
 | `RESULT: STILL_DROPPED` | still no runner after every try: run it again later | 2 |
+| `RESULT: SUPERSEDED` | a newer run of the same branch exists, so this one was left alone | 4 |
 
 ### 2. Smoke-test the draft
 

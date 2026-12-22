@@ -114,12 +114,24 @@ test("retry: still dropped after the limit is STILL_DROPPED, with --max re-runs 
 test("retry: --tag and --branch pick the newest run of the release or test file; none found is an error", async () => {
   const t = rig([GREEN()], { list: [{ databaseId: 42 }] });
   await R.retry(R.parseArgs(["--tag", "v2.4.0"]), t.deps);
-  assert.equal(t.calls[0], "run list --repo svumo/Byx --workflow release.yml --branch v2.4.0 --limit 1 --json databaseId");
+  assert.equal(t.calls[0], "run list --repo svumo/Byx --workflow release.yml --branch v2.4.0 --event push --limit 1 --json databaseId");
   assert.ok(t.calls[1].startsWith("run view 42 "));
   const b = rig([GREEN()]);
   await R.retry(R.parseArgs(["--branch", "main"]), b.deps);
-  assert.match(b.calls[0], /--workflow test\.yml --branch main /);
+  assert.match(b.calls[0], /--workflow test\.yml --branch main --event push /);
   await assert.rejects(R.retry(R.parseArgs(["--branch", "gone"]), rig([], { list: [] }).deps), /no test\.yml run found for gone/);
+});
+
+test("retry: a dropped run that a newer run of the same branch replaced is SUPERSEDED and never re-run", async () => {
+  const old = { ...DROPPED(), headBranch: "fix/x", event: "pull_request", workflowDatabaseId: 99 };
+  const r = rig([old], { list: [{ databaseId: 8 }] });
+  const x = await R.retry(opts(), r.deps);
+  assert.deepEqual([x.result, x.code], ["SUPERSEDED", 4]);
+  assert.deepEqual(r.reruns(), []);
+  assert.ok(r.calls.includes("run list --repo svumo/Byx --workflow 99 --branch fix/x --event pull_request --limit 1 --json databaseId"));
+  const same = rig([old, GREEN(2)], { list: [{ databaseId: 7 }] });
+  assert.equal((await R.retry(opts(), same.deps)).result, "PASS", "the newest run is this one: re-run as before");
+  assert.equal(same.reruns().length, 1);
 });
 
 test("test.yml: macOS is not in a pull request's jobs, only in a push's; a pull request's newer push cancels its older run, main is never cancelled", () => {

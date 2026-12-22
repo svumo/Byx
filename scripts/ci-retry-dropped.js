@@ -11,6 +11,7 @@
 //   RESULT: PASS            the run is green                                   exit 0
 //   RESULT: REAL_FAILURE    a job ran and failed (or was cancelled part way)    exit 1
 //   RESULT: STILL_DROPPED   still no runner after --max re-runs                 exit 2
+//   RESULT: SUPERSEDED      a newer run of the same branch exists: not re-run   exit 4
 "use strict";
 const { spawnSync } = require("child_process");
 
@@ -77,15 +78,24 @@ function ghSync(args) {
 function findRun(o, gh) {
   if (o.run) return o.run;
   const ref = o.tag || o.branch;
-  const list = JSON.parse(gh(["run", "list", "--repo", o.repo, "--workflow", o.runFile, "--branch", ref, "--limit", "1", "--json", "databaseId"]) || "[]");
+  // --event push: a fork's pull request from its own "main" also lists under --branch main, and has no macOS job
+  const list = JSON.parse(gh(["run", "list", "--repo", o.repo, "--workflow", o.runFile, "--branch", ref, "--event", "push", "--limit", "1", "--json", "databaseId"]) || "[]");
   if (!list.length) throw new Error("no " + o.runFile + " run found for " + ref + " on " + o.repo);
   return String(list[0].databaseId);
+}
+
+/** A newer run of the same workflow, branch and event than this one: a pull request's new push cancelled it, and re-running it would cancel the
+ *  newer run in turn (test.yml's concurrency group). */
+function superseded(id, run, o, gh) {
+  if (!run.workflowDatabaseId || !run.headBranch || !run.event) return false;
+  const list = JSON.parse(gh(["run", "list", "--repo", o.repo, "--workflow", String(run.workflowDatabaseId), "--branch", run.headBranch, "--event", run.event, "--limit", "1", "--json", "databaseId"]) || "[]");
+  return list.length > 0 && String(list[0].databaseId) !== String(id);
 }
 
 /** Watches the run and re-runs its failed jobs while they are only dropped. Returns { result, code, line }. gh, sleep and log are passed in for tests. */
 async function retry(o, { gh = ghSync, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log } = {}) {
   const id = findRun(o, gh);
-  const view = () => JSON.parse(gh(["run", "view", id, "--repo", o.repo, "--json", "status,conclusion,attempt,jobs,url"]));
+  const view = () => JSON.parse(gh(["run", "view", id, "--repo", o.repo, "--json", "status,conclusion,attempt,jobs,url,headBranch,event,workflowDatabaseId"]));
   let reruns = 0, staleAttempt = 0, stalePolls = 0, said = "";
   for (;;) {
     const run = view();
@@ -107,6 +117,11 @@ async function retry(o, { gh = ghSync, sleep = (ms) => new Promise((r) => setTim
       log(line);
       return { result: d.result, code: d.code, line };
     }
+    if (superseded(id, run, o, gh)) {
+      const line = "RESULT: SUPERSEDED run " + id + " attempt " + run.attempt + ", " + reruns + " re-run" + (reruns === 1 ? "" : "s") + ": a newer run exists for " + run.headBranch + ", so this one is left alone" + (run.url ? " " + run.url : "");
+      log(line);
+      return { result: "SUPERSEDED", code: 4, line };
+    }
     log("dropped (cancelled with no step run): " + d.dropped.join(", ") + ". Re-run " + (reruns + 1) + " of " + o.max + " in " + o.waitMin + " min");
     await sleep(o.waitMin * 60 * 1000);
     gh(["run", "rerun", id, "--repo", o.repo, "--failed"]);
@@ -115,7 +130,7 @@ async function retry(o, { gh = ghSync, sleep = (ms) => new Promise((r) => setTim
   }
 }
 
-module.exports = { parseArgs, isDropped, classify, decide, findRun, retry, DEFAULTS };
+module.exports = { parseArgs, isDropped, classify, decide, findRun, superseded, retry, DEFAULTS };
 if (require.main === module) {
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) { console.error("ci-retry-dropped: " + /** @type {Error} */ (e).message + "\n" + USAGE); process.exit(3); }

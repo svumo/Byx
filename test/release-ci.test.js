@@ -292,7 +292,7 @@ test("draft: macOS files are not added over other Windows or Linux files, to a p
   assert.match(x.err, /draft's files are not the ones of this build \(.*x64-setup\.exe/);
   assert.ok(!gh.calls.slice(n).some((c) => / release (create|upload|edit) /.test(c)));
   // published, or a draft that lacks a Windows or Linux file: refused as any existing release
-  for (const spoil of [(s) => { s.isDraft = false; }, (s) => { delete s.assets[RPM]; }, (s) => { delete s.assets.SHA256SUMS; }]) {
+  for (const spoil of [(s) => { s.isDraft = false; }, (s) => { delete s.assets[RPM]; }]) {
     const c = built(t), g = fakeRelease(), mac = path.join(c.d, "mac-later"), o1 = path.join(c.d, "out1");
     fs.renameSync(path.join(c.inDir, "build-macos"), mac);
     assert.equal((await cli(["collect", "--in", c.inDir, "--out", o1, "--version", V, "--mac-optional"], { conf: c.conf })).code, 0);
@@ -379,4 +379,22 @@ test("stage windows: the NSIS installer and its .sig, and Byx Setup from target/
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(fs.readdirSync(w).sort(), [BYX_SETUP, SETUP, SETUP + ".sig"].sort());
   assert.equal(fs.readFileSync(path.join(w, BYX_SETUP), "utf8"), "setup");
+});
+
+test("draft: a draft that lost its SHA256SUMS half way through a re-run is made whole from a full build, and still refused without the macOS files", async (t) => {
+  const c = built(t), g = fakeRelease(), mac = path.join(c.d, "mac-later"), o1 = path.join(c.d, "out1");
+  fs.renameSync(path.join(c.inDir, "build-macos"), mac);
+  assert.equal((await cli(["collect", "--in", c.inDir, "--out", o1, "--version", V, "--mac-optional"], { conf: c.conf })).code, 0);
+  assert.equal((await cli(["draft", "--out", o1, "--version", V], { conf: c.conf, spawn: g.spawn })).code, 0);
+  delete g.state.assets.SHA256SUMS;
+  const k = g.calls.length, no = await cli(["draft", "--out", o1, "--version", V], { conf: c.conf, spawn: g.spawn });
+  assert.equal(no.code, 1); assert.match(no.err, /already has a release/);
+  assert.ok(!g.calls.slice(k).some((q) => / release (create|upload|edit) /.test(q)));
+  fs.renameSync(mac, path.join(c.inDir, "build-macos"));
+  assert.equal((await cli(["collect", "--in", c.inDir, "--out", c.out, "--version", V, "--mac-optional"], { conf: c.conf })).code, 0);
+  const y = await cli(["draft", "--out", c.out, "--version", V], { conf: c.conf, spawn: g.spawn });
+  assert.equal(y.code, 0, y.err);
+  assert.ok(Object.keys(g.state.assets).includes("SHA256SUMS") && Object.keys(g.state.assets).includes(DMG));
+  assert.equal(g.state.isDraft, true);
+  assert.equal((await cli(["promote", "--version", V], { conf: c.conf, spawn: g.spawn })).code, 0, "and it promotes");
 });
