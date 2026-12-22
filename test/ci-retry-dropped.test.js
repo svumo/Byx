@@ -149,3 +149,12 @@ test("the release runbook says how to use the retry script and that a red macOS 
   assert.match(md, /RESULT: (PASS|REAL_FAILURE|STILL_DROPPED)/);
   assert.match(md, /before (you promote|a release is promoted)/i);
 });
+
+test("retry: one failed gh read does not end the watch; five in a row do", async () => {
+  const r = rig([GREEN()]); let fails = 2; const gh0 = r.deps.gh;
+  r.deps.gh = (args) => { if (args[1] === "view" && fails-- > 0) throw new Error("HTTP 502"); return gh0(args); };
+  assert.equal((await R.retry(opts(), r.deps)).result, "PASS");
+  assert.equal(r.logs.filter((l) => /could not read run 7/.test(l)).length, 2);
+  const dead = rig([GREEN()]); dead.deps.gh = (args) => { if (args[1] === "view") throw new Error("HTTP 502"); return ""; };
+  await assert.rejects(R.retry(opts(), dead.deps), /HTTP 502/);
+});

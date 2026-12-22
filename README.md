@@ -121,7 +121,7 @@ Anthropic's terms do not mention a tool like this one. My reading is that it is 
 
 ## Contributing
 
-Small, focused pull requests are welcome; please open an issue first for anything big. Forks are welcome too, it is MIT. CI runs the tests on Windows, macOS and Linux for every pull request. Read [CONTRIBUTING.md](CONTRIBUTING.md) (which also covers development) and the [Code of Conduct](.github/CODE_OF_CONDUCT.md). Never put tokens, tailnet names or personal data in an issue or pull request; security problems go through [SECURITY.md](.github/SECURITY.md), not a public issue.
+Small, focused pull requests are welcome; please open an issue first for anything big. Forks are welcome too, it is MIT. CI runs the tests on Windows and Linux for every pull request, and on macOS as well once it is merged. Read [CONTRIBUTING.md](CONTRIBUTING.md) (which also covers development) and the [Code of Conduct](.github/CODE_OF_CONDUCT.md). Never put tokens, tailnet names or personal data in an issue or pull request; security problems go through [SECURITY.md](.github/SECURITY.md), not a public issue.
 
 This is a spare-time project with no company behind it and no paid tier, so things move when I have time and there are no response-time promises.
 

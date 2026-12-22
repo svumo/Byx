@@ -12,6 +12,7 @@
 //   RESULT: REAL_FAILURE    a job ran and failed (or was cancelled part way)    exit 1
 //   RESULT: STILL_DROPPED   still no runner after --max re-runs                 exit 2
 //   RESULT: SUPERSEDED      a newer run of the same branch exists: not re-run   exit 4
+// Exit 3 with no RESULT line: the script itself could not go on (bad arguments, no run found, gh failing 5 times in a row).
 "use strict";
 const { spawnSync } = require("child_process");
 
@@ -95,10 +96,16 @@ function superseded(id, run, o, gh) {
 /** Watches the run and re-runs its failed jobs while they are only dropped. Returns { result, code, line }. gh, sleep and log are passed in for tests. */
 async function retry(o, { gh = ghSync, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log } = {}) {
   const id = findRun(o, gh);
-  const view = () => JSON.parse(gh(["run", "view", id, "--repo", o.repo, "--json", "status,conclusion,attempt,jobs,url,headBranch,event,workflowDatabaseId"]));
+  // a long watch outlives a network drop or a 502: one read is tried 5 times, a poll apart, before it ends the watch
+  const view = async () => {
+    for (let n = 1; ; n++) {
+      try { return JSON.parse(gh(["run", "view", id, "--repo", o.repo, "--json", "status,conclusion,attempt,jobs,url,headBranch,event,workflowDatabaseId"])); }
+      catch (e) { if (n >= 5) throw e; log("could not read run " + id + " (try " + n + " of 5): " + /** @type {Error} */ (e).message.split("\n")[0]); await sleep(o.pollSec * 1000); }
+    }
+  };
   let reruns = 0, staleAttempt = 0, stalePolls = 0, said = "";
   for (;;) {
-    const run = view();
+    const run = await view();
     // right after a re-run gh may still show the finished attempt for a moment
     if (staleAttempt && run.attempt <= staleAttempt && run.status === "completed") {
       if (++stalePolls > 10) throw new Error("the re-run of run " + id + " never started");
@@ -111,19 +118,19 @@ async function retry(o, { gh = ghSync, sleep = (ms) => new Promise((r) => setTim
       if (now !== said) { log(now + ", waiting"); said = now; }
       await sleep(o.pollSec * 1000); continue;
     }
+    if (d.action === "rerun") log("dropped (cancelled with no step run): " + d.dropped.join(", ") + ". Re-run " + (reruns + 1) + " of " + o.max + " in " + o.waitMin + " min");
     if (d.action === "done") {
       const why = d.result === "PASS" ? "" : d.result === "REAL_FAILURE" ? (d.real.length ? ": " + d.real.join(", ") : ": the run is " + run.conclusion + " with no dropped job") : ": " + d.dropped.join(", ") + " got no runner";
       const line = "RESULT: " + d.result + " run " + id + " attempt " + run.attempt + ", " + reruns + " re-run" + (reruns === 1 ? "" : "s") + why + (run.url ? " " + run.url : "");
       log(line);
       return { result: d.result, code: d.code, line };
     }
-    if (superseded(id, run, o, gh)) {
+    await sleep(o.waitMin * 60 * 1000);
+    if (superseded(id, run, o, gh)) {      // asked after the wait: a pull request's new push in those minutes counts
       const line = "RESULT: SUPERSEDED run " + id + " attempt " + run.attempt + ", " + reruns + " re-run" + (reruns === 1 ? "" : "s") + ": a newer run exists for " + run.headBranch + ", so this one is left alone" + (run.url ? " " + run.url : "");
       log(line);
       return { result: "SUPERSEDED", code: 4, line };
     }
-    log("dropped (cancelled with no step run): " + d.dropped.join(", ") + ". Re-run " + (reruns + 1) + " of " + o.max + " in " + o.waitMin + " min");
-    await sleep(o.waitMin * 60 * 1000);
     gh(["run", "rerun", id, "--repo", o.repo, "--failed"]);
     reruns++; staleAttempt = run.attempt; said = "";
     await sleep(Math.min(o.pollSec, 15) * 1000);

@@ -84,6 +84,8 @@ jobs started looks the same as a dropped one, so point it only at runs you want 
 | `RESULT: STILL_DROPPED` | still no runner after every try: run it again later | 2 |
 | `RESULT: SUPERSEDED` | a newer run of the same branch exists, so this one was left alone | 4 |
 
+Exit code 3 with no `RESULT` line means the script itself could not go on: bad arguments, no run found, or `gh` failing 5 times in a row.
+
 ### 2. Smoke-test the draft
 
 Download the installers from the draft (signed in to GitHub), check them against `SHA256SUMS` (Windows: `Get-FileHash <file> -Algorithm SHA256`),
