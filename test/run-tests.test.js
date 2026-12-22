@@ -29,7 +29,7 @@ function setup(t, source) {
   delete env.NODE_TEST_CONTEXT;      // or the inner node --test would not really run
   delete env.NODE_OPTIONS;           // CI passes --test-shard this way, which would leave the one sample out
   const pids = [];
-  t.after(() => { for (const p of pids) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } } fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { for (const p of pids) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } } fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });      // Windows: a process just killed can hold its folder for a moment
   const run = (...args) => cp.spawnSync(process.execPath, [RUNNER, ...args, file], { cwd: dir, env, encoding: "utf8", timeout: 60000 });
   const start = () => { const c = cp.spawn(process.execPath, [RUNNER, file], { cwd: dir, env, stdio: "ignore" }); pids.push(c.pid); c.done = new Promise((r) => c.once("exit", (code, signal) => r({ code, signal }))); return c; };
   const noted = async () => { await until(() => fs.existsSync(note), "the sample started"); const n = JSON.parse(fs.readFileSync(note, "utf8")); pids.push(n.pid); return n; };
@@ -104,6 +104,31 @@ test("a run folder that cannot be removed is reported, and the exit code stays t
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stderr, /could not remove .*byxr-/);
   assert.match(r.stderr, /locked/);
+});
+
+test("the Chrome test profiles: on Windows two runs share one fixed folder outside the run folder, elsewhere they are inside it", (t) => {
+  const helper = path.join(__dirname, "helpers", "chrome-dir.js");
+  const s = setup(t, sample("fs.writeFileSync(process.env.SAMPLE_NOTE + '.chrome', require(" + JSON.stringify(helper) + ").TEST_CHROME_DIR);"));
+  const once = () => { const r = s.run(); assert.equal(r.status, 0, r.stdout + r.stderr); return { run: JSON.parse(fs.readFileSync(s.env.SAMPLE_NOTE, "utf8")).run, chrome: fs.readFileSync(s.env.SAMPLE_NOTE + ".chrome", "utf8") }; };
+  const a = once(), b = once();
+  assert.notEqual(a.run, b.run);
+  for (const r of [a, b]) assert.equal(r.chrome.startsWith(r.run + path.sep), !WIN, r.chrome);
+  if (WIN) assert.equal(a.chrome, b.chrome);
+});
+
+test("short-tmp: inside the run folder while that path is short, otherwise /tmp", { skip: WIN && "tmux sockets: Linux and macOS only" }, (t) => {
+  const { shortTmp } = require("./helpers/short-tmp");
+  const saved = process.env.BYX_TEST_RUN_DIR, made = [];
+  const make = (run) => { if (run === undefined) delete process.env.BYX_TEST_RUN_DIR; else process.env.BYX_TEST_RUN_DIR = run; const d = shortTmp("byxz-"); made.push(d); return path.dirname(d); };
+  t.after(() => { if (saved === undefined) delete process.env.BYX_TEST_RUN_DIR; else process.env.BYX_TEST_RUN_DIR = saved; for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
+  assert.equal(make(undefined), "/tmp", "run without the runner");
+  const short = made[0];      // a real folder with a short path
+  assert.equal(make(short), short);
+  assert.equal(make("/tmp/" + "x".repeat(40)), "/tmp", "too long for a socket path");
+});
+
+test("npm test goes through the runner, with the parity tests and the 180 s timeout", () => {
+  assert.equal(require("../package.json").scripts.test, 'node scripts/run-tests.js --test-timeout=180000 "test/*.test.js" "test/parity/*.test.js"');
 });
 
 test("no test makes a temp folder at a fixed /tmp path outside test/helpers/short-tmp.js", () => {
