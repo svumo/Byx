@@ -1,7 +1,7 @@
 // App wiring: one store, one /ws connection, a hash router, and the views for the Sessions destination.
 import { chatRow } from "./lib/chatRow.js";
 import { setBackChat, refreshBackChat, refreshUpdateRing } from "./components.js";
-import { setChatNames } from "./lib/group.js";
+import { setChatNames, chatName } from "./lib/group.js";
 import { h } from "./lib/dom.js";
 import { setProjectColors } from "./lib/projColor.js";
 import { icon } from "./lib/icons.js";
@@ -38,6 +38,7 @@ import { createLibrary } from "./ui/library.js";
 import { createClaudeMemory } from "./ui/claudeMemory.js";
 import { openAttachPicker } from "./ui/attachPicker.js";
 import { createTermView } from "./ui/termView.js";
+import { createOutbox } from "./lib/outbox.js";
 import { isTermId, reduceTerms, termRows, viewAccount } from "./lib/termData.js";
 import { terminalPanelData } from "./lib/termPanel.js";
 import { setMentionSource } from "./ui/mention.js";
@@ -226,6 +227,18 @@ export function start(root) {
   // Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens)
   const besideLast = (id) => { const last = ls.get("byx.v2.last", ""), cur = curChat() || (isTermId(last) && store.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) nav(hashOf(id)); else go(hashOf(id), muxOpen(store.get().mux, id, cur)); };
   const toasts = createMachineToasts({ open: (id) => nav(hashOf(id)), beside: besideLast });
+  // Queued follow-ups (lib/outbox.js): one outbox for the chats here and one per Linked Server, so a queued message is sent when its chat finishes even while another one is on screen.
+  // One that could not be sent while its chat was not on screen is a card with the reason; the message stays in that chat's queue with Retry.
+  const notSent = (key, from, title, why) => toasts.notice({ key: "queue:" + key, from, title: "A queued message was not sent" + (title ? ": " + title : ""), text: why });
+  const outbox = createOutbox({ call: (m, ms) => ws.call(m, ms), terms: () => { const st = store.get(); return st.termsLoaded && st.conn === "open" ? st.v2terms || [] : null; },
+    onFail: (id, why) => { const t = (store.get().v2terms || []).find((x) => x.id === id); notSent(id, "Queued message", chatName(id) || (t && t.name) || "", why); } });
+  const outboxes = new Map();
+  const outboxFor = (mid) => {
+    let b = outboxes.get(mid);
+    if (!b) outboxes.set(mid, b = createOutbox({ call: (m, ms) => { const s = sessionOf(mid); return s ? s.ws.call(m, ms) : Promise.resolve({ ok: false, error: "not connected" }); }, terms: () => { const s = sessionOf(mid); return s && s.open() ? s.terms() : null; },
+      onFail: (id, why) => { const s = sessionOf(mid), t = s && s.terms().find((x) => x.id === id), m = machineOf(store.get().machines, mid); notSent(mid + "~" + id, m ? m.name : "Server", (t && t.name) || "", why); } }));
+    return b;
+  };
   function applySwitching() {
     const on = switchingOn({ mode: transportMode(), setting: ls.get(SWITCH_KEY, "") });
     if (on === !!machines) return;
@@ -285,8 +298,8 @@ export function start(root) {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
     synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
     fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, sessionOf, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), onProjects: (list) => store.set({ projects: list }) }),
-    term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
-    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs, actions: panelActions, refreshAttach,
+    term: createTermView({ ws, bus, getState: () => store.get(), outbox: () => outbox, nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
+    mux: createMux({ ws, bus, getState: () => store.get(), outbox: () => outbox, outboxFor, nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs, actions: panelActions, refreshAttach,
       onTogglePanel: () => onTogglePanel(), panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().splitPanel) }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced(), setLayout: (p) => setLayout(p), machines: machineActions }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), sessionOf }),
@@ -295,7 +308,7 @@ export function start(root) {
     soon: createPlaceholder(),
     srv: createServerPage({ getState: () => store.get(), tokenFor, storage: localStorage, onChanged: (o) => srvPages.refresh(o), nav, theme: resolved, accent: () => accent }),      // a Linked Server's own page (Byx Desktop)
     // a chat on a Linked Server (Server switching): connected, the same chat view as a chat here, pointed at that Server through the paired device's token and tickets
-    remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
+    remote: createRemoteChat({ getState: () => store.get(), outboxFor, onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
       setStats: (id, stats) => { const k = "remote|" + id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ remoteStatsAt: Date.now() }); } },
       chatActions: (mid) => { const st = store.get(), m = machineOf(st.machines, mid); return m ? chatActions(m, st.serverPages, localStorage).map((a) => ({ id: a.id, label: a.label, run: serverSheet(m, a) })) : []; } }),
     settings: createSettings({ updates, getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }), onProjects: (list) => store.set({ projects: list }),

@@ -1,0 +1,60 @@
+// The outbox of queued follow-ups (rules: lib/termQueue.js). One for this engine's chats and one per Linked Server, shared by every view of them (the full-size chat and the
+// split view's windows), so a queued message goes out when its chat's turn is over whether or not that chat is on screen. It lives in the page: it sends while Byx is
+// open, and is gone after a reload.
+import { createFollowQueue } from "./termQueue.js";
+
+const plain = (/** @type {any} */ r) => (r && r.error) || "the server did not answer";
+
+/**
+ * call(message, ms): the socket's request (lib/socket.js call). terms(): that engine's terminals ({ id, status }), or null while they are not known (not connected).
+ * onFail(id, why): a message that was not sent while no view showed its chat (a view that shows it says so itself).
+ * @param {{ call: (m: any, ms?: number) => Promise<any>, terms: () => any[] | null, errText?: (r: any) => string, onFail?: (id: string, why: string) => void, now?: () => number, setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void }} o
+ */
+export function createOutbox({ call, terms, errText = plain, onFail = () => {}, now = Date.now, setTimer = (fn, ms) => setInterval(fn, ms), clearTimer = (t) => clearInterval(t) }) {
+  const queue = createFollowQueue({ now });
+  /** @type {Set<(id: string, e: { type: string, why?: string }) => boolean | void>} */ const views = new Set();
+  /** @type {Set<(id: string) => boolean>} */ const holds = new Set();
+  /** @type {any} */ let timer = 0;
+  const held = (/** @type {string} */ id) => [...holds].some((f) => { try { return !!f(id); } catch { return false; } });
+  // Tell the views; true when one of them shows this chat.
+  const tell = (/** @type {string} */ id, /** @type {{ type: string, why?: string }} */ e) => { let seen = false; for (const f of views) if (f(id, e) === true) seen = true; return seen; };
+
+  /** Put one queued message (begin() was called for it) into its terminal. force: "Send now": the server presses Escape once if the tool is working, waits for it to stop, then sends (opSend in v2/terminal-bridge.js). */
+  async function deliver(/** @type {string} */ id, /** @type {any} */ it, force = false) {
+    const m = { type: "v2_term_send", id, text: it.text, images: it.images, ...(it.files && it.files.length ? { files: it.files } : {}), ...(force ? { force: true } : {}) };
+    let r = null; try { r = await call(m, force ? 20000 : undefined); } catch { /* no answer: said below */ }       // a forced send waits for the turn to stop first
+    if (r && r.type === "v2_term_ack" && r.ok !== false) { queue.done(id, it.qid); tell(id, { type: "sent" }); }
+    else if (r && r.type === "v2_term_error" && r.code === "busy") { queue.defer(id, it.qid); tell(id, { type: "busy", why: force ? errText(r) : "" }); }       // a restart / a question has the terminal: keep it, try again shortly
+    else {
+      const why = r && r.timeout ? "the server did not answer; check the transcript before sending it again" : errText(r);
+      queue.fail(id, it.qid, why); if (!tell(id, { type: "failed", why })) onFail(id, why);
+    }
+    arm();
+  }
+
+  // The 1 s pump runs only while some chat has queued messages that can go, and stops itself once every queue is empty, paused (Stop) or held by a failed message (Retry).
+  const going = () => queue.ids().filter((id) => queue.size(id) > 0 && !queue.isPaused(id) && !queue.list(id).some((i) => i.error));
+  function pump() {
+    const list = terms();
+    if (list) {
+      const by = new Map(list.map((t) => [t.id, t])); queue.prune([...by.keys()]);
+      for (const id of going()) {
+        const s = by.get(id); if (!s) continue;
+        queue.noteStatus(id, s.status);
+        const it = queue.next(id, { status: s.status, held: held(id) });
+        if (it && queue.begin(id, it.qid)) { tell(id, { type: "sending" }); deliver(id, it); }
+      }
+    }
+    if (timer && !going().length) { clearTimer(timer); timer = 0; }
+  }
+  /** Start the pump if anything can go (after an add, a resume or a retry). */
+  function arm() { if (!timer && going().length) timer = setTimer(pump, 1000); }
+
+  return {
+    queue, deliver, pump, arm,
+    /** fn(id, event) for each change; it returns true when it shows that chat. */
+    watch(/** @type {(id: string, e: { type: string, why?: string }) => boolean | void} */ fn) { views.add(fn); },
+    /** fn(id) -> true while something else has that terminal: nothing queued goes in meanwhile. */
+    hold(/** @type {(id: string) => boolean} */ fn) { holds.add(fn); },
+  };
+}
