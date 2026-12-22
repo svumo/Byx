@@ -145,7 +145,7 @@ export function createOps(d: OpsDeps) {
     const feedback = choice === "option" && typeof m.note === "string" && m.note.trim() && /^tell \w+ what to change/i.test(opt.label) && (sn.page(t) || {}).kind === "plan";
     if (feedback) return planFeedbackOp(t, w, opt.n, String(m.note));
     // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
-    terms.write(t.id, w.cop && choice === "deny" ? "\x1b" : String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
+    terms.write(t.id, w.cop && opt.choice === "deny" ? "\x1b" : String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
   }
   // A stopped chat that was set to Auto starts in Auto: one footer read after its first ready, and the same "not available" note as a new chat when Claude Code is not in it (the mode
   // ack at the time of the change could only say "it will start in Auto"). A chat that was already running is not started again, so nothing is read.

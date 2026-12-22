@@ -307,7 +307,8 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;      // whatever flagged it, a held request is what the answer will go to, so it is what the card must show
     if (held) {                                                         // the PermissionRequest hook is holding it for the chat: Claude Code shows no dialog, so the card is drawn from the request itself
       const options = PERM.optionsOf(held).map((o) => ({ n: o.n, label: o.label, choice: o.choice })), choices = options.map((o) => o.choice).filter(Boolean);
-      return { ...base, kind: "permission", via: "hook", question: base.message, options, choices, tool: held.tool, preview: held.preview };
+      return { ...base, kind: "permission", via: "hook", question: base.message, options, choices, tool: held.tool, preview: held.preview,
+        ...(held.input ? { input: held.input } : {}), ...(held.inputCut ? { inputCut: true } : {}), ...(held.cwd ? { cwd: held.cwd } : {}) };
     }
     if (w.scr.has && w.scr.st && String(t.needsInput.type) === "screen_startup") {      // Claude Code is stopped at its own question before the chat started: say so, in words, and point at the Terminal tab
       const st = w.scr.st;

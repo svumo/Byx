@@ -110,8 +110,10 @@
 .dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .tneeds.plan { background: var(--bg1); border-color: var(--line); }      /* the plan card keeps its calm look when it joins the composer */
 .dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.plan) .composer { border-color: var(--line); }
 .dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.plan) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
-.tneeds { padding: 10px 12px; gap: 8px; max-height: 46vh; overflow-y: auto; scrollbar-width: none; }
-.tneeds::-webkit-scrollbar { display: none; }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .tneeds.perm { background: var(--bg1); border-width: 1px; border-bottom: 0; border-color: color-mix(in srgb, var(--warn) 55%, transparent); }      /* the permission card: the composer's surface and a thin amber outline */
+.tneeds { padding: 10px 12px; gap: 8px; max-height: 46vh; overflow-y: auto; }
+.tneeds:not(.perm) { scrollbar-width: none; }      /* the permission card shows the thin themed scrollbar: a long one must be seen to scroll before it is allowed */
+.tneeds:not(.perm)::-webkit-scrollbar { display: none; }
 .tneeds-h { gap: 8px; }
 .tneeds-h b { font-size: 13.5px; }
 .tneeds-t { font-size: 12px; }

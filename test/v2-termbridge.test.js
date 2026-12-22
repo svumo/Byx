@@ -612,6 +612,15 @@ test("no emulator (terms.screenLines missing): a hook prompt is still read from 
   r.t1.needsInput = null; r.sync(); r.sync(); assert.equal(sumOf(r).status, "idle");
 });
 
+test("Deny picked by its number: a Copilot or Codex screen prompt is refused with Esc, a Claude one gets its digit", async () => {
+  for (const [account, key] of [["copilot", "\x1b"], ["codex", "\x1b"], ["spare", "3"]]) {
+    const rows = ["Do you want to create probe.txt?", "❯ 1. Yes", "  2. Yes, and don't ask again this session", "  3. No, and tell it what to do differently"];
+    const r = rig({ screen: () => rows }); r.t1.account = account; r.t1.status = "busy"; r.t1.needsInput = { type: "permission_prompt", message: "m", at: 5 }; r.sync(); r.sync();
+    await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3 }, "v2_term_ack");
+    assert.deepEqual(r.calls.write, [["t1", key]], account);
+  }
+});
+
 test("held permission (PermissionRequest hook): the card comes from the request, and the answer goes back through the hook, never as a keypress", async () => {
   const r = rig(); r.t1.status = "busy";
   const hold = (canAlways, at) => { r.t1.permReq = { rid: "aaaaaa", at, tool: "Bash", label: "npm test", preview: '{"command":"npm test"}', canAlways }; r.t1.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash: npm test?", at }; };

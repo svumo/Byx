@@ -27,7 +27,7 @@ export interface Lazy { lazy?: boolean }
 export interface Tail { file?: string; read(o?: Lazy): { lines: string[]; reset?: boolean } }
 
 /** A held permission request (terminal-perm.js), plus what the screen watch has learned about it. */
-export interface PermReq { rid: string; tool?: string; label?: string; at?: number; canAlways?: boolean; /** the subagent that asked (Claude Code's agent_id), empty for the main thread */ agent?: string; seen?: boolean; gone?: number; [k: string]: unknown }
+export interface PermReq { rid: string; tool?: string; label?: string; at?: number; canAlways?: boolean; /** a size-limited copy of the tool's input (terminal-perm.js), and whether anything was cut from it */ input?: Record<string, unknown>; inputCut?: boolean; /** the folder the hook ran in */ cwd?: string; /** the subagent that asked (Claude Code's agent_id), empty for the main thread */ agent?: string; seen?: boolean; gone?: number; [k: string]: unknown }
 export interface PermBroker { prepare(): void; touch(o?: Lazy): void; poll(o?: Lazy): PermReq | null; answer(rid: string, a: { behavior: string; message?: string; always?: boolean }): boolean; releaseAll(): void }
 
 export interface NeedsInput { type: string; message?: string; at?: number; hook?: boolean; [k: string]: unknown }
