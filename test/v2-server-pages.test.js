@@ -196,7 +196,7 @@ test("the hand-off: only that frame and that Server's origin get the token; open
   withDom(t);
   const P = await imp("lib/serverPages.js"), F = await imp("lib/features.js"), { createServerPage, frameLink } = await imp("ui/serverPage.js");
   const posts = [], fw = { postMessage: (m, o) => posts.push([m, o]) }, frame = { contentWindow: fw }, win = fakeWin(), asked = [], other = [];
-  frameLink({ frame, origin: ORIGIN, win, tokenFor: async (o, fresh) => { asked.push([o, fresh]); return { token: "byxd1.abc", expiresAt: 5 }; }, on: (d) => other.push(d.type), theme: () => "light" });
+  frameLink({ frame, origin: ORIGIN, win, tokenFor: async (o, fresh) => { asked.push([o, fresh]); return { token: "byxd1.abc", expiresAt: 5 }; }, on: (d) => other.push(d.type), theme: () => "light", accent: () => "#2bd373" });
   const msg = (data, o = {}) => win.fire({ source: fw, origin: ORIGIN, data, ...o });
   msg({ channel: P.FRAME_MSG, type: "ready" }, { origin: "https://evil.example.ts.net" });
   msg({ channel: P.FRAME_MSG, type: "ready" }, { source: {} });
@@ -204,7 +204,7 @@ test("the hand-off: only that frame and that Server's origin get the token; open
   await tick(); assert.deepEqual(asked, [], "another origin, another window or a message that is not the hand-off: no token");
   msg({ channel: P.FRAME_MSG, type: "ready" }); await tick();
   assert.deepEqual(asked, [[ORIGIN, false]]);
-  assert.deepEqual(posts, [[{ channel: P.FRAME_MSG, type: "token", token: "byxd1.abc", expiresAt: 5, theme: "light" }, ORIGIN]], "posted to that origin only");
+  assert.deepEqual(posts, [[{ channel: P.FRAME_MSG, type: "token", token: "byxd1.abc", expiresAt: 5, theme: "light", accent: "#2bd373" }, ORIGIN]], "posted to that origin only");
   msg({ channel: P.FRAME_MSG, type: "need-token", fresh: true }); await tick(); assert.deepEqual(asked[1], [ORIGIN, true], "a refused token: a fresh one");
   msg({ channel: P.FRAME_MSG, type: "changed" }); assert.deepEqual(other, ["changed"]);
   // in the page view: open-chat opens that Server's chat in this app's chat view; changed asks the Server for its pages again

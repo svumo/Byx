@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- Byx Desktop: a linked server's page uses the app's accent colour, as it already did its light or dark theme, once that server supports it.
+
 ## [2.3.1] - 2026-12-22
 
 ### Changed

@@ -221,7 +221,7 @@ export function start(root) {
   const srvPages = createServerPages({ sessionOf, storage: localStorage, onChange: (got) => store.set({ serverPages: got }) });
   let pagesFor = null;
   store.subscribe((st) => { const list = st.switching ? st.machines : []; if (list !== pagesFor) { pagesFor = list; srvPages.update(list); } });
-  const serverSheet = (m, a) => (term) => openServerSheet({ machine: m, action: a, term, tokenFor, nav, onChanged: (o) => srvPages.refresh(o), theme: resolved });
+  const serverSheet = (m, a) => (term) => openServerSheet({ machine: m, action: a, term, tokenFor, nav, onChanged: (o) => srvPages.refresh(o), theme: resolved, accent: () => accent });
   const remoteStart = (id, ask) => (machines ? machines.startChat(id, ask) : Promise.resolve({ ok: false, error: "Server switching is off." }));
   // Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens)
   const besideLast = (id) => { const last = ls.get("byx.v2.last", ""), cur = curChat() || (isTermId(last) && store.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) nav(hashOf(id)); else go(hashOf(id), muxOpen(store.get().mux, id, cur)); };
@@ -293,7 +293,7 @@ export function start(root) {
     memory: createClaudeMemory({ layout: () => store.get().sidebar, setLayout: (p) => setLayout(p) }),      // layout: Memory sets a project's colour too
     changelog: createChangelog({ updates }),
     soon: createPlaceholder(),
-    srv: createServerPage({ getState: () => store.get(), tokenFor, storage: localStorage, onChanged: (o) => srvPages.refresh(o), nav, theme: resolved }),      // a Linked Server's own page (Byx Desktop)
+    srv: createServerPage({ getState: () => store.get(), tokenFor, storage: localStorage, onChanged: (o) => srvPages.refresh(o), nav, theme: resolved, accent: () => accent }),      // a Linked Server's own page (Byx Desktop)
     // a chat on a Linked Server (Server switching): connected, the same chat view as a chat here, pointed at that Server through the paired device's token and tickets
     remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
       setStats: (id, stats) => { const k = "remote|" + id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ remoteStatsAt: Date.now() }); } },
