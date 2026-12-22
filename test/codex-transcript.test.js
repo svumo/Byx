@@ -162,3 +162,24 @@ test("codex transcript: a Synced copy (sync-redact.js) drops the encrypted reaso
   assert.deepEqual(b.items().map(proj), a.items().map(proj));
   assert.equal(b.items()[1].blocks[0].text, "Need a directory listing.");
 });
+
+test("codex transcript: activity card facts: times, every patched file with exact +/-, an MCP server only when the file names it", () => {
+  const long = "+" + "y".repeat(5000);
+  const patch = "*** Begin Patch\n*** Update File: src/a.js\n@@\n-old\n+new\n" + long + "\n*** Add File: b.js\n+one\n*** End Patch";
+  const x = createNormalizer();
+  x.push(item("custom_tool_call", { name: "apply_patch", input: patch, call_id: "p1" }) + item("custom_tool_call_output", { call_id: "p1", output: "Done" }) +
+    item("function_call", { name: "mcp__git_hub__list", arguments: "{}", call_id: "m1" }) + item("function_call", { name: "lookup", arguments: "{}", call_id: "m2" }) +
+    item("function_call", { name: "search", arguments: "{}", call_id: "m3" }) + ev("mcp_tool_call_end", { call_id: "m3", invocation: { server: "docs", tool: "search" } }));
+  const b = Object.fromEntries(x.items().flatMap((i) => i.blocks || []).map((v) => [v.id, v]));
+  assert.deepEqual(b.p1.files, ["src/a.js", "b.js"]); assert.deepEqual(b.p1.lines, { add: 3, del: 1 }); assert.ok(b.p1.endedAt > b.p1.startedAt);
+  assert.deepEqual(b.m1.mcp, { server: "git_hub", tool: "list" }); assert.ok(!("mcp" in b.m2) && !("endedAt" in b.m2)); assert.deepEqual(b.m3.mcp, { server: "docs", tool: "search" });
+});
+
+test("codex transcript: a completed web search is done (no output line follows it), and a patch with Windows line ends names clean paths", () => {
+  const x = createNormalizer();
+  x.push(item("web_search_call", { status: "completed", action: { type: "search", query: "node 24" } }) +
+    item("custom_tool_call", { name: "apply_patch", input: "*** Begin Patch\r\n*** Update File: src\\a.js\r\n@@\r\n-old\r\n+new\r\n*** End Patch\r\n", call_id: "p" }));
+  const [web, patch] = x.items().map((i) => i.blocks[0]);
+  assert.equal(web.status, "done"); assert.ok(!("endedAt" in web), "the file gives no end time");
+  assert.deepEqual(patch.files, ["src\\a.js"]); assert.deepEqual(patch.lines, { add: 1, del: 1 });
+});

@@ -14,7 +14,7 @@
 // event_msg user_message / agent_message are mirrors of the response_item messages in some Codex versions and are ignored, so nothing shows twice.
 // Never forwarded: encrypted reasoning, turn_context, world_state, session_meta (base instructions are huge).
 // Shapes: public descriptions of the rollout files and the open-source codex-rs sources, codex-cli 0.171. Unknown record types are skipped, never an error.
-import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, dataUrlPicture, first, str, textBlocks, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
+import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, dataUrlPicture, first, mcpFromName, str, textBlocks, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
 import type { Block, Hooks, J, Normalizer, ReaderOptions, Store } from "./base.ts";
 
 // What Codex puts in the conversation as a "user" message that the person did not type.
@@ -25,6 +25,18 @@ const textOf = (content: unknown): string => (Array.isArray(content) ? content.f
 
 /** "apply_patch" input -> the file it touches ("*** Update File: src/a.js"). */
 const patchFile = (s: unknown): string => { const m = /\*\*\* (?:Update|Add|Delete) File:\s*(.+)/.exec(str(s)); return m ? base(m[1]!.trim()) : "patch"; };
+/** A whole apply_patch text -> every file it names, and the exact lines added and removed (none for a delete: the patch does not hold the removed file's lines). */
+function patchFacts(text: string): { files: string[]; lines: { add: number; del: number } | null } {
+  const files: string[] = []; let add = 0, del = 0, exact = true, inFile = false;
+  for (const l of text.split("\n")) {
+    const m = /^\*\*\* (Update|Add|Delete) File:\s*(.+)/.exec(l);
+    if (m) { files.push(m[2]!.trim()); inFile = true; if (m[1] === "Delete") exact = false; }
+    else if (l.startsWith("*** End Patch")) inFile = false;
+    else if (inFile && l[0] === "+") add++;
+    else if (inFile && l[0] === "-") del++;
+  }
+  return { files, lines: exact && files.length ? { add, del } : null };
+}
 /** The command of a shell-like call: a string, or an argv array ["bash", "-lc", "..."]. */
 function commandOf(a: J): string {
   const c = a && (a.command != null ? a.command : a.cmd);
@@ -67,17 +79,23 @@ function codexHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   const touch = s.touch;
   const nid = (p: string): string => p + "-" + (++seq);
 
-  function toolMessage(j: J, callId: string, name: string, args: J, input?: string): void {
+  function toolMessage(j: J, callId: string, name: string, args: J, input?: string, namespace?: string): void {
     const { input: inp, truncated } = clampInput(args);
     const b: Block = { type: "tool_use", id: callId, name, label: toolLabel(name, args, input), input: inp, status: "running", result: null };
     if (truncated) b.truncated = true;
+    const at = ts(j); if (at) b.startedAt = at;
+    // A server is named only when the file names it: an "mcp__server__tool" name or namespace here, or the mcp_tool_call event below. Unverified against a live Codex session.
+    const mcp = mcpFromName(name) || (namespace && namespace.startsWith("mcp__") ? { server: namespace.slice(5).replace(/__$/, ""), tool: name } : null);
+    if (mcp && mcp.server) b.mcp = mcp;
+    if (name === "apply_patch") { const f = patchFacts(str(args.input || args.patch || input)); if (f.files.length) b.files = f.files; if (f.lines) b.lines = f.lines; }
     const id = nid("tool-" + callId); s.tools.set(callId, id);
     touch({ type: "message", id, role: "assistant", at: ts(j), model: model || undefined, sidechain: false, blocks: [b] });
   }
-  function toolDone(callId: string, output: unknown): void {
+  function toolDone(j: J, callId: string, output: unknown): void {
+    const endedAt = ts(j);
     const o = outputOf(output), res: J = withImages({ text: clip(o.text, MAX_RESULT), isError: o.isError, decision: null }, outputPictures(output), opts.image);      // its pictures by file name (base.ts resultImages)
     if (o.text.length > MAX_RESULT) res.truncated = true;
-    s.setBlock(callId, (b) => ({ ...b, status: o.isError ? "error" : "done", result: res }));
+    s.setBlock(callId, (b) => ({ ...b, status: o.isError ? "error" : "done", result: res, ...(endedAt ? { endedAt } : {}) }));
   }
 
   function message(j: J, p: J): void {
@@ -130,15 +148,24 @@ function codexHooks(s: Store, opts: ReaderOptions = {}): Hooks {
           switch (p.type) {
             case "message": return message(j, p);
             case "reasoning": return reasoning(j, p);
-            case "function_call": return toolMessage(j, str(p.call_id) || nid("call"), str(p.name), parseArgs(p.arguments));
+            case "function_call": return toolMessage(j, str(p.call_id) || nid("call"), str(p.name), parseArgs(p.arguments), undefined, str(p.namespace));
             case "custom_tool_call": return toolMessage(j, str(p.call_id) || nid("call"), str(p.name), p.name === "apply_patch" ? { input: str(p.input) } : { input: clip(str(p.input), 4000) }, str(p.input));
             case "local_shell_call": return toolMessage(j, str(p.call_id) || nid("call"), "shell", { command: p.action && p.action.command });
-            case "web_search_call": return toolMessage(j, nid("search"), "web_search", { query: p.action && p.action.query });
-            case "function_call_output": case "custom_tool_call_output": return toolDone(str(p.call_id), p.output);
+            case "web_search_call": {      // no output line follows: the call's own status says it is over
+              const id = nid("search"); toolMessage(j, id, "web_search", { query: p.action && p.action.query });
+              if (p.status === "completed") s.setBlock(id, (b) => ({ ...b, status: "done" }));
+              return;
+            }
+            case "function_call_output": case "custom_tool_call_output": return toolDone(j, str(p.call_id), p.output);
             default: return;
           }
         case "event_msg":
           switch (p.type) {
+            case "mcp_tool_call_begin": case "mcp_tool_call_end": {
+              const v: J = p.invocation || {};
+              if (v.server && v.tool) s.setBlock(str(p.call_id), (b) => ({ ...b, mcp: { server: str(v.server), tool: str(v.tool) } }));
+              return;
+            }
             case "task_complete": touch({ type: "turn_end", id: nid("turn"), at: ts(j), durationMs: Number.isFinite(+p.duration_ms) && p.duration_ms != null ? Math.max(0, +p.duration_ms) : lastUserAt ? Math.max(0, ts(j) - lastUserAt) : 0 }); return;
             case "turn_aborted": s.closeRunning("Interrupted"); return;
             case "token_count": rateLimits(j, p); return tokens(p);
