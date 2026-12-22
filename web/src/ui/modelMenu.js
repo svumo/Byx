@@ -82,11 +82,12 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
   // later (a list arriving, a search narrowing it, the chip redrawn with another name). The side is chosen for a list that can still grow.
   function pin() {
     const pop = box.parentElement; if (!pop || !anchor.getBoundingClientRect) return;
-    const r = anchor.getBoundingClientRect(), down = innerHeight - r.bottom - 14, up = r.top - 14;
+    const touch = typeof matchMedia === "function" && matchMedia("(max-width: 899px), (pointer: coarse)").matches, gap = touch ? 4 : 6, edge = touch ? 6 : 8;      // from the chip, and from the window's edge (components.css .mm-pop)
+    const r = anchor.getBoundingClientRect(), down = innerHeight - r.bottom - gap - edge, up = r.top - gap - edge;
     const grows = link || list().models.length;      // a list still to arrive, or a group still to open
     const above = down < Math.max(pop.scrollHeight, grows ? Math.min(innerHeight * 0.52, 420) + 90 : 0) && up > down;
     pop.style.maxHeight = Math.max(120, above ? up : down) + "px";
-    pop.style.top = above ? "auto" : r.bottom + 6 + "px"; pop.style.bottom = above ? innerHeight - r.top + 6 + "px" : "auto";
+    pop.style.top = above ? "auto" : r.bottom + gap + "px"; pop.style.bottom = above ? innerHeight - r.top + gap + "px" : "auto";
     pop.dataset.side = above ? "top" : "bottom";
   }
   const off = onLists(() => { waiting = false; draw(); });

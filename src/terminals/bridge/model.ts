@@ -8,6 +8,7 @@ const ONE_M = /\[1m\]$/i;
 const base = (id: string) => String(id || "").replace(ONE_M, "");
 const undated = (id: string) => base(id).replace(/-\d{8}$/, "");
 const NEVER_PINNED = new Set(["", "auto", "default", "opusplan"]);
+const LIST_FRESH_MS = 24 * 3600 * 1000;
 const FAMILY = /^(sonnet|opus|haiku|fable)$/;
 
 /** Is `running` what the pick `picked` means? */
@@ -59,17 +60,20 @@ const nameOf = (id: string, list: Any): string => {
 
 /**
  * The model a launch passes. The pinned version, unless a list read from the tool no longer offers it (or offers it only as disabled): then the current default of the same
- * family (Copilot and Codex: Auto) and a line for the chat. A built-in or missing list never does this.
+ * family (Copilot and Codex: Auto) and a line for the chat. A built-in or missing list never does this, nor one that is over a day old or was made before the chat's last answer
+ * (list.asOf): a version newer than the list is not "gone". Nor when the family's default is no better (the same version, or disabled too).
  */
-export function resumeChoice(t: Any, list: Any): { model: string; note: string } {
+export function resumeChoice(t: Any, list: Any, now = Date.now()): { model: string; note: string } {
   const pinned = String(t.pinned || "");
   if (!pinned || !list || list.source !== "tool") return { model: pinned || t.model || "", note: "" };
+  if (list.fetchedAt && now - list.fetchedAt > LIST_FRESH_MS || list.asOf && t.modelAt && list.asOf < t.modelAt) return { model: pinned, note: "" };
   const hit = list.models.find((m: Any) => undated(m.id) === undated(pinned));
   if (hit && !hit.disabled) return { model: pinned, note: "" };
   const fam = /^claude-(sonnet|opus|haiku|fable)-/.exec(pinned), alias = list.defaults.find((d: Any) => fam && d.id === fam[1]);
+  if (alias && (alias.disabled || undated(alias.resolves || "") === undated(pinned))) return { model: pinned, note: "" };
   const model = alias ? alias.id + (ONE_M.test(pinned) ? "[1m]" : "") : list.defaults.some((d: Any) => d.id === "auto") ? "auto" : "default";
-  const now = alias ? alias.label : model === "auto" ? "Auto" : "the default model";
-  return { model, note: nameOf(pinned, list) + " is no longer offered, so this chat resumed on " + now + "." };
+  const to = alias ? alias.label : model === "auto" ? "Auto" : "the default model";
+  return { model, note: nameOf(pinned, list) + " is no longer offered, so this chat resumed on " + to + "." };
 }
 
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;

@@ -57,6 +57,12 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
     return { account: id, source: "builtin", fetchedAt: 0, defaults: b.defaults, models: b.models };
   }
 
+  /** The list a resume checks its pinned version against (src/terminals/bridge/model.ts resumeChoice): asOf = when the tool made it. */
+  function forResume(account) {
+    const list = peek(account), hit = saved[list.account];
+    return list.source === "tool" ? { ...list, asOf: hit.asOf || hit.fetchedAt } : list;
+  }
+
   async function read(id, kind, v) {
     const h = homeDir();
     if (kind === "claude") {
@@ -99,7 +105,7 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
         const ver = v !== undefined ? v : kind === "api" ? null : await versionNow(kind), login = loginOf(id);
         const got = kind === "api" ? await readProvider(id) : await read(id, kind, ver);
         if (got) {
-          failed.delete(id); store(id, { login, version: ver, fetchedAt: now(), defaults: got.defaults, models: got.models });
+          failed.delete(id); store(id, { login, version: ver, fetchedAt: now(), defaults: got.defaults, models: got.models, ...(got.asOf ? { asOf: got.asOf } : {}) });
           const list = peek(id); try { onUpdate(list); } catch { /* a closed socket */ }
         }
       } catch {
@@ -123,7 +129,7 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
     return list;
   }
 
-  return { get, peek, refresh, /** tests */ settled: () => pending };
+  return { get, peek, forResume, refresh, /** tests */ settled: () => pending };
 }
 
 let current = null;

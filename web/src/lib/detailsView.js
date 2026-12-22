@@ -57,9 +57,9 @@ export function statusChip(t) {
   return { kind: k, text: s === "running" ? runningText(activityOf(t)) : statusInfo(s).label };
 }
 /** The chip row under the tabs: status, kind · model, account, mode ([{ key, text, tone? }]); the mode chip is red when nothing asks first. */
-export function overviewChips(session) {
+export function overviewChips(session, origin = "") {      // origin: the Linked Server the chat runs on ("" = this computer), whose model lists name its model
   if (!session) return [];
-  const kind = toolFull(accountKind(session.account || "")), model = labelIn(listFor("", session.account), session.model) || shortModel(session.model);
+  const kind = toolFull(accountKind(session.account || "")), model = labelIn(listFor(origin, session.account), session.model) || shortModel(session.model);
   const mode = session.mode || "default", danger = mode === "bypassPermissions";
   return [
     { key: "status", ...statusChip(session) },

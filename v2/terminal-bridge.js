@@ -93,7 +93,7 @@ function createBridge(o) {
       let ev; try { ev = JSON.parse(l); } catch { continue; }
       const k = ev.hook_event_name;
       if (ev.permission_mode) w.permMode = String(ev.permission_mode);
-      if (w.cli && ev.model && (k === "ModelChange" || k === "ModelRunning")) noteModel(t, k === "ModelChange" ? { type: "pick", id: String(ev.model), at: ev.t } : { type: "answer", model: String(ev.model), at: ev.t });
+      if (w.cli && ev.model && (k === "ModelChange" || k === "ModelRunning")) noteModel(t, k === "ModelChange" && !autoAnswer(t) ? { type: "pick", id: String(ev.model), at: ev.t } : { type: "answer", model: String(ev.model), at: ev.t });
       if (k === "ModelChange") { if (ev.model) w.model = String(ev.model); }
       else if (k === "SessionStart") { w.failure = null; if (ev.model) w.model = String(ev.model); }
       else if (k === "UserPromptSubmit" || k === "Stop") w.failure = null;
@@ -101,6 +101,8 @@ function createBridge(o) {
     }
   }
 
+  // Codex names no change of its own: a new model in its turn_context counts as a pick, except right after the person picked Auto, where it is what Auto gave
+  const autoAnswer = (t) => !!t.pickNewer && t.model === "auto" && OPS.kindOf(t.account) === "codex";
   const noteModel = (t, ev) => { if (typeof terms.noteModel === "function") terms.noteModel(t.id, ev); else applyModel(t, ev); };
   // a /model typed in the terminal and the model of each answer, from the same bytes the background work is read from
   const readModel = (w, t, text, start) => {

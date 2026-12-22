@@ -47,7 +47,7 @@ function claudeCatalog({ dir, orgId, version = null }) {
     const to = text(targets[a] && targets[a].default, 100), m = models.find((x) => x.id === to);
     return { id: a, label: m ? m.label : cap(a), group: "", section: "current", ...(to ? { resolves: to } : {}), ...(m && m.disabled ? { disabled: true, why: m.why } : {}) };
   });
-  return { defaults, models };
+  return { defaults, models, asOf: +best.fetchedAt || 0 };      // asOf: when Claude Code itself fetched it, which can be long before Byx read the file
 }
 
 const AUTO = Object.freeze({ id: "auto", label: "Auto", group: "", section: "current" });

@@ -356,7 +356,7 @@ export function createTerminals(o: TerminalsOpts) {
     if (ag.begin) ag.begin(t, l);
     // a resume uses the version the pick ran on (bridge/model.ts); one the tool no longer offers gives way to the family's current default, and the chat says so
     let model = t.model;
-    if (resume && !login && t.pinned) { const r = resumeChoice(t, LISTS.lists().peek(t.account)); model = r.model; if (r.note) { pickModel(t, r.model); t.resumeNote = r.note; } }
+    if (resume && !login && t.pinned) { const r = resumeChoice(t, LISTS.lists().forResume(t.account)); model = r.model; if (r.note) { pickModel(t, r.model); t.resumeNote = r.note; } }
     const args = login ? ag.loginArgs(l) : ag.args(model === t.model ? t : { ...t, model }, l);
     // Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js). Nothing is written into a tool's folder.
     if (!login && typeof o.sharedArgs === "function") { try { const x = o.sharedArgs({ kind: ag.kind, account: t.account, id: t.id }); if (Array.isArray(x)) args.push(...x); } catch (e) { log("terminals: shared setup flags not added to " + t.id + ": " + (e as Error).message); } }

@@ -33,7 +33,7 @@ export function createOverview({ openAttach, refreshAttach = () => {}, actions =
   const say = (id, text, err = false) => { note = { id, text, err }; onChange(); };
 
   function chipRow(session) {
-    return h("div", { class: "ov-chips" }, ...overviewChips(session).map((c) => {
+    return h("div", { class: "ov-chips" }, ...overviewChips(session, (net && net.remote && net.origin) || "").map((c) => {
       if (c.key === "status") return pill(c.kind, c.text);
       if (c.key === "account") return h("span", { class: "ovc" }, h("i", { class: "ovc-dot", style: { background: accountColor(c.text) } }), c.text);
       return h("span", { class: "ovc" + (c.tone ? " ovc--" + c.tone : "") }, c.text);

@@ -113,8 +113,8 @@ const CHIP = "document.querySelector('.composer .chip[title=\"Model\"]')";
 const type = (text) => "(() => { const s = document.querySelector('.mm-search'); s.value = " + JSON.stringify(text) + "; s.dispatchEvent(new Event('input', { bubbles: true })); return true; })()";
 const shows = (name) => CHIP + "?.innerText.trim() === " + JSON.stringify(name);
 /** New chat with these localStorage values. */
-async function newChat(w, store) {
-  const p = await page("#/new", w);
+async function newChat(w, store, h = 800) {
+  const p = await page("#/new", w, h);
   await p.ev("(() => { for (const [k, v] of Object.entries(" + JSON.stringify(store) + ")) localStorage.setItem(k, v); return true; })()");
   await p.reload();
   return p;
@@ -157,6 +157,44 @@ for (const w of [1280, 400]) {
       assert.deepEqual(await p.ev(ROWS), ["auto", "gpt-6 *", "Claude (6)", "GPT (6)", "Gemini (3)", "Other (1)"]);
       assert.equal(await p.ev("localStorage.getItem('byx.v2.model.account.cop')"), "gpt-6", "the saved choice is not overwritten");
     } finally { await p.close(); }
+  });
+}
+
+test("The keyboard alone: Enter opens the menu, typing searches, Down and Enter pick, Escape closes and changes nothing", { skip: SKIP, timeout: 120000 }, async () => {
+  const p = await newChat(1280, { "byx.v2.accountPref": "cop" });
+  const typed = async (s) => { for (const c of s) await p.key({ type: "char", text: c, key: c }); };
+  try {
+    await p.waitFor(shows("Auto"));
+    await p.ev("(() => { " + CHIP + ".focus(); return true; })()"); await key(p, "Enter", 13);
+    await p.waitFor("!!" + group("GPT"));
+    assert.equal(await p.ev("document.activeElement.dataset.id"), "auto", "the current model has the focus");
+    await p.key({ type: "keyDown", key: "g", code: "KeyG", windowsVirtualKeyCode: 71, text: "g" }); await p.key({ type: "keyUp", key: "g", code: "KeyG", windowsVirtualKeyCode: 71 });
+    await typed("pt-6.2"); await sleep(200);
+    assert.equal(await p.ev("document.activeElement.className + ':' + document.activeElement.value"), "mm-search:gpt-6.2");
+    assert.deepEqual(await p.ev(ROWS), ["gpt-6.2", "gpt-6.2-sol"]);
+    await key(p, "ArrowDown", 40); await key(p, "ArrowDown", 40); await key(p, "Enter", 13);
+    assert.equal(await p.ev("!!" + MENU), false); await p.waitFor(shows("gpt-6.2-sol"));
+    assert.equal(await p.ev("localStorage.getItem('byx.v2.model.account.cop')"), "gpt-6.2-sol");
+    await p.ev("(() => { " + CHIP + ".focus(); return true; })()"); await key(p, "Enter", 13); await p.waitFor("!!" + MENU);
+    await key(p, "Escape", 27); assert.equal(await p.ev("!!" + MENU), false); assert.ok(await p.ev(shows("gpt-6.2-sol")));
+  } finally { await p.close(); }
+});
+
+// Owner report 2026-12-22: on a phone the folded list with the selected model above its groups scrolled by 6px. It fits, whichever side of the chip it opens on; an open group scrolls.
+for (const [w, h] of [[1280, 800], [400, 800], [412, 732], [360, 640]]) {
+  test("At " + w + "x" + h + " the folded list with a selected older model does not scroll, down or sideways", { skip: SKIP, timeout: 120000 }, async () => {
+    for (const store of [{ "byx.v2.model.account.default": "claude-old-5" }, { "byx.v2.accountPref": "cop", "byx.v2.model.account.cop": "gpt-6" }]) {
+      const p = await newChat(w, store, h);
+      try {
+        if (store["byx.v2.accountPref"]) await p.waitFor(shows("gpt-6"));
+        await p.click(CHIP);
+        await p.waitFor("document.querySelectorAll('.mm-group').length > 0");
+        const m = await p.ev("(() => { const r = document.querySelector('.mm-rows'), box = " + MENU + ", s = box.getBoundingClientRect(); return { rows: [r.scrollHeight, r.clientHeight], side: r.scrollWidth - r.clientWidth, page: document.documentElement.scrollWidth - innerWidth, box: box.scrollWidth - box.clientWidth, out: s.left < 0 || s.right > innerWidth || s.top < 0 || s.bottom > innerHeight }; })()");
+        assert.ok(m.rows[0] <= m.rows[1], "the folded list fits: " + JSON.stringify(m));
+        assert.ok(m.side <= 0 && m.page <= 0 && m.box <= 0 && !m.out, "nothing sideways, wholly on screen: " + JSON.stringify(m));
+        if (w < 900) assert.ok(await p.ev("[...document.querySelectorAll('.mm-pop .mm-row, .mm-search')].every((n) => n.getBoundingClientRect().height >= 44)"), "44px rows");
+      } finally { await p.close(); }
+    }
   });
 }
 
