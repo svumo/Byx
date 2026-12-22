@@ -385,7 +385,9 @@ test("permission hook: a question answered in the raw Terminal tab (the dialog w
   fs.writeFileSync(path.join(dir, "ffffff.req.json"), JSON.stringify({ rid: "ffffff", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await sleep(120);
   assert.equal(S.m.get(t.id).needsInput.type, "permission_hook"); assert.equal(S.m.permRequest(t.id).seen, true, "the dialog was seen beside the hook");
   rows = ["", "", " ● Wrote a.txt", "", ""]; await sleep(150);
-  assert.equal(S.m.get(t.id).needsInput, null, "answered in the terminal: the card is gone"); assert.equal(S.m.permRequest(t.id), null);
+  assert.ok(S.m.get(t.id).needsInput, "a screen that only misses the dialog proves nothing");
+  rows = [" ● Wrote a.txt", "─".repeat(40), "❯ ", "─".repeat(40), "  ? for shortcuts"]; await sleep(1600);
+  assert.equal(S.m.get(t.id).needsInput, null, "answered in the terminal: the input box is back, the card is gone"); assert.equal(S.m.permRequest(t.id), null);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "ffffff.res.json"), "utf8")).behavior, "defer", "the hook was handed back, not left waiting");
   S.m.stop();
 });

@@ -46,6 +46,8 @@ const MEASURE = `(() => {
   for (const el of [ta, send]) { const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (r.right > innerWidth + .5 || r.bottom > innerHeight + .5 || !(el === hit || el.contains(hit))) bad.push(el.className + ' is off screen or covered'); }
   for (const el of card.querySelectorAll('.perm-l')) if (el.scrollWidth > el.clientWidth + 1 || getComputedStyle(el).textOverflow === 'ellipsis') bad.push(el.textContent + ' is cut');
   if (ta.scrollHeight > ta.clientHeight + 1) bad.push('the placeholder is cut');
+  const strip = comp.querySelector('.cbar .chips'), sr = send.getBoundingClientRect();
+  for (const chip of strip ? strip.querySelectorAll('.chip') : []) { const r = chip.getBoundingClientRect(), box = strip.getBoundingClientRect(); if (r.width && (r.right > box.right + .5 || (r.right > sr.left + .5 && r.left < sr.right - .5 && r.top < sr.bottom - .5 && r.bottom > sr.top + .5))) bad.push(chip.textContent + ' chip is cut off'); }
   const fields = document.querySelectorAll('.dock input:not([type=file]), .dock textarea').length;
   if (fields !== 1) bad.push(fields + ' text fields');
   const cr = card.getBoundingClientRect(), gap = top - cr.bottom;
@@ -102,7 +104,7 @@ for (const [w, h, mobile] of [[1280, 800, false], [400, 800, true], [400, 640, t
 }
 
 // Last: these answer prompts of the fake server, so the cards are gone afterwards.
-test("an old draft is not sent by Enter and is still there after Allow; number keys type in the composer and answer only outside it", { skip: SKIP, timeout: 120000 }, async () => {
+test("an old draft is not sent by Enter and is still there after Allow; a number typed in the composer answers nothing", { skip: SKIP, timeout: 120000 }, async () => {
   await withPage("t51", 1280, 800, false, async (ev, S) => {
     const press = async (key, code, vk, text) => { await S("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: vk, text }); await S("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk }); await sleep(400); };
     const until = async (expression, what) => { for (let i = 0; i < 100; i++) { if (await ev(expression)) return; await sleep(100); } assert.fail(what); };
@@ -123,11 +125,11 @@ test("an old draft is not sent by Enter and is still there after Allow; number k
   });
 });
 
-test("a number key pressed with nothing focused answers the card", { skip: SKIP, timeout: 120000 }, async () => {
-  await withPage("t52", 1280, 800, false, async (ev, S) => {      // its own page: the fake's chats ask at the same millisecond, which the page takes for one prompt
+test("a number key pressed with nothing focused answers nothing: the numbers are labels", { skip: SKIP, timeout: 120000 }, async () => {
+  await withPage("t52", 1280, 800, false, async (ev, S) => {
     await ev("document.activeElement.blur()");
-    await S("Input.dispatchKeyEvent", { type: "keyDown", key: "1", code: "Digit1", windowsVirtualKeyCode: 49, text: "1" });
-    let done = false; for (let i = 0; i < 100 && !done; i++) { await sleep(100); done = await ev("!document.querySelector('.tneeds.perm:not(.tneeds--done)')"); }
-    assert.ok(done, "the number key answered the card");
+    for (const n of [1, 2]) await S("Input.dispatchKeyEvent", { type: "keyDown", key: String(n), code: "Digit" + n, windowsVirtualKeyCode: 48 + n, text: String(n) });
+    await sleep(800);
+    assert.equal(await ev("!!document.querySelector('.tneeds.perm:not(.tneeds--done)')"), true);
   });
 });

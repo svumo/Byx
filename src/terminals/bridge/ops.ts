@@ -6,6 +6,8 @@ import RAW from "../../../v2/raw-dialog.js";
 import { isTrustDialog, selectTrustRow } from "../trust-keys.ts";
 
 const { answerForm, FormError } = FA, { pickOption } = RAW;
+// the same words at any width: a long label wraps, and a path may break mid-word
+const RAW_SAME = (a: unknown, b: unknown) => String(a).replace(/\s+/g, "") === String(b).replace(/\s+/g, "");
 type Any = any;      // the bridge's records (terminals, watchers, messages) are plain objects shared with JavaScript
 // slash commands a page must never type into a terminal, whatever page sent them: they sign out, exit or detach the CLI, or open a screen the chat cannot answer
 // (the page refuses these and more, web/src/lib/slashData.js; this is the server's own copy so an old page cannot type them). Bare /resume is refused in opSend.
@@ -132,10 +134,26 @@ export function createOps(d: OpsDeps) {
     if (choice === "form") return answerFormOp(t, w, m);
     if (choice === "trust") return answerTrustOp(t, w, m);
     const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
+    const note = typeof m.note === "string" ? m.note.slice(0, 2000) : undefined;
+    // An answer read off the screen (the card carries its signature) is checked first: the same prompt and the same words, else nothing is sent and the card is drawn again.
+    const changed = () => { setImmediate(() => update(w)); return bad("the question on the screen changed; look again", "no_prompt"); };
+    if (choice === "option" && typeof m.sig === "string") {
+      const p = sn.prompt(w, t, held), opt = p && p.sig === m.sig ? (p.options as Any[]).find((o) => o.n === (m.n | 0) && RAW_SAME(o.label, m.label)) : null;
+      if (!opt) throw changed();
+      if (held && opt.choice === "deny" && note && note.trim()) {      // only the hook can carry a note with the denial
+        if (!terms.answerPermission(t.id, { via: "deny", message: note })) throw bad("that prompt is no longer waiting", "no_prompt");
+      } else {
+        terms.write(t.id, w.cop && opt.choice === "deny" ? "\x1b" : String(opt.n), { keepNeeds: true });
+        if (held) terms.answerPermission(t.id, { via: "defer" });      // answered in the dialog itself: the hook is released
+      }
+      sn.answered(w, t); terms.clearNeeds(t.id); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
+    }
     if (held) {                                                         // held by the PermissionRequest hook: the answer goes back through the hook, not the keyboard
       const opts = PERM.optionsOf(held) as Any[], opt = choice === "option" ? opts.find((o) => o.n === (m.n | 0)) : opts.find((o) => o.choice === choice);
+      // A number alone could be meant for the dialog's list (an older page, without the signature): the words must be the hook's own list's too
+      if (choice === "option" && m.label !== (opt && opt.label) && sn.prompt(w, t, held)) throw changed();
       if (!opt) throw bad(choice === "option" ? "that option is not offered" : "this prompt does not offer " + choice, "not_offered");
-      if (!terms.answerPermission(t.id, { via: opt.via, message: typeof m.note === "string" ? m.note.slice(0, 2000) : undefined })) throw bad("that prompt is no longer waiting", "no_prompt");
+      if (!terms.answerPermission(t.id, { via: opt.via, message: note })) throw bad("that prompt is no longer waiting", "no_prompt");
       sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
     }
     const dialog = sn.dialogOf(w, t);

@@ -104,6 +104,8 @@ export interface TerminalsOpts {
 }
 
 /** The log line when tmux was asked for (BYX_TMUX=1 or the server profile) and is not used: terminals run directly, and what to install. */
+// What a terminal view sends by itself (focus in and out, device and cursor reports, colour answers, mouse moves): not the person answering anything.
+const AUTO_REPLY = /^(?:\x1b\[[IO]|\x1b\[[?>]?[\d;]*[Rcn]|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/;
 export function fallbackText(why: string, bin: string | null, platform: string): string {
   const install = bin ? "" : platform === "darwin" ? " (brew install tmux, or MacPorts: sudo port install tmux)" : platform === "linux" ? " (sudo apt install tmux)" : "";
   return "terminals: tmux backend off: " + why + install + "; terminals run directly with node-pty and stop when Byx stops or restarts";
@@ -455,7 +457,7 @@ export function createTerminals(o: TerminalsOpts) {
   function remove(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} for (const x of [".browser.key.json", ".browser.mcp.json"]) { try { fs.unlinkSync(path.join(dataDir, t.id + x)); } catch {} } if (o.browserForget) { try { o.browserForget(t.id); } catch {} } try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} removeChatImages(imagesDir, t.id); persist(); return true; }
   // Keystrokes to the TUI. A write clears the needs-input flag (typing is an answer), unless keepNeeds: the bridge pressing keys inside a form it is
   // still filling in. person: it is the human typing in the raw Terminal tab, so the bridge never pastes an attachment note over a half-typed draft.
-  const write = (id: unknown, data: unknown, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds) t.needsInput = null; if (person) t.lastInputAt = Date.now(); t.p.write(String(data).slice(0, 65536)); return true; };
+  const write = (id: unknown, data: unknown, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds && !AUTO_REPLY.test(String(data))) t.needsInput = null; if (person) t.lastInputAt = Date.now(); t.p.write(String(data).slice(0, 65536)); return true; };
   const resize = (id: unknown, cols: number, rows: number) => { const t = get(id); cols = Math.max(20, Math.min(400, cols | 0)); rows = Math.max(5, Math.min(200, rows | 0)); if (t && t.p) runner.resize(t, cols, rows); };
   /** The bridge's count of a Claude chat's background work (sub-agents, background jobs, monitors: src/terminals/bridge/activity.ts): keepReason holds such a chat open. */
   const noteWork = (id: unknown, n: number) => { const t = get(id); if (t) noteBgWork(t, n); };      // its end restarts the idle clock (capacity.ts)

@@ -8,6 +8,8 @@ import { permView, doneLine } from "../lib/permView.js";
 import { permCard, permDoneLine } from "./permCard.js";
 
 const STALL_MS = 20000;                            // an answer the server took but Claude has not reacted to: the card stops spinning and offers the Terminal tab
+const SWAP_MS = 500;                               // a click this soon after the answers changed was aimed at the ones before
+const keyOf = (needs) => (needs.sig && needs.via !== "hook" ? needs.at + ":" + needs.sig : needs.at);
 const DONE_MS = 8000;                              // how long the permission card's one line stays when the chat says nothing new
 
 /** v: the chat view's shared state and actions (viewContext in termView.js). needsHost: the box above the composer. */
@@ -19,11 +21,13 @@ export function createTermNeeds(v, { needsHost, composer }) {
   let needsSig = "";
   let done = null;                                   // the permission answer the server took: { id, at, text, denied, seen (the chat then), expired }
   let sending = "";                                  // the chat whose permission answer is on its way: its card stays up even when the need goes first
+  // The safe answers of a held prompt give way to the terminal's own when its dialog is read: never under the pointer, and a click that lands right after is not taken.
+  let shown = null, hover = false, swappedAt = 0;    // shown: { key, screen } of the permission card that is up
   // what the chat holds, cheaply: it changes when anything new arrives
   const chatSig = () => { const items = v.doc().items, last = items[items.length - 1]; return JSON.stringify([items.length, last && last.id, last && (last.blocks || []).map((b) => [b.type, b.status, (b.text || "").length])]); };
   function draw(s) {
     const chat = v.id(), perm = s.status === "needs_you" && s.needs ? s.needs : null;
-    if (done && (done.id !== chat || (perm && perm.at !== done.at) || (!perm && (done.expired || chatSig() !== done.seen)))) done = null;
+    if (done && (done.id !== chat || (perm && keyOf(perm) !== done.key) || (!perm && (done.expired || chatSig() !== done.seen)))) done = null;
     const nv = needsView(s.status === "needs_you" ? s.needs : null, v.who(s));
     if (nv && nv.kind === "startup" && s.needsLogin) nv.title = "This " + v.who(s) + " account is not signed in";      // the tool's own sign-in screen: it is the startup card, with a clearer title
     if (nv && nv.answerable) nv.title = "Trust this folder?";      // the folder itself is next to it on the title line
@@ -75,14 +79,14 @@ export function createTermNeeds(v, { needsHost, composer }) {
     needsHost.append(card);
   }
   /** How an answer is sent from the card for prompt `at`, and what happens when it does not get through. fold: the permission card's one line. */
-  function answerer(s, at) {
+  function answerer(s, at) {      // at: the prompt's key (a held prompt's time; a screen prompt's time and signature, so the next one is never taken for it)
     const redraw = () => { needsSig = null; draw(v.summary() || s); };      // null: draw again even when the outcome is "no card"
     const failed = (why) => { answering.delete(at); trusted.delete(at); done = null; stalls.set(at, why); redraw(); };
-    const armStall = () => setTimeout(() => { const cur = v.summary(); if (answering.has(at) && cur && cur.status === "needs_you" && cur.needs && cur.needs.at === at) failed(v.who(cur) + " has not reacted after " + STALL_MS / 1000 + " seconds."); }, STALL_MS);
-    const pickDigit = async (n, note, fold) => {
+    const armStall = () => setTimeout(() => { const cur = v.summary(); if (answering.has(at) && cur && cur.status === "needs_you" && cur.needs && keyOf(cur.needs) === at) failed(v.who(cur) + " has not reacted after " + STALL_MS / 1000 + " seconds."); }, STALL_MS);
+    const pickDigit = async (n, note, fold, seen) => {
       const id = v.id();
       stalls.delete(at); answering.set(at, n); if (fold) sending = id; redraw();
-      const r = await v.call(answerMessage(id, n, note));
+      const r = await v.call(answerMessage(id, n, note, seen));
       if (sending === id) sending = "";
       if (!r) { failed(v.lastErr() || "the answer was not sent"); return false; }
       armStall();
@@ -97,42 +101,42 @@ export function createTermNeeds(v, { needsHost, composer }) {
   }
   /** The permission card (ui/permCard.js, lib/permView.js). With a Deny answer, the chat's composer is the note that goes with it (ui/composer.js setReply). */
   function drawPerm(s, nv) {
-    const at = s.needs.at, id = v.id(), who = v.who(s), sent = answering.get(at), why = nv.stalled || stalls.get(at) || "";
+    const at = keyOf(s.needs), id = v.id(), who = v.who(s), sent = answering.get(at), why = nv.stalled || stalls.get(at) || "";
     const pv = permView({ needs: s.needs, items: v.doc().items, who, cwd: s.cwd || "" });
     const { redraw, failed, pickDigit } = answerer(s, at);
-    const fold = (b) => ({ text: doneLine(b.outcome, pv.held, who), denied: b.outcome === "denied" });
+    const fold = (b, note) => ({ at: s.needs.at, key: at, text: doneLine(b.outcome, pv.held && (!pv.screen || !!note), who), denied: b.outcome === "denied" });      // an answer typed into the dialog ends as it does in the terminal; only the hook's denial carries on
+    const seen = (b) => (pv.screen ? { label: b.raw, sig: pv.sig } : pv.held ? { label: b.raw } : {});
     // Deny with a note. A held prompt takes the note with the denial. On a screen prompt the denial ends it (Claude Code returns to its normal input), so the note goes in as the next
     // message: it is queued first and sent by the queue once Claude is idle; if the denial itself fails it is taken back out.
     const onNote = async (text) => {
       if (answering.has(at)) return;
       const b = pv.buttons.find((x) => x.n === pv.denyN);
-      if (pv.held) { if (await pickDigit(b.n, text, fold(b))) v.dropDraft(id, text); return; }
+      if (pv.held) { if (await pickDigit(b.n, text, fold(b, text), seen(b))) v.dropDraft(id, text); return; }
       const q = v.queue.add(id, { text, images: [] }); if (!q.ok) return v.flash("err", q.error);
       v.drawQueue();
-      if (await pickDigit(b.n, "", fold(b))) v.dropDraft(id, text); else { v.queue.cancel(id, q.item.qid); v.drawQueue(); }
+      if (await pickDigit(b.n, "", fold(b), seen(b))) v.dropDraft(id, text); else { v.queue.cancel(id, q.item.qid); v.drawQueue(); }
     };
     composer.setReply(pv.denyN == null || v.readOnly() ? null : { key: id + ":" + at, who, busy: !!sent, onSend: onNote });      // before the signature check: every draw keeps it current
     const sig = JSON.stringify(["perm", id, at, who, pv, why, sent || 0]);
-    if (sig === needsSig) return; needsSig = sig;
+    if (sig === needsSig) return;
+    const swap = !!shown && shown.key === id + ":" + at && !shown.screen && pv.screen && !!needsHost.querySelector(".perm");
+    if (swap && hover && !sent && !why) return;      // drawn when the pointer leaves the answers
+    needsSig = sig; shown = { key: id + ":" + at, screen: pv.screen }; hover = false;
+    if (swap) swappedAt = Date.now();
     clear(needsHost);
     const onTerminal = async () => {
-      if (!pv.held || pv.link == null) return v.setTab("term");      // the dialog is on the terminal already
+      if (!pv.held || pv.screen || pv.link == null) return v.setTab("term");      // the dialog is on the terminal already
       stalls.delete(at); answering.set(at, "link"); redraw();      // held by the hook: hand the question back first, so the terminal shows it
       const r = await v.call(answerMessage(id, pv.link));
       answering.delete(at);
       if (!r) failed(v.lastErr() || "the answer was not sent"); else if (v.id() === id) v.setTab("term");
     };
-    needsHost.append(permCard(pv, { who, at, sent, why: why ? stalledBlock(why, { onTerminal: () => v.setTab("term") }) : null, onPick: (b) => pickDigit(b.n, "", fold(b)), onTerminal }));
-  }
-  /** A number key: the permission card's answer of that number, as a click on it. -> true when there is one. */
-  function press(n) {
-    const b = [...needsHost.querySelectorAll(".perm-b .btn")].find((x) => x.dataset.n === String(n));
-    if (!b || b.disabled) return false;
-    b.click(); return true;
+    needsHost.append(permCard(pv, { who, at, sent, why: why ? stalledBlock(why, { onTerminal: () => v.setTab("term") }) : null, onPick: (b) => { if (Date.now() - swappedAt >= SWAP_MS) pickDigit(b.n, "", fold(b), seen(b)); }, onTerminal,
+      onHover: (on) => { hover = on; if (!on) v.redraw(); } }));
   }
   // Another chat, or none: the card of the one before must not stay.
-  function reset() { composer.setReply(null); clear(needsHost); needsSig = ""; done = null; sending = ""; }
+  function reset() { composer.setReply(null); clear(needsHost); needsSig = ""; done = null; sending = ""; shown = null; hover = false; }
   /** The person has clicked an answer on the card that is up for this chat now (the server may not have taken it yet). */
-  const answered = (s) => !!(s && s.needs && answering.has(s.needs.at));
-  return { draw, reset, answered, press };
+  const answered = (s) => !!(s && s.needs && answering.has(keyOf(s.needs)));
+  return { draw, reset, answered };
 }

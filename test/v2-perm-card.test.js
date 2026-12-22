@@ -52,7 +52,7 @@ test("a held Bash prompt: one plain question, the command once after $, the fold
   assert.equal(c.host.querySelector(".perm-wait").getAttribute("aria-label"), "Claude is waiting");
 });
 
-test("the four options of a captured Bash screen get four different names; only Allow once is primary; each sends its own number", async (t) => {
+test("the four options of a captured Bash screen are four buttons in the terminal's words; only the plain yes is primary; each sends its number, words and signature", async (t) => {
   const rows = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", "permission-bash-footer.txt"), "utf8").split(/\r?\n/);
   const term = { id: "t1", p: { pid: 1 }, needsInput: { type: "permission_prompt", message: "Claude needs your permission", at: 5 } };
   const sn = createScreenNeeds({ terms: { screenLines: () => rows, flagNeeds: () => false, clearNeeds: () => false, write: () => true }, now: () => 1000, formHoldMs: 0, sleep: async () => {} });
@@ -61,9 +61,9 @@ test("the four options of a captured Bash screen get four different names; only 
   for (let i = 0; i < 4; i++) {
     const c = await card(t, needs);
     const names = c.names(); assert.equal(names.length, 4); assert.equal(new Set(names).size, 4, names.join(" | "));
-    assert.equal(names[0], "Allow once"); assert.equal(names[3], "Deny"); assert.match(names[1], /ask again for: node \*/); assert.match(names[2], /switch to auto mode/);
+    assert.equal(names[0], "Yes"); assert.equal(names[3], "No"); assert.match(names[1], /ask again for: node \*/); assert.match(names[2], /switch to auto mode/);
     assert.deepEqual(c.numbered().map((b) => b.classList.contains("btn--primary")), [true, false, false, false]);
-    c.numbered()[i].click(); await tick(); assert.equal(c.sent[0].n, i + 1);
+    c.numbered()[i].click(); await tick(); assert.equal(c.sent[0].n, i + 1); assert.equal(c.sent[0].label, needs.options[i].label); assert.equal(c.sent[0].sig, needs.sig); assert.ok(needs.sig);
   }
 });
 
@@ -107,16 +107,36 @@ test("where the action comes from: request, preview, the only matching call; nev
   }
 });
 
-test("number keys press the card's answers; the link hands a held prompt back then opens the Terminal tab; on a screen prompt it only opens the tab", async (t) => {
+test("number keys are labels only; the link hands a held prompt back then opens the Terminal tab; with the dialog on screen it only opens the tab", async (t) => {
   const c = await card(t, held({ input: { command: "npm test" } }));
-  assert.equal(c.needs.press(3), false, "3 is the link, not a numbered answer"); assert.equal(c.needs.press(9), false);
-  const k = await card(t, held()); assert.equal(k.needs.press(2), true); assert.equal(k.needs.press(2), false, "locked once sent"); await tick();
-  assert.deepEqual(k.sent.map((m) => m.n), [2]);
+  assert.equal(c.needs.press, undefined); assert.ok(c.numbered().every((b) => !b.getAttribute("aria-keyshortcuts")));
   c.links()[0].click(); assert.deepEqual(c.tabs, [], "not before the server has taken it"); await tick();
   assert.equal(c.sent[0].n, 3); assert.deepEqual(c.tabs, ["term"]);
-  const s = await card(t, screen()); s.links()[0].click(); await tick(); assert.deepEqual(s.sent, []); assert.deepEqual(s.tabs, ["term"]);
+  for (const needs of [screen(), held({ options: [YES, NO], screen: true, sig: "s1" })]) {
+    const s = await card(t, needs); s.links()[0].click(); await tick(); assert.deepEqual(s.sent, []); assert.deepEqual(s.tabs, ["term"]);
+  }
   const f = await card(t, held(), { call: () => null }); f.links()[0].click(); await tick();
   assert.deepEqual(f.tabs, []); assert.ok(f.text().includes("no_prompt") && f.text().includes("Answer in the Terminal"), f.text());
+});
+
+test("the terminal's answers replace the safe ones, never under the pointer, and a click just after is not taken", async (t) => {
+  const real = Date.now; let clock = real(); Date.now = () => clock; t.after(() => { Date.now = real; });
+  const five = ["Yes", "Yes, for an hour", "Yes, in this folder", "Show a dry run first", "No"].map((label, i) => ({ n: i + 1, label, choice: i === 4 ? "deny" : null }));
+  const full = held({ screen: true, sig: "s1", options: five });
+  const c = await card(t, held());
+  const row = () => c.host.querySelector(".perm-b");
+  row().dispatchEvent(mini.makeEvent("pointerenter")); c.set(full); assert.deepEqual(c.names(), ["Allow once", "Deny"]);
+  row().dispatchEvent(mini.makeEvent("pointerleave")); assert.deepEqual(c.names(), five.map((o) => o.label));
+  c.numbered()[1].click(); await tick(); assert.deepEqual(c.sent, []);
+  clock += 600; c.numbered()[3].click(); await tick();
+  assert.deepEqual([c.sent[0].n, c.sent[0].label, c.sent[0].sig], [4, "Show a dry run first", "s1"]);
+});
+
+test("a menu that cannot be drawn says so in one sentence; the next screen prompt is never taken for the one answered", async (t) => {
+  const c = await card(t, screen({ options: [], sig: "s0", screen: true, note: "This menu can't be shown here. Answer it in the terminal." }));
+  assert.equal(c.numbered().length, 0); assert.ok(c.text().includes("This menu can't be shown here. Answer it in the terminal."), c.text());
+  const s = await card(t, screen({ screen: true, sig: "s1" })); s.numbered()[0].click(); await tick();
+  s.set(screen({ screen: true, sig: "s2" })); assert.equal(s.numbered().length, 2); assert.ok(s.numbered().every((b) => !b.disabled));
 });
 
 test("with a Deny answer the composer is the only text field: empty does nothing, Enter or Deny and send denies with the text", async (t) => {

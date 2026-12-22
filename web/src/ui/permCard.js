@@ -24,15 +24,15 @@ function bodyEls(pv) {
 }
 
 /** The card. why: the stalled block to show first; sent: the number pressed (the buttons lock). The note that can go with Deny is typed in the composer below. */
-export function permCard(pv, { who, at, sent, why, onPick, onTerminal }) {
+export function permCard(pv, { who, at, sent, why, onPick, onTerminal, onHover }) {
   const age = at ? (relTime(at) === "now" ? "just now" : relTime(at) + " ago") : "";
   const card = h("div", { class: "tneeds ask perm", role: "group", "aria-label": who + " needs you", dataset: { kind: "permission" } },
     h("div", { class: "tneeds-h askh" }, h("span", { class: "perm-ic perm-ic--" + pv.icon.slice(4), "aria-hidden": "true" }, icon(pv.icon, 16)), h("b", null, pv.title), h("span", { class: "grow" }),
       h("span", { class: "perm-wait", role: "img", "aria-label": who + " is waiting", title: age }, h("span", { class: "dot dot--needs" }), h("span", { class: "perm-wait-t" }, who + " is waiting"))),
     why, ...bodyEls(pv),
-    pv.buttons.length ? null : h("div", { class: "tneeds-m" }, "The options could not be read from the screen. Answer it in the Terminal tab."),
-    h("div", { class: "perm-b" + (pv.buttons.length > 2 ? " perm-b--many" : "") },
-      ...pv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), disabled: !!sent, dataset: { n: String(b.n) }, "aria-keyshortcuts": String(b.n), onClick: () => onPick(b) },
+    pv.buttons.length ? null : h("div", { class: "tneeds-m" }, pv.note || "The options could not be read from the screen. Answer it in the Terminal tab."),
+    h("div", { class: "perm-b" + (pv.buttons.length > 2 ? " perm-b--many" : ""), onPointerenter: () => onHover && onHover(true), onPointerleave: () => onHover && onHover(false) },
+      ...pv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), disabled: !!sent, dataset: { n: String(b.n) }, onClick: () => onPick(b) },
         h("span", { class: "perm-l" }, b.label), h("span", { class: "mono nkey" }, String(b.n)))),
       h("button", { type: "button", class: "linkbtn perm-term", disabled: pv.held && !!sent, onClick: onTerminal }, "Answer in the terminal")));
   if (sent && typeof sent === "number") card.append(h("div", { class: "tneeds-m" }, "Sent " + sent + ". Waiting for " + who + " to carry on."));

@@ -160,7 +160,7 @@ function createBridge(o) {
     if (json === w.last) return;
     const prev = w.last ? JSON.parse(w.last) : null; w.last = json;
     toSubs(w, { type: "v2_term_status", id: w.id, summary: s });
-    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || JSON.stringify(prev.activity || null) !== JSON.stringify(s.activity || null) || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
+    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || JSON.stringify(prev.activity || null) !== JSON.stringify(s.activity || null) || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.needs && prev.needs.sig) !== (s.needs && s.needs.sig) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
       bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project, activity: s.activity || null });
     if (prev) pushFor(w, prev, s);
   }

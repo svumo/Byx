@@ -446,9 +446,9 @@ pre code { background: none; padding: 0; }
   .tchat .composer .sendbtn { order: 3; margin-left: 0; }
   .tchat .composer .chips { order: 4; grid-column: 1 / -1; flex-wrap: nowrap; overflow-x: auto; gap: 6px; scrollbar-width: none; padding: 0 2px; }
   .tchat .composer .chips::-webkit-scrollbar { display: none; }
-  /* the note that goes with a denial takes its own line, so its placeholder is whole beside "Deny and send"; the chips share the row with the buttons */
+  /* the note that goes with a denial takes its own line, so its placeholder is whole; the chips keep the row of their own below, so "Deny and send" never cuts one off */
   .tchat .composer.is-reply .ta { order: 0; grid-column: 1 / -1; }
-  .tchat .composer.is-reply .chips { order: 2; grid-column: auto; align-self: center; }
+  .tchat .composer.is-reply .sendbtn { grid-column: 3; }
   .tchat .composer .chips .chip { flex: none; height: 34px; padding: 0 12px; }
 }
 @media (max-width: 899px) {

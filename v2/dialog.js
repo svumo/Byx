@@ -110,8 +110,10 @@ function menuDialog(L, footer) {
     }
   }
   if (options.length < 2) return null;
+  // A menu that buttons cannot stand for: ten or more answers (only 1-9 are keys; the rest were read as more text of the ninth) or rows with tick boxes.
+  const unsafe = options.length > 9 || options.some((o) => BOX.test(o.label) || /^type something/i.test(o.label)) || L.slice(start, footer).some((l) => /^\s*(?:[❯›>]\s*)?\d{2}\.\s/.test(l));
   const plan = PLAN_TEXT.test(question + " " + options.map((o) => o.label).join(" ")) || planTitleAbove(L, start);
-  return { kind: plan ? "plan" : "permission", question, options, cursor };
+  return { kind: plan ? "plan" : "permission", question, options, cursor, ...(unsafe ? { unsafe: true } : {}) };
 }
 
 /**
@@ -198,4 +200,42 @@ function readRows(L) {
   return questionDialog(L, footer) || menuDialog(L, footer);
 }
 
-module.exports = { parseScreen, tabsOf };
+// ---- Is the menu a live prompt, and whose? While a permission dialog is up, Claude Code (and Copilot) take their input box away: a box below the text means the
+// numbered list above it is only text.
+const SOLID = /^\s*[─━]{6,}\s*$/;
+const INPUT = /^[❯>](?:\s|$)/;
+const inputBox = (L) => L.some((l, i) => i > 0 && INPUT.test(l) && !OPT.test(l) && SOLID.test(L[i - 1]) && L.slice(i + 1, i + 12).some((x) => SOLID.test(x)));
+const rowsText = (rows) => (rows || []).map((l) => String(l == null ? "" : l).replace(/\s+$/, ""));
+const squash = (s) => String(s || "").replace(/[\s│┃|╌╭╮╰╯─━]+/g, "");
+
+/** The permission dialog the person can answer right now, or null: a numbered menu with the cursor on it and no input box on the screen. */
+function livePermission(rows, d = parseScreen(rows)) {
+  return d && d.kind === "permission" && d.cursor != null && !inputBox(rowsText(rows)) ? d : null;
+}
+/** Proof that a dialog which was up is over (not merely unread): no menu, and the input box or the working line is back. */
+function movedOn(rows) {
+  const L = rowsText(rows);
+  return !parseScreen(L) && (inputBox(L) || L.slice(-6).some((l) => /esc to interrupt/i.test(l)));
+}
+/** What the dialog says above its answers (the tool, the command, the question), with spaces and box lines dropped so another width reads the same. */
+function promptText(rows) {
+  const L = rowsText(rows);
+  let at = -1; for (let i = L.length - 1; i >= 0; i--) { const m = OPT.exec(L[i].replace(/^\s*[│┃]/, "")); if (m && m[2] === "1") { at = i; break; } }
+  if (at < 0) return "";
+  let top = 0; for (let i = at - 1; i >= top; i--) if (SOLID.test(L[i])) { top = i + 1; break; }
+  return squash(L.slice(top, at).join("\n"));
+}
+/** Whether the dialog on these rows is about this held request. Only the dialog itself counts (the chat above it may name the same command), and all that identifies the
+ *  request must be in it: the command's first lines, or the file and its first changed line, or the address, or the tool. In doubt: no. */
+function aboutRequest(req, rows) {
+  const text = promptText(rows), i = (req && req.input) || {};
+  const str = (v) => (typeof v === "string" ? v : "");
+  const lines = (s, n) => String(s).split("\n").map((l) => squash(l).slice(0, 200)).filter(Boolean).slice(0, n);
+  const mcp = /^mcp__.+?__(.+)$/.exec(str(req && req.tool)), file = str(i.file_path) || str(i.path) || str(i.notebook_path), url = str(i.url);
+  const changed = str(i.content) || str(i.new_string) || str(i.old_string);
+  const wanted = str(i.command) ? lines(i.command, 6) : file ? [...lines(file.split(/[\\/]/).pop(), 1), ...lines(changed, 1).map((l) => l.slice(0, 24))]
+    : url ? lines(url.replace(/^\w+:\/\//, "").split("/")[0], 1) : lines(mcp ? mcp[1] : str(req && req.label), 1).map((l) => l.slice(0, 24));
+  return wanted.every((w) => text.includes(w));
+}
+
+module.exports = { parseScreen, tabsOf, livePermission, movedOn, promptText, aboutRequest, squash };
