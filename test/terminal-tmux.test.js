@@ -5,6 +5,7 @@
 //   - the cap (BYX_MAX_TERMINALS) recycles the terminal idle longest, and its processes are gone
 //   - Stop leaves no process behind (the agent, its child, the tmux session)
 //   - a surviving chat's live-browser key file gets the next Byx's port and key (B13)
+const { shortTmp } = require("./helpers/short-tmp");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -28,7 +29,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 
 function setup(t, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-tmux-")), sock = "byxtest" + process.pid + "x" + Math.random().toString(36).slice(2, 7), mark = String(80000 + Math.floor(Math.random() * 9000));
-  const tmpdir = fs.mkdtempSync("/tmp/byxt-");      // tmux's socket folder for this test (TMUX_TMPDIR)
+  const tmpdir = shortTmp("byxt-");      // tmux's socket folder for this test (TMUX_TMPDIR)
   const bin = path.join(dir, "claude"); fs.copyFileSync(path.join(ROOT, "test", "fixtures", "tmux-agent.js"), bin); fs.chmodSync(bin, 0o755); fs.writeFileSync(path.join(dir, "mark"), mark);      // (test only: an executable stand-in for claude, and the number its sleep child runs with)
   const env = { ...process.env, BYX_CLAUDE_BIN: bin, BYX_TMUX: "1", BYX_TMUX_SOCKET: sock, BYX_IDLE_CLOSE_MIN: "0", BYX_TMUX_BIN: TMUX, TMUX_TMPDIR: tmpdir, ...extra };
   const tmuxEnv = { ...process.env, TMUX_TMPDIR: tmpdir }; delete tmuxEnv.TMUX;
@@ -175,7 +176,7 @@ test("tmux: Stop leaves no process behind (the agent, its child and the session)
 
 test("tmux: with the macOS socket folder (<data>/tmux, TMUX_TMPDIR) every call reaches the same server; the folder is owner-only", { skip: SKIP, timeout: 30000 }, async (t) => {
   const { createTmux, socketPath } = require("../src/terminals/tmux.ts");
-  const dir = fs.mkdtempSync("/tmp/byxs-"), sock = "byxtest" + process.pid + "s", env = { ...process.env }; delete env.TMUX_TMPDIR; delete env.TMUX;
+  const dir = shortTmp("byxs-"), sock = "byxtest" + process.pid + "s", env = { ...process.env }; delete env.TMUX_TMPDIR; delete env.TMUX;
   const lines = [], tx = createTmux({ bin: TMUX, dataDir: dir, socket: sock, env, log: (l) => lines.push(l), platform: "darwin" });
   t.after(() => { try { tx.run(["kill-server"]); } catch { /* gone */ } fs.rmSync(dir, { recursive: true, force: true }); });
   assert.equal(tx.socketDir, path.join(dir, "tmux")); assert.deepEqual(lines, []);

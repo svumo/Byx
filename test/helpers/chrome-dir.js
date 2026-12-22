@@ -5,11 +5,13 @@
 // folder per run adds those up to an account lockout (chrome-profile.js explains). On a shared /tmp the user id keeps each user's folder apart.
 // Each test file gets its own fixed subfolder, named after the file: npm test runs the files in parallel, and two files sharing one folder fought over
 // the same profile slot (one test's killHolders stopped the other's Chrome), which showed up as live-browser failures under load.
+// On Windows the root stays put under the real temp folder (BYX_TEST_BASE_TMP), not the per-run folder npm test makes, for the logon reason above.
+// Linux and macOS have no such logon, so there the root is under os.tmpdir(), the run folder, and goes with it.
 // test/test-chrome-dir.test.js fails if a test that drives the live browser does not use it.
 const os = require("os"), path = require("path");
 
 const uid = typeof process.getuid === "function" ? "-" + process.getuid() : "";
-const TEST_CHROME_ROOT = path.join(os.tmpdir(), "byx-test-chrome-profiles" + uid);
+const TEST_CHROME_ROOT = path.join((process.platform === "win32" && process.env.BYX_TEST_BASE_TMP) || os.tmpdir(), "byx-test-chrome-profiles" + uid);
 
 /** the fixed folder for one test file: <root>/<file name without .test.js>, only [A-Za-z0-9._-] */
 function chromeDirFor(testFile) {

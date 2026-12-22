@@ -29,12 +29,14 @@ It needs Node.js 24 and takes about a minute. If you touch the web console, also
 ## Development
 
 ```
-npm test                  node --test --test-timeout=180000 "test/*.test.js" (about a minute; a stuck test fails after 3 minutes)
+npm test                  node scripts/run-tests.js --test-timeout=180000 "test/*.test.js" "test/parity/*.test.js" (about a minute; a stuck test fails after 3 minutes)
 npm run web:install       npm ci inside web/
 npm run web:build         builds the console from web/ into public/v2
 npm run web:check         rebuilds into a temp folder and checks that the committed public/v2 is up to date
 npm --prefix web run dev  Vite dev server on port 5173
 ```
+
+`npm test` runs `node --test` inside one temp folder per run, which `scripts/run-tests.js` removes at the end (a killed run's folder is removed by the next one). A file run directly with `node --test` gets no such clean-up.
 
 The console is a Vite app in `web/`. The server (plain Node, no framework) serves the built `public/v2` at `/`, behind the same gates as everything else. If you change `web/`, rebuild and commit `public/v2`.
 

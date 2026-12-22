@@ -7,7 +7,8 @@
 #   1. bundles HEAD (git bundle, so uncommitted changes are NOT tested: commit first) into a mktemp -d folder;
 #   2. copies it to ~/byx-test.bundle on the Mac;
 #   3. sends scripts/mac-test-remote.zsh over ssh's stdin to `zsh -l -s` (a login shell, so /usr/local/bin and brew are on PATH),
-#      which checks the commit out in ~/byx-test, runs npm ci, npm run typecheck and node --test with a junit reporter;
+#      which checks the commit out in ~/byx-test, runs npm ci, npm run typecheck and scripts/run-tests.js (node --test) with a junit reporter;
+#      The tests' temp folders are in one run folder under /tmp, removed at the end.
 #   4. copies the junit file back to local/mac-test-results.xml and the console output to local/mac-test-output.txt (local/ is git-ignored).
 # The exit code is the remote run's. No host, user or address is written in this file: the host comes from the argument or BYX_MAC_HOST.
 # Use a separate macOS user for this (see the plan): the tests never sit next to real logins.

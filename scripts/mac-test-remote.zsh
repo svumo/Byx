@@ -1,7 +1,7 @@
 # Runs ON THE MAC, sent by scripts/mac-test.sh over ssh's stdin:   ssh <host> 'zsh -l -s' -- <ref name> <commit> < scripts/mac-test-remote.zsh
 # zsh -l matters: a plain `ssh host cmd` has sshd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), with no /usr/local/bin/node and no brew.
 # It checks out the bundled commit in ~/byx-test (made once), then npm ci, npm run typecheck and the suite with a junit reporter.
-# The tests use temp folders under /var/folders, which TCC does not protect. The exit code is the test run's, or the typecheck's
+# The tests use temp folders under /tmp (scripts/run-tests.js makes one per run and removes it), which TCC does not protect. The exit code is the test run's, or the typecheck's
 # when the tests pass and the typecheck did not (build choice: a typecheck failure must not read as green).
 # Everything is in main(), run with stdin from /dev/null: zsh -s reads this script from stdin, and a child (npm, node) that read stdin
 # would otherwise eat the rest of the script.
@@ -42,9 +42,9 @@ main() {
   typecheck=$?
   if (( typecheck != 0 )); then echo "!! TYPECHECK FAILED (exit $typecheck); running the tests anyway"; fi
 
-  echo "== node --test"
+  echo "== node scripts/run-tests.js"
   rm -f mac-results.xml
-  node --test --test-concurrency=2 --test-timeout=300000 \
+  node scripts/run-tests.js --test-concurrency=2 --test-timeout=300000 \
     --test-reporter=spec --test-reporter-destination=stdout \
     --test-reporter=junit --test-reporter-destination=mac-results.xml \
     "test/*.test.js" "test/parity/*.test.js"

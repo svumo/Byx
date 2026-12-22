@@ -3,6 +3,7 @@
 // (the line "quit" on the engine's stdin, then its end) stops them. On macOS and Linux the chats run in tmux, which would keep them running past the engine's exit,
 // so the engine stops them first (whether Quit may leave them running instead is decided in M7). A bare end of stdin (the shell died, nobody was asked) leaves them
 // to tmux as before. The shell's side (the dialog, the request) is in desktop/src-tauri (cargo test).
+const { shortTmp } = require("./helpers/short-tmp");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), cp = require("node:child_process");
@@ -29,7 +30,7 @@ test("GET /api/local/running: the desktop engine counts its running chats for th
 });
 
 test("Quit (the line quit, then end of stdin) stops the desktop engine's chats, tmux sessions included; a bare end of stdin (the shell died) leaves them to tmux", { skip: !tmuxOk && "needs Linux or macOS with tmux 3.2 or newer", timeout: 90000 }, async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-quit-t-")), tmpdir = fs.mkdtempSync("/tmp/byxq-"), mark = String(80000 + Math.floor(Math.random() * 9000));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-quit-t-")), tmpdir = shortTmp("byxq-"), mark = String(80000 + Math.floor(Math.random() * 9000));
   const sock = "byxquit" + process.pid + "x" + Math.random().toString(36).slice(2, 7), data = path.join(dir, "app-data");
   const bin = path.join(dir, "claude"); fs.copyFileSync(path.join(ROOT, "test", "fixtures", "tmux-agent.js"), bin); fs.chmodSync(bin, 0o755); fs.writeFileSync(path.join(dir, "mark"), mark);      // (test only: an executable stand-in for claude)
   const tmuxEnv = { ...process.env, TMUX_TMPDIR: tmpdir }; delete tmuxEnv.TMUX;
