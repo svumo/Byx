@@ -17,7 +17,7 @@ See [docs/COMPLIANCE.md](docs/COMPLIANCE.md) for why.
 
 ## Running the tests
 
-Please run the tests yourself before you open a pull request. CI then runs them on Windows, Linux and macOS, with the type check, the console build check and the Desktop shell's Rust tests.
+Please run the tests yourself before you open a pull request. CI then runs them on Windows and Linux, with the type check, the console build check and the Desktop shell's Rust tests. The macOS run follows on main after the merge, because GitHub's macOS runners are often short.
 
 ```
 npm install

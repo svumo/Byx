@@ -6,6 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
+  { date: "2026-12-22", kind: "new", text: "Version 2.3.2: phone chat tabs, a new Details panel, and redone Fleet, Library and Memory pages (all from 2.3.0). Queued messages are sent while you are in another chat, and a chat still working on a goal or loop is no longer closed as idle." },
   { date: "2026-12-22", kind: "new", text: "Version 2.3.1: phone chat tabs, a new Details panel, and redone Fleet, Library and Memory pages (all from 2.3.0). A chat still working on a goal or loop is no longer closed as idle, and a linked server's pages come first in the sidebar with their own icons." },
   { date: "2026-12-21", kind: "new", text: "Version 2.3.0: phone chat tabs, a Details panel with Files, Browser and Chats (also in split view), background work counts as running, a Terminal tab that keeps its last row in view, and redone Fleet, Library and Memory pages." },
   { date: "2026-12-21", kind: "new", text: "Version 2.2.1: the app opens faster, above all on a phone; New chat goes straight to an Open chats button once you are set up; and your open chat tabs match between your phone and your computer." },

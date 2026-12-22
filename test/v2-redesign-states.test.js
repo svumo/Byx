@@ -119,9 +119,9 @@ test("termBanners.js draws each banner with components.js banner(): its kind, th
 test("queued box: Queued (N) with the hint, Send now (stops the turn while it runs), Cancel per item, Clear all and Retry", async (t) => {
   const document = withDom(t);
   const { createFollowUps } = await imp("ui/termFollowUps.js");
-  const { createFollowQueue } = await imp("lib/termQueue.js");
-  const queue = createFollowQueue();
-  const c = ctx({ id: "t1", status: "running" }, { queue });
+  const { createOutbox } = await imp("lib/outbox.js");
+  const box0 = createOutbox({ call: (m, ms) => c.v.ws.call(m, ms), terms: () => null, setTimer: () => 0 }), queue = box0.queue;
+  const c = ctx({ id: "t1", status: "running" }, { queue }); c.v.outbox = () => box0;
   const host = document.createElement("div");
   c.v.redraw = () => fu.draw();
   const fu = createFollowUps(c.v, { queueHost: host });
@@ -129,7 +129,7 @@ test("queued box: Queued (N) with the hint, Send now (stops the turn while it ru
   fu.draw();
   const box = host.querySelector(".queued");
   assert.ok(box && box.classList.contains("tqueue"));
-  assert.match(text(box), /^Queued \(2\) Sent when Claude finishes, while this chat is open\./);
+  assert.match(text(box), /^Queued \(2\) Sent when Claude finishes, while this window is open\./);
   assert.match(text(box), /\[1 image\] and match this screenshot/);
   assert.deepEqual(buttons(box), ["Clear all", "Send now", "Cancel", "Send now", "Cancel"]);
   assert.equal(box.querySelector(".tqueue-n").getAttribute("title"), "Stop Claude's current turn and send this now");

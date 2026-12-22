@@ -20,6 +20,10 @@ docs/COMPLIANCE.md forbids headless, scheduled or automated runs. That rule is a
 - Jobs read the repo only; the two that change releases (publish, promote) may write. The update key is a repository secret with an offline backup;
   while the committed key is the TEST key, no draft or promote is made.
 - macOS is built for Apple Silicon only. Windows ships unsigned for now, with a step reserved for SignPath.
+- Added 2026-12-22: GitHub's macOS arm64 runners run short and drop jobs. Pull requests are therefore tested on Linux and Windows only, and macOS
+  on every push to `main`. A draft release is made without the macOS files when that build is missing and gets them from a re-run of the failed
+  jobs in the same run; promote refuses a release with no macOS files. Re-running dropped jobs is a script a maintainer runs
+  (`scripts/ci-retry-dropped.js`), not a fourth workflow and not a chained run.
 - The release logic is `scripts/release/ci.js` over `lib.js`, so `npm test` covers it. `release.js` stays for local builds.
 
 ## Consequences
