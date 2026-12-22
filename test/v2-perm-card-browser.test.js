@@ -1,0 +1,87 @@
+// The permission card's layout in a REAL headless Chrome (skipped when no Chrome or Edge is installed, or the console is not built). It serves the built
+// public/v2 with the fake server (BYX_FAKE_PERM=1: one chat for each shape of the card), so nothing live is touched.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), path = require("path"), cp = require("child_process"), os = require("os"), net = require("net");
+const { findBrowser } = require("../v2/livebrowser");
+const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");      // the fake server's live browser never touches the real ~/.byx/chrome-profiles
+const { connect } = require("../v2/cdp");
+
+const ROOT = path.join(__dirname, "..");
+const CHROME = findBrowser(), BUILT = fs.existsSync(path.join(ROOT, "public", "v2", "index.html"));
+const SKIP = !CHROME ? "no Chrome or Edge here" : !BUILT ? "the console is not built (npm run web:build)" : false;
+const SHOTS = process.env.BYX_PERM_SHOTS;      // a folder: keep a screenshot of every card there, to look at
+const CHATS = { t51: "run", t52: "edit", t53: "write", t54: "mcp", t55: "four", t56: "cut" };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+
+let fake, browser, cdp, origin, profile;
+test.before(async () => {
+  if (SKIP) return;
+  const port = await free();
+  fake = cp.spawn(process.execPath, [path.join(ROOT, "test", "fixtures", "v2-term", "fake-server.js"), String(port)], { cwd: ROOT, env: { ...process.env, BYX_FAKE_PERM: "1", BYX_CHROME_DIR: TEST_CHROME_DIR }, stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((res, rej) => { let s = ""; fake.stdout.on("data", (d) => { s += d; if (s.includes("fake Byx on")) res(); }); fake.on("exit", (c) => rej(new Error("fake server exited " + c))); });
+  origin = "http://127.0.0.1:" + port;
+  profile = fs.mkdtempSync(path.join(os.tmpdir(), "byx-perm-card-test-"));
+  browser = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--force-device-scale-factor=1", "about:blank"], { stdio: "ignore" });
+  let ws = null; for (let i = 0; i < 200 && !ws; i++) { await sleep(100); try { const l = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n"); if (l[1]) ws = "ws://127.0.0.1:" + l[0].trim() + l[1].trim(); } catch { /* not yet */ } }
+  if (!ws) throw new Error("Chrome did not start");
+  cdp = await connect(ws, { timeoutMs: 30000 });
+});
+test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
+
+// what is wrong with the card on screen: a control that is off screen or covered, a clipped card, sideways overflow. And the sizes the checks below read.
+const MEASURE = `(() => {
+  const card = document.querySelector('.tneeds.perm'), bad = [];
+  const controls = [...card.querySelectorAll('.perm-b button, .tneeds-note, .perm-go')];
+  const top = document.querySelector('.composer').getBoundingClientRect().top;
+  for (const el of controls) {
+    const r = el.getBoundingClientRect(), name = el.textContent.trim() || el.className;
+    if (r.top < 0 || r.left < 0 || r.right > innerWidth + .5 || r.bottom > innerHeight + .5) bad.push(name + ' is off screen');
+    if (r.bottom > top + .5) bad.push(name + ' is under the composer');
+    for (const y of [r.top + 3, r.bottom - 3]) { const hit = document.elementFromPoint(r.left + r.width / 2, y); if (!hit || !(el === hit || el.contains(hit) || (el.classList.contains('tneeds-note') && hit.classList.contains('perm-go')))) bad.push(name + ' is covered'); }
+  }
+  if (card.scrollHeight > card.clientHeight + 1) bad.push('the card scrolls or clips: ' + card.scrollHeight + ' in ' + card.clientHeight);
+  if (document.documentElement.scrollWidth > innerWidth || card.scrollWidth > card.clientWidth + 1) bad.push('sideways overflow');
+  const row = card.querySelector('.perm-b'), btns = [...row.querySelectorAll('.btn')].map((b) => b.getBoundingClientRect()), link = row.querySelector('.perm-term').getBoundingClientRect(), rr = row.getBoundingClientRect();
+  return { bad, heights: btns.map((r) => r.height), tops: btns.map((r) => Math.round(r.top)), widths: btns.map((r) => r.width), rowWidth: rr.width, linkGap: rr.right - link.right, linkTop: link.top, linkMid: link.left + link.width / 2 - (rr.left + rr.width / 2), rowMid: rr.top + rr.height / 2, linkH: link.height };
+})()`;
+
+async function measure(id, w, h, mobile) {
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 });
+  const ev = async (expression) => { const r = await S("Runtime.evaluate", { expression, returnByValue: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
+  try {
+    for (const d of ["Page", "Runtime"]) await S(d + ".enable");
+    await S("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile });
+    await S("Page.navigate", { url: origin + "/v2/#/sessions/" + id });
+    let up = false; for (let i = 0; i < 100 && !up; i++) { await sleep(100); up = await ev("!!document.querySelector('.tneeds.perm') && !!document.querySelector('.composer')"); }
+    assert.ok(up, id + ": the card is there");
+    await sleep(600);
+    const m = await ev(MEASURE);
+    if (SHOTS) fs.writeFileSync(path.join(SHOTS, CHATS[id] + "-" + w + "x" + h + ".png"), Buffer.from((await S("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    return m;
+  } finally { await cdp.send("Target.closeTarget", { targetId }); }
+}
+
+for (const [w, h, mobile] of [[1280, 800, false], [400, 800, true], [400, 640, true]]) {
+  test("permission cards at " + w + "x" + h + ": the answers and the note are whole and uncovered", { skip: SKIP, timeout: 120000 }, async () => {
+    for (const [id, name] of Object.entries(CHATS)) {
+      const m = await measure(id, w, h, mobile), at = name + " at " + w + "x" + h + ": " + JSON.stringify(m);
+      assert.deepEqual(m.bad, [], at);
+      if (w === 1280) {
+        assert.equal(new Set(m.tops).size, 1, "one row of answers: " + at);
+        assert.ok(m.heights.every((x) => Math.round(x) === 36), "36px buttons: " + at);
+        assert.ok(m.linkGap >= -0.5 && m.linkGap <= 16, "the link ends the row: " + at);
+        assert.ok(Math.abs(m.linkTop + m.linkH / 2 - m.rowMid) < 2, "the link is on the answers' row: " + at);
+      } else {
+        assert.ok(m.heights.every((x) => x >= 43.5), "44px buttons: " + at);
+        assert.ok(Math.abs(m.linkMid) < 2 && m.linkTop > Math.max(...m.tops) + 40, "the link has its own line, centred: " + at);
+        if (m.tops.length === 2) assert.equal(new Set(m.tops).size, 1, "two answers share a row: " + at);
+        else { assert.equal(new Set(m.tops).size, m.tops.length, "a row each: " + at); assert.ok(m.widths.every((x) => x >= m.rowWidth - 1), "full width: " + at); }
+      }
+    }
+  });
+}

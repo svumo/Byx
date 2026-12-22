@@ -42,7 +42,7 @@ const count = (s, sub) => s.split(sub).length - 1;
 test("a held Bash prompt: one plain question, the command once after $, the folder, two numbered buttons and one link", async (t) => {
   const c = await card(t, held({ input: { command: "npm test" }, cwd: "/home/you/app" }));
   assert.equal(c.title(), "Run this command?");
-  assert.equal(count(c.text(), "npm test"), 1, c.text()); assert.ok(c.text().includes("$ npm test")); assert.ok(c.text().includes("/home/you/app"));
+  assert.equal(count(c.text(), "npm test"), 1, c.text()); assert.ok(c.text().includes("$ npm test")); assert.ok(c.text().includes("in /home/you/app"));
   assert.ok(!c.text().includes("{") && !c.text().includes("Allow Bash"), c.text());
   assert.deepEqual(c.names(), ["Allow once", "Deny"]); assert.equal(c.links().length, 1);
   assert.equal(c.host.querySelector(".perm-wait").getAttribute("aria-label"), "Claude is waiting");
