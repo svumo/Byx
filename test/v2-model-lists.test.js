@@ -182,6 +182,19 @@ test("an added provider: Refresh asks its own model list address through the che
   } finally { ACC.setExtra([]); }
 });
 
+test("an added provider: the models picked in Settings come first, before and after a Refresh, in the web's own order, so a new chat starts on the first of them", async () => {
+  const web = (f) => import(require("url").pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href), A = await web("accounts.js"), N = await web("newChatModels.js");
+  const models = { haiku: "c-fast", sonnet: "b-big", opus: "d-best" }, row = { id: "ds", kind: "api", label: "ds", color: "#ffffff", modelList: ["a-small", "b-big"], models, terminal: { dir: ".byx/providers/ds", baseUrl: "https://x.example", keyEnv: [], getKey: () => "k", models } };
+  ACC.setExtra([row]); A.setAccounts([row]);
+  const r = rig({ providers: { list: () => [{ id: "ds", modelsUrl: "https://x.example/models" }], test: async () => ({ ok: true, models: ["a-small", "z-new", "d-best"] }) } });
+  try {
+    const before = r.lists.peek("ds"); assert.deepEqual(before.models.map((m) => m.id), ["b-big", "d-best", "c-fast", "a-small"]); assert.deepEqual(before.models.map((m) => m.id), A.accountModelList("ds").map((m) => m[0]));
+    assert.equal(N.termModel("api:ds", "", before), "b-big"); assert.equal(N.termModel("api:ds", ""), "b-big");
+    const after = await r.lists.refresh("ds"); assert.deepEqual(after.models.map((m) => m.id), ["b-big", "d-best", "c-fast", "a-small", "z-new"]);
+    assert.equal(N.termModel("api:ds", "", after), "b-big"); assert.equal(N.termModel("api:ds", "z-new", after), "z-new", "a saved choice stays");
+  } finally { ACC.setExtra([]); A.setAccounts([]); }
+});
+
 test("v2_models and v2_models_refresh answer in one shape, only for an account a chat may start on; a list that arrives later is pushed to every page", async () => {
   const { createV2 } = require("../v2"), dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-ml-v2-")), sent = [], out = [];
   const v2 = createV2({ dataDir: dir, home: dir, projScan: () => [], bcast: (m) => sent.push(m), sendJson: () => {}, writeAllowed: () => true, createAccounts: () => ["copilot"], log: () => {} });

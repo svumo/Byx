@@ -1,5 +1,6 @@
 // v2/terminal-bridge.js against fake terminals (no claude, no pty) and the captured fixtures in test/fixtures/v2-term/.
 const test = require("node:test");
+const { pickModel } = require("../src/terminals/bridge/model.ts");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { EventEmitter } = require("events");
@@ -53,7 +54,7 @@ function rig(over = {}) {
       if (over.modelDialog) { t.dialogOpen = true; put("Switch model?\r\nThis conversation is cached for the current model.\r\n  ❯ 1. Yes, switch to Sonnet 5.5\r\n    2. No, go back\r\n"); }      // what Claude Code asks once the conversation has history
       else put("  ⎿  Set model to " + text.slice(7) + " and saved as your default for new sessions\r\n");
     },
-    setModel: (id, m) => { calls.model.push([id, m]); T.get(id).model = m; return true; },
+    setModel: (id, m) => { calls.model.push([id, m]); pickModel(T.get(id), m); return true; },      // as src/terminals/index.ts setModel does
     setPermissionMode: (id, m) => { calls.mode.push([id, m]); T.get(id).permissionMode = m; return true; },
     noteMode: (id, m) => { const t = T.get(id); if (!t || !t.p || t.permissionMode === m) return false; calls.note.push([id, m]); t.permissionMode = m; return true; },      // terminals.js's no-restart record of the mode Claude Code is really in
     create: (c) => { calls.create.push(c); if (over.createThrows) throw over.createThrows; const t = mk("t" + (T.size + 1), { cwd: c.cwd, account: c.account, name: c.name || "n", transcript: null, turns: 0, sid: "new-sid", allowedTools: c.allowedTools, disallowedTools: c.disallowedTools }); T.set(t.id, t); return t; },

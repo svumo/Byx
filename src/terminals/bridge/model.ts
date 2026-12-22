@@ -21,35 +21,57 @@ export function matches(picked: string, running: string): boolean {
 const pinOf = (picked: string, running: string) => base(running) + (ONE_M.test(picked) ? "[1m]" : "");
 
 export function pickModel(t: Any, id: string, at = Date.now()): void {
-  t.model = id; t.pinned = ""; t.pickNewer = true; t.waitLabel = ""; t.resumeNote = ""; t.modelAt = Math.max(t.modelAt || 0, at);
+  t.model = id; t.pinned = ""; t.pickNewer = true; t.waitLabel = ""; t.resumeNote = ""; t.oldPin = false; t.modelAt = Math.max(t.modelAt || 0, at);
 }
+
+/**
+ * Said before this run of the tool started, in a chat with nothing recorded from a run of its own yet (saved by an older Byx, or taken over). Such history is only read to know what the chat
+ * last ran: its picks do not count (the run was started with the saved choice), and its pin (t.oldPin) follows the newest answer and gives way to the first matching answer of this run.
+ */
+const isHistory = (t: Any, at: number): boolean => at > 0 && !(t.launchedAt && at >= t.launchedAt) && (!t.modelAt || !!t.oldPin);
 
 /** -> true when something changed. An event older than the last change applied is a replay of the session file: ignored. */
 export function applyModel(t: Any, ev: ModelEvent): boolean {
   const at = ev.at || 0;
   if (at && t.modelAt && at < t.modelAt) return false;
+  const past = isHistory(t, at);
   if (ev.type === "pick") {
+    if (past) return false;
     if (ev.id) pickModel(t, ev.id, at);
-    else { t.waitLabel = ev.label || ""; t.pickNewer = true; t.pinned = ""; t.resumeNote = ""; t.modelAt = Math.max(t.modelAt || 0, at); }
+    else { t.waitLabel = ev.label || ""; t.pickNewer = true; t.pinned = ""; t.resumeNote = ""; t.oldPin = false; t.modelAt = Math.max(t.modelAt || 0, at); }
     return true;
   }
   const before = JSON.stringify([t.model, t.running, t.pinned, t.pickNewer, t.waitLabel]);
   t.running = ev.model; t.pickNewer = false;
   if (t.waitLabel) { t.model = ev.model; t.waitLabel = ""; }
-  if (!t.pinned && matches(t.model, ev.model)) t.pinned = pinOf(t.model, ev.model);
+  const fits = matches(t.model, ev.model);
+  if (past) { t.pinned = fits ? pinOf(t.model, ev.model) : ""; t.oldPin = true; }
+  else if (fits && (!t.pinned || t.oldPin)) { t.pinned = pinOf(t.model, ev.model); t.oldPin = false; }
   if (at) t.modelAt = at;
   return before !== JSON.stringify([t.model, t.running, t.pinned, t.pickNewer, t.waitLabel]);
 }
 
-/** The model the chat shows: the newer of what answers and the last pick; before the first answer, the pick. */
+/** The model the chat shows: the newer of what answers and the last pick; before the first answer, the pick. An answer never names the 1M window, so that comes from the pick it matches. */
 export function shownModel(t: Any): string {
   if (!t) return "";
   if (t.pickNewer) return t.waitLabel || t.model || "";
-  return t.running || t.model || "";
+  return t.running ? (matches(t.model, t.running) ? pinOf(t.model, t.running) : t.running) : t.model || "";
 }
 
 /** Claude Code moved off the pick by itself, so picking the same one again is a real change. */
 export const switchedAway = (t: Any): boolean => !!(t.pinned && t.running && !t.pickNewer && t.model && !NEVER_PINNED.has(base(t.model)) && !matches(t.model, t.running));
+
+/**
+ * Is picking `picked`, the chat's own pick, still a real change? Yes when Claude Code moved off it, and when it is a family ("opus") that now means another version than the chat
+ * runs or is pinned to. When the list does not say what it means, a pinned chat is moved: Claude Code decides.
+ */
+export function pickMoves(t: Any, picked: string, list: Any): boolean {
+  if (t.waitLabel || switchedAway(t)) return true;
+  const fam = base(picked), on = [t.pinned, t.pickNewer ? "" : t.running].filter(Boolean);
+  if (!FAMILY.test(fam) || !on.length) return false;
+  const row = ((list && list.defaults) || []).find((d: Any) => d.id === fam);
+  return row && row.resolves ? on.some((v: string) => undated(v) !== undated(row.resolves)) : !!t.pinned;
+}
 
 const nameOf = (id: string, list: Any): string => {
   const hit = [...(list.models || []), ...(list.defaults || [])].find((m: Any) => m.id === base(id));

@@ -4,8 +4,13 @@
 const lists = new Map(), asked = new Set(), subs = new Set();
 const key = (origin, account) => (origin || "") + "|" + (account || "");
 
-/** A v2_models answer from a Server ("" = this one). */
+/** A v2_models answer from a Server ("" = this one). It also ends a Refresh that waits for it; a v2_denied one is passed in for that alone. */
 export function putList(origin, m) {
+  const ok = keep(origin, m), w = m && waits.get(m.rid);
+  if (w) w.end(ok ? "" : "Refresh was refused");
+  return ok;
+}
+function keep(origin, m) {
   if (!m || m.type !== "v2_models" || m.error || !Array.isArray(m.defaults) || !Array.isArray(m.models)) return false;
   lists.set(key(origin, m.account), m); for (const fn of [...subs]) fn(origin || "", m);
   return true;
@@ -18,15 +23,32 @@ export function askList(link, account, again = false) {
   const k = key(link.origin, account); if (!again && asked.has(k)) return;
   if (link.send({ type: "v2_models", account }) !== false) asked.add(k);
 }
-export const forgetAsked = (origin) => { for (const k of [...asked]) if (k.startsWith((origin || "") + "|")) asked.delete(k); };
+/** A new connection to a Server: its lists are asked for again, and a Refresh sent on the old one gets no answer. */
+export const forgetAsked = (origin) => { for (const k of [...asked]) if (k.startsWith((origin || "") + "|")) asked.delete(k); for (const w of [...waits.values()]) if (w.origin === (origin || "")) w.end("Not connected"); };
+
+// Refresh: always ends with one call of done(why), "" when a list came, else why not. The wait covers a Server that runs two listing commands of 15 s each.
+const waits = new Map(); let seq = 0;
+/** -> stop(): nobody waits any more (the menu closed). */
+export function refreshList(link, account, done, ms = 45000) {
+  const rid = "ml" + (++seq), stop = () => { clearTimeout(timer); waits.delete(rid); }, end = (why) => { stop(); done(why); };
+  const timer = setTimeout(() => end("No answer"), ms);
+  waits.set(rid, { origin: link.origin || "", end });
+  if (link.send({ type: "v2_models_refresh", account, rid }) === false) end("Not connected");
+  return stop;
+}
 export const forgetLists = () => { lists.clear(); asked.clear(); };
 
+const bare = (id) => String(id || "").replace(/\[1m\]$/i, ""), undated = (id) => bare(id).replace(/-\d{8}$/, "");
+/** The row that stands for a model id: the id itself, without [1m], the default that means it, or the same version with another date. */
+const rowFor = (id, defaults, models) => {
+  const rows = [...defaults, ...models], b = bare(id), u = undated(id); if (!b) return undefined;
+  return rows.find((m) => m.id === id) || rows.find((m) => m.id === b) || rows.find((m) => undated(m.id) === u) || defaults.find((d) => d.resolves && undated(d.resolves) === u);
+};
 const all = (list) => (list ? [...list.defaults, ...list.models] : []);
 /** The name of a model id in a list ("" when it is not there). A 1M-context id says so. */
 export function labelIn(list, id) {
-  const raw = String(id || ""), base = raw.replace(/\[1m\]$/i, ""), undated = (s) => s.replace(/-\d{8}$/, "");
-  const rows = all(list), hit = rows.find((m) => m.id === base) || rows.find((m) => undated(m.id) === undated(base));
-  return hit ? hit.label + (base !== raw ? " (1M)" : "") : "";
+  const hit = list && rowFor(id, list.defaults, list.models);
+  return hit ? hit.label + (bare(id) !== String(id) ? " (1M)" : "") : "";
 }
 /** The saved id when the list still offers it, else its first usable row. */
 export function pickFrom(list, want) {
@@ -51,8 +73,7 @@ export function modelRows(list, { current = "", query = "", open = new Set() } =
   const match = (m) => words.every((w) => (m.label + " " + m.id + " " + (m.group || "")).toLowerCase().includes(w));
   const covered = new Set(list.defaults.map((d) => d.resolves).filter(Boolean));
   const rest = list.models.filter((m) => !covered.has(m.id));
-  const selected = list.defaults.some((m) => m.id === current) || rest.some((m) => m.id === current) ? current
-    : (list.defaults.find((d) => d.resolves === current) || {}).id;
+  const selected = (rowFor(current, list.defaults, rest) || {}).id;
   const copilot = list.models.some((m) => m.group);      // only Copilot's list names makers: its Auto says what it does
   const row = (m, note = m.section === "deprecated" ? "Deprecated" : "") => ({ id: m.id, label: m.label, disabled: !!m.disabled, why: m.why || "", note, selected: m.id === selected });
   const first = (d) => row(d, copilot && d.id === "auto" ? "Copilot picks the model" : "");

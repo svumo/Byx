@@ -2,18 +2,18 @@
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { popover, closeMenu } from "../components.js";
-import { listFor, onLists, askList, modelRows, fallbackList, updatedText, SEARCH_ABOVE } from "../lib/modelList.js";
+import { listFor, onLists, askList, refreshList, modelRows, fallbackList, updatedText, SEARCH_ABOVE } from "../lib/modelList.js";
 
 let openAt = null;
 
 /**
- * link: { origin, send } for the Server the account is on, or null (an older one: the built-in rows only, no Refresh).
+ * link: { origin, send, readOnly? } for the Server the account is on, or null (an older one: the built-in rows only, no Refresh). readOnly: Refresh is off, and says so.
  * fallback: [[id, label]] shown before a list arrives. onPick(id, label).
  */
 export function openModelMenu(anchor, { link = null, account = "", fallback = [], current = "", onPick }) {
   if (openAt === anchor) { closeMenu(true); return; }      // a second press on the same button closes it
   const list = () => (link && listFor(link.origin, account)) || fallbackList(fallback);
-  let query = "", waiting = false;
+  let query = "", waiting = false, why = "", stop = () => {};      // why: how the last Refresh failed
   const open = new Set();      // the groups opened in this menu; forgotten when it closes
   const search = h("input", { class: "mm-search", type: "search", placeholder: "Search models", "aria-label": "Search models", autocomplete: "off" });
   const rows = h("div", { class: "mm-rows", role: "listbox", "aria-label": "Model" });
@@ -55,7 +55,7 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
     return el;
   };
   const refreshText = document.createTextNode(""), updated = h("small", null);
-  const refresh = link && h("button", { type: "button", class: "mm-row mm-refresh", "data-id": "", onClick: () => { waiting = true; link.send({ type: "v2_models_refresh", account }); draw(); } },
+  const refresh = link && h("button", { type: "button", class: "mm-row mm-refresh", "data-id": "", disabled: !!link.readOnly, onClick: () => { if (waiting) return; waiting = true; why = ""; stop = refreshList(link, account, (x) => { waiting = false; why = x; draw(); }); draw(); } },
     h("span", { class: "mm-ck", "aria-hidden": "true" }), h("span", { class: "mm-l" }, refreshText, updated));
   if (refresh) foot.append(refresh);
   function draw() {
@@ -65,7 +65,7 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
     if (!want.length) want.push(keep("none", () => h("div", { class: "menu-note" }, "No model matches")));
     for (const n of [...rows.children]) if (!want.includes(n)) n.remove();
     want.forEach((n, i) => { if (rows.children[i] !== n) rows.insertBefore(n, rows.children[i] || null); });
-    refreshText.textContent = waiting ? "Refreshing…" : "Refresh"; updated.textContent = updatedText(l);
+    refreshText.textContent = waiting ? "Refreshing…" : "Refresh"; updated.textContent = [link && link.readOnly ? "Read only" : why, updatedText(l)].filter(Boolean).join(" · ");
     if (at && document.activeElement !== at && box.contains(at)) at.focus({ preventScroll: true });
   }
   search.addEventListener("input", () => { query = search.value; draw(); });
@@ -90,9 +90,9 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
     pop.style.top = above ? "auto" : r.bottom + gap + "px"; pop.style.bottom = above ? innerHeight - r.top + gap + "px" : "auto";
     pop.dataset.side = above ? "top" : "bottom";
   }
-  const off = onLists(() => { waiting = false; draw(); });
+  const off = onLists(() => draw());
   draw();
-  popover(anchor, box, { label: "Model", cls: "menu mm-pop", onClose: () => { off(); openAt = null; } });
+  popover(anchor, box, { label: "Model", cls: "menu mm-pop", onClose: () => { off(); stop(); openAt = null; } });
   pin();
   openAt = anchor;
   const first = box.querySelector('button.mm-row[aria-selected="true"]') || options()[0]; if (first) first.focus({ preventScroll: true });

@@ -19,6 +19,31 @@ test("order: defaults, other current models, then Older versions with the deprec
   assert.deepEqual(names(L.modelRows(CLAUDE, { current: "claude-opus-5-5" })).slice(-2), ["Opus 5.5 *", "Older versions (2)"]);
 });
 
+test("a 1M or a dated id of the running model ticks its row, folded or not", async () => {
+  const L = await lib("modelList.js"), ticked = (current) => L.modelRows(CLAUDE, { current }).filter((r) => r.selected).map((r) => r.id);
+  for (const [current, id] of [["claude-opus-5-6[1m]", "opus"], ["claude-opus-5-6-20261101", "opus"], ["claude-opus-5-6-20261101[1m]", "opus"], ["opus[1m]", "opus"], ["claude-opus-5-5-20261001", "claude-opus-5-5"], ["claude-opus-5-5[1m]", "claude-opus-5-5"], ["claude-opus-4-1-20250805", "claude-opus-4-1"]]) assert.deepEqual(ticked(current), [id], current);
+  assert.deepEqual(ticked("claude-gone-1"), []); assert.deepEqual(ticked(""), []);
+  const builtin = { ...require("../v2/model-lists").BUILTIN.claude, source: "builtin" };
+  assert.deepEqual(L.modelRows(builtin, { current: "claude-opus-5-5[1m]" }).filter((r) => r.selected).map((r) => r.id), ["opus"], "with only the built-in list too"); assert.equal(L.labelIn(builtin, "claude-opus-5-5[1m]"), "Opus 5.5 (1M)");
+});
+
+test("Refresh ends in every case: the answer, a refusal, no connection, a connection lost, no answer; a read only link says so before", async () => {
+  const L = await lib("modelList.js"), R = await lib("remoteChoices.js"), O = "https://byx.example.ts.net", sent = [], ended = [];
+  const link = { origin: O, send: (m) => { sent.push(m); return true; } }, ask = (l = link, ms) => L.refreshList(l, "work", (why) => ended.push(why), ms), last = () => sent[sent.length - 1].rid;
+  try {
+    ask(); assert.equal(sent[0].type, "v2_models_refresh"); assert.deepEqual(ended, []);
+    L.putList(O, { ...CLAUDE, rid: last() }); assert.deepEqual(ended, [""]);
+    ask(); L.putList(O, { type: "v2_denied", ok: false, error: "no", rid: last() }); assert.deepEqual(ended.splice(0), ["", "Refresh was refused"]);
+    ask(); L.putList(O, { type: "v2_models", account: "work", error: "unknown account", rid: last() }); assert.deepEqual(ended.splice(0), ["Refresh was refused"]);
+    ask({ origin: O, send: () => false }); assert.deepEqual(ended.splice(0), ["Not connected"]);
+    ask(); L.forgetAsked("https://other.example"); assert.deepEqual(ended, []); L.forgetAsked(O); assert.deepEqual(ended.splice(0), ["Not connected"], "a new connection: the old one's answer never comes");
+    ask(link, 5); await new Promise((r) => setTimeout(r, 40)); assert.deepEqual(ended.splice(0), ["No answer"]);
+    const stop = ask(link, 5); stop(); await new Promise((r) => setTimeout(r, 40)); assert.deepEqual(ended, [], "the menu closed");
+    const sess = (access) => ({ origin: O, level: () => 12, access: () => access, ws: { send: () => true } });
+    assert.equal(R.linkOf(sess("read")).readOnly, true); assert.equal(R.linkOf(sess("full")).readOnly, false);
+  } finally { L.forgetLists(); }
+});
+
 test("search looks at the label, the id and the maker, and finds what is folded away", async () => {
   const L = await lib("modelList.js");
   assert.deepEqual(names(L.modelRows(CLAUDE, { query: "OPUS 5" })), ["Opus 5.6", "Opus 5.5"]);

@@ -480,7 +480,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       l.gaveUp = true; return;
     }
     if (m.type === "csrf") { l.csrf = typeof m.token === "string" ? m.token : ""; return; }
-    if (m.type === "v2_models") putList(origin, m);      // its own model lists (level 12), by its address
+    if (m.type === "v2_models" || m.type === "v2_denied") putList(origin, m);      // its own model lists (level 12), by its address, or a refused Refresh of one
     if (m.type === "v2_sidebar_archived") { l.archived = archivedTerms(m.archived); send(); return; }      // archived (or restored) in its own console: gone from (back in) the group at once
     // The chats are the Server's terminal summaries as its own console keeps them (l.terms, termData.js reduceTerms: the same reducer over the same messages), so
     // each row's status, name and recency (lastActiveAt) are the ones its own sidebar draws. A state change does not touch the recency there, nor here.

@@ -118,6 +118,7 @@ export function start(root) {
         if (m.type === "v2_term_state" && !prev.some((t) => t.id === m.id)) ws.send({ type: "v2_term_list" });   // a terminal we have not heard of: fetch the full list
         bus.emit(m.type, m); return;
       }
+      if (m.type === "v2_denied") putList("", m);      // a refused Refresh of a model list
       if (m.type === "v2_models") { putList("", m); return; }      // this computer's model lists: the pickers and chips listen (lib/modelList.js)
       if (m.type === "v2_link_requests") { if (Array.isArray(m.pending)) store.set({ linkRequests: m.pending }); return; }      // a Byx Desktop asked to link, or a request was answered (v2/security.js)
       if (m.type === "v2_sync_out") { if (syncPrefs) syncPrefs.apply(m.servers); return; }      // the engine's Sync state for each Linked Server

@@ -27,8 +27,8 @@ export function remoteSave(origin, patch, storage) {
 }
 /** The model picked for one account of a Server. */
 export function remoteSaveModel(/** @type {string} */ origin, /** @type {string} */ account, /** @type {string} */ id, /** @type {any} */ storage) { remoteSave(origin, /** @type {any} */ ({ models: { ...(remoteSaved(origin, storage).models || {}), [account]: id } }), storage); }
-/** How to ask a linked Server for its lists, or null for one below level 12 (nothing new is sent there). @param {any} sess lib/linkedServers.js session(id) */
-export const linkOf = (sess) => (sess && typeof sess.level === "function" && sess.level() >= 12 ? { origin: sess.origin, send: sess.ws.send } : null);
+/** How to ask a linked Server for its lists, or null for one below level 12 (nothing new is sent there). readOnly: it lets this device look only, so it would refuse a Refresh. @param {any} sess lib/linkedServers.js session(id) */
+export const linkOf = (sess) => (sess && typeof sess.level === "function" && sess.level() >= 12 ? { origin: sess.origin, send: sess.ws.send, readOnly: typeof sess.access === "function" && sess.access() === "read" } : null);
 /** Forget the picks of every Server whose origin is not in keep (a Server that was unlinked or removed this device, and the keys an older version made by machine id). @param {Iterable<string>} keep @param {any} [storage] */
 export function sweepRemotePicks(keep, storage) {
   const st = storeOf(storage); if (!st || typeof st.key !== "function") return;

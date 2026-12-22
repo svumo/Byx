@@ -10,8 +10,9 @@ const { writeSecretFile } = require("../server/secure-file");
 
 const DAY = 24 * 3600 * 1000, RETRY = 10 * 60 * 1000;
 const m = (id, label, group = "") => ({ id, label, group, section: "current" });
+const alias = (id, label, resolves) => ({ ...m(id, label), resolves });
 const BUILTIN = {
-  claude: { defaults: [m("sonnet", "Sonnet 5.5"), m("fable", "Fable 5.1"), m("opus", "Opus 5.5"), m("haiku", "Haiku")], models: [] },
+  claude: { defaults: [alias("sonnet", "Sonnet 5.5", "claude-sonnet-5-5"), alias("fable", "Fable 5.1", "claude-fable-5-1"), alias("opus", "Opus 5.5", "claude-opus-5-5"), alias("haiku", "Haiku", "claude-haiku-5-5")], models: [] },
   codex: { defaults: [m("auto", "Auto (your Codex default)")], models: [] },
   copilot: { defaults: [m("auto", "Auto")], models: [m("claude-sonnet-5.5", "Claude Sonnet 5.5", "Claude"), m("claude-opus-5.5", "Claude Opus 5.5", "Claude")] },
 };
@@ -38,11 +39,13 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
     versions.set(kind, { at: now(), v }); return v;
   }
 
-  // the names a provider or a routed folder lists in its own settings; no model name is typed into Byx
+  // the names a provider or a routed folder lists in its own settings; no model name is typed into Byx. A provider's configured models come first (the first is a new chat's default),
+  // in the order of the web's accountModelList (web/src/lib/accounts.js), also over a list its address gave
   function settingsList(id) {
     const r = accounts.get(id), route = r && r.kind === "claude" ? accounts.route(id) : null;
     const hit = saved[id] && saved[id].login === loginOf(id) ? saved[id] : null;
-    const names = hit ? hit.models.map((x) => x.id) : route ? route.models : [...((r && r.modelList) || []), ...Object.values((r && r.models) || {})];
+    const own = (r && r.models) || {}, listed = hit ? hit.models.map((x) => x.id) : (r && r.modelList) || [];
+    const names = route ? route.models : [own.sonnet, own.opus, own.haiku, ...listed];
     const uniq = [...new Set(names.filter((x) => typeof x === "string" && x))];
     return { account: id, source: "settings", fetchedAt: hit ? hit.fetchedAt : 0, defaults: uniq.length ? [] : [m("default", "Default")], models: uniq.map((x) => m(x, x)) };
   }

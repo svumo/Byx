@@ -18,7 +18,8 @@
 // the terminal goes idle is applied the usual way (a mode restarts, a model is typed as /model). Auto never goes in or out with Shift+Tab (whether Auto is in the cycle depends on the
 // account and Claude Code version, so a press cannot be proven safe): it always waits for the restart at idle, which also reads back whether Auto took.
 const OPS = require("./term-ops");
-const { switchedAway } = require("../src/terminals/bridge/model.ts");
+const LISTS = require("./model-lists");
+const { pickMoves } = require("../src/terminals/bridge/model.ts");
 const { screenText, parseDialog } = require("./raw-dialog");
 
 function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () => false, hasTranscript = () => false, update = () => {}, modelSettleMs = 1000, modelDialogMs = 6000, restartStopMs = 8000, restartReadyMs = 30000,
@@ -89,7 +90,7 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
     if (t.p && OPS.changeWaits(status) && statusNow) { queue(t, "model", c.model); return { op: "model", model: c.model, changed: true, queued: true }; }
     const why = OPS.changeBlocked("model", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
-    if ((t.model || (OPS.kindOf(t.account) === "codex" ? "auto" : "")) === c.model && !switchedAway(t)) return { op: "model", model: c.model, changed: false };
+    if ((t.model || (OPS.kindOf(t.account) === "codex" ? "auto" : "")) === c.model && !pickMoves(t, c.model, LISTS.lists().peek(t.account))) return { op: "model", model: c.model, changed: false };
     if (OPS.modelIsFlag(t.account)) return copilotModel(t, w, c, status);
     lock(t);                                                             // one change at a time; nothing else may type into the line while /model is going in
     let res;

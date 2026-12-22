@@ -198,6 +198,20 @@ for (const [w, h] of [[1280, 800], [400, 800], [412, 732], [360, 640]]) {
   });
 }
 
+test("Refresh that is refused, or pressed with the connection down, stops saying Refreshing and says why; the next one works; the menu stays put", { skip: SKIP, timeout: 120000 }, async () => {
+  const p = await newChat(400, {}), R = "document.querySelector('.mm-refresh')", text = R + ".innerText.replace(/\\s+/g, ' ').trim()";
+  try {
+    await p.click(CHIP); await p.waitFor("!!" + OLDER); const first = await p.rect(MENU), side = await p.ev(MENU + ".dataset.side");
+    // the Server's gate answers v2_denied with the request's id; "hold" never answers
+    await p.ev("(() => { const send = WebSocket.prototype.send; window.__refresh = 'hold'; WebSocket.prototype.send = function (s) { const m = JSON.parse(s); if (m.type !== 'v2_models_refresh' || !window.__refresh) return send.call(this, s); window.__deny = () => this.onmessage({ data: JSON.stringify({ type: 'v2_denied', rid: m.rid, ok: false, error: 'read only' }) }); }; return true; })()");
+    await p.click(R); assert.match(await p.ev(text), /^Refreshing…/);
+    await p.ev("(window.__deny(), true)"); assert.match(await p.ev(text), /^Refresh Refresh was refused · Updated /); await unmoved(p, first, side, 400, "refused: ");
+    await p.ev("(Object.defineProperty(WebSocket.prototype, 'readyState', { configurable: true, get: () => 3 }), true)");
+    await p.click(R); assert.match(await p.ev(text), /^Refresh Not connected · Updated /);
+    await p.ev("(delete WebSocket.prototype.readyState, window.__refresh = '', true)");
+  } finally { await p.close(); }
+});
+
 for (const w of [1280, 400]) {
   test("New chat at " + w + " px: the model menu opens at its chip and stays put", { skip: SKIP, timeout: 120000 }, async () => {
     const p = await page("#/new", w);
