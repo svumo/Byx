@@ -48,7 +48,7 @@ const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;      // 
 const SETUP_ASSETS = /^\/(icon\.svg|icon-192\.png|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono|SpaceGrotesk-variable)\.woff2)$/;
 // WebSocket messages that only READ may go without the CSRF token; every other /ws message and a /term-ws keystroke needs it (SG-3).
 // The message types themselves are in src/protocol.ts; test/ws-protocol.test.js checks that this list is exactly its WS_READ_ONLY_TYPES.
-const WS_READ_ONLY = new Set(["v2_sync", "v2_term_list", "v2_term_open", "v2_term_close", "v2_web_sub", "v2_server_usage_sub", "hello"]);
+const WS_READ_ONLY = new Set(["v2_sync", "v2_term_list", "v2_term_open", "v2_term_close", "v2_web_sub", "v2_server_usage_sub", "hello", "v2_models"]);
 // A paired device (a Server only). The app origins are the same three as local-auth.js TAURI_ORIGINS (a Server does not load that file; test/devices-http.test.js checks they agree).
 const DEVICE_ORIGINS = new Set(["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]);
 const DEVICE_LOGIN_ONLY = new Set(["/api/hello", "/api/devices/pair/start", "/api/devices/pair/status"]);

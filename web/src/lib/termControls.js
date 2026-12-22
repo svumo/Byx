@@ -18,7 +18,7 @@ export const MODE_CHOICES = [
 export const modeLabel = (mode) => MODE_LABEL[mode] || mode || "Asks first";
 
 /** The chip's model text: the label of the alias in this terminal's list, the id itself when it is not in the list, "Model" when none is known. */
-export const modelChipLabel = (model, kind) => (model ? modelLabel(kind || "claude", model) : "Model");      // kind: "copilot", "codex", "api:<id>", or Claude when empty (modelKind() in accounts.js)
+export const modelChipLabel = (model, kind, list) => (model ? modelLabel(kind || "claude", model, list) : "Model");      // kind: "copilot", "codex", "api:<id>", or Claude when empty (modelKind() in accounts.js)
 
 /** The menu rows for the model chip: [{ value, label, hint, selected }]. */
 export const modelItems = (current, kind) => modelsFor(kind).map(([value, label]) => ({ value, label, hint: value === label ? "" : value, selected: value === current }));

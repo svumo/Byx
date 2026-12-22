@@ -98,7 +98,7 @@ Dialogs are read from the PTY screen (`v2/screen.js` + `v2/dialog.js`, `@xterm/h
 `{ choice:"option", n }`. `failure`: `{ kind:"rate_limit"|"auth"|"billing"|"error", message, at }`. A new prompt clears `failure`.
 
 `summary` (used in lists and in every status message):
-`{ id, name, cwd, project, account, model, permissionMode, source, status, needs, failure, live, pid, turns, sid, title, createdAt, lastActiveAt, exitCode, outside, needsLogin }`,
+`{ id, name, cwd, project, account, model, permissionMode, source, status, needs, failure, live, pid, turns, sid, title, createdAt, lastActiveAt, exitCode, outside, needsLogin }` (plus `resumeNote` when the pinned model is gone; `model` is the running model, or the newer pick),
 plus `closedIdle`, `memWarn`, `signedInAt` and `credentialNotes` when there is something to say (`TermSummary` in `src/protocol.ts`).
 `activity: { subagents, background, monitors }` is there while a Claude Code chat has sub-agents, background shell jobs or monitors running, also after its main turn ended
 (read from the session file of every running chat, open in a page or not: `src/terminals/bridge/activity.ts`). `status` stays `idle` then; the page shows such a chat as running ("Running · 1 monitor").

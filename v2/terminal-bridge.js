@@ -20,6 +20,8 @@ const ACC = require("../server/accounts");
 const { isInside: inside } = require("../server/paths");        // the one "is this path inside that folder" rule
 const { createTold } = require("./term-attach");
 const OPS = require("./term-ops");
+const LISTS = require("./model-lists");
+const { applyModel, claudeModelReader } = require("../src/terminals/bridge/model.ts");      // the picked and the running model of each chat
 const { createAttachNotes } = require("./attach-notes");      // what each chat has been told about its attachments, and the notes it is owed
 const { createRestarts } = require("./term-restarts");          // the model and mode chips
 const { spendOf } = require("./term-spend");                 // tokens used and the API-equivalent cost, from the chat's items
@@ -91,12 +93,20 @@ function createBridge(o) {
       let ev; try { ev = JSON.parse(l); } catch { continue; }
       const k = ev.hook_event_name;
       if (ev.permission_mode) w.permMode = String(ev.permission_mode);
+      if (w.cli && ev.model && (k === "ModelChange" || k === "ModelRunning")) noteModel(t, k === "ModelChange" ? { type: "pick", id: String(ev.model), at: ev.t } : { type: "answer", model: String(ev.model), at: ev.t });
       if (k === "ModelChange") { if (ev.model) w.model = String(ev.model); }
       else if (k === "SessionStart") { w.failure = null; if (ev.model) w.model = String(ev.model); }
       else if (k === "UserPromptSubmit" || k === "Stop") w.failure = null;
       else if (k === "StopFailure") w.failure = failureOf(ev);
     }
   }
+
+  const noteModel = (t, ev) => { if (typeof terms.noteModel === "function") terms.noteModel(t.id, ev); else applyModel(t, ev); };
+  // a /model typed in the terminal and the model of each answer, from the same bytes the background work is read from
+  const readModel = (w, t, text, start) => {
+    if (start || !w.modelReader) w.modelReader = claudeModelReader(() => LISTS.lists().peek(t.account));
+    for (const ev of w.modelReader.push(text)) noteModel(t, ev);
+  };
 
   // The mode shown follows the mode Claude Code is really in: answering a plan with "accept edits" / "bypass permissions" or Shift+Tab in the raw tab changes it without
   // a restart, and the launch mode in terminals.js would stay behind. The footer line is the truth while it is on the screen (two reads in a row, so a half-painted frame
@@ -142,7 +152,7 @@ function createBridge(o) {
     try { followMode(w, t); } catch (e) { log("terminal bridge: " + w.id + ": mode: " + e.message); }
     // background work: read for every chat (not only the open ones), so the lists can say "Running · 1 monitor" after the main turn ended; terminals.js keeps such a chat open
     // calm: the footer is trusted only for an idle chat with nothing asked, and never during a restart (followMode keeps no fresh rows then)
-    try { w.activity = w.cli ? null : followActivity(w, t.transcript || null, { now: now(), since: t.launchedAt || 0, live: !!t.p, calm: t.status === "idle" && !t.needsInput && !restarts.busy(t.id), rows: w.modeRows || null }); if (typeof terms.noteWork === "function") terms.noteWork(t.id, workTotal(w.activity)); }
+    try { w.activity = w.cli ? null : followActivity(w, t.transcript || null, { now: now(), since: t.launchedAt || 0, live: !!t.p, calm: t.status === "idle" && !t.needsInput && !restarts.busy(t.id), rows: w.modeRows || null, onText: (text, start) => readModel(w, t, text, start) }); if (typeof terms.noteWork === "function") terms.noteWork(t.id, workTotal(w.activity)); }
     catch (e) { w.activity = null; log("terminal bridge: " + w.id + ": activity: " + e.message); }
     let items = [];
     if (hot(w)) {

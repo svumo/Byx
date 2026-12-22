@@ -4,6 +4,7 @@
 // banners says where it runs, and "Read only" when the Server made this device Read only (the composer and the Terminal's keys are off; the Server refuses changes anyway).
 // Not connected: where it runs and the connection banners. Reconnecting: Retry now. Offline: the last copy, dimmed, with Try again. Revoked: Link again (Settings).
 // A protocol level this app can't use: what to update. A level that differs but works: a quiet note.
+import { linkOf } from "../lib/remoteChoices.js";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, sidebarToggle, banner } from "../components.js";
@@ -60,7 +61,7 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
   const lead = h("div", { class: "rchat-lead", role: "status" });
   // made the first time a chat opens here (a window that only ever shows a not-connected card never builds one)
   /** @type {any} */ let view_ = null;
-  const mkView = () => createTermView({ ws, bus, net, getState: tState, nav: navR, compact, onTogglePanel, panelOpen, attachSheet: false, lead,
+  const mkView = () => createTermView({ ws, bus, net, getState: tState, nav: navR, compact, onTogglePanel, panelOpen, attachSheet: false, lead, modelLink: () => linkOf(sess),
     setStats: (id, s) => { stats = { id, stats: s }; setStats(id, s); },
     onSplit: onSplit ? (a) => onSplit(a, curId) : null,
     readOnly: () => readOnlyText(sess),

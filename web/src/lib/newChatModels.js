@@ -4,6 +4,7 @@
 // Also what the screen shows under the composer: the Open chats button (openChatsTarget), the pick-up list (pickUpChats, pickUpBeside) and the chip row (contextChips).
 
 import { accountModelList } from "./accounts.js";
+import { labelIn, pickFrom } from "./modelList.js";
 import { statusOf, sessionTitle, sessionProject, baseName, relTime } from "./group.js";
 import { isMulti, chatOf } from "./mux.js";
 import { tabsOf } from "./phoneTabs.js";
@@ -24,7 +25,8 @@ export const modelsFor = (kind) => {
 export const modelStorageKey = (kind) => "byx.v2.model." + (kind === "copilot" || kind === "codex" ? kind : typeof kind === "string" && kind.startsWith("api:") ? kind : "byx-claude-code-provider");
 
 /** The model id to start the terminal with: `want` if it is in the list (a provider prefix such as "zai/" is ignored), else the list's first. */
-export function termModel(kind, want) {
+export function termModel(kind, want, fetched = null) {
+  if (fetched) return pickFrom(fetched, String(want == null ? "" : want));      // the account's own list (lib/modelList.js): a saved id that is gone falls back to the default
   const list = modelsFor(kind), raw = String(want == null ? "" : want);
   if (list.some((m) => m[0] === raw)) return raw;                       // an exact match first: some providers' own ids have a slash (vendor/model)
   const id = raw.replace(/^[\w-]+\//, "");
@@ -32,7 +34,7 @@ export function termModel(kind, want) {
 }
 
 /** The label of a model id (the id itself when it is not in the list). */
-export const modelLabel = (kind, id) => (modelsFor(kind).find((m) => m[0] === id) || [])[1] || String(id || "");
+export const modelLabel = (kind, id, fetched = null) => labelIn(fetched, id) || (modelsFor(kind).find((m) => m[0] === id) || [])[1] || String(id || "");
 
 // ---- the folder. The server (v2/terminal-bridge.js cwdFor) starts a terminal only in the home folder or inside a project it lists.
 const slash = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -83,10 +85,10 @@ export function createStartTracker({ now = Date.now, timeoutMs = 20000 } = {}) {
  *   permission: the permission mode to start in when not planning ("default" when not given; the split view's quick start form picks it)
  *   rid: the request id the answer will carry
  */
-export function newChatMessage({ text = "", images = [], files = [], name = "", account, kind, project = "", model, plan = false, permission = "", rid } = {}) {
+export function newChatMessage({ text = "", images = [], files = [], name = "", account, kind, project = "", model, plan = false, permission = "", rid, list = null } = {}) {
   if (String(project).startsWith("~") && project !== "~") throw new Error("a folder starting with ~ cannot be sent");
   // A new chat asks before it edits or runs anything ("default"; the mode chip in the chat can change it). Plan first starts in plan mode.
-  const msg = { type: "v2_term_create", account, model: termModel(kind, model), permissionMode: plan ? "plan" : permission || "default", name: String(name || "New chat").slice(0, 40) };
+  const msg = { type: "v2_term_create", account, model: termModel(kind, model, list), permissionMode: plan ? "plan" : permission || "default", name: String(name || "New chat").slice(0, 40) };
   if (rid !== undefined) msg.rid = rid;
   if (project && project !== "~") msg.cwd = project; else msg.project = "~";     // no folder chosen = the home folder
   if (text) msg.text = text;

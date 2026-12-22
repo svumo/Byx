@@ -151,14 +151,15 @@ export const START_BYTES = 4 << 20, READ_MAX = 8 << 20, FOOTER_QUIET_MS = 4000;
 export interface ActState { act?: ActivityLedger | null; actFile?: string | null; actOff?: number; actQuiet?: number; actFootSeen?: boolean }
 // o.calm: the chat is idle with nothing asked of the person and the screen is not being restarted; only then is the footer trusted. A chat with no process
 // (o.live false) is not read at all: its work died with it, and reading every stopped chat's file would hold up the server at start.
-export function followActivity(w: ActState, file: string | null, o: { now: number; since: number; live: boolean; calm?: boolean; rows?: readonly unknown[] | null; quietMs?: number }): Activity | null {
+export function followActivity(w: ActState, file: string | null, o: { now: number; since: number; live: boolean; calm?: boolean; rows?: readonly unknown[] | null; quietMs?: number; onText?: (text: string, start: boolean) => void }): Activity | null {
   if (!file) { w.act = null; w.actFile = null; w.actOff = 0; return null; }
   if (!o.live) { w.actQuiet = 0; return null; }
   let st: fs.Stats; try { st = fs.statSync(file); } catch { return null; }
+  const fresh = !w.act || w.actFile !== file || st.size < (w.actOff || 0);
   if (!w.act || w.actFile !== file || st.size < (w.actOff || 0)) { w.act = createActivity(); w.actFile = file; w.actOff = st.size > START_BYTES ? st.size - START_BYTES : 0; w.actQuiet = 0; }
   if (st.size > (w.actOff || 0)) {
     let fd = -1;
-    try { fd = fs.openSync(file, "r"); const len = Math.min(st.size - (w.actOff || 0), READ_MAX), b = Buffer.alloc(len), n = fs.readSync(fd, b, 0, len, w.actOff || 0); w.actOff = (w.actOff || 0) + n; w.act.push(b.slice(0, n).toString("utf8")); }
+    try { fd = fs.openSync(file, "r"); const len = Math.min(st.size - (w.actOff || 0), READ_MAX), b = Buffer.alloc(len), n = fs.readSync(fd, b, 0, len, w.actOff || 0); w.actOff = (w.actOff || 0) + n; const text = b.slice(0, n).toString("utf8"); w.act.push(text); if (o.onText) o.onText(text, fresh); }
     catch { /* read again next time */ } finally { if (fd >= 0) fs.closeSync(fd); }
   }
   if (o.calm === true) w.act.dropForeground();      // idle: the main turn ended, and a foreground sub-agent is part of it

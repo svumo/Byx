@@ -85,7 +85,7 @@ test("codex: the session file is found after the first message (right folder, no
   const f = rollout(home, UUID, cwd, L("turn_context", { model: "gpt-5-codex", approval_policy: "on-request", sandbox_policy: { type: "workspace-write" } }) + L("event_msg", { type: "task_started", turn_id: "t1" }));
   t.cdx.nextLook = 0; m._poll();
   assert.equal(t.transcript, f); assert.equal(t.sid, UUID, "Codex picks the id: the terminal keeps the real one"); assert.equal(t.status, "busy");
-  const ev = fs.readFileSync(t.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l).hook_event_name); assert.deepEqual(ev, ["SessionStart", "ModeChange", "ModelChange", "UserPromptSubmit"]);
+  const ev = fs.readFileSync(t.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l).hook_event_name); assert.deepEqual(ev, ["SessionStart", "ModeChange", "ModelRunning", "UserPromptSubmit"]);
   fs.appendFileSync(f, L("event_msg", { type: "task_complete", turn_id: "t1", last_agent_message: "done" })); m._poll();
   assert.equal(t.status, "idle"); assert.equal(t.lastText, "done"); assert.equal(t.turns, 1);
   const t2 = m.create({ cwd, name: "d", account: "codex" }); t2.cdx.nextLook = 0; m._poll(); assert.equal(t2.transcript, null, "a file another terminal owns is not taken");

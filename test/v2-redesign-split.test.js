@@ -101,7 +101,8 @@ async function openPop(t, { rows, sent = [], ok = true, winAccount = "" } = {}) 
   const calls = [], bus = fakeBus();
   const state = { projects: PROJECTS, termModes: ["plan", "acceptEdits", "default"] };
   const list = rows || M.popRecent([row("t2", "needs_you", 3), row("t3", "running", 1), row("t4", "idle", 9)], ["t1"], { now: NOW });
-  const opts = { ws: { send: (m) => { sent.push(m); return ok; } }, bus, getState: () => state, rows: list, project: "/home/demo/projects/demo-app", account: winAccount,
+  const opts = { ws: { send: (m) => { if (m.type !== "v2_models") sent.push(m); return ok; } }, bus,      // the form also asks for the account's model list
+    getState: () => state, rows: list, project: "/home/demo/projects/demo-app", account: winAccount,
     onOpen: (id) => calls.push(["open", id]), onBeside: (id) => calls.push(["beside", id]), onStarted: (id, b) => calls.push(["started", id, b]) };
   const pop = Q.openAttachPopover(anchor, opts);
   return { pop, anchor, calls, bus, sent, Q, opts };
@@ -247,7 +248,7 @@ test("quick start form on a Linked Server: the Server's own account, model and p
   p.el.querySelectorAll(".tp-acts button")[1].click(); await new Promise((r) => setTimeout(r, 0));
   assert.equal(asks.length, 1); assert.equal(asks[0][0], "studio");
   assert.deepEqual([asks[0][1].account, asks[0][1].model, asks[0][1].permission, asks[0][1].plan], ["home", claude[1][0], "acceptEdits", false], "the picks shown are the picks sent");
-  assert.deepEqual(JSON.parse(mem["byx.v2.newChatRemote." + origin]), { account: "home", permission: "acceptEdits", model: claude[1][0] }, "kept per Server, by its address, the same as New chat");
+  assert.deepEqual(JSON.parse(mem["byx.v2.newChatRemote." + origin]), { account: "home", permission: "acceptEdits", models: { home: claude[1][0] } }, "kept per Server, by its address, the same as New chat");
   // Back to This computer: its own lists again, nothing sent from the Server's picks
   Q.closeQuickNew();
   const p2 = Q.openAttachPopover(anchor, { ...opts, getState: () => state, remoteStart, sessionOf: (id) => (id === "studio" ? sess : null) });

@@ -39,7 +39,9 @@ function createTranslator() {
       case "turn_context": {
         const m = modeOf(p.approval_policy, p.sandbox_policy);
         if (m && m !== mode) { mode = m; ev.push(out({ hook_event_name: "ModeChange" }, at)); }
-        if (p.model && String(p.model) !== model) { model = String(p.model); ev.push(out({ hook_event_name: "ModelChange", model }, at)); }
+        // every turn_context says what runs; only a CHANGED one is a pick (the first is just the person's own config)
+        if (p.model && String(p.model) !== model) { if (model) ev.push(out({ hook_event_name: "ModelChange", model: String(p.model) }, at)); model = String(p.model); }
+        if (p.model) ev.push(out({ hook_event_name: "ModelRunning", model }, at));
         break;
       }
       case "response_item":

@@ -25,6 +25,10 @@ A chat on that account is launched with that folder as `COPILOT_HOME`. `GH_TOKEN
 - **Chat:** your messages, replies, tool calls with results, turn end, token use and failures, read from the session log (`events.jsonl` under `COPILOT_HOME`). Permission questions are read off the screen and shown as cards; a refusal is sent as Esc, because on Copilot's "No, and tell Copilot..." row a digit only moves the cursor.
 - Ctrl+C stops a turn. Copilot terminals do not get the live browser tab, and Byx does not answer Copilot's own start-up questions (use the Terminal tab).
 
+## The model list
+
+Byx runs `copilot help config` with the account's `COPILOT_HOME` and reads the names under the `model` setting. No prompt is sent and there is no timer: it runs when a list is asked for and is over a day old or Copilot's version changed, or on Refresh. The list may include a model your plan cannot use.
+
 ## What Byx does not do with Copilot
 
 It does not read tokens. In the login folder it reads your GitHub user name from `config.json` and a chat's own session log, to show that chat. Copilot chat history is not read to find your projects. It does not call GitHub, and does not run Copilot headlessly or choose logins for you. This is GitHub's tool under GitHub's terms, not Anthropic's: read [GitHub's terms](https://docs.github.com/en/site-policy) for yourself, and see [COMPLIANCE.md](COMPLIANCE.md).

@@ -1,5 +1,7 @@
 // What the chat page and the push notifications are told about a terminal: its status in the page's words, the summary every list shows, and when a change is worth a
 // notification (a question, a failure, a finished turn; never the first look at a terminal after a server start, never the turn that only answered an attachment note).
+import { shownModel } from "./model.ts";
+
 type Any = any;      // the bridge's records (terminals, watchers) are plain objects shared with JavaScript
 
 export const failBody = (f: { kind?: string }) => ({ rate_limit: "Hit its usage limit", auth: "Needs to sign in again", billing: "Has a billing problem" } as Record<string, string>)[f.kind || ""] || "The last turn failed";
@@ -20,7 +22,7 @@ export function createSummaries(d: StatusDeps) {
   function summaryOf(w: Any, t: Any) {
     const i = terms.info(t), status = statusOf(w, t);
     const rec = told.get(t.id);                                               // the project a chat was made in is kept with it: a worktree's folder is not inside the project
-    return { id: t.id, name: i.name, cwd: i.cwd, project: rec ? rec.project : projectOf(i.cwd), account: i.account || "", model: i.model || w.model || "", permissionMode: w.permMode || i.permissionMode, source: i.source, status,
+    return { id: t.id, name: i.name, cwd: i.cwd, project: rec ? rec.project : projectOf(i.cwd), account: i.account || "", model: shownModel(t) || w.model || "", ...(t.resumeNote ? { resumeNote: t.resumeNote } : {}), permissionMode: w.permMode || i.permissionMode, source: i.source, status,
       needs: status === "needs_you" ? sn.needsOf(w, t) : null, failure: status === "failed" ? w.failure : null, ...(w.activity ? { activity: w.activity } : {}), live: !!i.live, pid: i.pid || null, turns: i.turns || 0, sid: i.sid || null,
       title: w.title || null, createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || null, exitCode: i.exitCode == null ? null : i.exitCode, outside: i.outside || null, needsLogin: !!i.needsLogin, ...(i.closedIdle ? { closedIdle: i.closedIdle } : {}), ...(i.memWarn ? { memWarn: i.memWarn } : {}), ...(i.signedInAt ? { signedInAt: i.signedInAt } : {}), ...(Array.isArray(i.credentialNotes) && i.credentialNotes.length ? { credentialNotes: i.credentialNotes } : {}) };      // credentialNotes: a credential that was not loaded at its start (names and why, never a value); needsLogin: the tool is showing its own sign-in screen (Byx only reads that off the screen)
   }

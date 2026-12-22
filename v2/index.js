@@ -16,6 +16,7 @@ const { createSettings, archivedTerms } = require("./settings");
 const { createPrompts } = require("./prompts");
 const { createPush } = require("./push");
 const { createBridge } = require("./terminal-bridge");
+const LISTS = require("./model-lists");                                 // each account's model list: read when a client asks, never on a timer
 const { imagesDirOf, moveStrayImages } = require("../src/terminals/imagesDir.ts");
 const { createFiles, protectedDirs } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
@@ -46,6 +47,17 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   if (termsDir) moveStrayImages(imagesDirOf(termsDir), imagesDirOf(dataDir), log);
   // credentialNote: the note a chat gets about the credentials that apply to it (credentials.js chatNote over this machine's list; names and references, never values)
   const credentialNote = credentials ? (names) => CRED.chatNote(credentials.list(), names) : null;
+  const modelLists = LISTS.configure({ file: path.join(dataDir, "model-lists.json"), dataDir, home, providers: customProviders, log, onUpdate: (list) => bcast({ type: "v2_models", ...list }) });
+  // "v2_models" (read) and "v2_models_refresh" (changes what is saved: needs write access, src/protocol.ts) answer in one shape; only for accounts a chat may be started on.
+  function handleModels(m, reply) {
+    if (m.type !== "v2_models" && m.type !== "v2_models_refresh") return false;
+    const rid = m.rid !== undefined ? { rid: m.rid } : {}, allowed = typeof createAccounts === "function" ? createAccounts() : createAccounts || (typeof termAccounts === "function" ? termAccounts() : termAccounts) || [];
+    const answer = (list) => reply({ type: "v2_models", ...list, ...rid });
+    if (typeof m.account !== "string" || !allowed.includes(m.account)) reply({ type: "v2_models", account: String(m.account || "").slice(0, 20), error: "unknown account", ...rid });
+    else if (m.type === "v2_models") answer(modelLists.get(m.account));
+    else modelLists.refresh(m.account).then(answer).catch(() => {});
+    return true;
+  }
   const bridge = terminals ? createBridge({ terms: terminals, dataDir, projScan, bcast, push, log, home, worktreeRoot, accounts: termAccounts, createAccounts, defaultAccount, attachments: store, earlierHistory, synced: syncedChat, credentialNote }) : null;
   let skillCache = { at: 0, v: [] };
   const skills = () => { if (Date.now() - skillCache.at > 10000) skillCache = { at: Date.now(), v: discoverSkills({ home, projects: projScan() }) }; return skillCache.v; };
@@ -262,6 +274,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
 
   // ---- WebSocket: "v2_sync" asks for the current state of everything pushed (this person's settings, notes still waiting)
   function handleWs(m, { reply, login, ws }) {
+    if (handleModels(m, reply)) return true;
     if (bridge && bridge.handleWs(m, { reply, login, ws })) return true;      // D2: v2_term_*
     if (liveBrowser && liveBrowser.handleWs(m, { reply, login, ws })) return true;      // the Browser tab: v2_web_*
     if (usage.handleWs(m, { reply, login, ws })) return true;      // Server usage: v2_server_usage_sub

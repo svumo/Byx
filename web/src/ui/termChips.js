@@ -4,8 +4,11 @@
 import { clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, menu, segmented } from "../components.js";
-import { modelItems, chatModeItems, modelChipLabel, modeLabel, changeBlocked, changeWaits, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
+import { chatModeItems, modelChipLabel, modeLabel, changeBlocked, changeWaits, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
 import { modelKind } from "../lib/accounts.js";
+import { modelsFor } from "../lib/newChatModels.js";
+import { listFor, askList } from "../lib/modelList.js";
+import { openModelMenu as openPicker } from "./modelMenu.js";
 import { accountColor } from "../lib/group.js";
 
 /** v: the chat view's shared state and actions (viewContext in termView.js). composer: its chipsEl is the row this draws. */
@@ -32,14 +35,15 @@ export function createTermChips(v, { composer }) {
   }
   function draw(s) {
     const acct = s.account || "";
-    if (!v.changed("chips", [v.narrow.matches, s.model, s.permissionMode, s.status, acct, s.cwd])) return;
+    const link = v.modelLink ? v.modelLink() : null, list = link ? listFor(link.origin, acct) : null; askList(link, acct);
+    if (!v.changed("chips", [v.narrow.matches, modelChipLabel(s.model, modelKind(acct), list), s.model, s.permissionMode, s.status, acct, s.cwd])) return;
     const c = composer.chipsEl; clear(c);
     const kind = modelKind(acct), flag = kind === "copilot" || kind === "codex";      // Copilot and Codex take the model as a launch flag: a change restarts the terminal
     const waits = changeWaits(s.status);      // working, waiting on an answer or starting: the change is taken now and goes in as soon as it can (v2/term-restarts.js queue)
     const modelWhy = waits ? "" : changeBlocked("model", s.status, kind), modeWhy = waits ? "" : changeBlocked("mode", s.status, kind);
     put(c,
       v.narrow.matches || v.compact ? null : planSeg(s, kind, modeWhy),      // the mini form (phone, split window) keeps the mode chip only
-      chip({ label: [modelChipLabel(s.model, kind), " ", icon("chevron", 12)], title: modelWhy || (flag ? "Change the model (the terminal restarts and the conversation carries on)" : "Change the model (typed into the terminal as /model)"), onClick: (e) => (modelWhy ? v.flash("err", modelWhy) : openModelMenu(e.currentTarget, s)) }),
+      chip({ label: [modelChipLabel(s.model, kind, list), " ", icon("chevron", 12)], title: modelWhy || (flag ? "Change the model (the terminal restarts and the conversation carries on)" : "Change the model (typed into the terminal as /model)"), onClick: (e) => (modelWhy ? v.flash("err", modelWhy) : openModelMenu(e.currentTarget, s)) }),
       chip({ label: [modeLabel(s.permissionMode), " ", icon("chevron", 12)], title: modeWhy || "Change the permission mode (the terminal restarts and the conversation carries on)", onClick: (e) => (modeWhy ? v.flash("err", modeWhy) : openModeMenu(e.currentTarget, s)) }),
       !(v.narrow.matches || v.compact) ? null      // a desktop has the account chip in the header (termHead.js)
         : acct ? chip({ label: [acct, " ", icon("chevron", 12)], dot: accountColor(acct), title: "The " + v.who(s) + " account this chat runs on, for good. Open to carry the chat on in a NEW chat on another account", onClick: (e) => v.carry.open(e.currentTarget, s) })
@@ -49,12 +53,12 @@ export function createTermChips(v, { composer }) {
 
   function openModelMenu(anchor, s) {
     const kind = modelKind(s.account || "");
-    menu(anchor, [{ title: "Model" }, ...modelItems(s.model, kind)], async (it) => {
-      if (it.value === s.model) return;
-      v.flash("", changeWaits(s.status) ? "Queued: " + it.label + " after this turn…" : "Switching to " + it.label + "…");
-      const r = await v.call(modelMessage(v.id(), it.value), "", kind === "copilot" || kind === "codex" ? 60000 : undefined);
-      if (r) v.flash("", changeNote(r, it.label));
-    });
+    openPicker(anchor, { link: v.modelLink ? v.modelLink() : null, account: s.account || "", fallback: modelsFor(kind), current: s.model, onPick: async (value, label) => {
+      if (value === s.model) return;
+      v.flash("", changeWaits(s.status) ? "Queued: " + label + " after this turn…" : "Switching to " + label + "…");
+      const r = await v.call(modelMessage(v.id(), value), "", kind === "copilot" || kind === "codex" ? 60000 : undefined);
+      if (r) v.flash("", changeNote(r, label));
+    } });
   }
   function openModeMenu(anchor, s) {
     menu(anchor, [{ title: "Permission mode" }, ...modeRows(s)], async (it) => {

@@ -169,7 +169,7 @@ test("New chat on a Linked Server: its account, model and mode picked with the m
     const dots = await p.ev(DOTS); assert.equal(dots.length, 2); assert.ok(dots.every((d) => d === dots[0]), "one neutral dot for every Server account: " + dots); assert.notEqual(dots[0], localWork, "not this computer's colour for a same-named account");
     await p.clickOn(".menu button", "^home");
     assert.ok(await p.waitFor("/home/.test(" + CHIP_TEXT + ")"), "the account chip shows the pick: " + (await p.ev(CHIP_TEXT)));
-    await p.clickOn(".composer .chip", "Sonnet|Opus|Haiku|Fable|Default"); const models = await p.menuItems();
+    await p.clickOn(".composer .chip", "Sonnet|Opus|Haiku|Fable|Default"); const models = (await p.menuItems()).filter((s) => !/^Refresh/.test(s));      // the picker's last row
     assert.ok(models.length === claude.length && models.every((s, i) => s.startsWith(claude[i][1])), "the Server's model choices are the Claude list: " + models);
     await p.clickOn(".menu button", "^" + esc(want[1]));
     assert.ok(await p.waitFor(CHIP_TEXT + ".includes(" + JSON.stringify(want[1]) + ")"), "the model chip shows the pick: " + (await p.ev(CHIP_TEXT)));

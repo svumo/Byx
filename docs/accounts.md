@@ -74,6 +74,7 @@ For Codex use `$env:CODEX_HOME` and `codex login`; for Copilot, `$env:COPILOT_HO
 - New chat has an account picker.
 - Each account has a colour, taken from a hash of its id, so it is the same on every device. It marks the chat in the sidebar and the Fleet view.
 - The Context tab shows the account of the chat you are in.
+- Each account has its own model list, read from its tool (Claude Code's catalogue file, `codex debug models`, `copilot help config`; no prompt, no timer). Added providers show the names in their own settings.
 - Models and modes are per tool: Claude has its aliases and modes, Codex and Copilot take a model name and a smaller set of modes. A model change on Codex or Copilot, and a mode change on any tool, restarts that terminal on the same conversation (Claude's model is changed in place).
 
 ## What a terminal gets (and does not get)

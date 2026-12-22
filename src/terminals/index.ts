@@ -39,10 +39,16 @@ import { isDesktop } from "../profile.ts";
 import { createScheduler, slotOf } from "./scheduler.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 import { fail } from "./text.ts";
+import LISTS from "../../v2/model-lists.js";
+import { applyModel, pickModel, resumeChoice } from "./bridge/model.ts";
+import type { ModelEvent } from "./bridge/model.ts";
+import { CLAUDE_ONLY_MODEL } from "./agents/types.ts";
 import { imagesDirOf, removeChatImages } from "./imagesDir.ts";
 import type { Core, Lazy, Msg, PtyLib, Screen, Term } from "./types.ts";
 
 const { createTail } = jsonlTail;
+
+const MODEL_NAME = /^(?!-)[\w.:\-\[\]\/@]{1,100}$/;
 
 export const MODES = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];       // bypassPermissions: interactive terminals only
 
@@ -348,7 +354,10 @@ export function createTerminals(o: TerminalsOpts) {
     if (login && ACC.kindOf(t.account) === "api") throw fail("a provider added in Settings has no sign-in of its own: its key is its login", { noRetry: true });
     const l: Launch = { resume, dir: t.account ? accountDir(t.account) : null, remote: !isDesktop(envOf()) };
     if (ag.begin) ag.begin(t, l);
-    const args = login ? ag.loginArgs(l) : ag.args(t, l);
+    // a resume uses the version the pick ran on (bridge/model.ts); one the tool no longer offers gives way to the family's current default, and the chat says so
+    let model = t.model;
+    if (resume && !login && t.pinned) { const r = resumeChoice(t, LISTS.lists().peek(t.account)); model = r.model; if (r.note) { pickModel(t, r.model); t.resumeNote = r.note; } }
+    const args = login ? ag.loginArgs(l) : ag.args(model === t.model ? t : { ...t, model }, l);
     // Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js). Nothing is written into a tool's folder.
     if (!login && typeof o.sharedArgs === "function") { try { const x = o.sharedArgs({ kind: ag.kind, account: t.account, id: t.id }); if (Array.isArray(x)) args.push(...x); } catch (e) { log("terminals: shared setup flags not added to " + t.id + ": " + (e as Error).message); } }
     const env = ag.env(baseEnv()); env.TERM = "xterm-256color";
@@ -407,7 +416,7 @@ export function createTerminals(o: TerminalsOpts) {
   // ---- public
   function create(c: Record<string, unknown> = {}) {
     const cwd = path.resolve(String(c.cwd || "")); if (!c.cwd) throw fail("a folder is required", { noRetry: true });
-    const model = c.model ? String(c.model) : ""; if (model && !/^[\w.:\-\[\]]{1,60}$/.test(model)) throw fail("bad model name", { noRetry: true });
+    const model = c.model ? String(c.model) : ""; if (model && !MODEL_NAME.test(model)) throw fail("bad model name", { noRetry: true });
     const asked = (c.permissionMode as string) || "default"; if (!modes().includes(asked)) throw fail("permission mode must be one of " + modes().join(", "), { noRetry: true });
     // A real mode the account cannot have (Auto on a Copilot, Codex, provider or routed account; Edits allowed on Copilot or Codex) starts in "default", the mode that CLI really starts in, whichever
     // door asked (the console's New chat, POST /api/terminals/new, POST /api/new): the record and the chip then never say a mode the terminal does not have. Not-modes were refused above.
@@ -417,6 +426,8 @@ export function createTerminals(o: TerminalsOpts) {
     const tools = (Array.isArray(c.allowedTools) ? c.allowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
     const addDirs = (Array.isArray(c.addDirs) ? c.addDirs : []).map((d) => path.resolve(String(d))).filter((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } }).slice(0, 4);
     const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (a take-over of one running outside Byx)
+    // the one model check, against the account's own list. A Claude alias on a Copilot or Codex chat is left out at launch, so it is not refused here.
+    if (model && c.login !== true && !resumeSid && !(CLAUDE_ONLY_MODEL.test(model) && ["copilot", "codex"].includes(OPS.kindOf(account)))) { const r = OPS.checkModel(model, account); if (!r.ok) throw fail((r as { error: string }).error, { noRetry: true }); }
     const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account, allowedTools: tools, disallowedTools: denied, addDirs, source: c.login === true ? "login" : "ui" });
     T.set(t.id, t);
     if (c.credHint && typeof c.credHint === "object") credHints.set(t.id, c.credHint as { project?: string | null; attach?: unknown[] });      // the project and own ticks of a new chat, before they are saved (Library > Credentials)
@@ -437,8 +448,13 @@ export function createTerminals(o: TerminalsOpts) {
   // (typeLine "/model ..."), a permission-mode change is a restart (the mode is a launch flag), done by the caller (v2/terminal-bridge.js).
   function setModel(id: unknown, model: unknown) {
     const t = get(id); if (!t) throw fail("no such terminal");
-    model = model ? String(model) : ""; if (model && !/^[\w.:\-\[\]]{1,60}$/.test(model as string)) throw fail("bad model name", { noRetry: true });
-    t.model = model as string; notify(t, { type: "state", info: info(t) }); persist(); return true;
+    model = model ? String(model) : ""; if (model && !MODEL_NAME.test(model as string)) throw fail("bad model name", { noRetry: true });
+    pickModel(t, model as string); notify(t, { type: "state", info: info(t) }); persist(); return true;
+  }
+  /** What the chat's session says about its model (a /model typed in the terminal, the model that answered). */
+  function noteModel(id: unknown, ev: ModelEvent) {
+    const t = get(id); if (!t || !applyModel(t, ev)) return false;
+    notify(t, { type: "state", info: info(t) }); persist(); return true;
   }
   function setPermissionMode(id: unknown, mode: unknown) {
     const t = get(id); if (!t) throw fail("no such terminal");
@@ -477,5 +493,5 @@ export function createTerminals(o: TerminalsOpts) {
   const { liveOwn, outside, takeOver, closeOutside } = glue;
   const { typeLine, waitReady, submit } = input;
   const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, setChanging, takeInterrupted } = status;
-  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, get allowBypass() { return bypassOn(); }, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, noteWork, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
+  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, get allowBypass() { return bypassOn(); }, liveOwn, outside, takeOver, closeOutside, available, create, setModel, noteModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, noteWork, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
 }

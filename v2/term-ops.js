@@ -3,10 +3,10 @@
 // which permission modes the chip offers, and whether the terminal is in a state where either can be changed now.
 // The lists the page shows live in web/src/lib/newChatModels.js; test/v2-termops.test.js checks every one of them passes here.
 const ACC = require("../server/accounts");
+const LISTS = require("./model-lists");                                       // each account's own model list
 
 const MODES = ["plan", "acceptEdits", "auto", "default", "bypassPermissions"];  // what the mode chip can offer (a terminal may also have started in dontAsk, which is only read back). auto is offered to Claude accounts only (checkMode); bypassPermissions only when the host set BYX_ALLOW_BYPASS=1 (see .github/SECURITY.md)
 const modesFor = (allowBypass) => MODES.filter((m) => allowBypass || m !== "bypassPermissions");
-const COPILOT_MODELS = ["auto", "claude-sonnet-5.5", "claude-opus-5.5"];   // "auto" = no --model flag
 const COPILOT_MODES = ["plan", "default", "bypassPermissions"];             // acceptEdits has no Copilot or Codex equivalent (Codex: plan = read-only sandbox, default = workspace-write, bypass = no sandbox, terminals.js codexArgs)
 const CODEX_MODELS = ["auto"];                                              // "auto" = no --model flag: the model in the person's own Codex config. Any other name Codex knows is accepted (CODEX_MODEL)
 const CODEX_MODEL = /^[\w.:/@\-]{1,60}$/;
@@ -26,10 +26,16 @@ function checkModel(model, account) {
   const m = typeof model === "string" ? model.trim() : "";
   if (!m) return { ok: false, error: "a model is required" };
   const kind = kindOf(account);
-  if (kind === "codex") return CODEX_MODELS.includes(m) || CODEX_MODEL.test(m) ? { ok: true, model: m } : { ok: false, error: m.slice(0, 40) + " is not a model name a Codex terminal accepts" };
-  if (kind === "copilot") return COPILOT_MODELS.includes(m) ? { ok: true, model: m } : { ok: false, error: m.slice(0, 40) + " is not a model a Copilot terminal offers" };
-  if (!(kind === "api" ? API_MODEL : CLAUDE_MODEL).test(m)) return { ok: false, error: m.slice(0, 40) + " is not a model a " + (kind === "api" ? "provider" : "Claude") + " terminal accepts" };
-  return { ok: true, model: m };
+  const no = (error) => ({ ok: false, error }), ok = { ok: true, model: m };
+  if (kind === "api") return API_MODEL.test(m) ? ok : no(m.slice(0, 40) + " is not a model a provider terminal accepts");      // its endpoint decides what it takes
+  const list = LISTS.lists().peek(account), base = kind === "claude" ? m.replace(/\[1m\]$/, "") : m;
+  const entry = [...list.models, ...list.defaults].find((x) => x.id === base);
+  if (entry && entry.disabled) return no(entry.label + " cannot be used: " + entry.why);
+  const builtin = list.source === "builtin";
+  if (kind === "codex") return (builtin ? CODEX_MODELS.includes(m) || CODEX_MODEL.test(m) : !!entry) ? ok : no(m.slice(0, 40) + " is not a model " + (builtin ? "name " : "") + "a Codex terminal accepts");
+  if (kind === "copilot") return entry ? ok : no(m.slice(0, 40) + " is not a model a Copilot terminal offers");
+  if (!CLAUDE_MODEL.test(m) || (!builtin && !entry && !/^(?:sonnet|opus|haiku|fable|opusplan|default)$/.test(base))) return no(m.slice(0, 40) + " is not a model a Claude terminal accepts");
+  return ok;
 }
 
 /** -> { ok: true, mode } or { ok: false, error }. allowBypass: bypassPermissions is a choice only when true (default: off). `account` (optional): a Copilot or Codex terminal has no acceptEdits and no auto; a provider or routed Claude account has no auto. */
@@ -61,4 +67,4 @@ function changeBlocked(what, status, account) {
  *  A mode goes in live with Shift+Tab while Claude works (a Copilot or Codex mode, and every model, wait for the turn to end). The page's chips offer the menu then. */
 const changeWaits = (status) => status === "running" || status === "needs_you" || status === "starting";
 
-module.exports = { MODES, COPILOT_MODELS, COPILOT_MODES, CODEX_MODELS, modesFor, kindOf, modelIsFlag, checkModel, checkMode, changeBlocked, changeWaits };
+module.exports = { MODES, COPILOT_MODES, CODEX_MODELS, modesFor, kindOf, modelIsFlag, checkModel, checkMode, changeBlocked, changeWaits };

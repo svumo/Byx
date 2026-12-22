@@ -339,3 +339,18 @@ label.prow { cursor: pointer; }
    with the name of what is moving follows the pointer (it never catches the pointer itself) */
 .dnd-on, .dnd-on * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
 .dnd-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 220px; padding: 4px 10px; border-radius: 8px; background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); color: var(--tx); font: 600 12px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the model picker (ui/modelMenu.js) */
+.mm { display: grid; gap: 2px; min-width: 0; }
+.mm-search { width: 100%; box-sizing: border-box; min-height: 34px; padding: 6px 10px; border: 1px solid var(--line2); border-radius: var(--r-s); background: var(--bg0); color: var(--tx); font: 13.5px var(--font); }
+.mm-rows { display: grid; gap: 1px; max-height: min(52vh, 420px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.mm-foot { border-top: 1px solid var(--line2); padding-top: 2px; }
+.mm-foot:empty { display: none; }
+.mm-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 34px; padding: 5px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx); font: 13.5px var(--font); text-align: left; cursor: pointer; }
+.mm-row:hover:not([disabled]), .mm-row:focus-visible, .mm-row[aria-selected="true"] { background: var(--bg3); }
+.mm-row:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.mm-row[disabled] { color: var(--tx3); cursor: default; }
+.mm-ck { flex: none; width: 14px; height: 14px; display: inline-flex; color: var(--accl); }
+.mm-l { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mm-l small { display: block; color: var(--tx3); font-size: 12px; }
+.menu .mm-l small { margin: 0; max-width: none; white-space: normal; }
+@media (pointer: coarse) { .mm-row, .mm-search { min-height: 44px; } }

@@ -5,6 +5,7 @@ import { activityOf, liveStatus, runningText } from "./activity.js";
 import { modeLabel } from "./termControls.js";
 import { accountKind, toolFull, toolWord } from "./accounts.js";
 import { ROWS } from "./slashCatalog.js";
+import { listFor, labelIn } from "./modelList.js";
 
 // ---- Overview
 
@@ -58,7 +59,7 @@ export function statusChip(t) {
 /** The chip row under the tabs: status, kind · model, account, mode ([{ key, text, tone? }]); the mode chip is red when nothing asks first. */
 export function overviewChips(session) {
   if (!session) return [];
-  const kind = toolFull(accountKind(session.account || "")), model = shortModel(session.model);
+  const kind = toolFull(accountKind(session.account || "")), model = labelIn(listFor("", session.account), session.model) || shortModel(session.model);
   const mode = session.mode || "default", danger = mode === "bypassPermissions";
   return [
     { key: "status", ...statusChip(session) },

@@ -4,6 +4,14 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- One model picker for New chat, the quick window and a chat's model chip. It shows the models each account's own tool lists now, with a search box for long lists, a Refresh row and when the list was read. The pick is saved per account.
+- A linked server at protocol level 12 shows its own model list.
+
+### Changed
+- A chat shows the model that is really answering, also after `/model` typed in the terminal. It resumes on the version you picked; if the tool no longer offers it, on the family's current default, with a line saying so.
+- Protocol level 12: `v2_models`, `v2_models_refresh` and `resumeNote` on a chat's summary.
+
 ## [2.3.1] - 2026-12-22
 
 ### Changed
