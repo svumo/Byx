@@ -203,6 +203,10 @@ test("search in the header lists hits across projects; a hit opens its note; uns
     click(btn(p.el, "Discard edits")); await settle();
     const q = p.el.querySelector(".mm-q"); q.value = "plain"; q.dispatchEvent(dom.makeEvent("input")); await settle();
     assert.equal(p.el.querySelector(".mm-colh b").textContent, "Search results");
+    // the number of hits is shown only here, so a narrow column must not hide it: the rule that hides a count names the project header alone
+    const sh = p.el.querySelector(".mm-colh"); assert.ok(sh.querySelector(".tag"), "the hit count"); assert.equal(sh.classList.contains("mm-colh--hub"), false, "not the project header");
+    const css = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "memory.css"), "utf8");
+    assert.match(css, /@container \(max-width: 400px\) \{ \.mm-colh--hub \.tag \{ display: none; \} \}/); assert.doesNotMatch(css, /\.mm-colh \.tag \{ display: none/, "no rule hides every header's count");
     click(p.el.querySelector(".mm-note")); await settle(); await settle();
     assert.equal(p.el.querySelector(".mm-edcard .det-h b").textContent, "Tone");
   } finally { p.bits.restore(); }

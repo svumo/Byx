@@ -56,7 +56,10 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
       const seen = tab === "chat" && el.isConnected && !el.closest("[hidden]");      // on its Terminal tab, or behind a split window's Files tab: the app's notice says it instead
       if (seen && e.type === "failed") flash("err", "A queued message was not sent: " + e.why); else if (seen && e.type === "busy" && e.why) flash("err", e.why);
       draw(getState()); return seen;
-    }); }
+    });
+      // the queue goes by the status this view draws once it has the transcript (summary(): a stale permission card is dropped), so a chat shown as idle sends
+      b.status((id) => { if (id !== curId || !doc.loaded || b !== box()) return null; const s = summary(); return s ? s.status : null; });
+    }
     return b;
   };
   let doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" };

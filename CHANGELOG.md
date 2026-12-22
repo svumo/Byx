@@ -4,6 +4,12 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- Queued messages: a chat that shows as idle after an old permission request was passed over now sends its queued messages. Before, they could wait for good.
+- Queued messages: when a chat is closed while its queue is paused or waiting on Retry, the queue is dropped with a notice straight away, also when no chat is on screen.
+- Byx Desktop: unlinking a server, or turning server switching off, drops the messages still queued for its chats and says so in a notice. Before, they stayed queued unseen and kept the page from reloading on a new version.
+- Memory: the number of search results stays visible in a narrow notes column. Only a project's note count is hidden there.
+
 ## [2.3.2] - 2026-12-22
 
 ### Fixed
@@ -17,7 +23,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Byx Desktop: a linked server's own pages come first in the sidebar, as on that server, with the server's icons.
 
 ### Fixed
-- A chat that keeps working after its turn would have ended (a goal or a loop that carries on by itself) is no longer closed as idle: idle time now counts from its session file's last write. While that file was written in the last 3 minutes, the chat is also not recycled to make room for a new chat, and not closed by the memory watchdog's total-memory stop or critical-pressure close. Its per-chat memory limit is unchanged.
+- A chat that keeps working after its turn would have ended (a goal or a loop that carries on by itself) is no longer closed as idle: idle time now counts from its session file's last write. While that file was written in the last 3 minutes, and clearly after the turn ended (more than 10 seconds after), the chat is also not recycled to make room for a new chat, and not closed by the memory watchdog's total-memory stop or critical-pressure close. Its per-chat memory limit is unchanged.
 - A turn that ends in an error now starts the idle clock, as a finished turn does.
 - Byx Desktop: a linked server's page stays hidden until it has loaded, so its empty frame can't show white.
 
