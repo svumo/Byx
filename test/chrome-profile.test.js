@@ -76,8 +76,10 @@ test("guard: every place that starts a browser with --user-data-dir gets the fol
 
 test("a long job keeps its lock alive with a heartbeat, so a waiter does not steal it as stale", async (t) => {
   const base = tmp(t); let stolen = false, aDone = false;
-  const a = withProfile("quick", async () => { await sleep(900); aDone = true; }, { base, staleMs: 400, heartbeatMs: 100 });
+  // The job runs longer than staleMs, so only the heartbeat keeps its lock. The gap between the two is wide (2.9 s; the app's is 100 s): with 300 ms a stalled
+  // event loop on a loaded CI machine skipped three beats and the waiter took the lock, which is the test's timing, not the lock.
+  const a = withProfile("quick", async () => { await sleep(3600); aDone = true; }, { base, staleMs: 3000, heartbeatMs: 100 });
   await sleep(100);
-  const b = withProfile("quick", async () => { stolen = !aDone; }, { base, staleMs: 400, heartbeatMs: 100 });
+  const b = withProfile("quick", async () => { stolen = !aDone; }, { base, staleMs: 3000, heartbeatMs: 100 });
   await Promise.all([a, b]); assert.equal(stolen, false, "B only ran after A finished");
 });

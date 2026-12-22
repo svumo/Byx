@@ -298,3 +298,24 @@ test("a Linked Server page's badge is a count bubble only when it is a count: \"
   assert.equal(badgeCount("2 need you"), 2); assert.equal(badgeCount("3"), 3);
   for (const t of ["5h 41%", "41%", "1.5k", "", null, "need you"]) assert.equal(badgeCount(t), 0, String(t));
 });
+
+test("sidebar (ui/sidebarNav.js): a Linked Server page's tile draws the icon that Server names, and the server icon for a name this build does not have", async (t) => {
+  const restore = dom.install(); t.after(restore); domExtras();
+  // mini-dom keeps only the <svg> tag of an icon, so note the markup each one was built from (lib/dom.js svgEl sets it on a <template>)
+  const made = new WeakMap(), create = document.createElement.bind(document);
+  document.createElement = (tag) => {
+    const e = create(tag); if (tag !== "template") return e;
+    return new Proxy(e, { set(o, k, v) { o[k] = v; if (k === "innerHTML" && o.content.firstChild) made.set(o.content.firstChild, String(v)); return true; }, get: (o, k) => o[k] });
+  };
+  t.after(() => { document.createElement = create; });
+  const { createSidebarNav } = await imp("ui/sidebarNav.js"), { icon } = await imp("lib/icons.js");
+  const want = (name) => made.get(icon(name, 20));
+  assert.ok(want("tasks") && want("server") && want("tasks") !== want("server"), "two different drawings");
+  const page = (id, ic) => ({ dest: "srv/home/" + id, href: "#/srv/home/" + id, label: id, icon: ic, sub: "home", title: id + " on home", machine: "home", page: id, badge: null });
+  const n = createSidebarNav({});
+  n.draw({ sessions: [], gate: gate.CTX.publicDesktop, serverNav: [page("a", "tasks"), page("b", "nope"), page("c", ""), page("d", "constructor"), page("e", undefined)] }, { dest: "fleet" });
+  const tiles = n.navEl.querySelectorAll(".nav-item--srv"), drawn = tiles.map((a) => { const svgs = a.querySelectorAll(".nav-ic svg"); assert.equal(svgs.length, 1, "one icon a tile"); return made.get(svgs[0]); });
+  assert.equal(tiles.length, 5);
+  assert.equal(drawn[0], want("tasks"), "the icon the Server named");
+  for (const i of [1, 2, 3, 4]) assert.equal(drawn[i], want("server"), "an unknown, empty or missing name: the server icon (" + tiles[i].getAttribute("aria-label") + ")");
+});

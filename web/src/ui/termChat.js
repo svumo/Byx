@@ -60,6 +60,7 @@ function stepEl(s, o) {
       h("span", { class: "tglyph tglyph--" + (o.state === "failed" ? "error" : o.state), "aria-hidden": "true" }, glyph[o.state]), h("span", { class: "lbl" }, s.script ? "script" : s.name || "tool"), h("span", { class: "tlab" }, label || ""),
       dec ? h("span", { class: "tdec" + (s.result.decision === "denied" ? " tdec--no" : "") }, dec) : null,
       o.lines ? linesEl(o.lines) : null,
+      o.note && o.state === "done" ? h("span", { class: "tact-note" }, o.note) : null,      // what the output itself states: "6 matches" on a search
       h("span", { class: "tact-t", "aria-live": "off" }, o.state === "noresult" ? "No result" : o.state === "stopped" ? "Stopped" : o.state === "running" ? secs(o.time) || "running" : o.time == null ? "" : dur(o.time))));
   const ask = s.name === "AskUserQuestion" ? askView(s) : null;       // Claude's own questions and plan read as text, the raw input stays one click away
   if (ask) d.append(h("div", { class: "task" }, ...ask.map((q) => h("div", { class: "task-q" },
@@ -86,11 +87,12 @@ const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
  * The activity card (lib/activityRows.js): a headline, then one <details> per kind of work. It is updated in place: the card and row nodes stay, a row is painted
  * only when its calls changed, and its items are built when it is first opened, so what the person opened, focused or scrolled stays.
  */
-export function createActivityCard() {
+/** history: the card is drawn for work that was already there (a chat opened again, an earlier turn): rows that failed then stay closed. */
+export function createActivityCard({ history = false } = {}) {
   const head = h("b", { class: "tact-head" }), sub = h("span", { class: "tact-sub" }), side = h("span", { class: "tact-side" }), time = h("span", { class: "tact-t", "aria-live": "off" });      // the log is a live region: a ticking clock must not be read out every second
   const top = h("div", { class: "tact-top" }, h("span", { class: "tact-dot", "aria-hidden": "true" }), head, sub, side, time);
   const el = h("div", { class: "tact" }, top), rows = new Map();
-  let ticking = false;
+  let ticking = false, first = true;
 
   // The open items of one row: one element per call, replaced only when that call changed.
   function fill(rec) {
@@ -140,7 +142,9 @@ export function createActivityCard() {
     else if (row.lines) { clear(rec.count); if (row.failed) rec.count.append(row.tally + " failed · "); rec.count.append(linesEl(row.lines)); }
     else setText(rec.count, row.tally + extra);
     if (rec.built) fill(rec);
-    if (row.failed && !rec.opened) { rec.opened = true; rec.el.open = true; if (!rec.built) { rec.built = true; fill(rec); } }      // a failed row opens by itself, once
+    // A failed row opens by itself once, when its failure arrives while the chat is on screen. In history it stays closed (red, with its count): opening the chat
+    // again must not open rows the person had closed.
+    if (row.failed && !rec.opened) { rec.opened = true; if (!(history && first)) { rec.el.open = true; if (!rec.built) { rec.built = true; fill(rec); } } }
   }
 
   function update(e, { live = false, current = false, doing = null, now = Date.now() } = {}) {
@@ -163,6 +167,7 @@ export function createActivityCard() {
       prev = rec.el;
     }
     for (const [k, rec] of rows) if (!keep.has(k)) { rec.el.remove(); rows.delete(k); }
+    first = false;
   }
   return { el, update, get ticking() { return ticking; } };
 }
@@ -224,6 +229,7 @@ export function createTermLog({ media = mediaSrc } = {}) {
     el,
     /** entries: from buildTimeline. tailEl: node kept last (the "Running on ..." line) or null. live: the chat is running. */
     sync(entries, tailEl, { live = false } = {}) {
+      const fresh = rows.size === 0;      // the first cards of a chat that was just opened: history, as are cards of turns that are over
       const stick = pinned; const keep = new Set(); let prev = null, dirty = false, current = "", turn = entries.length;
       while (turn > 0 && entries[turn - 1].kind !== "user" && entries[turn - 1].kind !== "turn") turn--;      // where this turn begins: a call an earlier one left without a result is not running, even when the chat is
       for (let i = entries.length - 1; i >= 0; i--) { const k = entries[i].kind; if (k === "shots" || k === "note") continue; if (k === "tools") current = entries[i].key; break; }      // the card the chat is working in: nothing came after it
@@ -233,7 +239,7 @@ export function createTermLog({ media = mediaSrc } = {}) {
         let r = rows.get(e.key);
         if (e.kind === "tools") {
           const at = { live: live && i >= turn, current: e.key === current, doing: e.key === current ? doing : null };
-          if (!r) { r = { e, at, card: createActivityCard() }; r.el = r.card.el; r.card.update(e, at); rows.set(e.key, r); dirty = true; }
+          if (!r) { r = { e, at, card: createActivityCard({ history: fresh || !at.live }) }; r.el = r.card.el; r.card.update(e, at); rows.set(e.key, r); dirty = true; }
           else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current || r.at.doing !== at.doing) { r.e = e; r.at = at; r.card.update(e, at); dirty = true; }
           else r.e = e;
         } else if (!r || !sameEntry(r.e, e)) {                    // by identity of the stream objects: no JSON of every tool output on every update

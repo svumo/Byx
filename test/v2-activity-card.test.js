@@ -34,14 +34,50 @@ test("a new step leaves the other row nodes as they are, and open rows and items
   assert.equal(row("read"), read); assert.equal(read.querySelector(".tstep"), item); assert.equal(read.querySelectorAll(".tstep").length, 2);
 });
 
-test("a failed row opens once and stays closed after the person closes it", async (t) => {
+test("a failure that arrives while the chat is on screen opens its row once, and it stays closed after the person closes it", async (t) => {
   const { log, row } = await setup(t);
-  const bad = use("1", "Bash", { command: "npm test" }, { status: "error", result: { text: "boom", isError: true } });
-  log.sync([entry(bad)], null);
-  const run = row("run"); assert.equal(run.open, true); assert.equal(run.querySelectorAll(".tstep").length, 1);
+  const ok = use("0", "Bash", { command: "ls" }), bad = use("1", "Bash", { command: "npm test" }, { status: "error", result: { text: "boom", isError: true } });
+  log.sync([entry(ok)], null, { live: true });
+  assert.equal(row("run").open, undefined, "nothing failed: closed");
+  log.sync([entry(ok, bad)], null, { live: true });
+  const run = row("run"); assert.equal(run.open, true, "the failure arrived on screen"); assert.equal(run.querySelectorAll(".tstep").length, 2);
   toggle(run, false);
-  log.sync([entry(bad, use("2", "Bash", { command: "ls" }))], null);
+  log.sync([entry(ok, bad, use("2", "Bash", { command: "ls" }))], null, { live: true });
   assert.equal(row("run"), run); assert.equal(run.open, false);
+  // a new card that arrives with its failure, in the turn the chat is working on
+  const later = { kind: "tools", key: "tools:9", steps: [use("9", "Read", { file_path: "/w/gone.js" }, { status: "error", result: { text: "no such file", isError: true } })] };
+  log.sync([entry(ok, bad), { kind: "text", key: "x1", text: "hm" }, later], null, { live: true });
+  assert.equal(log.el.querySelectorAll(".tact")[1].querySelector('[data-key="read"]').open, true);
+});
+
+test("history: a failed row of a chat that is opened again stays closed (red, with its count), also one the person had closed, and older cards paged in", async (t) => {
+  const { log, row } = await setup(t);
+  const bad = use("1", "Bash", { command: "npm test" }, { status: "error", result: { text: "boom", isError: true } }), ok = use("2", "Bash", { command: "ls" });
+  const again = () => { log.reset(); log.sync([entry(bad, ok)], null); return row("run"); };
+  for (const live of [false, true]) {
+    log.reset(); log.sync([entry(bad, ok)], null, { live });
+    const run = row("run");
+    assert.notEqual(run.open, true, "closed when the chat opens (live " + live + ")"); assert.equal(run.querySelectorAll(".tstep").length, 0);
+    assert.ok(run.classList.contains("bad"), "still red"); assert.equal(run.querySelector(".tact-count").textContent, "1 of 2");
+    assert.notEqual(again().open, true, "and every time it is opened again");
+  }
+  // an older card loaded later (paging back) is history too
+  const old = { kind: "tools", key: "tools:old", steps: [use("o1", "Read", { file_path: "/w/gone.js" }, { status: "error", result: { text: "no", isError: true } })] };
+  log.sync([old, { kind: "user", key: "u1", text: "next" }, entry(bad, ok)], null, { live: true });
+  assert.notEqual(log.el.querySelectorAll(".tact")[0].querySelector('[data-key="read"]').open, true, "an earlier turn's card");
+  // a failure that arrives in a history card after it was drawn still opens
+  const run = row("run"); log.sync([old, { kind: "user", key: "u1", text: "next" }, entry(bad, ok, use("3", "Read", { file_path: "/w/x.js" }, { status: "error", result: { text: "no", isError: true } }))], null, { live: true });
+  assert.equal(row("read") && log.el.querySelectorAll(".tact")[1].querySelector('[data-key="read"]').open, true, "a new failure on screen opens its own row"); assert.notEqual(run.open, true, "the old one stays as it was");
+});
+
+test("an opened Searched row shows on each search the number of results its output states", async (t) => {
+  const { log, row } = await setup(t);
+  const grep = (id, pattern, text) => use(id, "Grep", { pattern }, { result: { text, isError: false } });
+  log.sync([entry(grep("1", "hidden items", "Found 6 matches\na.js:1"), grep("2", "totalCount", "Found 2 files\na.js"), grep("3", "nothing", "No matches found"))], null);
+  const find = row("find"); toggle(find, true);
+  const items = find.querySelectorAll(".tstep");
+  assert.deepEqual(items.map((d) => { const n = d.querySelector("summary .tact-note"); return n ? n.textContent : null; }), ["6 matches", "2 files", null], "the count the output states, and nothing made up");
+  assert.match((await require("fs").promises.readFile(path.join(__dirname, "..", "web", "src", "chat.css"), "utf8")), /\.tact-note \{/);
 });
 
 test("live times run on one timer that stops when the work ends or the log leaves the page", async (t) => {

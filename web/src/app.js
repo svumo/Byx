@@ -38,7 +38,7 @@ import { createLibrary } from "./ui/library.js";
 import { createClaudeMemory } from "./ui/claudeMemory.js";
 import { openAttachPicker } from "./ui/attachPicker.js";
 import { createTermView } from "./ui/termView.js";
-import { createOutbox } from "./lib/outbox.js";
+import { createOutbox, createOutboxes, outboxGoneNotice } from "./lib/outbox.js";
 import { isTermId, reduceTerms, termRows, viewAccount } from "./lib/termData.js";
 import { terminalPanelData } from "./lib/termPanel.js";
 import { setMentionSource } from "./ui/mention.js";
@@ -233,14 +233,24 @@ export function start(root) {
   const notSent = (key, from, title, why) => toasts.notice({ key: "queue:" + key, from, title: "A queued message was not sent" + (title ? ": " + title : ""), text: why });
   const outbox = createOutbox({ call: (m, ms) => ws.call(m, ms), terms: () => { const st = store.get(); return st.termsLoaded && st.conn === "open" ? st.v2terms || [] : null; },
     onFail: (id, why) => { const t = (store.get().v2terms || []).find((x) => x.id === id); notSent(id, "Queued message", chatName(id) || (t && t.name) || "", why); } });
-  const outboxes = new Map();
-  queuedAny = () => [outbox, ...outboxes.values()].some((x) => x.queue.ids().length > 0);      // a new server version does not reload the page over messages still waiting to be sent
-  const outboxFor = (mid) => {
-    let b = outboxes.get(mid);
-    if (!b) outboxes.set(mid, b = createOutbox({ call: (m, ms) => { const s = sessionOf(mid); return s ? s.ws.call(m, ms) : Promise.resolve({ ok: false, error: "not connected" }); }, terms: () => { const s = sessionOf(mid); return s && s.open() ? s.terms() : null; },
-      onFail: (id, why) => { const s = sessionOf(mid), t = s && s.terms().find((x) => x.id === id), m = machineOf(store.get().machines, mid); notSent(mid + "~" + id, m ? m.name : "Server", (t && t.name) || "", why); } }));
-    return b;
-  };
+  const outboxes = createOutboxes((mid) => createOutbox({ call: (m, ms) => { const s = sessionOf(mid); return s ? s.ws.call(m, ms) : Promise.resolve({ ok: false, error: "not connected" }); }, terms: () => { const s = sessionOf(mid); return s && s.open() ? s.terms() : null; },
+    onFail: (id, why) => { const s = sessionOf(mid), t = s && s.terms().find((x) => x.id === id), m = machineOf(store.get().machines, mid); notSent(mid + "~" + id, m ? m.name : "Server", (t && t.name) || "", why); } }));
+  queuedAny = () => [outbox, ...outboxes.all()].some((x) => x.queue.ids().length > 0);      // a new server version does not reload the page over messages still waiting to be sent
+  const outboxFor = (mid) => outboxes.for(mid);
+  // A terminal list that changed runs its outbox once: a paused or failed queue has no timer, so this is what drops (and says) the queue of a chat that was closed while no view drew.
+  // A Server that was unlinked, or Server switching turned off, takes its outbox with it: its queued messages are dropped and said, and no longer hold a reload back.
+  let boxTerms = null, boxMachines = null; const boxNames = new Map();
+  store.subscribe((st) => {
+    if (st.v2terms !== boxTerms) { boxTerms = st.v2terms; outbox.pump(); }
+    const list = st.switching ? st.machines : [];
+    if (list === boxMachines) return; boxMachines = list;
+    for (const m of list) boxNames.set(m.id, m.name);
+    if (!st.switching || st.machinesLoaded) {
+      const gone = outboxes.keepOnly((mid) => st.switching && !!machineOf(list, mid)).map((g) => { const name = boxNames.get(g.id) || "Server"; boxNames.delete(g.id); return { name, dropped: g.dropped }; });
+      const note = outboxGoneNotice(gone, st.switching); if (note) toasts.notice({ key: "queue-gone", ...note });
+    }
+    for (const b of outboxes.all()) b.pump();
+  });
   function applySwitching() {
     const on = switchingOn({ mode: transportMode(), setting: ls.get(SWITCH_KEY, "") });
     if (on === !!machines) return;

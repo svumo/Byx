@@ -200,7 +200,7 @@ export function createClaudeMemory({ extra = null, layout = null, setLayout = nu
     }
     const shown = notes ? filterNotes(notes, "") : null;
     return h("div", { class: "mm-notes" },
-      h("div", { class: "mm-colh" }, h("b", null, hub ? hubLabel(hub) : "Notes"), notes ? tag(String(notes.length)) : null,
+      h("div", { class: "mm-colh mm-colh--hub" }, h("b", null, hub ? hubLabel(hub) : "Notes"), notes ? tag(String(notes.length)) : null,
         colourPath(hub) ? h("button", { class: "mm-colour", type: "button", title: "Project colour", "aria-label": "Colour of " + hub.title, onClick: (e) => colourMenu(e.currentTarget, hub) }, h("i", { class: "mm-sq", "aria-hidden": "true", style: { background: hubColour(hub) } }), "Colour") : null,
         h("span", { class: "grow" }),
         hub ? h("button", { class: "btn sm", type: "button", onClick: () => guarded(() => { adding = true; note = null; err = ""; info = ""; draw(); }) }, "New note") : null),

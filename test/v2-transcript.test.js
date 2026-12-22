@@ -226,3 +226,21 @@ test("facts: a chat read line by line as it grows gives the same items as one re
   assert.deepEqual(live.items(), read(all).items());
   assert.deepEqual(block(live, "repl_1").lines, { add: 1, del: 0 }); assert.equal(block(live, "repl_1").scriptId, "s1");
 });
+
+test("clampInput: an input too large to send keeps the file it is about, so every reader's call still names its file (and a card counts that file once)", async () => {
+  const big = "x".repeat(30000);
+  for (const key of ["file_path", "path", "notebook_path"]) {
+    const c = T.clampInput({ [key]: "/w/big.js", content: big, old_string: "short", replace_all: true });
+    assert.equal(c.truncated, true); assert.equal(c.input[key], "/w/big.js", key + " is kept");
+    assert.equal(typeof c.input.preview, "string"); assert.deepEqual(Object.keys(c.input).sort(), [key, "preview"].sort(), "nothing else: half an edit would draw as a wrong diff");
+    assert.ok(JSON.stringify(c.input).length < 3200);
+  }
+  assert.deepEqual(Object.keys(T.clampInput({ file_path: "p".repeat(5000), content: big }).input), ["preview"], "a path that is itself huge is not a path");
+  assert.deepEqual(Object.keys(T.clampInput({ file_path: { a: 1 }, path: 7, content: big }).input), ["preview"], "only text");
+  // the same file edited twice, one of them with a huge input: one file on the card
+  const { activityCard } = await import(require("url").pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "activityRows.js")).href);
+  const step = (id, input) => ({ type: "tool_use", id, name: "Write", input: T.clampInput(input).input, label: "", status: "done", result: { text: "ok", isError: false } });
+  const card = activityCard([step("a", { file_path: "/w/big.js", content: "small" }), step("b", { file_path: "/w/big.js", content: big })], { now: 1 });
+  const row = card.rows.find((r) => r.kind === "edit");
+  assert.equal(row.count, 1, "one file"); assert.equal(row.tally, "1 file"); assert.equal(row.names, "big.js"); assert.equal(card.sub, "1 file changed");
+});
