@@ -104,7 +104,7 @@ async function ghRig(t, { feed = "1.5.0", release = true } = {}) {
   const spawn = (cmd, args) => {
     calls.push([cmd, ...args].join(" "));
     const [, verb, tag] = args, dir = args[args.indexOf("--dir") + 1];
-    if (verb === "view" && tag === "v2.0.0") return release ? ok('{"isDraft":true}') : no("release not found");
+    if (verb === "view" && tag === "v2.0.0") return release ? ok(JSON.stringify({ isDraft: true, assets: fs.readdirSync(b.out).filter((n) => n !== "latest.json").map((name) => ({ name })) })) : no("release not found");
     if (verb === "view") return feed === "broken" ? no("HTTP 502") : feed === null ? no("release not found") : ok(JSON.stringify({ assets: [{ name: "latest.json" }] }));
     if (verb === "download" && tag === "v2.0.0") { for (const n of fs.readdirSync(b.out)) if (n !== "latest.json") fs.copyFileSync(path.join(b.out, n), path.join(dir, n)); return ok(); }
     if (verb === "download") { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, "latest.json"), uploaded || JSON.stringify({ version: feed })); return ok(); }
@@ -153,6 +153,156 @@ test("promote refuses a version that is not newer, an unreadable feed, a release
     assert.equal(x.code, 1, String(why));
     assert.match(x.err, why);
     assert.ok(!r.calls.some((c) => / release (edit|upload|create) /.test(c)), "nothing was published: " + r.calls.join("; "));
+  }
+});
+
+// ---- the draft without macOS (GitHub's macOS runners drop jobs): made from Windows and Linux, completed by a re-run, never promoted before that
+const MAC_FILES = [APP, APP + ".sig", DMG], REST = [SETUP, SETUP + ".sig", DEB, DEB + ".sig", RPM, RPM + ".sig", BYX_SETUP];
+/** A fake GitHub that keeps one release: create, view, upload --clobber, download [--pattern], edit. */
+function fakeRelease() {
+  const calls = [], state = { exists: false, isDraft: false, notes: null, assets: {} };
+  const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" }), no = (stderr) => ({ status: 1, stdout: "", stderr });
+  const opt = (args, k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
+  const filesOf = (args) => args.filter((a) => path.isAbsolute(a) && fs.existsSync(a) && fs.statSync(a).isFile());
+  const spawn = (cmd, args) => {
+    calls.push([cmd, ...args].join(" "));
+    const [, verb, tag] = args;
+    if (tag !== "v2.0.0") return verb === "view" ? ok(JSON.stringify({ assets: [{ name: "latest.json" }] })) : verb === "download" ? (fs.mkdirSync(opt(args, "--dir"), { recursive: true }), fs.writeFileSync(path.join(opt(args, "--dir"), "latest.json"), '{"version":"1.5.0"}'), ok()) : ok();
+    if (verb === "view") return state.exists ? ok(JSON.stringify({ isDraft: state.isDraft, assets: Object.keys(state.assets).map((name) => ({ name })) })) : no("release not found");
+    if (verb === "create") { Object.assign(state, { exists: true, isDraft: args.includes("--draft"), notes: opt(args, "--notes") }); for (const f of filesOf(args)) state.assets[path.basename(f)] = fs.readFileSync(f); return ok(); }
+    if (verb === "upload") { for (const f of filesOf(args)) { if (state.assets[path.basename(f)] && !args.includes("--clobber")) return no("asset exists"); state.assets[path.basename(f)] = fs.readFileSync(f); } return ok(); }
+    if (verb === "download") { const p = opt(args, "--pattern"), dir = opt(args, "--dir"); fs.mkdirSync(dir, { recursive: true }); for (const [n, bytes] of Object.entries(state.assets)) if (!p || p === n) fs.writeFileSync(path.join(dir, n), bytes); return ok(); }
+    if (verb === "edit") { if (args.includes("--notes")) state.notes = opt(args, "--notes"); if (args.includes("--draft=false")) state.isDraft = false; return ok(); }
+    return ok();
+  };
+  return { calls, state, spawn };
+}
+const withoutMacJob = (b) => fs.rmSync(path.join(b.inDir, "build-macos"), { recursive: true });
+
+test("collect --mac-optional: with no macOS file at all it writes Windows and Linux with their SHA256SUMS and no latest.json; anything else missing still stops it", async (t) => {
+  const b = built(t); const macDir = path.join(b.d, "mac-later"); fs.cpSync(path.join(b.inDir, "build-macos"), macDir, { recursive: true }); withoutMacJob(b);
+  const strict = await cli(["collect", "--in", b.inDir, "--out", b.out, "--version", V], { conf: b.conf });
+  assert.equal(strict.code, 1, "without the option a missing macOS build stops collect, as before (promote relies on it)");
+  assert.match(strict.err, /missing .*aarch64/);
+  assert.ok(!fs.existsSync(b.out));
+  const r = await cli(["collect", "--in", b.inDir, "--out", b.out, "--version", V, "--mac-optional"], { conf: b.conf });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.log, /Mac files are still building/);
+  assert.deepEqual(fs.readdirSync(b.out).sort(), [...REST, "SHA256SUMS"].sort());
+  assert.equal(fs.readFileSync(path.join(b.out, "SHA256SUMS"), "utf8"), L.sha256sums(Object.fromEntries([SETUP, SETUP + ".sig", DEB, DEB + ".sig", RPM, RPM + ".sig", BYX_SETUP].map((n) => [n, fs.readFileSync(path.join(b.out, n))]))));
+  // a part of the macOS files, or a Windows or Linux file missing, is an error with the option too
+  for (const [spoil, why] of [
+    [(x) => fs.rmSync(path.join(x.inDir, "build-macos", DMG)), /missing .*aarch64\.dmg/],
+    [(x) => { withoutMacJob(x); fs.rmSync(path.join(x.inDir, "build-linux", RPM)); }, /missing .*rpm/],
+    [(x) => { withoutMacJob(x); fs.rmSync(path.join(x.inDir, "build-windows"), { recursive: true }); }, /missing .*setup\.exe/],
+    [(x) => fs.rmSync(x.inDir, { recursive: true }), /missing /],
+  ]) {
+    const x = built(t); spoil(x);
+    const y = await cli(["collect", "--in", x.inDir, "--out", x.out, "--version", V, "--mac-optional"], { conf: x.conf });
+    assert.equal(y.code, 1, String(why)); assert.match(y.err, why); assert.ok(!fs.existsSync(x.out));
+  }
+});
+
+test("collect --mac-optional with all three builds writes what collect writes without it", async (t) => {
+  const b = built(t), plain = path.join(b.d, "plain");
+  assert.equal((await cli(["collect", "--in", b.inDir, "--out", plain, "--version", V], { conf: b.conf })).code, 0);
+  const r = await cli(["collect", "--in", b.inDir, "--out", b.out, "--version", V, "--mac-optional"], { conf: b.conf });
+  assert.equal(r.code, 0, r.err);
+  assert.doesNotMatch(r.log, /still building/);
+  assert.deepEqual(fs.readdirSync(b.out).sort(), fs.readdirSync(plain).sort());
+  for (const n of fs.readdirSync(plain)) {
+    if (n !== "latest.json") { assert.ok(fs.readFileSync(path.join(b.out, n)).equals(fs.readFileSync(path.join(plain, n))), n); continue; }
+    const [m1, m2] = [plain, b.out].map((d) => ({ ...JSON.parse(fs.readFileSync(path.join(d, n), "utf8")), pub_date: "" }));
+    assert.deepEqual(m2, m1);
+  }
+});
+
+test("draft without macOS: made from Windows and Linux, says so in its notes, and cannot be promoted", async (t) => {
+  const b = built(t), gh = fakeRelease(); withoutMacJob(b);
+  assert.equal((await cli(["collect", "--in", b.inDir, "--out", b.out, "--version", V, "--mac-optional"], { conf: b.conf })).code, 0);
+  const d = await cli(["draft", "--out", b.out, "--version", V], { conf: b.conf, spawn: gh.spawn });
+  assert.equal(d.code, 0, d.err);
+  assert.match(d.log, /WITHOUT the macOS files/);
+  assert.ok(gh.calls.some((c) => c.startsWith("gh release create v2.0.0 --repo svumo/Byx --draft --verify-tag")));
+  assert.deepEqual(Object.keys(gh.state.assets).sort(), [...REST, "SHA256SUMS"].sort());
+  assert.equal(gh.state.isDraft, true);
+  assert.match(gh.state.notes, /^Byx Desktop 2\.0\.0\.\n\nMac files are still building: /);
+  assert.equal(CI.MAC_PENDING, "Mac files are still building");
+  // the same step again with macOS still missing: fine, and nothing changes
+  const n = gh.calls.length, again = await cli(["draft", "--out", b.out, "--version", V], { conf: b.conf, spawn: gh.spawn });
+  assert.equal(again.code, 0, again.err);
+  assert.match(again.log, /still has no macOS files/);
+  assert.ok(!gh.calls.slice(n).some((c) => / release (create|upload|edit) /.test(c)));
+  // promote refuses it by name, before anything is downloaded or published
+  const m = gh.calls.length, p = await cli(["promote", "--version", V], { conf: b.conf, spawn: gh.spawn });
+  assert.equal(p.code, 1);
+  assert.match(p.err, /promote refused: the v2\.0\.0 release has no macOS files \(.*aarch64\.app\.tar\.gz.*aarch64\.dmg\)/);
+  assert.ok(!gh.calls.slice(m).some((c) => / release (edit|upload|create|download) /.test(c)), gh.calls.slice(m).join("; "));
+  assert.equal(gh.state.isDraft, true);
+});
+
+test("draft: a re-run with the macOS build adds its files to the same draft and writes SHA256SUMS again; the result is the first-time draft, and it promotes", async (t) => {
+  const b = built(t), gh = fakeRelease(), first = fakeRelease(), later = path.join(b.d, "mac-later"), out1 = path.join(b.d, "out1"), full = path.join(b.d, "full");
+  // what a run with all three builds makes the first time
+  assert.equal((await cli(["collect", "--in", b.inDir, "--out", full, "--version", V, "--mac-optional"], { conf: b.conf })).code, 0);
+  assert.equal((await cli(["draft", "--out", full, "--version", V], { conf: b.conf, spawn: first.spawn })).code, 0);
+  assert.doesNotMatch(first.state.notes, /still building/);
+  assert.equal(first.state.notes, "Byx Desktop 2.0.0.\n\nWindows is unsigned: SmartScreen will warn (More info, then Run anyway). macOS is Apple Silicon only and ad-hoc signed. SHA256SUMS lists every file; the .sig files are the update signatures.", "the notes of a complete draft are unchanged");
+  assert.deepEqual(Object.keys(first.state.assets).sort(), [...REST, ...MAC_FILES, "SHA256SUMS"].sort());
+  // attempt 1: no macOS build
+  fs.renameSync(path.join(b.inDir, "build-macos"), later);
+  assert.equal((await cli(["collect", "--in", b.inDir, "--out", out1, "--version", V, "--mac-optional"], { conf: b.conf })).code, 0);
+  assert.equal((await cli(["draft", "--out", out1, "--version", V], { conf: b.conf, spawn: gh.spawn })).code, 0);
+  // attempt 2 (re-run failed jobs): the macOS build is there, the Windows and Linux ones are the same files
+  fs.renameSync(later, path.join(b.inDir, "build-macos"));
+  assert.equal((await cli(["collect", "--in", b.inDir, "--out", b.out, "--version", V, "--mac-optional"], { conf: b.conf })).code, 0);
+  const n = gh.calls.length, d = await cli(["draft", "--out", b.out, "--version", V], { conf: b.conf, spawn: gh.spawn });
+  assert.equal(d.code, 0, d.err);
+  assert.match(d.log, /macOS files were added to the draft release v2\.0\.0/);
+  const made = gh.calls.slice(n);
+  assert.ok(!made.some((c) => c.includes("release create")), "the same draft, not a new release");
+  const up = made.filter((c) => c.startsWith("gh release upload v2.0.0"));
+  assert.equal(up.length, 2);
+  for (const f of MAC_FILES) assert.ok(up[0].includes(path.join(b.out, f)), f);
+  assert.ok(up[1].includes(path.join(b.out, "SHA256SUMS")) && up.every((c) => c.endsWith("--clobber")), "SHA256SUMS replaced, last");
+  assert.equal(gh.state.isDraft, true);
+  assert.equal(gh.state.notes, first.state.notes);
+  assert.deepEqual(Object.keys(gh.state.assets).sort(), Object.keys(first.state.assets).sort());
+  for (const k of Object.keys(first.state.assets)) assert.ok(gh.state.assets[k].equals(first.state.assets[k]), k + " is byte for byte the first-time file");
+  // complete now: the step run once more refuses, as for any existing release
+  const once = await cli(["draft", "--out", b.out, "--version", V], { conf: b.conf, spawn: gh.spawn });
+  assert.equal(once.code, 1); assert.match(once.err, /already has a release/);
+  // and it promotes
+  const p = await cli(["promote", "--version", V], { conf: b.conf, spawn: gh.spawn });
+  assert.equal(p.code, 0, p.err);
+  assert.equal(gh.state.isDraft, false);
+});
+
+test("draft: macOS files are not added over other Windows or Linux files, to a published release, or to a release that is not this draft", async (t) => {
+  // another build's Windows installer in the draft
+  const b = built(t), gh = fakeRelease(), later = path.join(b.d, "mac-later"), out1 = path.join(b.d, "out1");
+  fs.renameSync(path.join(b.inDir, "build-macos"), later);
+  assert.equal((await cli(["collect", "--in", b.inDir, "--out", out1, "--version", V, "--mac-optional"], { conf: b.conf })).code, 0);
+  assert.equal((await cli(["draft", "--out", out1, "--version", V], { conf: b.conf, spawn: gh.spawn })).code, 0);
+  fs.renameSync(later, path.join(b.inDir, "build-macos"));
+  const other = crypto.randomBytes(700); fs.writeFileSync(path.join(b.inDir, "build-windows", SETUP), other); fs.writeFileSync(path.join(b.inDir, "build-windows", SETUP + ".sig"), b.k.sign(other, V));
+  assert.equal((await cli(["collect", "--in", b.inDir, "--out", b.out, "--version", V, "--mac-optional"], { conf: b.conf })).code, 0);
+  const n = gh.calls.length, x = await cli(["draft", "--out", b.out, "--version", V], { conf: b.conf, spawn: gh.spawn });
+  assert.equal(x.code, 1);
+  assert.match(x.err, /draft's files are not the ones of this build \(.*x64-setup\.exe/);
+  assert.ok(!gh.calls.slice(n).some((c) => / release (create|upload|edit) /.test(c)));
+  // published, or a draft that lacks a Windows or Linux file: refused as any existing release
+  for (const spoil of [(s) => { s.isDraft = false; }, (s) => { delete s.assets[RPM]; }]) {
+    const c = built(t), g = fakeRelease(), mac = path.join(c.d, "mac-later"), o1 = path.join(c.d, "out1");
+    fs.renameSync(path.join(c.inDir, "build-macos"), mac);
+    assert.equal((await cli(["collect", "--in", c.inDir, "--out", o1, "--version", V, "--mac-optional"], { conf: c.conf })).code, 0);
+    assert.equal((await cli(["draft", "--out", o1, "--version", V], { conf: c.conf, spawn: g.spawn })).code, 0);
+    spoil(g.state);
+    fs.renameSync(mac, path.join(c.inDir, "build-macos"));
+    assert.equal((await cli(["collect", "--in", c.inDir, "--out", c.out, "--version", V, "--mac-optional"], { conf: c.conf })).code, 0);
+    const k = g.calls.length, y = await cli(["draft", "--out", c.out, "--version", V], { conf: c.conf, spawn: g.spawn });
+    assert.equal(y.code, 1); assert.match(y.err, /already has a release/);
+    assert.ok(!g.calls.slice(k).some((q) => / release (create|upload|edit) /.test(q)));
   }
 });
 
@@ -208,6 +358,11 @@ test("release.yml: only the publish and promote jobs may write; promote runs onl
   const jobs = Object.fromEntries(yml.slice(yml.indexOf("\njobs:\n") + 7).split(/^(?=  [a-z][\w-]*:$)/m).filter(Boolean).map((j) => [j.trim().split(":")[0], j]));
   assert.deepEqual(Object.keys(jobs), ["build", "publish", "promote"]);
   assert.deepEqual(Object.keys(jobs).filter((k) => /contents: write/.test(jobs[k])), ["publish", "promote"]);
+  // the draft does not wait for macOS: publish also runs after a failed or dropped build (never after a cancelled run), and only it may leave macOS out
+  assert.match(jobs.publish, /\n    if: \$\{\{ !cancelled\(\) && github\.event_name == 'push' \}\}\n    needs: build\n/);
+  assert.match(jobs.publish, /ci\.js collect [^\n]*--mac-optional/);
+  assert.doesNotMatch(jobs.promote, /mac-optional/);
+  assert.match(jobs.build, /fail-fast: false/);
   assert.match(jobs.promote, /if: github\.event_name == 'workflow_dispatch'/);
   for (const k of ["build", "publish"]) assert.match(jobs[k], /if: github\.event_name == 'push'|needs: build/);
   assert.doesNotMatch(yml, /echo[^\n]*(secrets\.|TAURI_SIGNING)/, "no secret is echoed");
@@ -224,4 +379,22 @@ test("stage windows: the NSIS installer and its .sig, and Byx Setup from target/
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(fs.readdirSync(w).sort(), [BYX_SETUP, SETUP, SETUP + ".sig"].sort());
   assert.equal(fs.readFileSync(path.join(w, BYX_SETUP), "utf8"), "setup");
+});
+
+test("draft: a draft that lost its SHA256SUMS half way through a re-run is made whole from a full build, and still refused without the macOS files", async (t) => {
+  const c = built(t), g = fakeRelease(), mac = path.join(c.d, "mac-later"), o1 = path.join(c.d, "out1");
+  fs.renameSync(path.join(c.inDir, "build-macos"), mac);
+  assert.equal((await cli(["collect", "--in", c.inDir, "--out", o1, "--version", V, "--mac-optional"], { conf: c.conf })).code, 0);
+  assert.equal((await cli(["draft", "--out", o1, "--version", V], { conf: c.conf, spawn: g.spawn })).code, 0);
+  delete g.state.assets.SHA256SUMS;
+  const k = g.calls.length, no = await cli(["draft", "--out", o1, "--version", V], { conf: c.conf, spawn: g.spawn });
+  assert.equal(no.code, 1); assert.match(no.err, /already has a release/);
+  assert.ok(!g.calls.slice(k).some((q) => / release (create|upload|edit) /.test(q)));
+  fs.renameSync(mac, path.join(c.inDir, "build-macos"));
+  assert.equal((await cli(["collect", "--in", c.inDir, "--out", c.out, "--version", V, "--mac-optional"], { conf: c.conf })).code, 0);
+  const y = await cli(["draft", "--out", c.out, "--version", V], { conf: c.conf, spawn: g.spawn });
+  assert.equal(y.code, 0, y.err);
+  assert.ok(Object.keys(g.state.assets).includes("SHA256SUMS") && Object.keys(g.state.assets).includes(DMG));
+  assert.equal(g.state.isDraft, true);
+  assert.equal((await cli(["promote", "--version", V], { conf: c.conf, spawn: g.spawn })).code, 0, "and it promotes");
 });

@@ -1,5 +1,7 @@
 # Byx Desktop's hosted release (desktop/RELEASING.md, "Hosted release"; the checks live in scripts/release/ci.js).
 #   A pushed tag v*: build the installers and make a DRAFT release. The update feed is not touched.
+#     GitHub's macOS runners run short: a job that gets none is cancelled after 15 min with no step run. So the draft does not wait for macOS: without
+#     its files it is made from Windows and Linux and says so; "Re-run failed jobs" on the same run builds macOS again and adds its files to that draft.
 #   Run by hand (workflow_dispatch) with a version, after the smoke test: promote it (publish the draft, upload latest.json to desktop-updates).
 name: release
 
@@ -99,7 +101,9 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push'
+    # also when a build failed or got no runner: the draft step sorts out what is there (all three, or Windows and Linux without macOS; anything
+    # else stops it). Not when the run itself was cancelled.
+    if: ${{ !cancelled() && github.event_name == 'push' }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -115,8 +119,8 @@ jobs:
         with:
           pattern: build-*
           path: downloaded
-      - run: node scripts/release/ci.js collect --in downloaded --out release-out --version "${GITHUB_REF_NAME#v}"
-      - name: make the draft release
+      - run: node scripts/release/ci.js collect --in downloaded --out release-out --version "${GITHUB_REF_NAME#v}" --mac-optional
+      - name: make the draft release (or add the macOS files to the one this run made without them)
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release/ci.js draft --out release-out --version "${GITHUB_REF_NAME#v}"
