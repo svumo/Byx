@@ -145,6 +145,17 @@ test("macOS, real: a session file with this machine's lstart text for a live pro
   assert.equal(createOutside({ profiles: [{ account: "work", dir: home }] }).list({ fresh: true }).length, 0, "an older session's file for a pid now used by a later process: stale");
 });
 
+// The test after this one skips when the reader has no reading (a slow machine). This one keeps that skip honest: a reader that is broken, not slow, fails here.
+test("the creation-time reader of this machine has a reading for a live process when it is given time (Windows: 60 s instead of the app's 8 s)", { skip: !["win32", "linux", "darwin"].includes(process.platform) }, async () => {
+  const reader = process.platform === "win32" ? require("../src/platform/win32.ts").startTimeReader(60000) : PLAT.procStartTime;
+  const want = process.platform === "win32" ? /^\d{15,20}$/ : /^\d{1,20}$/;
+  const now = reader.sync(process.pid); assert.match(String(now), want, "sync: digits for this very process");
+  assert.match(String(reader.sync(process.ppid)), want, "sync: the parent too (the pid the next test uses)");
+  assert.equal(await reader.async(process.pid), now, "async reads the same value");
+  assert.equal(sameProcess(now, reader.sync(process.pid), reader.tolerance, reader), true, "two readings of one process are the same process");
+  if (process.platform === "win32") { const ms = Number((BigInt(now) - 116444736000000000n) / 10000n); assert.ok(ms > Date.now() - 86400000 && ms <= Date.now() + 5000, "a FILETIME of today: " + now); }
+});
+
 test("on this machine a real running process matches its own creation time (Windows, Linux, macOS) and is trusted elsewhere", (t) => {
   const home = tmp(), d = path.join(home, "sessions"); fs.mkdirSync(d);
   const o = createOutside({ profiles: [{ account: "work", dir: home }] });

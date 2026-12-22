@@ -5,7 +5,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Fixed
-- Queued messages: a chat that shows as idle after an old permission request was passed over now sends its queued messages. Before, they could wait for good.
+- Queued messages: when a message waits because the terminal still has an open question that the chat shows no card for, the queue says "Sent once the open question is answered. Check the Terminal tab." instead of "Sent when Claude finishes".
 - Queued messages: when a chat is closed while its queue is paused or waiting on Retry, the queue is dropped with a notice straight away, also when no chat is on screen.
 - Byx Desktop: unlinking a server, or turning server switching off, drops the messages still queued for its chats and says so in a notice. Before, they stayed queued unseen and kept the page from reloading on a new version.
 - Memory: the number of search results stays visible in a narrow notes column. Only a project's note count is hidden there.

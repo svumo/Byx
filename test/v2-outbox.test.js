@@ -65,16 +65,6 @@ test("outbox: a chat that was closed, or whose id now names another chat, gets n
   assert.equal(s.box.queue.size("t5"), 0); assert.match(s.failed[1][1], /its 2 messages/, "a removed chat's queue is said, not dropped silently"); assert.equal(s.sent.length, 0);
 });
 
-test("outbox: the pump goes by the status a view gives for a chat it has open, and by the terminal's own when no view has it", async () => {
-  const s = await make(); s.list[0].status = "needs_you"; let open = "";
-  s.box.status((id) => (id === open ? "idle" : null));
-  s.box.queue.add("t1", { text: "a" }); s.box.arm();
-  await s.tick(); assert.deepEqual(s.sent, [], "no view has it: needs_you holds the queue");
-  open = "t1"; await s.tick(); assert.deepEqual(s.sent, [["t1", "a"]], "the view draws it idle (a stale permission card): sent");
-  s.box.status(() => { throw new Error("broken view"); }); s.list[1].status = "running"; s.box.queue.add("t2", { text: "b" }); s.box.arm(); await s.tick();
-  assert.equal(s.sent.length, 1, "a view that cannot say changes nothing");
-});
-
 test("outbox: a paused or failed queue (no timer) is dropped with a notice by one pump() once its chat is closed, and app.js pumps when a terminal list changes", async () => {
   for (const how of ["paused", "failed"]) {
     const s = await make(); s.list[0].status = "idle";
@@ -93,7 +83,7 @@ test("outbox: a paused or failed queue (no timer) is dropped with a notice by on
 });
 
 test("outboxes: a Server that is unlinked loses its outbox: its queue is dropped and counted, its timer stops, and nothing of it is left waiting", async () => {
-  const { createOutbox, createOutboxes, outboxGoneText } = await imp("lib/outbox.js");
+  const { createOutbox, createOutboxes, outboxGoneNotice } = await imp("lib/outbox.js");
   const timers = new Set(), sent = [], lists = { home: [{ id: "t1", status: "running" }], lab: [{ id: "t1", status: "running" }] };
   const boxes = createOutboxes((mid) => createOutbox({ terms: () => lists[mid], call: async (m) => { sent.push([mid, m.id, m.text]); return { type: "v2_term_ack" }; }, setTimer: (fn) => { timers.add(fn); return fn; }, clearTimer: (x) => { timers.delete(x); } }));
   const any = () => boxes.all().some((b) => b.queue.ids().length > 0);
@@ -107,9 +97,14 @@ test("outboxes: a Server that is unlinked loses its outbox: its queue is dropped
   assert.deepEqual(boxes.keepOnly(() => false), [{ id: "lab", dropped: 1 }], "Server switching off: every one"); assert.equal(timers.size, 0); assert.equal(any(), false, "a new version may reload the page again");
   assert.deepEqual(boxes.keepOnly(() => false), []);
   assert.notEqual(boxes.for("home"), home, "linked again: a new, empty outbox"); assert.equal(boxes.keepOnly(() => false)[0].dropped, 0, "an empty one goes without a notice");
-  assert.match(outboxGoneText(1, true), /^It was dropped: this Server is no longer linked\.$/); assert.match(outboxGoneText(3, false), /^They were dropped: Server switching was turned off\.$/);
+  // one notice for all of them (the corner keeps two): the total and the names
+  assert.equal(outboxGoneNotice([{ name: "home", dropped: 0 }], true), null, "nothing dropped: no notice");
+  assert.deepEqual(outboxGoneNotice([{ name: "home", dropped: 1 }, { name: "lab", dropped: 0 }], true), { from: "home", title: "A queued message was not sent", text: "It was dropped: this Server is no longer linked." });
+  assert.deepEqual(outboxGoneNotice([{ name: "home", dropped: 2 }, { name: "lab", dropped: 1 }, { name: "nas", dropped: 3 }, { name: "idle", dropped: 0 }], false),
+    { from: "3 Servers", title: "6 queued messages were not sent", text: "They were dropped: Server switching was turned off (home, lab, nas)." });
+  assert.match(outboxGoneNotice([{ name: "home", dropped: 2 }, { name: "lab", dropped: 1 }], true).text, /these Servers are no longer linked: home, lab\.$/);
   const src = require("fs").readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
-  assert.match(src, /outboxes\.keepOnly\(\(mid\) => st\.switching && !!machineOf\(list, mid\)\)/); assert.match(src, /if \(g\.dropped\) toasts\.notice\(/);
+  assert.match(src, /outboxes\.keepOnly\(\(mid\) => st\.switching && !!machineOf\(list, mid\)\)/); assert.match(src, /const note = outboxGoneNotice\(gone, st\.switching\); if \(note\) toasts\.notice\(\{ key: "queue-gone", \.\.\.note \}\)/, "one notice, one key");
 });
 
 // ---- through the real chat view (ui/termView.js) in mini-dom
@@ -172,17 +167,23 @@ test("chat view + outbox: a send that fails reaches onFail when the chat is not 
   assert.equal(s.sent.length, 3, "one try each time, no retry loop");
 });
 
-test("chat view + outbox: a permission card the transcript has gone past (turn_end after it) does not hold the queue: the view shows idle and the message is sent", async (t) => {
+test("chat view + outbox: while the server says the chat waits for an answer nothing is sent, and the queue says why, also when the chat shows no card for it", async (t) => {
+  // the server takes no message while it reports needs_you (it answers "busy"), so the outbox goes by that status even when the view has dropped a stale card
   const s = await withView(t); s.list = [term("t1", "needs_you", { needs: { kind: "permission", at: 100, via: "hook", tool: "Bash" } }), term("t2", "idle")];
-  s.show("t1"); s.box.queue.add("t1", { text: "go on" }); s.box.arm(); await s.tick();
-  assert.deepEqual(s.sent, [], "no transcript yet: the terminal's own status (needs_you) holds it");
+  s.show("t1"); s.box.queue.add("t1", { text: "go on" }); s.box.arm();
   s.bus.emit("v2_term_snapshot", { id: "t1", items: [{ id: "i1", n: 1, type: "message", role: "assistant", at: 150, blocks: [{ type: "text", text: "Done." }] }, { id: "i2", n: 2, type: "turn_end", at: 200 }], truncatedBefore: 0, stats: null });
-  assert.equal(s.view.el.querySelector(".tneeds-host").textContent, "", "no permission card: the chat reads idle");
-  await s.tick();
-  assert.deepEqual(s.sent, [["t1", "go on"]], "the outbox goes by what the view shows");
-  // a card that is still open holds it, on screen too
+  await s.tick(); await s.tick();
+  assert.equal(s.view.el.querySelector(".tneeds-host").textContent, "", "the transcript has gone past the request: no card");
+  assert.deepEqual(s.sent, [], "not sent, and not tried over and over");
+  const hint = () => s.view.el.querySelector(".tqueue-t").textContent;
+  assert.equal(hint(), "Sent once the open question is answered. Check the Terminal tab."); assert.doesNotMatch(hint(), /finishes/);
+  s.list = [term("t1", "idle"), s.list[1]]; s.show("t1"); await s.tick();
+  assert.deepEqual(s.sent, [["t1", "go on"]], "the server's question is over: sent");
+  // a card that is still open: the usual words
   const u = await withView(t); u.list = [term("t1", "needs_you", { needs: { kind: "permission", at: 300, via: "hook", tool: "Bash" } }), term("t2", "idle")];
   u.show("t1"); u.bus.emit("v2_term_snapshot", { id: "t1", items: [{ id: "i1", n: 1, type: "turn_end", at: 200 }], truncatedBefore: 0, stats: null });
-  u.box.queue.add("t1", { text: "wait" }); u.box.arm(); await u.tick(); await u.tick();
-  assert.deepEqual(u.sent, [], "a live permission request still holds the queue");
+  u.box.queue.add("t1", { text: "wait" }); u.box.arm(); await u.tick(); u.show("t1");
+  assert.deepEqual(u.sent, []); assert.equal(u.view.el.querySelector(".tqueue-t").textContent, "Waiting for your answer above.");
+  const { queueHint } = await imp("lib/termQueue.js");
+  assert.match(queueHint({ status: "idle" }), /Sent when Claude finishes/); assert.match(queueHint({ status: "idle", waits: true, paused: true }), /Paused/, "a pause or an error is said first");
 });

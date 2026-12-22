@@ -56,10 +56,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
       const seen = tab === "chat" && el.isConnected && !el.closest("[hidden]");      // on its Terminal tab, or behind a split window's Files tab: the app's notice says it instead
       if (seen && e.type === "failed") flash("err", "A queued message was not sent: " + e.why); else if (seen && e.type === "busy" && e.why) flash("err", e.why);
       draw(getState()); return seen;
-    });
-      // the queue goes by the status this view draws once it has the transcript (summary(): a stale permission card is dropped), so a chat shown as idle sends
-      b.status((id) => { if (id !== curId || !doc.loaded || b !== box()) return null; const s = summary(); return s ? s.status : null; });
-    }
+    }); }
     return b;
   };
   let doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" };
@@ -205,7 +202,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     wheelAt = now; doZoom(a);
   }, { capture: true, passive: false });
 
-  const ctx = viewContext({ ws, getState, nav, narrow, phone, readOnly, accounts, compact, outbox: box, get queue() { return box().queue; }, who, summary, changed, flash, call, errText, setTab,
+  const ctx = viewContext({ ws, getState, nav, narrow, phone, readOnly, accounts, compact, outbox: box, get queue() { return box().queue; }, who, summary, rawStatus: () => ((getState().v2terms || []).find((t) => t.id === curId) || {}).status || "", changed, flash, call, errText, setTab,
     planFb: () => planFb, setPlanFb: (x) => { planFb = x; draw(getState()); if (x) composer.focus(); },
     zoomLevel: () => zoom[zoomTab()], zoomTab, doZoom,
     id: () => curId, tab: () => tab, doc: () => doc, lastErr: () => lastErr, redraw: () => draw(getState()), drawQueue: () => followUps.draw() });

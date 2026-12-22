@@ -38,7 +38,7 @@ import { createLibrary } from "./ui/library.js";
 import { createClaudeMemory } from "./ui/claudeMemory.js";
 import { openAttachPicker } from "./ui/attachPicker.js";
 import { createTermView } from "./ui/termView.js";
-import { createOutbox, createOutboxes, outboxGoneText } from "./lib/outbox.js";
+import { createOutbox, createOutboxes, outboxGoneNotice } from "./lib/outbox.js";
 import { isTermId, reduceTerms, termRows, viewAccount } from "./lib/termData.js";
 import { terminalPanelData } from "./lib/termPanel.js";
 import { setMentionSource } from "./ui/mention.js";
@@ -245,9 +245,9 @@ export function start(root) {
     const list = st.switching ? st.machines : [];
     if (list === boxMachines) return; boxMachines = list;
     for (const m of list) boxNames.set(m.id, m.name);
-    if (!st.switching || st.machinesLoaded) for (const g of outboxes.keepOnly((mid) => st.switching && !!machineOf(list, mid))) {
-      const name = boxNames.get(g.id) || "Server"; boxNames.delete(g.id);
-      if (g.dropped) toasts.notice({ key: "queue-gone:" + g.id, from: name, title: g.dropped === 1 ? "A queued message was not sent" : g.dropped + " queued messages were not sent", text: outboxGoneText(g.dropped, st.switching) });
+    if (!st.switching || st.machinesLoaded) {
+      const gone = outboxes.keepOnly((mid) => st.switching && !!machineOf(list, mid)).map((g) => { const name = boxNames.get(g.id) || "Server"; boxNames.delete(g.id); return { name, dropped: g.dropped }; });
+      const note = outboxGoneNotice(gone, st.switching); if (note) toasts.notice({ key: "queue-gone", ...note });
     }
     for (const b of outboxes.all()) b.pump();
   });

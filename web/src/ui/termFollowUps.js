@@ -18,7 +18,9 @@ export function createFollowUps(v, { queueHost }) {
   function drawQueue() {
     v.outbox().arm();
     const items = v.id() ? v.queue.list(v.id()) : [], s = v.summary(), paused = v.id() ? v.queue.isPaused(v.id()) : false, err = (items.find((i) => i.error) || {}).error || "";
-    const hint = queueHint({ status: s && s.status, paused, error: err });
+    // The outbox goes by the terminal's own status. The view drops a permission card the transcript has gone past, but while the server still says the chat waits
+    // for an answer it takes no message: the hint then says so instead of "sent when Claude finishes".
+    const hint = queueHint({ status: s && s.status, paused, error: err, waits: !!s && s.status !== "needs_you" && v.rawStatus && v.rawStatus() === "needs_you" });
     const canNow = !!s && (s.status === "running" || s.status === "idle" || s.status === "failed") && !items.some((i) => i.sending);     // Send now: not over an open question or a stopped terminal
     if (!v.changed("queue", [v.id(), items.map((i) => [i.qid, i.sending, i.error]), paused, hint, canNow])) return;
     clear(queueHost); queueHost.hidden = !items.length; if (!items.length) return;
