@@ -171,3 +171,50 @@ test("a tool_result picture: no image option (a synced record, a test) shows non
   const six = readWithPic(Array.from({ length: 6 }, () => pic(PNG, "image/png")), { image });
   assert.equal(six.result.images.length, 4); assert.equal(six.result.imagesLeft, 2);
 });
+
+// ---- the activity card's facts on tool_use blocks (made-up lines)
+const at = (sec) => "2026-11-15T03:00:" + String(sec).padStart(2, "0") + ".000Z";
+let k = 0;
+const call = (id, name, input, sec, extra = {}) => L({ ...base, type: "assistant", uuid: "a-" + id, timestamp: at(sec), message: { id: "m-" + id, role: "assistant", content: [{ type: "tool_use", id, name, input }] }, ...extra });
+const done = (id, sec, extra = {}, content = "ok") => L({ ...base, type: "user", uuid: "r-" + id, timestamp: at(sec), message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] }, ...extra });
+const poll = (evalIds, parent, sec, body = "") => L({ ...base, type: "attachment", uuid: "p" + ++k, parentUuid: parent, timestamp: at(sec), attachment: { type: "poll_events", envelopes: evalIds.map((e) => '<event nonce="n" kind="repl-eval" eval="' + e + '" status="settled">' + body + "</event>") } });
+const started = (id, evalId, sec) => done(id, sec, { toolUseResult: { asyncDispatched: true, evalId } }, "(dispatched)");
+const block = (n, id) => n.items().flatMap((i) => i.blocks || []).find((b) => b.type === "tool_use" && b.id === id);
+const read = (bytes) => { const n = T.createNormalizer(); n.push(bytes); return n; };
+
+test("facts: times, MCP names, exact +/- on a long input; a missing fact is left out", () => {
+  const long = "x\n".repeat(4000);
+  const n = read(call("t1", "mcp__my_server__get_issue", {}, 1) + done("t1", 3) + call("t2", "Edit", { file_path: "/w/a.js", old_string: long, new_string: long + "y" }, 4) +
+    done("t2", 5, { toolUseResult: { structuredPatch: [{ lines: [" x", "-a", "+b", "+c"] }] } }) + call("t3", "Write", { file_path: "/w/n", content: long }, 6) +
+    done("t3", 7, { toolUseResult: { type: "create", content: long, structuredPatch: [] } }) + call("t4", "Edit", { file_path: "/w/b" }, 8) + done("t4", 9));
+  assert.deepEqual(block(n, "t1").mcp, { server: "my_server", tool: "get_issue" });
+  assert.equal(block(n, "t1").endedAt - block(n, "t1").startedAt, 2000);
+  assert.equal(block(n, "t2").truncated, true); assert.deepEqual(block(n, "t2").lines, { add: 2, del: 1 });
+  assert.deepEqual(block(n, "t3").lines, { add: 4000, del: 0 });
+  assert.ok(!("lines" in block(n, "t4")) && !("mcp" in block(n, "t4")) && !("script" in block(n, "t4")));
+});
+
+test("facts: an early result keeps a script running; the delivery ends it and ties the inner calls, which have no times", () => {
+  const n = read(call("s1", "REPL", { code: "a" }, 1) + started("s1", 1, 2));
+  assert.equal(block(n, "s1").status, "done"); assert.deepEqual(block(n, "s1").script, { state: "running" }); assert.ok(!("endedAt" in block(n, "s1")));
+  n.push(poll([1], "r-s1", 9) + call("repl_1", "Read", { file_path: "/w/i" }, 9, { isVirtual: true, parentUuid: "p" + k, uuid: "v1" }) + done("repl_1", 9, { isVirtual: true, parentUuid: "v1" }));
+  assert.deepEqual(block(n, "s1").script, { state: "ended" }); assert.ok(block(n, "s1").endedAt);
+  const i = block(n, "repl_1");
+  assert.equal(i.inner, true); assert.equal(i.scriptId, "s1"); assert.ok(!("startedAt" in i) && !("endedAt" in i));
+});
+
+test("facts: parallel scripts delivered together leave inner calls unlinked; eval 1 is not eval 12; a prompt ends an unproven script with no end time", () => {
+  const n = read(call("s1", "REPL", {}, 1) + started("s1", 1, 1) + call("s2", "REPL", {}, 2) + started("s2", 12, 2));
+  n.push(poll([1], "r-s2", 3, "<error>boom</error>"));
+  assert.deepEqual(block(n, "s1").script, { state: "ended", failed: true }); assert.deepEqual(block(n, "s2").script, { state: "running" });
+  n.push(u("p-int", "[Request interrupted by user]"));
+  assert.deepEqual(block(n, "s2").script, { state: "ended" }); assert.ok(!("endedAt" in block(n, "s2")));
+  const two = read(call("s1", "REPL", {}, 1) + started("s1", 1, 1) + call("s2", "REPL", {}, 2) + started("s2", 2, 2) + poll([1, 2], "r-s2", 3) +
+    call("repl_x", "Read", {}, 3, { isVirtual: true, parentUuid: "p" + (k), uuid: "vx" }));
+  assert.ok(!("scriptId" in block(two, "repl_x")));
+});
+
+test("facts: a script with a synchronous result ends at once, and its inner calls are tied to it", () => {
+  const n = read(call("s1", "REPL", {}, 1) + call("repl_1", "Bash", { command: "ls" }, 1, { isVirtual: true, parentUuid: "a-s1", uuid: "v1" }) + done("s1", 4));
+  assert.deepEqual(block(n, "s1").script, { state: "ended" }); assert.ok(block(n, "s1").endedAt); assert.equal(block(n, "repl_1").scriptId, "s1");
+});

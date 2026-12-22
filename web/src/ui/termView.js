@@ -19,7 +19,7 @@ import { changeNote, modeRefusal } from "../lib/termControls.js";
 import { localNet } from "../lib/net.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
 import { createZoomStore, createZoomKeys, zoomWheel, apply as zoomApply } from "../lib/chatZoom.js";
-import { isTermId, answerMessage, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool, termAsSession, withoutStaleNeeds, pendingFirst, withPendingFirst } from "../lib/termData.js";
+import { isTermId, answerMessage, createNoteBox, upsertItems, buildTimeline, runningSince, runningStep, termAsSession, withoutStaleNeeds, pendingFirst, withPendingFirst } from "../lib/termData.js";
 
 const zoomStore = createZoomStore();      // one for the page: every split window reads and writes the same stored levels (keyed by chat)
 const zoomKeys = createZoomKeys();        // one for the page too: a single key listener picks the chat a zoom key acts on
@@ -214,8 +214,8 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (shown.settled) pendingFirst.clear(curId);
     const entries = shown.entries;
     const live = s.status === "running";
-    if (live) runTail.set({ since: runningSince(doc.items), toolName: (pendingTool(doc.items) || {}).name || "" });
-    log.sync(entries, live ? runTail.el : null);
+    if (live) runTail.set({ since: runningSince(doc.items), step: runningStep(doc.items) });
+    log.sync(entries, live ? runTail.el : null, { live: live || s.status === "needs_you" });      // waiting on a permission is still running: a call with no result has not been lost
     const none = !entries.length;
     empty.hidden = !none;
     if (none) {

@@ -72,24 +72,23 @@ test("upsertItems replaces by id in place and appends new ids", async () => {
 });
 
 test("buildTimeline on the captured real transcript: user bubble, text, a folded tool call with its allowed-once result, turn ends", async () => {
-  const { buildTimeline, toolsSummary, decisionLabel, runningSince } = await lib("termData.js");
+  const { buildTimeline, decisionLabel, runningSince } = await lib("termData.js");
   const items = realItems(), tl = buildTimeline(items);
   assert.deepEqual(tl.map((e) => e.kind), ["user", "text", "turn", "user", "tools", "text", "turn"]);
   assert.equal(tl[0].text, "Reply with exactly: hi");
   const tools = tl[4]; assert.equal(tools.steps.length, 1);
   assert.equal(tools.steps[0].name, "Write"); assert.equal(decisionLabel(tools.steps[0].result.decision), "allowed once");
-  assert.deepEqual(toolsSummary(tools.steps), { names: "Write", n: 1, running: 0, failed: 0 });
   assert.equal(new Set(tl.map((e) => e.key)).size, tl.length, "keys are unique so rows can be updated one by one");
   assert.equal(runningSince(items), null, "the last turn ended");
   assert.ok(runningSince(items.slice(0, 4)) > 0, "a user message after the last turn_end means a turn is running");
 });
 
 test("buildTimeline: consecutive tool calls fold into one group that keeps its key as it grows; sidechain is hidden and counted; compact rows", async () => {
-  const { buildTimeline, toolsSummary } = await lib("termData.js");
+  const { buildTimeline } = await lib("termData.js");
   const tu = (id, status = "done") => ({ type: "tool_use", id, name: id === "k2" ? "Grep" : "Read", label: id, input: {}, status, result: status === "running" ? null : { text: "", isError: status === "error" } });
   const items = [{ type: "message", id: "a1", role: "assistant", at: 1, blocks: [tu("k1"), tu("k2", "running")] }];
   let tl = buildTimeline(items); assert.equal(tl.length, 1); const key = tl[0].key;
-  assert.deepEqual(toolsSummary(tl[0].steps), { names: "Read, Grep", n: 2, running: 1, failed: 0 });
+  assert.deepEqual(tl[0].steps.map((x) => x.name), ["Read", "Grep"]);
   items.push({ type: "message", id: "a2", role: "assistant", at: 2, blocks: [tu("k3", "error")] });
   items.push({ type: "message", id: "s1", role: "assistant", at: 3, sidechain: true, blocks: [{ type: "text", text: "subagent" }] });
   items.push({ type: "compact", id: "c1", at: 6, text: "sum" });
@@ -264,15 +263,11 @@ test("sameEntry compares the stream objects by identity: an untouched row is not
   assert.ok(sameEntry({ kind: "turn", key: "t", ms: 5 }, { kind: "turn", key: "t", ms: 5 })); assert.ok(!sameEntry({ kind: "turn", key: "t", ms: 5 }, { kind: "turn", key: "t", ms: 6 }));
 });
 
-test("toolsActivity says what a group did in words and leaves Poll out; planLabel shortens Claude Code's plan options", async () => {
-  const { toolsActivity, isQuietStep, planLabel } = await lib("termData.js");
+test("isQuietStep leaves a finished Poll out; planLabel shortens Claude Code's plan options", async () => {
+  const { planLabel } = await lib("termData.js");
+  const { isQuietStep } = await lib("activityRows.js");
   const s = (name, input = {}, status = "done") => ({ name, input, status });
-  assert.equal(toolsActivity([s("REPL"), s("Poll"), s("Bash")]), "Ran 2 commands");
-  assert.equal(toolsActivity([s("Bash"), s("Bash"), s("Bash"), s("Edit", { file_path: "a.js" }), s("Edit", { file_path: "b.js" })]), "Ran 3 commands, edited 2 files");
-  assert.equal(toolsActivity([s("Bash"), s("Edit", { file_path: "a.js" }), s("Edit", { file_path: "a.js" }), s("Edit", { file_path: "b.js" }), s("Read", { file_path: "c" })]), "Ran a command, edited 2 files, read 1 file");
-  assert.equal(toolsActivity([s("Grep")]), "Searched the code");
-  assert.equal(toolsActivity([s("Poll"), s("Poll")]), "Waited");
-  assert.equal(toolsActivity([s("mcp__x__thing")]), "Used thing");
+  assert.equal(isQuietStep(s("Poll")), true);
   assert.equal(isQuietStep(s("Poll", {}, "running")), false, "a running Poll still shows");
   assert.equal(planLabel("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"), "Yes, and switch to Bypass permissions");
   assert.equal(planLabel("Yes, and bypass permissions"), "Yes, and switch to Bypass permissions");
@@ -361,4 +356,17 @@ test("the first message of a new chat: parked, shown as the person's own pending
   box.park("t2", { text: "a" }); box.park("t3", { text: "b" }); assert.equal(box.get("t1"), null, "at most two kept");
   t += 6000; assert.equal(box.get("t2"), null, "kept at most ttlMs");
   box.park("t4", { text: "c" }); box.prune(["t9"]); assert.equal(box.get("t4"), null); box.park("t5", { text: "d" }); box.clear("t5"); assert.equal(box.get("t5"), null);
+});
+
+test("a finished script whose calls are listed is hidden across cards, and sameEntry notices", async () => {
+  const { buildTimeline, sameEntry } = await lib("termData.js");
+  const use = (id, name, extra = {}) => ({ type: "tool_use", id, name, input: {}, status: "done", ...extra });
+  const msg = (id, ...blocks) => ({ type: "message", id, role: "assistant", blocks });
+  const script = msg("m1", use("s1", "REPL", { script: { state: "ended" } })), text = msg("m2", { type: "text", text: "hi" });
+  const before = buildTimeline([script, text]);
+  const after = buildTimeline([script, text, msg("m3", use("repl_1", "Read", { inner: true, scriptId: "s1" }))]);
+  assert.deepEqual(before.map((e) => e.kind), ["tools", "text"]);
+  assert.deepEqual(after.map((e) => e.kind), ["text", "tools"], "the script's card has nothing left to show");
+  const same = buildTimeline([msg("m1", use("s1", "REPL", { script: { state: "ended" } }), use("r", "Read"))]);
+  assert.equal(sameEntry(same[0], { ...same[0], hide: ["s1"] }), false);
 });

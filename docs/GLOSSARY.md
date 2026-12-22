@@ -36,6 +36,10 @@ _Avoid_: Workspace, tag, folder
 A session whose PTY runs on the Byx Desktop's own machine, under that machine's CLI login.
 _Avoid_: Offline session, desktop chat
 
+**Activity card**:
+The block in a terminal chat that stands for a run of tool calls: a headline and one row per kind of work.
+_Avoid_: Steps group, tool group
+
 **Input target**:
 Who a Claude Code terminal's input line talks to: the main conversation, or a background agent when the line shows "Message @<name>…". Read off the screen by `v2/screen-target.js` (that placeholder, or the ● row of the agent list under the footer). A message sent from Chat must reach main, so Byx first switches the line back through the agent list (Down, Down, Enter on main), or refuses.
 _Avoid_: Focus, recipient

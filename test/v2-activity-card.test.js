@@ -1,0 +1,62 @@
+// The activity card in the chat (web/src/ui/termChat.js createTermLog): updated row by row, keeping what the person opened.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const { pathToFileURL } = require("url");
+const dom = require("./helpers/mini-dom.js");
+const imp = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", f)).href);
+
+const use = (id, name, input, extra = {}) => ({ type: "tool_use", id, name, input, label: "", status: "done", result: { text: "ok", isError: false }, ...extra });
+const running = (id, name, input, extra) => use(id, name, input, { status: "running", result: null, ...extra });
+const entry = (...steps) => ({ kind: "tools", key: "tools:" + steps[0].id, steps, src: steps });
+
+async function setup(t) {
+  const restore = dom.install(); t.after(restore);
+  const { createTermLog } = await imp("ui/termChat.js");
+  const log = createTermLog({ media: () => {} });
+  log.el.isConnected = true; document.body.append(log.el);
+  const rows = () => log.el.querySelectorAll("details.tact-row");
+  return { log, rows, row: (k) => log.el.querySelector('[data-key="' + k + '"]') };
+}
+const toggle = (d, open) => { if (open) d.setAttribute("open", ""); else d.removeAttribute("open"); d.open = open; d.dispatchEvent(dom.makeEvent("toggle")); };
+
+test("a new step leaves the other row nodes as they are, and open rows and items stay open", async (t) => {
+  const { log, row } = await setup(t);
+  const a = use("1", "Read", { file_path: "/w/a.js" }), b = use("2", "Edit", { file_path: "/w/b.js", old_string: "x", new_string: "y" });
+  log.sync([entry(a, b)], null);
+  const card = log.el.querySelector(".tact"), read = row("read"), edit = row("edit");
+  assert.equal(read.querySelectorAll(".tstep").length, 0, "items are built when a row is first opened");
+  toggle(read, true); const item = read.querySelector(".tstep"); item.setAttribute("open", "");
+  log.sync([entry(a, b, use("3", "Bash", { command: "ls" }))], null);
+  assert.equal(log.el.querySelector(".tact"), card); assert.equal(row("read"), read); assert.equal(row("edit"), edit);
+  assert.equal(read.querySelector(".tstep"), item); assert.ok(item.hasAttribute("open")); assert.equal(read.open, true);
+  log.sync([entry(a, b, use("4", "Read", { file_path: "/w/c.js" }))], null);
+  assert.equal(row("read"), read); assert.equal(read.querySelector(".tstep"), item); assert.equal(read.querySelectorAll(".tstep").length, 2);
+});
+
+test("a failed row opens once and stays closed after the person closes it", async (t) => {
+  const { log, row } = await setup(t);
+  const bad = use("1", "Bash", { command: "npm test" }, { status: "error", result: { text: "boom", isError: true } });
+  log.sync([entry(bad)], null);
+  const run = row("run"); assert.equal(run.open, true); assert.equal(run.querySelectorAll(".tstep").length, 1);
+  toggle(run, false);
+  log.sync([entry(bad, use("2", "Bash", { command: "ls" }))], null);
+  assert.equal(row("run"), run); assert.equal(run.open, false);
+});
+
+test("live times run on one timer that stops when the work ends or the log leaves the page", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  const { log, row } = await setup(t);
+  let set = 0, cleared = 0; const s = globalThis.setInterval, c = globalThis.clearInterval;
+  globalThis.setInterval = (...a) => { set++; return s(...a); }; globalThis.clearInterval = (id) => { cleared++; return c(id); };
+  t.after(() => { globalThis.setInterval = s; globalThis.clearInterval = c; });
+  const r = running("1", "Bash", { command: "npm test" }, { startedAt: 990_000 });
+  log.sync([entry(r)], null, { live: true });
+  const count = row("run").querySelector(".tact-count");
+  assert.equal(count.textContent, "10s"); assert.equal(set, 1);
+  t.mock.timers.tick(2000); assert.equal(count.textContent, "12s");
+  log.el.isConnected = false; t.mock.timers.tick(1000); assert.equal(cleared, 1);
+  log.el.isConnected = true; log.sync([entry(r)], null, { live: true }); assert.equal(set, 2);
+  log.sync([entry(r)], null, { live: false });
+  assert.equal(cleared, 2, "the chat stopped"); assert.equal(row("run").querySelector(".tact-word").textContent, "No result");
+});

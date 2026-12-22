@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- Terminal chats: the "N steps" group is now an activity card. A headline says what is happening now, and each kind of work has its own row (Edited, Read, Searched, Ran, each MCP server, Web, Agents, Other) that opens to the files, commands, changes and output. A row that fails opens by itself once. Times and +/- counts are shown only when the session file has them.
+
 ## [2.3.1] - 2026-12-22
 
 ### Changed

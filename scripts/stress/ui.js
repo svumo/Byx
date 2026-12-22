@@ -18,7 +18,7 @@ const CHECK = String.raw`(() => {
   const wide = []; for (const el of document.querySelectorAll("body *")) { const r = el.getBoundingClientRect(); if (r.width > 0 && r.right > vw + 1 && getComputedStyle(el).position !== "fixed") { const s = el.tagName.toLowerCase() + (el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).join(".") : ""); if (!wide.includes(s)) wide.push(s); if (wide.length > 6) break; } }
   const small = []; if (vw < 500) for (const el of document.querySelectorAll("button, a[href], [role=button], input, select, summary")) { const r = el.getBoundingClientRect(); if (r.width > 0 && r.height > 0 && (r.height < 44 && r.width < 44) && r.bottom > 0 && r.top < innerHeight) { small.push((el.getAttribute("aria-label") || el.textContent || el.tagName).trim().slice(0, 30)); if (small.length > 8) break; } }
   return { hash: location.hash, title: document.title, overflowX: document.documentElement.scrollWidth - vw, wide, smallTaps: small,
-    srow: q(".srow"), items: q(".row.u") + q(".row.a") + q("details.tools") + q("details.tthink"), userItems: q(".row.u"), asstItems: q(".row.a"), tools: q("details.tools"),
+    srow: q(".srow"), items: q(".row.u") + q(".row.a") + q(".tact") + q("details.tthink"), userItems: q(".row.u"), asstItems: q(".row.a"), tools: q(".tact"),
     mmRows: q(".mm-row"), trows: q(".trow"), empty: [...document.querySelectorAll(".empty-note, .mm-empty, .empty")].map((e) => e.textContent.trim().slice(0, 80)).slice(0, 3),
     text: (document.querySelector("main") || document.body).innerText.replace(/\s+/g, " ").slice(0, 300) };
 })()`;

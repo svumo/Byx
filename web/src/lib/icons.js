@@ -43,6 +43,15 @@ const P = {
   grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>',
   swap: '<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   refresh: '<path d="M20 11a8 8 0 00-14.9-3M4 5v4h4M4 13a8 8 0 0014.9 3M20 19v-4h-4"/>',
+  // the activity card's rows, one per kind of work (lib/activityRows.js): thinner lines
+  'act-edit': '<g stroke-width="1.35"><path d="M4 20l1-4L16 5l3 3L8 19z"/></g>',
+  'act-read': '<g stroke-width="1.35"><path d="M2.5 12C4.8 7.9 8.1 5.8 12 5.8s7.2 2.1 9.5 6.2c-2.3 4.1-5.6 6.2-9.5 6.2S4.8 16.1 2.5 12z"/><circle cx="12" cy="12" r="2.9"/></g>',
+  'act-find': '<g stroke-width="1.35"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></g>',
+  'act-run': '<g stroke-width="1.35"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 10l3 2-3 2M12 15h5"/></g>',
+  'act-mcp': '<g stroke-width="1.35"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4"/></g>',
+  'act-web': '<g stroke-width="1.35"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 2.5 14.5 0 17M12 3.5c-2.5 2.5-2.5 14.5 0 17"/></g>',
+  'act-agent': '<g stroke-width="1.35"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-4 4-6 7-6s6 2 7 6"/></g>',
+  'act-other': '<g stroke-width="1.35"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.6"/></g>',
 };
 
 /** Is there an icon of this name? An own name only: "constructor" or "__proto__" is not an icon. */

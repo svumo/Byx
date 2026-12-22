@@ -71,6 +71,12 @@ answers nothing at all when the server's heartbeat file is stale. Verified live 
 { "type": "compact", "id": "...", "at": ..., "text": "summary..." }
 ```
 
+A `tool_use` block can also carry these, each left out when the session file does not say it:
+`startedAt`, `endedAt` (ms, from session line timestamps only; none on a script's inner calls or on a call closed as interrupted); `mcp` (`{ server, tool }`);
+`lines` (`{ add, del }`, only when exact, counted before the input is shortened); `files` (every path of a Codex patch); `inner: true` (a call a script made);
+`scriptId` (that script's call, only when the file proves it); `script` (`{ state: "running" | "ended", failed? }` on a Claude REPL call: its `status` can be
+`done` while the script still runs).
+
 Rules: a `tool_result` is merged into the `tool_use` block it answers (`status`/`result`), so the stream has no separate tool-result
 messages; an unmatched result becomes a user message with a `{ "type":"tool_result", "toolUseId", "text", "isError" }` block. Long
 strings are clamped (`input` strings 4000 chars, results 8000) with `"truncated": true` on the block. A tool's pictures (a Read of a .png, an MCP screenshot) are

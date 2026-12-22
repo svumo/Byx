@@ -23,6 +23,8 @@
 
   /* entity dots */
   --proj: #46d6c8; --skill: #e879c8;
+  /* the activity card's row icons */
+  --c-read: #7cb4f5; --c-find: #b79cf5; --c-edit: #f0b45c; --c-run: #4fd690; --c-mcp: #ec8fcb;
   /* project colours (the picker's eight): 3:1 or more on --bg1 and --bg3, none equal to a status colour */
   --pc1: #46d6c8; --pc2: #c08cf0; --pc3: #f0a070; --pc4: #7fa6ff; --pc5: #f08cc8; --pc6: #b8c94a; --pc7: #5cc8e8; --pc8: #9aa8bf;
   /* Byx Desktop title bar (ui/titleBar.js): the macOS traffic-light buttons, the same in every theme */
@@ -76,6 +78,7 @@
   --live: #187440; --rest: #64625c; --warn: #8f5b00; --err: #b83838; --info: #3a5bd0;
   --warnbg: #fcefd4; --errbg: #fbe4e4; --infobg: #e7ecfc;
   --proj: #0e8a80; --skill: #bf3a98;
+  --c-read: #2f6fc4; --c-find: #7a52c7; --c-edit: #a86200; --c-run: #0f8a48; --c-mcp: #b03a86;
   /* project colours (the picker's eight): 3:1 or more on --bg1 and --bg3, none equal to a status colour */
   --pc1: #158276; --pc2: #9b59d0; --pc3: #b85f28; --pc4: #3f74c9; --pc5: #c2468f; --pc6: #6f7f1a; --pc7: #1683a6; --pc8: #66758c;
   /* Byx Desktop title bar (ui/titleBar.js): the macOS traffic-light buttons, the same in every theme */
@@ -95,6 +98,7 @@
     --live: #187440; --rest: #64625c; --warn: #8f5b00; --err: #b83838; --info: #3a5bd0;
     --warnbg: #fcefd4; --errbg: #fbe4e4; --infobg: #e7ecfc;
     --proj: #0e8a80; --skill: #bf3a98;
+    --c-read: #2f6fc4; --c-find: #7a52c7; --c-edit: #a86200; --c-run: #0f8a48; --c-mcp: #b03a86;
     /* project colours (the picker's eight): 3:1 or more on --bg1 and --bg3, none equal to a status colour */
     --pc1: #158276; --pc2: #9b59d0; --pc3: #b85f28; --pc4: #3f74c9; --pc5: #c2468f; --pc6: #6f7f1a; --pc7: #1683a6; --pc8: #66758c;
     /* Byx Desktop title bar (ui/titleBar.js): the macOS traffic-light buttons, the same in every theme */

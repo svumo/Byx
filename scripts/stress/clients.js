@@ -50,7 +50,7 @@ const PROBE = String.raw`(() => {
   S.unwatch = (id) => { watched.delete(id); if (S.socks[id]) S.socks[id].close(); delete S.socks[id]; if (S.v2send) S.v2send({ type: "v2_term_close", id }); };
   const q = (xs, p) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p / 100 * s.length))]; };
   S.rtt = []; S.rttAll = []; setInterval(async () => { const t = performance.now(); try { await fetch("/ver", { cache: "no-store" }); const d = Math.round(performance.now() - t); S.rtt.push(d); S.rttAll.push(d); } catch { /* offline */ } }, 2000);      // the page asking the server something small: how responsive Byx feels, with any agent
-  S.take = () => { const w = S.lat; S.lat = []; const rw = S.rtt; S.rtt = []; const dom = document.querySelectorAll(".row.u, .row.a, details.tools").length;
+  S.take = () => { const w = S.lat; S.lat = []; const rw = S.rtt; S.rtt = []; const dom = document.querySelectorAll(".row.u, .row.a, .tact").length;
     return { rtt: { n: rw.length, p50: q(rw, 50), max: rw.length ? Math.max(...rw) : null, cumP99: q(S.rttAll, 99), cumMax: S.rttAll.length ? Math.max(...S.rttAll) : null }, n: w.length, p50: q(w, 50), p99: q(w, 99), max: w.length ? Math.max(...w) : null, cum: { n: S.all.length, p50: q(S.all, 50), p99: q(S.all, 99), max: S.all.length ? Math.max(...S.all) : null },
       frames: S.frames, bytes: S.bytes, v2: S.v2, reconnects: S.reconnects, open: Object.values(S.open).filter(Boolean).length, v2open: S.v2open, items: S.items, dom, hash: location.hash,
       offline: !!document.querySelector(".conn--off, .offline, [data-conn=closed]"), heap: performance.memory ? performance.memory.usedJSHeapSize : null }; };

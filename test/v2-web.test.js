@@ -105,11 +105,11 @@ test("createRunTail: a pulsing dot, the running tool's name or a changing word, 
   const { createRunTail } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termChat.js")).href);
   const tail = createRunTail(), [dot, word, time] = tail.el.kids;
   assert.match(dot.className, /trun-dot/); assert.equal(tail.el.attrs.role, "status");
-  tail.set({ since: 1_000_000 - 65_000, toolName: "Bash" });
-  assert.equal(word.textContent, "Running a command…"); assert.equal(time.textContent, "1m 05s");
+  tail.set({ since: 1_000_000 - 65_000, step: { name: "Bash", status: "running", input: { command: "npm test" } } });
+  assert.equal(word.textContent, "Running npm test…"); assert.equal(time.textContent, "1m 05s");
   t.mock.timers.tick(3000);
-  assert.equal(time.textContent, "1m 08s", "the time keeps counting"); assert.equal(word.textContent, "Running a command…", "while a tool runs, its name stays");
-  tail.set({ since: 1_000_000 - 65_000, toolName: "Poll" });                      // plumbing counts as thinking
+  assert.equal(time.textContent, "1m 08s", "the time keeps counting"); assert.equal(word.textContent, "Running npm test…", "while a tool runs, its name stays");
+  tail.set({ since: 1_000_000 - 65_000, step: { name: "Poll", status: "running" } });                      // plumbing counts as thinking
   assert.match(word.textContent, /^(Thinking|Working|Pondering|Tinkering|Mulling it over|Piecing it together|Cooking|Figuring it out)…$/);
   tail.el.isConnected = false; t.mock.timers.tick(1000); const frozen = time.textContent; t.mock.timers.tick(5000);
   assert.equal(time.textContent, frozen, "off the page, the timer has stopped");
