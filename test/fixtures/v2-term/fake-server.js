@@ -66,6 +66,19 @@ const T_ = {
 };
 // BYX_FAKE_FULL=1: t4's context window is nearly full and it reports what runs beside its main turn (the details panel's red "Context is full" card and its
 // "Running now" rows: lib/detailsView.js). Off by default (parity shots unchanged).
+if (process.env.BYX_FAKE_CARDS === "1") {      // activity cards: finished, failed and working, under each CLI's tool names
+  const at = (s) => now - 90000 + s * 1000, timed = (b, from, to, extra = {}) => ({ ...b, startedAt: at(from), ...(to == null ? {} : { endedAt: at(to) }), ...extra });
+  const cards = (id, title, n) => {
+    const t = (i, name, input, status, out, label = "") => tool(id + i, n[name] || name, label, input, status, out);
+    const look = [timed(t("a", "mcp__github__list_issues", {}), 0, 1), timed(t("b", "grep", { pattern: "hidden items" }, "done", "Found 6 matches"), 2, 3), timed(t("c", "read", { file_path: "/demo/cart.js", path: "/demo/cart.js" }), 3, 4),
+      timed(t("d", "edit", { file_path: "/demo/cart.js", old_string: "return total;", new_string: "return total - hidden;", old_str: "return total;", new_str: "return total - hidden;" }), 4, 6, { lines: { add: 12, del: 4 } })];
+    return [user(id + "p1", at(0), "The cart total counts hidden items."), asst(id + "1", at(1), [...look, timed(t("e", "run", { command: "npm test" }), 7, 40)]),
+      asst(id + "2", at(41), [{ type: "text", text: "One test still expects the old total." }, timed(t("f", "run", { command: "npm test" }, "error", "Tests: 1 test failed"), 42, 55), timed(t("g", "run", { command: "git status" }), 55, 56)]),
+      asst(id + "3", at(57), [{ type: "text", text: "Updating it." }, timed(t("h", "read", { file_path: "/demo/cart.test.js", path: "/demo/cart.test.js" }), 58, 59), timed(t("i", "run", { command: "npm test", description: "Running the tests" }, "running"), 60, null)])];
+  };
+  const chats = { claude: { run: "Bash", read: "Read", edit: "Edit", grep: "Grep" }, copilot: { run: "powershell", read: "view", edit: "edit" }, codex: { run: "shell", read: "read_file", edit: "apply_patch", grep: "rg" } };
+  Object.entries(chats).forEach(([cli, names], i) => { const id = "t" + (80 + i); T_[id] = { ...T_.t6, id, name: "Activity " + cli, title: "Activity card (" + cli + ")", pid: 4180 + i, sid: "act-" + cli, items: cards(id, cli, names) }; });
+}
 if (process.env.BYX_FAKE_FULL === "1") Object.assign(T_.t4, { status: "running", stats: { ...T_.t4.stats, tokens: 188000, pct: 94 }, activity: { subagents: 1, background: 2, monitors: 1 } });
 // BYX_FAKE_ACTIVITY=1: chats whose main turn ended but whose background work still runs (src/terminals/bridge/activity.ts), for the chat list pictures
 // (scripts/parity/shots-chats.js): a monitor, two background jobs, and a working chat with a sub-agent. Off by default.

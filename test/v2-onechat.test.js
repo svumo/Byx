@@ -92,7 +92,7 @@ test("queue: Stop pauses it (the person just aborted), Send now ends the pause, 
   assert.equal(q.next("t1", { status: "idle" }), null, "waits the settle time before trying again"); t += 3001; assert.equal(q.next("t1", { status: "idle" }).qid, a.qid, "then the same message goes again");
   q.cancel("t1", a.qid); q.pause("t1"); q.cancel("t1", b.qid); assert.equal(q.isPaused("t1"), false, "cancelling the last message ends the pause");
   const c = q.add("t1", { text: "c" }).item; assert.equal(q.next("t1", { status: "idle", held: false }) && q.next("t1", { status: "idle" }).qid, c.qid, "a later message is not stuck behind an old pause");
-  assert.match(queueHint({ status: "running" }), /while this chat is open/);
+  assert.match(queueHint({ status: "running" }), /while this window is open/);
 });
 
 test("queue: sendNow hands back the chosen message whatever Claude is doing, first in line, ending a pause; never while the guard holds the terminal or one is in flight", async () => {

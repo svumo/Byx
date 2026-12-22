@@ -11,7 +11,7 @@
 //     the server is otherwise busy with it (`held`), or while paused
 //   - Stop pauses the queue (the person just aborted: nothing queued goes out until they press Send now or Clear); sending a new message while paused
 //     goes straight out and un-pauses; Clear and cancelling the last message also end the pause
-//   - the queue is drained by the open chat only (a queued message waits while another chat is open; the page says so)
+//   - the queue is drained for every chat, on screen or not, while the page is open (lib/outbox.js)
 export const MAX_QUEUED = 10;
 /** Statuses a message can go into: the turn is over (idle) or it ended in a failure such as a rate limit (failed). Running, needs_you, starting and stopped cannot take one. */
 const READY = ["idle", "failed"];
@@ -78,11 +78,12 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
 }
 
 /** Why the queue is not sending now, in words for the person ("" when it is just waiting for Claude to finish). */
-export function queueHint({ status, held, paused, error }) {
+export function queueHint({ status, held, paused, error, waits = false }) {
   if (paused) return "Paused because you stopped Claude.";
   if (error) return "This message was not sent: " + error;
   if (status === "stopped") return "The terminal is stopped. Resume it and the queued messages are sent.";
   if (status === "needs_you") return "Waiting for your answer above.";
+  if (waits) return "Sent once the open question is answered. Check the Terminal tab.";      // the server still waits for an answer the chat shows no card for
   if (held) return "Held while the account limit is handled.";
-  return "Sent when Claude finishes, while this chat is open.";
+  return "Sent when Claude finishes, while this window is open.";
 }

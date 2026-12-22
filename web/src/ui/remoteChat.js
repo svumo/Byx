@@ -36,8 +36,9 @@ export const readOnlyText = (s) => (s && s.access() === "read" ? "Read only: " +
  * nav, onTogglePanel, panelOpen, setStats: as ui/termView.js takes them (a chat id it navigates to is that Server's: it becomes "<machine>~<id>").
  * chatActions(machine id): the actions that Server offers on its chats and may show here (lib/serverPages.js chatActions: its own words), each [{ id, label, run(term) }],
  * drawn in the strip over the banners. The desktop app only; none by default.
+ * outboxFor(machine id): that Server's queued follow-ups (lib/outbox.js), sent whichever chat is on screen.
  */
-export function createRemoteChat({ getState, compact = false, onSplit = null, retry = () => {}, pairAgain = null, sessionOf = null, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, panelOpen = () => false, setStats = () => {}, chatActions = () => [] }) {
+export function createRemoteChat({ getState, compact = false, onSplit = null, retry = () => {}, pairAgain = null, sessionOf = null, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, panelOpen = () => false, setStats = () => {}, chatActions = () => [], outboxFor = null }) {
   const head = h("header", { class: "chat-head" }), banner_ = h("div", { class: "rchat-banners tbanners" }), body = h("div", { class: "chat-body rchat-body" }), dock = h("div", { class: "dock" });
   const placeholder = h("section", { class: "chat rchat", "aria-label": "Chat on a Linked Server" }, head, banner_, body, dock);
   const el = h("div", { class: "rchat-host" }, placeholder);
@@ -64,6 +65,7 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
   const mkView = () => createTermView({ ws, bus, net, getState: tState, nav: navR, compact, onTogglePanel, panelOpen, attachSheet: false, lead, modelLink: () => linkOf(sess),
     setStats: (id, s) => { stats = { id, stats: s }; setStats(id, s); },
     onSplit: onSplit ? (a) => onSplit(a, curId) : null,
+    outbox: outboxFor ? () => outboxFor(machineOfCur()) : null,
     readOnly: () => readOnlyText(sess),
     zoomKey: (id) => remoteId(machineOfCur(), id),      // that Server's "t1" is not this computer's
     accounts: () => (sess ? sess.accounts() : []).filter((a) => a && typeof a.name === "string").map((a) => ({ id: a.name, label: a.name, color: accountColor(a.name), kind: "" })) });

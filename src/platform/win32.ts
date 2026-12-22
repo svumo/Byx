@@ -11,11 +11,13 @@ const envOf = (env?: Env): Env => env || process.env;
 // Process creation time as a FILETIME string (100 ns ticks since 1601), or null when it cannot be read (no access, the process is gone).
 const PS_ARGS = (pid: number): string[] => ["-NoProfile", "-NonInteractive", "-Command", "try { [Console]::Out.Write([System.Diagnostics.Process]::GetProcessById(" + (pid | 0) + ").StartTime.ToFileTimeUtc()) } catch { }"];
 const filetime = (s: unknown): string | null => { const v = String(s || "").trim(); return /^\d{15,20}$/.test(v) ? v : null; };
-const procStartTime: StartTimeReader = {
-  sync(pid) { try { return filetime(cp.execFileSync("powershell.exe", PS_ARGS(pid), { encoding: "utf8", windowsHide: true, timeout: 8000, env: scrubEnv(process.env) })); } catch { return null; } },
-  async(pid) { return new Promise((resolve) => { try { cp.execFile("powershell.exe", PS_ARGS(pid), { encoding: "utf8", windowsHide: true, timeout: 8000, env: scrubEnv(process.env) }, (err, out) => resolve(err ? null : filetime(out))); } catch { resolve(null); } }); },
+/** timeoutMs: how long one PowerShell read may take (the app's is 8 s; a test that checks the reader itself, not its speed, gives more). */
+export const startTimeReader = (timeoutMs = 8000): StartTimeReader => ({
+  sync(pid) { try { return filetime(cp.execFileSync("powershell.exe", PS_ARGS(pid), { encoding: "utf8", windowsHide: true, timeout: timeoutMs, env: scrubEnv(process.env) })); } catch { return null; } },
+  async(pid) { return new Promise((resolve) => { try { cp.execFile("powershell.exe", PS_ARGS(pid), { encoding: "utf8", windowsHide: true, timeout: timeoutMs, env: scrubEnv(process.env) }, (err, out) => resolve(err ? null : filetime(out))); } catch { resolve(null); } }); },
   tolerance: 20000000,      // 2 s of 100 ns ticks: the same process, whatever rounding sits between Claude Code's reader and this one
-};
+});
+const procStartTime = startTimeReader();
 
 // taskkill /T /F: the process and every process it started. The full path, so a planted taskkill.exe on PATH is never the one run.
 function killTree(pid: number, o: { env?: Env } = {}): Promise<boolean> {

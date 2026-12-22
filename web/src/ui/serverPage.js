@@ -18,16 +18,16 @@ const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals allow-
 
 /**
  * Answer one frame's messages. tokenFor(origin, fresh) -> { token, expiresAt } (the shell's access token for that Server). on(d): every other message of that frame.
- * @param {{ frame: HTMLIFrameElement, origin: string, tokenFor: (origin: string, fresh: boolean) => Promise<{ token: string, expiresAt?: number }>, on?: (d: any) => void, theme?: () => string, win?: any }} o
+ * @param {{ frame: HTMLIFrameElement, origin: string, tokenFor: (origin: string, fresh: boolean) => Promise<{ token: string, expiresAt?: number }>, on?: (d: any) => void, theme?: () => string, accent?: () => string, win?: any }} o
  */
-export function frameLink({ frame, origin, tokenFor, on = () => {}, theme = () => "", win = globalThis }) {
+export function frameLink({ frame, origin, tokenFor, on = () => {}, theme = () => "", accent = () => "", win = globalThis }) {
   const listener = (/** @type {MessageEvent} */ e) => {
     if (!e || e.source !== frame.contentWindow || e.origin !== origin) return;      // only that frame, only that Server
     const d = e.data;
     if (!d || typeof d !== "object" || d.channel !== FRAME_MSG || typeof d.type !== "string") return;
     if (d.type === "ready" || d.type === "need-token") {
       tokenFor(origin, d.type === "need-token" && d.fresh === true).then(
-        (t) => { const w = frame.contentWindow; if (w && t && typeof t.token === "string") w.postMessage({ channel: FRAME_MSG, type: "token", token: t.token, expiresAt: Number(t.expiresAt) || 0, theme: theme() }, origin); },
+        (t) => { const w = frame.contentWindow; if (w && t && typeof t.token === "string") w.postMessage({ channel: FRAME_MSG, type: "token", token: t.token, expiresAt: Number(t.expiresAt) || 0, theme: theme(), accent: accent() }, origin); },
         () => { const w = frame.contentWindow; if (w) w.postMessage({ channel: FRAME_MSG, type: "no-token" }, origin); });
       return;
     }
@@ -46,10 +46,10 @@ const frameEl = (title, src) => {
 
 /**
  * getState: the app's state (route, machines, serverPages). tokenFor: as frameLink. storage: where the per-Server switches are (localStorage).
- * onChanged(origin): ask that Server for its pages again. nav(hash). theme(): the theme this app shows ("dark" | "light"), passed to the page. win: where messages arrive (the window).
- * @param {{ getState: () => any, tokenFor: (origin: string, fresh: boolean) => Promise<any>, storage: any, onChanged?: (origin: string) => void, nav?: (hash: string) => void, theme?: () => string, win?: any }} o
+ * onChanged(origin): ask that Server for its pages again. nav(hash). theme(), accent(): the look this app shows ("dark" | "light", "#rrggbb"), passed to the page. win: where messages arrive (the window).
+ * @param {{ getState: () => any, tokenFor: (origin: string, fresh: boolean) => Promise<any>, storage: any, onChanged?: (origin: string) => void, nav?: (hash: string) => void, theme?: () => string, accent?: () => string, win?: any }} o
  */
-export function createServerPage({ getState, tokenFor, storage, onChanged = () => {}, nav = (hash) => { location.hash = hash; }, theme = () => "", win = globalThis }) {
+export function createServerPage({ getState, tokenFor, storage, onChanged = () => {}, nav = (hash) => { location.hash = hash; }, theme = () => "", accent = () => "", win = globalThis }) {
   const head = h("header", { class: "chat-head srvpage-head" }), body = h("div", { class: "srvpage-body" });
   const el = h("section", { class: "srvpage", "aria-label": "Server page" }, head, body);
   let cur = "", headSig = "", link = null, frame = null, machineId = "";
@@ -79,7 +79,7 @@ export function createServerPage({ getState, tokenFor, storage, onChanged = () =
     if (frame && m.id === machineId && cur.split("#")[0] === src.split("#")[0]) { cur = src; frame.src = src; return; }      // the same Server: only the page's route changes
     drop(); machineId = m.id; cur = src;
     frame = /** @type {HTMLIFrameElement} */ (frameEl(p.page.label + " on " + m.name, src));
-    link = frameLink({ frame, origin, tokenFor, on: onMsg, theme, win });
+    link = frameLink({ frame, origin, tokenFor, on: onMsg, theme, accent, win });
     body.append(frame);
   }
   return { el, update, hide() { drop(); headSig = ""; } };
@@ -88,16 +88,16 @@ export function createServerPage({ getState, tokenFor, storage, onChanged = () =
 /**
  * A chat action (lib/serverPages.js chatActions: its label and route come from the Server) in a sheet over the chat: that Server's page for this chat, in a frame.
  * "done" closes it; "open-chat" closes it and opens that chat here (a chat that moved). Returns { close }.
- * @param {{ machine: any, action: import("../lib/serverPages.js").Action, term: string, tokenFor: (origin: string, fresh: boolean) => Promise<any>, nav?: (hash: string) => void, onChanged?: (origin: string) => void, theme?: () => string, win?: any }} o
+ * @param {{ machine: any, action: import("../lib/serverPages.js").Action, term: string, tokenFor: (origin: string, fresh: boolean) => Promise<any>, nav?: (hash: string) => void, onChanged?: (origin: string) => void, theme?: () => string, accent?: () => string, win?: any }} o
  */
-export function openServerSheet({ machine, action, term, tokenFor, nav = (hash) => { location.hash = hash; }, onChanged = () => {}, theme = () => "", win = globalThis }) {
+export function openServerSheet({ machine, action, term, tokenFor, nav = (hash) => { location.hash = hash; }, onChanged = () => {}, theme = () => "", accent = () => "", win = globalThis }) {
   const origin = serverOrigin(machine), src = framedUrl(origin, actionHash(action, term));
   if (!src) return { close() {} };
   const frame = /** @type {HTMLIFrameElement} */ (frameEl(action.label + " on " + machine.name, src));
   let link = null;
   const box = modal({ title: action.label, body: h("div", { class: "srvsheet" }, frame), onClose: () => { if (link) link.stop(); link = null; onChanged(origin); } });
   box.box.classList.add("modal--srvsheet");
-  link = frameLink({ frame, origin, tokenFor, theme, win, on: (d) => {
+  link = frameLink({ frame, origin, tokenFor, theme, accent, win, on: (d) => {
     if (d.type === "done") box.close();
     else if (d.type === "open-chat" && TERM_RE.test(String(d.term))) { box.close(); nav("#/sessions/" + encodeURIComponent(remoteId(machine.id, String(d.term)))); }
     else if (d.type === "changed") onChanged(origin);

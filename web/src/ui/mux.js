@@ -37,7 +37,7 @@ import { perFrame, layoutDrag } from "../lib/frame.js";
  * tabPrefs: which panel tabs each chat shows (lib/panelTabs.js; app.js: { get(), toggle(id, tab, show), reset(id), openSettings() }). A right click or long press on
  * the panel tab row, or its "⋯" button, opens ui/panelTabsMenu.js. A hidden tab that was showing gives way to Chat.
  */
-export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {}, pairAgain = null, tabPrefs = null, sessionOf = null, actions = null, refreshAttach = undefined, onTogglePanel = null, panelOpen = () => false }) {
+export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {}, pairAgain = null, tabPrefs = null, sessionOf = null, actions = null, refreshAttach = undefined, onTogglePanel = null, panelOpen = () => false, outbox = null, outboxFor = null }) {
   const hiddenOf = (id) => (tabPrefs ? hiddenFor(tabPrefs.get(), id) : []);
   const statsById = new Map();                  // each window's chat has its own context/cost numbers (the single chat's store.termStats holds one chat's)
   const scoped = (wid) => {
@@ -52,7 +52,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
 
   function makeWin() {
     const w = { id: "", u: "", tab: "chat", lastTab: "", strip: "" };
-    w.view = createTermView({ ws, bus, getState: () => scoped(w.id), nav, refreshTerms, compact: true, setStats: (id, stats) => { statsById.set(id, stats); } });
+    w.view = createTermView({ ws, bus, getState: () => scoped(w.id), nav, refreshTerms, compact: true, outbox, setStats: (id, stats) => { statsById.set(id, stats); } });
     // Files' "use in chat": the chat's own window (a panel window has no composer: the window showing its chat takes it, if there is one)
     const useFile = (rel) => { const to = panelOf(w.id) ? winOf(chatOf(w.id)) : w; if (!to) return; to.view.composer.insertText(atPath(rel)); cb.onTab(to.id, "chat"); };
     w.tc = createTabContent({ openAttach, useFile, web, actions, refreshAttach, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
@@ -85,7 +85,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     w.ctabs = h("div", { class: "mwin-ctabs", role: "tablist", "aria-label": "Chats in this window" });
     w.plus = h("button", { class: "iconbtn ctab-add", type: "button", title: "Add a chat as a tab in this window", "aria-label": "Add a chat as a tab in this window", onClick: (e) => cb.onTabAdd(e.currentTarget, w.id) }, icon("plus", 15));
     w.bar = h("div", { class: "mwin-bar" }, w.ctabs, w.plus, w.gap, w.close, w.tabsEl);      // tabs from the left edge, + right after the last one, like a browser
-    w.remote = createRemoteChat({ getState: () => scoped(w.id), compact: true, retry, pairAgain, sessionOf, nav });      // connected: the same chat view as a chat here, pointed at that Server
+    w.remote = createRemoteChat({ getState: () => scoped(w.id), compact: true, retry, pairAgain, sessionOf, nav, outboxFor });      // connected: the same chat view as a chat here, pointed at that Server
     w.remote.el.hidden = true;
     w.chatHost = h("div", { class: "mwin-chat" }, w.view.el, w.remote.el);
     w.tabHost = h("div", { class: "mwin-tab panel-body", hidden: true });

@@ -1,6 +1,6 @@
 {
   "name": "byx",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "One home for all your coding-agent accounts: Claude Code, Copilot and Codex, with shared memory and projects. Desktop app or your own server.",
   "homepage": "https://github.com/svumo/Byx#readme",
   "repository": { "type": "git", "url": "git+https://github.com/svumo/Byx.git" },
@@ -28,10 +28,10 @@
     "@lydell/node-pty": "1.2.0-beta.18",
     "@xterm/headless": "5.5.0",
     "web-push": "4.0.0",
-    "ws": "8.23.0"
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }

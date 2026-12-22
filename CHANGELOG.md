@@ -7,11 +7,25 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Added
 - One model picker for New chat, the quick window and a chat's model chip. It shows the models each account's own tool lists now, with a search box for long lists, older versions (and each maker's models on Copilot) folded away, a Refresh row and when the list was read. The pick is saved per account.
 - A linked server at protocol level 12 shows its own model list.
-- A Copilot chat on Auto is started with `--model auto`, so Copilot picks the model, not the default in your Copilot settings.
+- A Copilot chat on Auto is started with `--model auto`, so Copilot picks the model, not the default in your Copilot settings. An existing chat set to Auto does the same from its next restart.
 
 ### Changed
 - A chat shows the model that is really answering, also after `/model` typed in the terminal. It resumes on the version you picked; if the tool no longer offers it, on the family's current default, with a line saying so.
 - Protocol level 12: `v2_models`, `v2_models_refresh` and `resumeNote` on a chat's summary.
+- Terminal chats: the "N steps" group is now an activity card. A headline says what is happening now, and each kind of work has its own row (Edited, Read, Searched, Ran, each MCP server, Web, Agents, Other) that opens to the files, commands, changes and output. A row that fails opens by itself once. Times and +/- counts are shown only when the session file has them.
+
+### Fixed
+- Queued messages: when a message waits because the terminal still has an open question that the chat shows no card for, the queue says "Sent once the open question is answered. Check the Terminal tab." instead of "Sent when Claude finishes".
+- Queued messages: when a chat is closed while its queue is paused or waiting on Retry, the queue is dropped with a notice straight away, also when no chat is on screen.
+- Byx Desktop: unlinking a server, or turning server switching off, drops the messages still queued for its chats and says so in a notice. Before, they stayed queued unseen and kept the page from reloading on a new version.
+- Memory: the number of search results stays visible in a narrow notes column. Only a project's note count is hidden there.
+
+## [2.3.2] - 2026-12-22
+
+### Fixed
+- Byx Desktop: a linked server's page uses the app's accent colour, as it already did its light or dark theme, once that server supports it.
+- Memory: a note's title has its own line, so it is no longer squeezed to a few letters a line beside the buttons, and the "may hold a secret value" notice keeps its text at full width.
+- Queued messages are sent when their chat finishes even while another chat is on screen, also for chats on a linked server, as long as the window is open. One that can't be sent shows a notice, also when its chat was closed first. A new server version no longer reloads the page while messages are still queued.
 
 ## [2.3.1] - 2026-12-22
 
@@ -19,7 +33,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Byx Desktop: a linked server's own pages come first in the sidebar, as on that server, with the server's icons.
 
 ### Fixed
-- A chat that keeps working after its turn would have ended (a goal or a loop that carries on by itself) is no longer closed as idle: idle time now counts from its session file's last write. While that file was written in the last 3 minutes, the chat is also not recycled to make room for a new chat, and not closed by the memory watchdog's total-memory stop or critical-pressure close. Its per-chat memory limit is unchanged.
+- A chat that keeps working after its turn would have ended (a goal or a loop that carries on by itself) is no longer closed as idle: idle time now counts from its session file's last write. While that file was written in the last 3 minutes, and clearly after the turn ended (more than 10 seconds after), the chat is also not recycled to make room for a new chat, and not closed by the memory watchdog's total-memory stop or critical-pressure close. Its per-chat memory limit is unchanged.
 - A turn that ends in an error now starts the idle clock, as a finished turn does.
 - Byx Desktop: a linked server's page stays hidden until it has loaded, so its empty frame can't show white.
 

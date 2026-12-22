@@ -46,7 +46,45 @@ The tag must be `v` plus the one version in `package.json` and `desktop/src-taur
 - checks every `.sig` against the public key in `tauri.conf.json` and the version it was signed for, then makes a **draft** release `v<version>`
   with the installers, the `.sig` files and `SHA256SUMS`. The update feed is not touched, and nobody but the repo's maintainers sees the draft.
 
-A tag that already has a release is refused: delete a failed draft by hand before running the build again.
+A tag that already has a release is refused: delete a failed draft by hand before running the build again. The one exception is the draft below
+that waits for its macOS files.
+
+### macOS on GitHub's runners
+
+GitHub's macOS arm64 runners run short, mostly between 15:00 and 24:00 UTC. A job that gets no machine is cancelled after about 15 minutes with
+no step run ("The job was not acquired by Runner"). Nothing is wrong with the code then; Windows and Linux never have this. So:
+
+- **The draft does not wait for macOS.** When the macOS build was cancelled or failed, the draft is made from the Windows and Linux files, with a
+  `SHA256SUMS` of those. Its notes start with "Mac files are still building", and the run stays red.
+- **"Re-run failed jobs" on that same run** builds macOS again. When it succeeds, its files are added to the same draft, `SHA256SUMS` is written
+  again with every file, and the notes lose that line. The result is the draft a first-time green run makes. The Windows and Linux files must be
+  the ones already in the draft, or the step stops. Pushing the tag again is not the way: re-run the failed jobs.
+- **Promote refuses a release with no macOS files**, so a draft that still waits cannot reach the update feed (`latest.json` always carries every
+  platform).
+- **Pull requests are not tested on macOS.** `test.yml` runs Linux and Windows on a pull request, and macOS as well on every push to `main`, so
+  macOS is tested after the merge. Look at the newest `test` run on `main` before you promote a release: a red macOS job there is either dropped
+  (re-run it) or a real failure that must be fixed first.
+
+`scripts/ci-retry-dropped.js` does the re-running for you. Run it on your own machine with the `gh` CLI signed in; nothing in CI starts it:
+
+```
+node scripts/ci-retry-dropped.js --tag v2.4.0       the newest release run of that tag
+node scripts/ci-retry-dropped.js --branch main      the newest test run on main
+node scripts/ci-retry-dropped.js 1234567890         one run, by its id
+```
+
+It waits for the run to end. When every job that did not pass was dropped (cancelled with no step run), it waits 10 minutes (`--wait <minutes>`),
+re-runs the failed jobs, and tries up to 6 times (`--max <n>`). A job that ran and failed is never re-run. A run somebody cancelled before its
+jobs started looks the same as a dropped one, so point it only at runs you want finished. Its last line is the answer:
+
+| Line | Meaning | Exit code |
+|---|---|---|
+| `RESULT: PASS` | the run is green | 0 |
+| `RESULT: REAL_FAILURE` | a job ran and failed: read its log | 1 |
+| `RESULT: STILL_DROPPED` | still no runner after every try: run it again later | 2 |
+| `RESULT: SUPERSEDED` | a newer run of the same branch exists, so this one was left alone | 4 |
+
+Exit code 3 with no `RESULT` line means the script itself could not go on: bad arguments, no run found, or `gh` failing 5 times in a row.
 
 ### 2. Smoke-test the draft
 
@@ -62,7 +100,8 @@ A draft's files are not public, so the in-app update itself cannot be tried from
 ### 3. Promote (by hand)
 
 Actions > release > Run workflow, with the version (no `v`). It checks out that tag, downloads the draft, checks the signatures and `SHA256SUMS`
-again, and refuses unless the version is newer than the one the feed serves and every platform is there. Then it publishes the release and uploads
+again, and refuses unless the version is newer than the one the feed serves and every platform is there (a draft still without its macOS files is
+refused first, by name: "macOS on GitHub's runners"). Then it publishes the release and uploads
 `latest.json` to the `desktop-updates` pre-release (made on the first promote). Only now do installed apps see the update.
 
 Not covered by either flow yet: a key rotation release (its pubkey and its signing key differ on purpose, and both flows check one against the other).

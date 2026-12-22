@@ -196,7 +196,7 @@ test("the hand-off: only that frame and that Server's origin get the token; open
   withDom(t);
   const P = await imp("lib/serverPages.js"), F = await imp("lib/features.js"), { createServerPage, frameLink } = await imp("ui/serverPage.js");
   const posts = [], fw = { postMessage: (m, o) => posts.push([m, o]) }, frame = { contentWindow: fw }, win = fakeWin(), asked = [], other = [];
-  frameLink({ frame, origin: ORIGIN, win, tokenFor: async (o, fresh) => { asked.push([o, fresh]); return { token: "byxd1.abc", expiresAt: 5 }; }, on: (d) => other.push(d.type), theme: () => "light" });
+  frameLink({ frame, origin: ORIGIN, win, tokenFor: async (o, fresh) => { asked.push([o, fresh]); return { token: "byxd1.abc", expiresAt: 5 }; }, on: (d) => other.push(d.type), theme: () => "light", accent: () => "#2bd373" });
   const msg = (data, o = {}) => win.fire({ source: fw, origin: ORIGIN, data, ...o });
   msg({ channel: P.FRAME_MSG, type: "ready" }, { origin: "https://evil.example.ts.net" });
   msg({ channel: P.FRAME_MSG, type: "ready" }, { source: {} });
@@ -204,7 +204,7 @@ test("the hand-off: only that frame and that Server's origin get the token; open
   await tick(); assert.deepEqual(asked, [], "another origin, another window or a message that is not the hand-off: no token");
   msg({ channel: P.FRAME_MSG, type: "ready" }); await tick();
   assert.deepEqual(asked, [[ORIGIN, false]]);
-  assert.deepEqual(posts, [[{ channel: P.FRAME_MSG, type: "token", token: "byxd1.abc", expiresAt: 5, theme: "light" }, ORIGIN]], "posted to that origin only");
+  assert.deepEqual(posts, [[{ channel: P.FRAME_MSG, type: "token", token: "byxd1.abc", expiresAt: 5, theme: "light", accent: "#2bd373" }, ORIGIN]], "posted to that origin only");
   msg({ channel: P.FRAME_MSG, type: "need-token", fresh: true }); await tick(); assert.deepEqual(asked[1], [ORIGIN, true], "a refused token: a fresh one");
   msg({ channel: P.FRAME_MSG, type: "changed" }); assert.deepEqual(other, ["changed"]);
   // in the page view: open-chat opens that Server's chat in this app's chat view; changed asks the Server for its pages again
@@ -297,4 +297,25 @@ test("a Linked Server page's badge is a count bubble only when it is a count: \"
   const { badgeCount } = await import(require("url").pathToFileURL(require("path").join(__dirname, "..", "web", "src", "ui", "sidebarNav.js")).href);
   assert.equal(badgeCount("2 need you"), 2); assert.equal(badgeCount("3"), 3);
   for (const t of ["5h 41%", "41%", "1.5k", "", null, "need you"]) assert.equal(badgeCount(t), 0, String(t));
+});
+
+test("sidebar (ui/sidebarNav.js): a Linked Server page's tile draws the icon that Server names, and the server icon for a name this build does not have", async (t) => {
+  const restore = dom.install(); t.after(restore); domExtras();
+  // mini-dom keeps only the <svg> tag of an icon, so note the markup each one was built from (lib/dom.js svgEl sets it on a <template>)
+  const made = new WeakMap(), create = document.createElement.bind(document);
+  document.createElement = (tag) => {
+    const e = create(tag); if (tag !== "template") return e;
+    return new Proxy(e, { set(o, k, v) { o[k] = v; if (k === "innerHTML" && o.content.firstChild) made.set(o.content.firstChild, String(v)); return true; }, get: (o, k) => o[k] });
+  };
+  t.after(() => { document.createElement = create; });
+  const { createSidebarNav } = await imp("ui/sidebarNav.js"), { icon } = await imp("lib/icons.js");
+  const want = (name) => made.get(icon(name, 20));
+  assert.ok(want("tasks") && want("server") && want("tasks") !== want("server"), "two different drawings");
+  const page = (id, ic) => ({ dest: "srv/home/" + id, href: "#/srv/home/" + id, label: id, icon: ic, sub: "home", title: id + " on home", machine: "home", page: id, badge: null });
+  const n = createSidebarNav({});
+  n.draw({ sessions: [], gate: gate.CTX.publicDesktop, serverNav: [page("a", "tasks"), page("b", "nope"), page("c", ""), page("d", "constructor"), page("e", undefined)] }, { dest: "fleet" });
+  const tiles = n.navEl.querySelectorAll(".nav-item--srv"), drawn = tiles.map((a) => { const svgs = a.querySelectorAll(".nav-ic svg"); assert.equal(svgs.length, 1, "one icon a tile"); return made.get(svgs[0]); });
+  assert.equal(tiles.length, 5);
+  assert.equal(drawn[0], want("tasks"), "the icon the Server named");
+  for (const i of [1, 2, 3, 4]) assert.equal(drawn[i], want("server"), "an unknown, empty or missing name: the server icon (" + tiles[i].getAttribute("aria-label") + ")");
 });

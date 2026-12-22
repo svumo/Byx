@@ -105,11 +105,11 @@ test("createRunTail: a pulsing dot, the running tool's name or a changing word, 
   const { createRunTail } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termChat.js")).href);
   const tail = createRunTail(), [dot, word, time] = tail.el.kids;
   assert.match(dot.className, /trun-dot/); assert.equal(tail.el.attrs.role, "status");
-  tail.set({ since: 1_000_000 - 65_000, toolName: "Bash" });
-  assert.equal(word.textContent, "Running a command…"); assert.equal(time.textContent, "1m 05s");
+  tail.set({ since: 1_000_000 - 65_000, step: { name: "Bash", status: "running", input: { command: "npm test" } } });
+  assert.equal(word.textContent, "Running npm test…"); assert.equal(time.textContent, "1m 05s");
   t.mock.timers.tick(3000);
-  assert.equal(time.textContent, "1m 08s", "the time keeps counting"); assert.equal(word.textContent, "Running a command…", "while a tool runs, its name stays");
-  tail.set({ since: 1_000_000 - 65_000, toolName: "Poll" });                      // plumbing counts as thinking
+  assert.equal(time.textContent, "1m 08s", "the time keeps counting"); assert.equal(word.textContent, "Running npm test…", "while a tool runs, its name stays");
+  tail.set({ since: 1_000_000 - 65_000, step: { name: "Poll", status: "running" } });                      // plumbing counts as thinking
   assert.match(word.textContent, /^(Thinking|Working|Pondering|Tinkering|Mulling it over|Piecing it together|Cooking|Figuring it out)…$/);
   tail.el.isConnected = false; t.mock.timers.tick(1000); const frozen = time.textContent; t.mock.timers.tick(5000);
   assert.equal(time.textContent, frozen, "off the page, the timer has stopped");
@@ -155,23 +155,21 @@ test("createTermHead: the running clock has a timer only while a turn runs, and 
   t.mock.timers.tick(10_000); assert.equal(writes, 0, "nothing ticks afterwards");
 });
 
-test("createFollowUps: the 1 s pump runs only while the open chat has queued messages that can go (not paused, not held by a failed one)", async (t) => {
+test("outbox: the 1 s pump runs only while a chat has queued messages that can go (not paused, not held by a failed one)", async (t) => {
   fakeDom(); t.mock.timers.enable({ apis: ["setInterval"] }); const c = countTimers(t);
-  const { createFollowUps } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termFollowUps.js")).href);
-  let n = 0, statuses = 0, paused = false, failed = false;
-  const v = { id: () => "t1", summary: () => ({ status: "running" }), changed: () => false,
-    queue: { size: () => n, list: () => (failed ? [{ qid: "q1", error: "no" }] : []), isPaused: () => paused, noteStatus: () => { statuses++; }, next: () => null } };
-  const fu = createFollowUps(v, { queueHost: document.createElement("div") });
-  fu.draw(); t.mock.timers.tick(5000);
-  assert.equal(c.set, 0, "an empty queue starts no timer"); assert.equal(statuses, 0);
-  n = 1; fu.draw(); fu.draw(); assert.equal(c.set, 1, "a queued message starts one");
-  t.mock.timers.tick(3000); assert.equal(statuses, 3, "it pumps every second");
-  n = 0; t.mock.timers.tick(1000); assert.equal(c.cleared, 1, "an empty queue stops it"); t.mock.timers.tick(5000); assert.equal(statuses, 3);
-  n = 2; fu.draw(); assert.equal(c.set, 2, "and the next queued message starts it again");
-  paused = true; t.mock.timers.tick(1000); assert.equal(c.cleared, 2, "Stop pauses the queue: the timer stops"); fu.draw(); assert.equal(c.set, 2, "and a redraw does not start it");
-  paused = false; fu.draw(); assert.equal(c.set, 3, "resume starts it");
-  failed = true; t.mock.timers.tick(1000); assert.equal(c.cleared, 3, "a failed message holds the queue: the timer stops"); fu.draw(); assert.equal(c.set, 3);
-  failed = false; fu.draw(); assert.equal(c.set, 4, "Retry starts it");
+  const { createOutbox } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "outbox.js")).href);
+  let asked = 0;
+  const box = createOutbox({ call: async () => null, terms: () => { asked++; return [{ id: "t1", status: "running", createdAt: 5 }]; } }), q = box.queue;
+  box.arm(); t.mock.timers.tick(5000);
+  assert.equal(c.set, 0, "an empty queue starts no timer"); assert.equal(asked, 0);
+  q.add("t1", { text: "a" }); box.arm(); box.arm(); assert.equal(c.set, 1, "a queued message starts one"); assert.equal(asked, 1, "asked once, for which chat the message is for");
+  t.mock.timers.tick(3000); assert.equal(asked, 4, "it pumps every second");
+  q.clear("t1"); t.mock.timers.tick(1000); assert.equal(c.cleared, 1, "an empty queue stops it"); t.mock.timers.tick(5000); assert.equal(asked, 5);
+  const it = q.add("t1", { text: "b" }).item; box.arm(); assert.equal(c.set, 2, "and the next queued message starts it again");
+  q.pause("t1"); t.mock.timers.tick(1000); assert.equal(c.cleared, 2, "Stop pauses the queue: the timer stops"); box.arm(); assert.equal(c.set, 2, "and a redraw does not start it");
+  q.resume("t1"); box.arm(); assert.equal(c.set, 3, "resume starts it");
+  q.begin("t1", it.qid); q.fail("t1", it.qid, "no"); t.mock.timers.tick(1000); assert.equal(c.cleared, 3, "a failed message holds the queue: the timer stops"); box.arm(); assert.equal(c.set, 3);
+  q.resume("t1"); box.arm(); assert.equal(c.set, 4, "Retry starts it");
 });
 
 // ---- grouping
