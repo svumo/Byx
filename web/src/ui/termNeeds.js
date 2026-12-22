@@ -11,18 +11,16 @@ const STALL_MS = 20000;                            // an answer the server took 
 const DONE_MS = 8000;                              // how long the permission card's one line stays when the chat says nothing new
 
 /** v: the chat view's shared state and actions (viewContext in termView.js). needsHost: the box above the composer. */
-export function createTermNeeds(v, { needsHost }) {
+export function createTermNeeds(v, { needsHost, composer }) {
   const answering = new Map();                       // needs.at -> n pressed
   const trusted = new Map();                         // needs.at -> "yes" | "no": the folder-trust answer the server took (the card folds into one line)
   const stalls = new Map();                          // needs.at -> why an answer sent from this page did not get through (the server's own reason is nv.stalled)
   const folded = new Set();                          // needs.at -> the plan was folded by the person
-  const notes = new Map();                           // chat id + needs.at -> { key, text }: a half-typed note, kept across redraws and never moved to another prompt
   let needsSig = "";
   let done = null;                                   // the permission answer the server took: { id, at, text, denied, seen (the chat then), expired }
   let sending = "";                                  // the chat whose permission answer is on its way: its card stays up even when the need goes first
   // what the chat holds, cheaply: it changes when anything new arrives
   const chatSig = () => { const items = v.doc().items, last = items[items.length - 1]; return JSON.stringify([items.length, last && last.id, last && (last.blocks || []).map((b) => [b.type, b.status, (b.text || "").length])]); };
-  const noteFor = (key) => { let n = notes.get(key); if (!n) { n = { key, text: "" }; notes.set(key, n); if (notes.size > 20) notes.delete(notes.keys().next().value); } return n; };
   function draw(s) {
     const chat = v.id(), perm = s.status === "needs_you" && s.needs ? s.needs : null;
     if (done && (done.id !== chat || (perm && perm.at !== done.at) || (!perm && (done.expired || chatSig() !== done.seen)))) done = null;
@@ -31,12 +29,14 @@ export function createTermNeeds(v, { needsHost }) {
     if (nv && nv.answerable) nv.title = "Trust this folder?";      // the folder itself is next to it on the title line
     const isForm = !!(nv && nv.kind === "question" && nv.form);       // a form keeps its card while it is being sent: the selection must stay visible
     if (done && !(nv && (nv.stalled || stalls.get(done.at)))) {
+      composer.setReply(null);
       const sig = "done:" + done.at + done.text;
       if (sig === needsSig) return; needsSig = sig;
       clear(needsHost); needsHost.append(permDoneLine(done.text, done.denied)); return;
     }
     if (!nv && sending === chat) return;
     if (nv && nv.kind === "permission") return drawPerm(s, nv);
+    composer.setReply(null);
     const sig = nv ? JSON.stringify([s.needs.at, nv.kind, nv.buttons.map((b) => b.n + b.label), isForm ? nv.form.questions.map((q) => q.question + "|" + q.options.map((o) => o.label).join(",")) : 0, nv.plan ? nv.plan.length : 0, nv.planTitle || "", nv.kind === "plan" && v.planFb() && v.planFb().at === s.needs.at ? v.planFb().n : 0, nv.review ? nv.review.answers.map((a) => a.answer) : 0, nv.stalled || stalls.get(s.needs.at) || "", trusted.get(s.needs.at) || 0, isForm ? 0 : answering.get(s.needs.at) || 0]) : "";
     if (sig === needsSig) return; needsSig = sig;
     clear(needsHost); if (!nv) return;
@@ -95,18 +95,26 @@ export function createTermNeeds(v, { needsHost }) {
     };
     return { redraw, failed, armStall, pickDigit };
   }
-  /** The permission card (ui/permCard.js, lib/permView.js). */
+  /** The permission card (ui/permCard.js, lib/permView.js). With a Deny answer, the chat's composer is the note that goes with it (ui/composer.js setReply). */
   function drawPerm(s, nv) {
     const at = s.needs.at, id = v.id(), who = v.who(s), sent = answering.get(at), why = nv.stalled || stalls.get(at) || "";
     const pv = permView({ needs: s.needs, items: v.doc().items, who, cwd: s.cwd || "" });
-    const sig = JSON.stringify(["perm", id, at, who, pv, why, sent || 0]);
-    if (sig === needsSig) return; needsSig = sig;
-    const note = noteFor(id + ":" + at);
-    const old = needsHost.querySelector(".tneeds-note");
-    const typing = old && document.activeElement === old && old.dataset.key === note.key ? [old.selectionStart, old.selectionEnd] : null;
-    clear(needsHost);
     const { redraw, failed, pickDigit } = answerer(s, at);
     const fold = (b) => ({ text: doneLine(b.outcome, pv.held, who), denied: b.outcome === "denied" });
+    // Deny with a note. A held prompt takes the note with the denial. On a screen prompt the denial ends it (Claude Code returns to its normal input), so the note goes in as the next
+    // message: it is queued first and sent by the queue once Claude is idle; if the denial itself fails it is taken back out.
+    const onNote = async (text) => {
+      if (answering.has(at)) return;
+      const b = pv.buttons.find((x) => x.n === pv.denyN);
+      if (pv.held) { if (await pickDigit(b.n, text, fold(b))) v.dropDraft(id, text); return; }
+      const q = v.queue.add(id, { text, images: [] }); if (!q.ok) return v.flash("err", q.error);
+      v.drawQueue();
+      if (await pickDigit(b.n, "", fold(b))) v.dropDraft(id, text); else { v.queue.cancel(id, q.item.qid); v.drawQueue(); }
+    };
+    composer.setReply(pv.denyN == null || v.readOnly() ? null : { key: id + ":" + at, who, busy: !!sent, onSend: onNote });      // before the signature check: every draw keeps it current
+    const sig = JSON.stringify(["perm", id, at, who, pv, why, sent || 0]);
+    if (sig === needsSig) return; needsSig = sig;
+    clear(needsHost);
     const onTerminal = async () => {
       if (!pv.held || pv.link == null) return v.setTab("term");      // the dialog is on the terminal already
       stalls.delete(at); answering.set(at, "link"); redraw();      // held by the hook: hand the question back first, so the terminal shows it
@@ -114,22 +122,17 @@ export function createTermNeeds(v, { needsHost }) {
       answering.delete(at);
       if (!r) failed(v.lastErr() || "the answer was not sent"); else if (v.id() === id) v.setTab("term");
     };
-    // Deny with a note. A held prompt takes the note with the denial. On a screen prompt the denial ends it (Claude Code returns to its normal input), so the note goes in as the next
-    // message: it is queued first and sent by the queue once Claude is idle; if the denial itself fails it is taken back out.
-    const onNote = async (text) => {
-      const b = pv.buttons.find((x) => x.n === pv.denyN);
-      if (pv.held) { if (await pickDigit(b.n, text, fold(b))) notes.delete(note.key); return; }
-      const q = v.queue.add(id, { text, images: [] }); if (!q.ok) return v.flash("err", q.error);
-      v.drawQueue();
-      if (await pickDigit(b.n, "", fold(b))) notes.delete(note.key); else { v.queue.cancel(id, q.item.qid); v.drawQueue(); }
-    };
-    needsHost.append(permCard(pv, { who, at, sent, note, why: why ? stalledBlock(why, { onTerminal: () => v.setTab("term") }) : null, onPick: (b) => pickDigit(b.n, "", fold(b)), onTerminal, onNote }));
-    const input = typing && needsHost.querySelector(".tneeds-note");
-    if (input) { input.focus(); if (input.setSelectionRange) input.setSelectionRange(typing[0], typing[1]); }
+    needsHost.append(permCard(pv, { who, at, sent, why: why ? stalledBlock(why, { onTerminal: () => v.setTab("term") }) : null, onPick: (b) => pickDigit(b.n, "", fold(b)), onTerminal }));
+  }
+  /** A number key: the permission card's answer of that number, as a click on it. -> true when there is one. */
+  function press(n) {
+    const b = [...needsHost.querySelectorAll(".perm-b .btn")].find((x) => x.dataset.n === String(n));
+    if (!b || b.disabled) return false;
+    b.click(); return true;
   }
   // Another chat, or none: the card of the one before must not stay.
-  function reset() { clear(needsHost); needsSig = ""; done = null; sending = ""; }
+  function reset() { composer.setReply(null); clear(needsHost); needsSig = ""; done = null; sending = ""; }
   /** The person has clicked an answer on the card that is up for this chat now (the server may not have taken it yet). */
   const answered = (s) => !!(s && s.needs && answering.has(s.needs.at));
-  return { draw, reset, answered };
+  return { draw, reset, answered, press };
 }

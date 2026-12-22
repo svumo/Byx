@@ -19,21 +19,25 @@ const msg = (...blocks) => ({ type: "message", id: "a1", role: "assistant", bloc
 async function card(t, needs, o = {}) {
   const restore = mini.install(); t.after(restore);
   const timers = [], realSet = globalThis.setTimeout; globalThis.setTimeout = (f, ms) => { timers.push({ f, ms }); return 0; }; t.after(() => { globalThis.setTimeout = realSet; });
-  const mod = await imp("ui/termNeeds.js");
+  const mod = await imp("ui/termNeeds.js"), { createComposer } = await imp("ui/composer.js");
   const host = document.createElement("div"), sent = [], tabs = [], queued = [], cancelled = [];
   let s = { id: "t1", status: "needs_you", account: "work", cwd: "/home/you/chat", needs }, items = o.items || [], id = "t1", n;
-  const v = { id: () => id, who: () => o.who || "Claude", summary: () => s, doc: () => ({ items }), setTab: (x) => tabs.push(x), flash() {}, lastErr: () => "no_prompt", drawQueue() {},
+  const messages = [], flashed = [];
+  const composer = createComposer({ placeholder: "Message Claude", onSend: (x) => messages.push(x.text), onFlash: (k, x) => flashed.push(x), slashTool: () => "claude" });
+  composer.setText(o.draft || "");
+  const box = composer.el.querySelector("textarea"), send = composer.el.querySelector(".sendbtn");
+  const v = { readOnly: () => "", dropDraft: (i, x) => { if (i === id && composer.getText().trim() === x) composer.setText(""); }, id: () => id, who: () => o.who || "Claude", summary: () => s, doc: () => ({ items }), setTab: (x) => tabs.push(x), flash() {}, lastErr: () => "no_prompt", drawQueue() {},
     queue: { add: (i, m) => { queued.push(m.text); return { ok: true, item: { qid: "q1" } }; }, cancel: (i, q) => cancelled.push(q) },
     call: async (m) => { sent.push(m); return o.call ? o.call(m) : { type: "v2_term_ack" }; }, redraw: () => n.draw(s) };
-  n = mod.createTermNeeds(v, { needsHost: host }); n.draw(s);
+  n = mod.createTermNeeds(v, { needsHost: host, composer }); n.draw(s);
   const all = () => host.querySelectorAll("button");
   const numbered = () => all().filter((b) => b.querySelector(".nkey"));
   const name = (b) => gate.visibleText(b).replace(/ \d$/, "");
   return { host, sent, tabs, queued, cancelled, timers, needs: n, all, numbered,
     names: () => numbered().map(name), text: () => gate.visibleText(host), title: () => gate.visibleText(host.querySelector(".tneeds-h b")),
     links: () => all().filter((b) => gate.visibleText(b) === "Answer in the terminal"),
-    note: () => host.querySelector(".tneeds-note"),
-    type(text) { const i = host.querySelector(".tneeds-note"); i.value = text; i.dispatchEvent(mini.makeEvent("input")); return i; },
+    composer, box, send, messages, flashed,
+    type(text) { box.value = text; box.dispatchEvent(mini.makeEvent("input")); return box; },
     set(next, extra = {}) { s = { ...s, status: next ? "needs_you" : "running", needs: next, ...extra }; n.draw(s); },
     items(x) { items = x; n.draw(s); }, chat(x) { id = x; s = { ...s, id: x }; n.reset(); n.draw(s); } };
 }
@@ -103,10 +107,11 @@ test("where the action comes from: request, preview, the only matching call; nev
   }
 });
 
-test("number keys send nothing; the link hands a held prompt back then opens the Terminal tab; on a screen prompt it only opens the tab", async (t) => {
+test("number keys press the card's answers; the link hands a held prompt back then opens the Terminal tab; on a screen prompt it only opens the tab", async (t) => {
   const c = await card(t, held({ input: { command: "npm test" } }));
-  for (const k of ["1", "2", "3", "4"]) { mini.key(c.host.querySelector(".tneeds"), k); mini.key(c.note(), k); }
-  assert.deepEqual(c.sent, []);
+  assert.equal(c.needs.press(3), false, "3 is the link, not a numbered answer"); assert.equal(c.needs.press(9), false);
+  const k = await card(t, held()); assert.equal(k.needs.press(2), true); assert.equal(k.needs.press(2), false, "locked once sent"); await tick();
+  assert.deepEqual(k.sent.map((m) => m.n), [2]);
   c.links()[0].click(); assert.deepEqual(c.tabs, [], "not before the server has taken it"); await tick();
   assert.equal(c.sent[0].n, 3); assert.deepEqual(c.tabs, ["term"]);
   const s = await card(t, screen()); s.links()[0].click(); await tick(); assert.deepEqual(s.sent, []); assert.deepEqual(s.tabs, ["term"]);
@@ -114,24 +119,45 @@ test("number keys send nothing; the link hands a held prompt back then opens the
   assert.deepEqual(f.tabs, []); assert.ok(f.text().includes("no_prompt") && f.text().includes("Answer in the Terminal"), f.text());
 });
 
-test("the note: Enter or the arrow denies with it; empty does nothing; a screen prompt queues it and takes it back if the denial fails", async (t) => {
+test("with a Deny answer the composer is the only text field: empty does nothing, Enter or Deny and send denies with the text", async (t) => {
   const c = await card(t, held());
-  mini.key(c.note(), "Enter"); await tick(); assert.deepEqual(c.sent, []);
-  assert.ok(!c.text().includes("Enter denies")); c.type("use pnpm"); assert.ok(c.text().includes("Enter denies the request and sends this note."));
-  mini.key(c.note(), "Enter"); await tick(); assert.equal(c.sent[0].n, 2); assert.equal(c.sent[0].note, "use pnpm"); assert.deepEqual(c.queued, []);
-  const s = await card(t, screen(), { call: () => null }); s.type("no thanks");
-  s.all().find((b) => b.getAttribute("aria-label") === "Deny and send note").click(); await tick();
-  assert.deepEqual(s.queued, ["no thanks"]); assert.deepEqual(s.cancelled, ["q1"]); assert.equal(s.note().value, "no thanks");
+  assert.equal(c.host.querySelectorAll("input, textarea").length, 0, "no second field on the card");
+  assert.equal(c.box.placeholder, "Or tell Claude what to do instead");
+  assert.equal(c.send.textContent, "Deny and send"); assert.ok(c.send.classList.contains("send--deny")); assert.equal(c.send.disabled, true);
+  mini.key(c.box, "Enter"); await tick(); assert.deepEqual(c.sent, []);
+  c.type("use pnpm"); assert.equal(c.send.disabled, false);
+  mini.key(c.box, "Enter", { repeat: true }); await tick(); assert.deepEqual(c.sent, [], "a held-down Enter does nothing");
+  mini.key(c.box, "Enter"); await tick();
+  assert.equal(c.sent[0].n, 2); assert.equal(c.sent[0].note, "use pnpm"); assert.deepEqual(c.queued, []); assert.deepEqual(c.messages, []);
+  assert.equal(c.composer.getText(), ""); assert.equal(c.send.getAttribute("aria-label"), "Send"); assert.ok(!c.send.classList.contains("send--deny"));
 });
 
-test("a half-typed note keeps its text and focus across redraws, and stays with its prompt and chat", async (t) => {
-  const c = await card(t, screen(), { items: [msg(call("Bash", { command: "a" }))] });
-  c.type("half").focus();
-  c.items([msg(call("Bash", { command: "b" }))]);
-  assert.equal(c.note().value, "half"); assert.equal(document.activeElement, c.note());
-  c.set(screen({ at: 6 })); assert.equal(c.note().value || "", "");
-  c.set(screen()); assert.equal(c.note().value, "half");
-  c.chat("t2"); assert.equal(c.note().value || "", "");
+test("an old draft is never sent by an accidental Enter: it takes an edit or the button, and stays after Allow", async (t) => {
+  const c = await card(t, held(), { draft: "half a message" });
+  mini.key(c.box, "Enter"); await tick(); assert.deepEqual(c.sent, []); assert.match(c.flashed[0], /before the question/);
+  c.numbered()[0].click(); await tick(); c.set(null);
+  assert.equal(c.composer.getText(), "half a message"); assert.equal(c.send.textContent, ""); assert.equal(c.send.disabled, false);
+  mini.key(c.box, "Enter"); assert.deepEqual(c.messages, ["half a message"], "the composer is itself again");
+  const e = await card(t, held(), { draft: "old" }); e.type("old, edited"); mini.key(e.box, "Enter"); await tick(); assert.equal(e.sent[0].note, "old, edited");
+  const b = await card(t, held(), { draft: "old" }); b.send.click(); await tick(); assert.equal(b.sent[0].note, "old");
+  const n = await card(t, held()); n.type("typed for the first"); n.set(held({ at: 9 })); mini.key(n.box, "Enter"); await tick(); assert.deepEqual(n.sent, [], "a new question guards the text again");
+});
+
+test("a screen prompt queues the note and takes it back if the denial fails; the text stays", async (t) => {
+  const s = await card(t, screen(), { call: () => null }); s.type("no thanks"); s.send.click(); await tick();
+  assert.deepEqual(s.queued, ["no thanks"]); assert.deepEqual(s.cancelled, ["q1"]); assert.equal(s.composer.getText(), "no thanks");
+});
+
+test("only text goes with a denial: attaching and commands are off; a prompt with no Deny keeps the normal composer", async (t) => {
+  const c = await card(t, held());
+  const btn = (sel) => c.composer.el.querySelector(sel);
+  assert.equal(btn(".c-att").disabled, true); assert.match(btn(".c-att").title, /can't go with a denial/);
+  assert.equal(btn(".c-sl").disabled, true);
+  await c.composer.addFiles([{ name: "a.txt", size: 1 }]); assert.match(c.flashed.at(-1), /can't go with a denial/);
+  c.type("/compact"); c.send.click(); await tick(); assert.deepEqual(c.sent, []); assert.match(c.flashed.at(-1), /Commands can't go/);
+  c.type("x".repeat(2001)); c.send.click(); await tick(); assert.deepEqual(c.sent, []);
+  const p = await card(t, held({ options: [YES] }));
+  assert.equal(p.send.textContent, ""); assert.equal(p.composer.el.querySelector(".c-att").disabled, false);
 });
 
 test("after an accepted answer the card is one line, until new content, a new prompt, a chat change or 8 seconds", async (t) => {

@@ -5,7 +5,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Changed
-- Permission prompts in the chat: one plain question, the command, file change or tool details shown once, one row of answers (wider ones in the terminal's own words), a note field to deny with a reason, an "Answer in the terminal" link, and one line once answered. Deny on a Copilot or Codex prompt now sends Esc.
+- Permission prompts in the chat: one plain question, the command, file change or tool details shown once, the answers in full (wider ones in the terminal's own words) on number keys too, the chat's own message box to deny with a reason ("Deny and send"), an "Answer in the terminal" link, and one line once answered. Deny on a Copilot or Codex prompt now sends Esc.
 
 ## [2.3.2] - 2026-12-22
 

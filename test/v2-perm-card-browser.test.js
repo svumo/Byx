@@ -34,21 +34,30 @@ test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ }
 // what is wrong with the card on screen: a control that is off screen or covered, a clipped card, sideways overflow. And the sizes the checks below read.
 const MEASURE = `(() => {
   const card = document.querySelector('.tneeds.perm'), bad = [];
-  const controls = [...card.querySelectorAll('.perm-b button, .tneeds-note, .perm-go')];
-  const top = document.querySelector('.composer').getBoundingClientRect().top;
+  const controls = [...card.querySelectorAll('.perm-b button')];
+  const comp = document.querySelector('.composer'), ta = comp.querySelector('textarea'), send = comp.querySelector('.sendbtn');
+  const top = comp.getBoundingClientRect().top;
   for (const el of controls) {
     const r = el.getBoundingClientRect(), name = el.textContent.trim() || el.className;
     if (r.top < 0 || r.left < 0 || r.right > innerWidth + .5 || r.bottom > innerHeight + .5) bad.push(name + ' is off screen');
     if (r.bottom > top + .5) bad.push(name + ' is under the composer');
-    for (const y of [r.top + 3, r.bottom - 3]) { const hit = document.elementFromPoint(r.left + r.width / 2, y); if (!hit || !(el === hit || el.contains(hit) || (el.classList.contains('tneeds-note') && hit.classList.contains('perm-go')))) bad.push(name + ' is covered'); }
+    for (const y of [r.top + 3, r.bottom - 3]) { const hit = document.elementFromPoint(r.left + r.width / 2, y); if (!hit || !(el === hit || el.contains(hit))) bad.push(name + ' is covered'); }
   }
+  for (const el of [ta, send]) { const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (r.right > innerWidth + .5 || r.bottom > innerHeight + .5 || !(el === hit || el.contains(hit))) bad.push(el.className + ' is off screen or covered'); }
+  for (const el of card.querySelectorAll('.perm-l')) if (el.scrollWidth > el.clientWidth + 1 || getComputedStyle(el).textOverflow === 'ellipsis') bad.push(el.textContent + ' is cut');
+  if (ta.scrollHeight > ta.clientHeight + 1) bad.push('the placeholder is cut');
+  const fields = document.querySelectorAll('.dock input:not([type=file]), .dock textarea').length;
+  if (fields !== 1) bad.push(fields + ' text fields');
+  const cr = card.getBoundingClientRect(), gap = top - cr.bottom;
+  if (Math.abs(gap) > 1 || Math.abs(cr.left - comp.getBoundingClientRect().left) > 1) bad.push('the card and the composer are not one block: gap ' + gap);
   if (card.scrollHeight > card.clientHeight + 1) bad.push('the card scrolls or clips: ' + card.scrollHeight + ' in ' + card.clientHeight);
   if (document.documentElement.scrollWidth > innerWidth || card.scrollWidth > card.clientWidth + 1) bad.push('sideways overflow');
   const row = card.querySelector('.perm-b'), btns = [...row.querySelectorAll('.btn')].map((b) => b.getBoundingClientRect()), link = row.querySelector('.perm-term').getBoundingClientRect(), rr = row.getBoundingClientRect();
-  return { bad, heights: btns.map((r) => r.height), tops: btns.map((r) => Math.round(r.top)), widths: btns.map((r) => r.width), rowWidth: rr.width, linkGap: rr.right - link.right, linkTop: link.top, linkMid: link.left + link.width / 2 - (rr.left + rr.width / 2), rowMid: rr.top + rr.height / 2, linkH: link.height };
+  return { bad, sendText: send.textContent, sendH: send.getBoundingClientRect().height, placeholder: ta.placeholder, labels: [...card.querySelectorAll('.perm-l')].map((l) => l.textContent), heights: btns.map((r) => r.height), tops: btns.map((r) => Math.round(r.top)), widths: btns.map((r) => r.width), rowWidth: rr.width, linkGap: rr.right - link.right, linkTop: link.top, linkMid: link.left + link.width / 2 - (rr.left + rr.width / 2), rowMid: rr.top + rr.height / 2, linkH: link.height };
 })()`;
 
-async function measure(id, w, h, mobile) {
+/** A page on chat id at this size, with its permission card up. */
+async function withPage(id, w, h, mobile, fn) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 });
@@ -60,22 +69,28 @@ async function measure(id, w, h, mobile) {
     let up = false; for (let i = 0; i < 100 && !up; i++) { await sleep(100); up = await ev("!!document.querySelector('.tneeds.perm') && !!document.querySelector('.composer')"); }
     assert.ok(up, id + ": the card is there");
     await sleep(600);
-    const m = await ev(MEASURE);
-    if (SHOTS) fs.writeFileSync(path.join(SHOTS, CHATS[id] + "-" + w + "x" + h + ".png"), Buffer.from((await S("Page.captureScreenshot", { format: "png" })).data, "base64"));
-    return m;
+    return await fn(ev, S);
   } finally { await cdp.send("Target.closeTarget", { targetId }); }
 }
 
+const measure = (id, w, h, mobile) => withPage(id, w, h, mobile, async (ev, S) => {
+  const m = await ev(MEASURE);
+  if (SHOTS) fs.writeFileSync(path.join(SHOTS, CHATS[id] + "-" + w + "x" + h + ".png"), Buffer.from((await S("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  return m;
+});
+
 for (const [w, h, mobile] of [[1280, 800, false], [400, 800, true], [400, 640, true]]) {
-  test("permission cards at " + w + "x" + h + ": the answers and the note are whole and uncovered", { skip: SKIP, timeout: 120000 }, async () => {
+  test("permission cards at " + w + "x" + h + ": the answers, in full, and the composer are whole and uncovered", { skip: SKIP, timeout: 120000 }, async () => {
     for (const [id, name] of Object.entries(CHATS)) {
       const m = await measure(id, w, h, mobile), at = name + " at " + w + "x" + h + ": " + JSON.stringify(m);
       assert.deepEqual(m.bad, [], at);
+      assert.equal(m.sendText, "Deny and send", at); assert.match(m.placeholder, /^Or tell \w+ what to do instead$/, at);
+      if (name === "four") assert.ok(m.labels.some((l) => /switch to auto mode/.test(l)), at);
       if (w === 1280) {
-        assert.equal(new Set(m.tops).size, 1, "one row of answers: " + at);
+        if (name !== "four") assert.equal(new Set(m.tops).size, 1, "one row of answers: " + at);
         assert.ok(m.heights.every((x) => Math.round(x) === 36), "36px buttons: " + at);
         assert.ok(m.linkGap >= -0.5 && m.linkGap <= 16, "the link ends the row: " + at);
-        assert.ok(Math.abs(m.linkTop + m.linkH / 2 - m.rowMid) < 2, "the link is on the answers' row: " + at);
+        if (name !== "four") assert.ok(Math.abs(m.linkTop + m.linkH / 2 - m.rowMid) < 2, "the link is on the answers' row: " + at);
       } else {
         assert.ok(m.heights.every((x) => x >= 43.5), "44px buttons: " + at);
         assert.ok(Math.abs(m.linkMid) < 2 && m.linkTop > Math.max(...m.tops) + 40, "the link has its own line, centred: " + at);
@@ -85,3 +100,34 @@ for (const [w, h, mobile] of [[1280, 800, false], [400, 800, true], [400, 640, t
     }
   });
 }
+
+// Last: these answer prompts of the fake server, so the cards are gone afterwards.
+test("an old draft is not sent by Enter and is still there after Allow; number keys type in the composer and answer only outside it", { skip: SKIP, timeout: 120000 }, async () => {
+  await withPage("t51", 1280, 800, false, async (ev, S) => {
+    const press = async (key, code, vk, text) => { await S("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: vk, text }); await S("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk }); await sleep(400); };
+    const until = async (expression, what) => { for (let i = 0; i < 100; i++) { if (await ev(expression)) return; await sleep(100); } assert.fail(what); };
+    const state = () => ev("({ card: !!document.querySelector('.tneeds.perm:not(.tneeds--done)'), text: document.querySelector('.composer textarea').value, send: document.querySelector('.composer .sendbtn').textContent })");
+    const go = async (id) => { await ev("location.hash = '#/sessions/" + id + "'"); await sleep(700); await until("!!document.querySelector('.tneeds.perm')", id + ": the card is there"); };
+    const focus = () => ev("document.querySelector('.composer textarea').focus()");
+
+    await focus(); await S("Input.insertText", { text: "half a message" });
+    await go("t52"); await go("t51");      // the question comes up over text that was already there
+    await focus(); await press("Enter", "Enter", 13, "\r");
+    assert.deepEqual(await state(), { card: true, text: "half a message", send: "Deny and send" });
+    await press("1", "Digit1", 49, "1");
+    const typed = await state(); assert.equal(typed.card, true, "a number typed in the composer answers nothing"); assert.ok(typed.text.includes("1"), typed.text);
+    await ev("[...document.querySelectorAll('.tneeds.perm .perm-b .btn')][0].click()");
+    await until("!document.querySelector('.tneeds.perm:not(.tneeds--done)')", "answered");
+    assert.deepEqual(await state(), { card: false, text: typed.text, send: "" });
+
+  });
+});
+
+test("a number key pressed with nothing focused answers the card", { skip: SKIP, timeout: 120000 }, async () => {
+  await withPage("t52", 1280, 800, false, async (ev, S) => {      // its own page: the fake's chats ask at the same millisecond, which the page takes for one prompt
+    await ev("document.activeElement.blur()");
+    await S("Input.dispatchKeyEvent", { type: "keyDown", key: "1", code: "Digit1", windowsVirtualKeyCode: 49, text: "1" });
+    let done = false; for (let i = 0; i < 100 && !done; i++) { await sleep(100); done = await ev("!document.querySelector('.tneeds.perm:not(.tneeds--done)')"); }
+    assert.ok(done, "the number key answered the card");
+  });
+});
