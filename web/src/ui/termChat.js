@@ -6,7 +6,7 @@ import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { decisionLabel, hhmm, askView, sameEntry } from "../lib/termData.js";
-import { activityCard, nowText } from "../lib/activityRows.js";
+import { activityCard, nowText, workOf } from "../lib/activityRows.js";
 import { lightboxClick } from "./lightbox.js";
 import { mediaSrc } from "../lib/transport.js";
 import { diffLines } from "../lib/diff.js";
@@ -49,7 +49,7 @@ function dur(ms) {
   return s >= 3600 ? Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m" : s >= 60 ? Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s" : s + "s";
 }
 const secs = (ms) => (ms == null ? "" : dur(Math.floor(ms / 1000) * 1000).replace(/\.\ds$/, "s"));      // a running clock counts whole seconds
-const glyph = { failed: "x", running: "…", noresult: "–", done: "✓" };
+const glyph = { failed: "x", running: "…", noresult: "–", stopped: "–", done: "✓" };
 
 // One call, opened from its row. o: the item as the card sorted it ({ state, time, lines, name }).
 function stepEl(s, o) {
@@ -60,7 +60,7 @@ function stepEl(s, o) {
       h("span", { class: "tglyph tglyph--" + (o.state === "failed" ? "error" : o.state), "aria-hidden": "true" }, glyph[o.state]), h("span", { class: "lbl" }, s.script ? "script" : s.name || "tool"), h("span", { class: "tlab" }, label || ""),
       dec ? h("span", { class: "tdec" + (s.result.decision === "denied" ? " tdec--no" : "") }, dec) : null,
       o.lines ? linesEl(o.lines) : null,
-      h("span", { class: "tact-t", "aria-live": "off" }, o.state === "noresult" ? "No result" : o.state === "running" ? secs(o.time) || "running" : o.time == null ? "" : dur(o.time))));
+      h("span", { class: "tact-t", "aria-live": "off" }, o.state === "noresult" ? "No result" : o.state === "stopped" ? "Stopped" : o.state === "running" ? secs(o.time) || "running" : o.time == null ? "" : dur(o.time))));
   const ask = s.name === "AskUserQuestion" ? askView(s) : null;       // Claude's own questions and plan read as text, the raw input stays one click away
   if (ask) d.append(h("div", { class: "task" }, ...ask.map((q) => h("div", { class: "task-q" },
     h("div", { class: "task-t" }, q.header ? h("span", { class: "qf-chip" }, q.header) : null, q.question),
@@ -137,18 +137,18 @@ export function createActivityCard() {
     setText(rec.word, row.word); setText(rec.names, row.names); rec.names.setAttribute("title", row.names);
     const extra = hiddenCount ? " · +" + hiddenCount + " subagent" : "";
     if (row.state === "running") setText(rec.count, (secs(row.time) || "") + extra);
-    else if (row.lines) { clear(rec.count); rec.count.append(linesEl(row.lines)); }
+    else if (row.lines) { clear(rec.count); if (row.failed) rec.count.append(row.tally + " failed · "); rec.count.append(linesEl(row.lines)); }
     else setText(rec.count, row.tally + extra);
     if (rec.built) fill(rec);
     if (row.failed && !rec.opened) { rec.opened = true; rec.el.open = true; if (!rec.built) { rec.built = true; fill(rec); } }      // a failed row opens by itself, once
   }
 
-  function update(e, { live = false, current = false, now = Date.now() } = {}) {
-    const card = activityCard(e.steps, { live, current, now, hidden: new Set(e.hide || []) });
-    const state = card ? card.state : "done";
+  function update(e, { live = false, current = false, doing = null, now = Date.now() } = {}) {
+    const card = activityCard(e.steps, { live, current, doing, now, hidden: new Set(e.hide || []) });
+    const busy = !card && live && current, state = card ? card.state : busy ? "working" : "done";      // no card: only finished waiting calls, drawn for the count of subagent messages
     ticking = !!(card && card.ticking);
     if (el.getAttribute("data-state") !== state) { el.setAttribute("data-state", state); el.className = "tact tact--" + state; }
-    setText(head, card ? card.headline : "Finished"); setText(sub, card ? card.sub : "");
+    setText(head, card ? card.headline : busy ? nowText(doing) || "Working" : "Finished"); setText(sub, card ? card.sub : "");
     setText(time, !card || card.elapsed == null ? "" : card.ticking || card.elapsed >= 1000 ? secs(card.elapsed) : dur(card.elapsed));
     const list = card ? card.rows : [], agents = list.some((r) => r.key === "agent");
     setText(side, e.side && !agents ? "+" + e.side + " subagent" : "");
@@ -227,13 +227,14 @@ export function createTermLog({ media = mediaSrc } = {}) {
       const stick = pinned; const keep = new Set(); let prev = null, dirty = false, current = "", turn = entries.length;
       while (turn > 0 && entries[turn - 1].kind !== "user" && entries[turn - 1].kind !== "turn") turn--;      // where this turn begins: a call an earlier one left without a result is not running, even when the chat is
       for (let i = entries.length - 1; i >= 0; i--) { const k = entries[i].kind; if (k === "shots" || k === "note") continue; if (k === "tools") current = entries[i].key; break; }      // the card the chat is working in: nothing came after it
+      const doing = live ? workOf(entries.slice(turn).flatMap((e) => (e.kind === "tools" ? e.steps : []))) : null;
       for (const [i, e] of entries.entries()) {
         keep.add(e.key);
         let r = rows.get(e.key);
         if (e.kind === "tools") {
-          const at = { live: live && i >= turn, current: e.key === current };
+          const at = { live: live && i >= turn, current: e.key === current, doing: e.key === current ? doing : null };
           if (!r) { r = { e, at, card: createActivityCard() }; r.el = r.card.el; r.card.update(e, at); rows.set(e.key, r); dirty = true; }
-          else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current) { r.e = e; r.at = at; r.card.update(e, at); dirty = true; }
+          else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current || r.at.doing !== at.doing) { r.e = e; r.at = at; r.card.update(e, at); dirty = true; }
           else r.e = e;
         } else if (!r || !sameEntry(r.e, e)) {                    // by identity of the stream objects: no JSON of every tool output on every update
           const n = build(e, media);

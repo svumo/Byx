@@ -2,7 +2,7 @@
 // (v2/terminal-bridge.README.md), and the permission dialog. Shapes follow that contract exactly.
 import { statusText, reachable } from "./machines.js";
 import { activityOf, liveStatus } from "./activity.js";
-import { hiddenScripts, isQuietStep, isRunning } from "./activityRows.js";
+import { hiddenScripts, isIdleCall, isQuietStep, isRunning } from "./activityRows.js";
 
 export const isTermId = (id) => /^t\d{1,8}$/.test(String(id || ""));
 
@@ -177,7 +177,7 @@ export function buildTimeline(items, { sidechain = false } = {}) {
     } else if (it.type === "turn_end") turns.push([]), push({ kind: "turn", key: it.id, ms: it.durationMs || 0 });
     else if (it.type === "compact") push({ kind: "compact", key: it.id, text: it.text || "", at: it.at });
   }
-  const hidden = hiddenScripts(turns, true);
+  const hidden = hiddenScripts(turns);
   if (hidden.size) for (const e of out) if (e.kind === "tools") { const hide = e.steps.filter((s) => hidden.has(s.id)).map((s) => s.id); if (hide.length) e.hide = hide; }
   return out.filter((e) => e.kind !== "tools" || e.side || e.steps.some((s) => !isQuietStep(s) && !(e.hide && e.hide.includes(s.id))));
 }
@@ -266,17 +266,18 @@ export function pendingTool(items) {
   return null;
 }
 
-/** The call the live line talks about: the newest one of this turn with no result yet, or a script that still runs. A call an earlier turn left without a result is not running. */
+/** The call the live line talks about: the newest one of this turn with no result yet, or a script that still runs. A waiting call (Poll) counts only when nothing else runs. A call an earlier turn left without a result is not running. */
 export function runningStep(items) {
+  let idle = null;
   for (let i = (items || []).length - 1; i >= 0; i--) {
     const it = items[i];
-    if (it.type === "turn_end") return null;
+    if (it.type === "turn_end") return idle;
     if (it.type !== "message" || it.sidechain) continue;
-    if (it.role === "user" && it.blocks.some((b) => b.type === "text")) return null;
+    if (it.role === "user" && it.blocks.some((b) => b.type === "text")) return idle;
     if (it.role !== "assistant") continue;
-    for (let j = it.blocks.length - 1; j >= 0; j--) { const b = it.blocks[j]; if (b.type === "tool_use" && isRunning(b)) return b; }
+    for (let j = it.blocks.length - 1; j >= 0; j--) { const b = it.blocks[j]; if (b.type !== "tool_use" || !isRunning(b)) continue; if (!isIdleCall(b)) return b; idle = idle || b; }
   }
-  return null;
+  return idle;
 }
 
 /** Short mono preview of a tool call's input (never the whole thing). */

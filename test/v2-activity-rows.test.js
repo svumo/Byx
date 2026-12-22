@@ -93,3 +93,27 @@ test("one Windows file named with both kinds of slash counts once; an edit that 
   const bad = activityCard([call("apply_patch", {}, { files: ["a.js"], lines: { add: 3, del: 1 }, status: "error", result: { text: "no", isError: true } })], {});
   assert.equal(bad.rows[0].lines, null); assert.equal(bad.rows[0].items[0].lines, null);
 });
+
+test("the headline names the script that still runs, not the Poll that waits for it", async () => {
+  const { activityCard } = await lib();
+  const s = script("running"), poll = running("Poll", {});
+  const c = activityCard([s, poll], { live: true, current: true, now: NOW });
+  assert.equal(c.headline, "Running a script");
+  assert.equal(activityCard([running("Bash", { command: "npm test" }), running("ToolSearch", {})], { live: true, now: NOW }).headline, "Running npm test");
+  assert.equal(activityCard([poll], { live: true, current: true, now: NOW }).headline, "Waiting", "nothing else runs");
+  assert.equal(activityCard([poll], { live: true, current: true, now: NOW, doing: s }).headline, "Running a script", "the script runs in an earlier card");
+});
+
+test("Copilot's bash session tools sort under Running, like the PowerShell ones", async () => {
+  const { kindOf } = await lib();
+  for (const shell of ["bash", "powershell"]) for (const verb of ["read_", "write_", "stop_"]) assert.equal(kindOf(call(verb + shell)), "run", verb + shell);
+});
+
+test("a script that was still running when the chat was killed is stopped, not done", async () => {
+  const { activityCard } = await lib();
+  const s = script("running");
+  const c = activityCard([s], { live: false, now: NOW });
+  assert.equal(c.rows[0].state, "stopped"); assert.equal(c.rows[0].word, "Stopped"); assert.equal(c.rows[0].names, "script"); assert.equal(c.rows[0].items[0].time, null);
+  assert.equal(c.headline, "Stopped"); assert.equal(c.elapsed, null); assert.equal(c.ticking, false);
+  assert.deepEqual(kinds(activityCard([s, inner(s.id)], { live: false, now: NOW })), ["run", "read"], "it stays listed beside the calls it made");
+});

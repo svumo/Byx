@@ -98,3 +98,35 @@ test("questions, plans, denied tags, input and output can all be reached from th
   assert.equal(row("run").querySelector(".tdec--no").textContent, "denied"); assert.match(row("run").textContent, /rm x[\s\S]*refused/);
   assert.equal(row("mcp:docs").querySelector(".tact-word").textContent, "docs"); assert.equal(row("mcp:docs").querySelector(".tstep .tact-t").textContent, "", "no time: none shown");
 });
+
+test("a script in an earlier card is what the chat is doing while the last card only polls", async (t) => {
+  const { log } = await setup(t); t.after(() => log.reset());      // its clock would keep the test process alive
+  const s = use("1", "REPL", { code: "x" }, { script: { state: "running" }, startedAt: Date.now() - 3000 });
+  log.sync([entry(s), { kind: "text", key: "t", text: "Waiting for it", src: [] }, entry(running("2", "Poll", {}))], null, { live: true });
+  assert.deepEqual(log.el.querySelectorAll(".tact-head").map((x) => x.textContent), ["Running a script", "Running a script"]);
+});
+
+test("a killed script's opened item says Stopped", async (t) => {
+  const { log, row } = await setup(t);
+  log.sync([entry(use("1", "REPL", { code: "x" }, { script: { state: "running" }, startedAt: 1 }))], null, { live: false });
+  row("run").setAttribute("open", ""); toggle(row("run"), true);
+  assert.equal(row("run").querySelector(".tstep .tact-t").textContent, "Stopped"); assert.equal(row("run").querySelector(".tglyph").textContent, "–");
+});
+
+test("an Edited row with a failed and a finished edit shows how many failed and the +/- counts", async (t) => {
+  const { log, row } = await setup(t);
+  const ok = use("1", "Edit", { file_path: "/w/a.js" }, { lines: { add: 12, del: 4 } }), bad = use("2", "Edit", { file_path: "/w/b.js" }, { status: "error", result: { text: "no match", isError: true } });
+  log.sync([entry(ok, bad)], null);
+  assert.equal(row("edit").querySelector(".tact-count").textContent, "1 of 2 failed · +12 −4");
+  log.sync([entry(ok)], null);
+  assert.equal(row("edit").querySelector(".tact-count").textContent, "+12 −4");
+});
+
+test("a card with only finished Poll calls and hidden subagent messages does not say Finished while the chat works", async (t) => {
+  const { log } = await setup(t);
+  const e = { ...entry(use("1", "Poll", {}), use("2", "ToolSearch", {})), side: 2 }, card = () => log.el.querySelector(".tact"), head = () => log.el.querySelector(".tact-head").textContent;
+  log.sync([e], null, { live: true });
+  assert.equal(head(), "Working"); assert.equal(card().getAttribute("data-state"), "working");
+  log.sync([e], null, { live: false });
+  assert.equal(head(), "Finished"); assert.equal(card().getAttribute("data-state"), "done");
+});

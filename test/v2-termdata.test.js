@@ -378,3 +378,12 @@ test("runningStep: the newest running call of this turn; one an earlier turn lef
   assert.equal(runningStep([msg("assistant", call), msg("user", { type: "text", text: "go on" })]), null);
   assert.equal(runningStep([msg("assistant", call), { type: "turn_end", id: "e" }]), null);
 });
+
+test("runningStep: a script that still runs wins over the Poll that waits for it", async () => {
+  const { runningStep } = await lib("termData.js");
+  const msg = (id, block) => ({ type: "message", id, role: "assistant", blocks: [block] });
+  const script = { type: "tool_use", id: "1", name: "REPL", input: {}, status: "done", script: { state: "running" } }, poll = { type: "tool_use", id: "2", name: "Poll", input: {}, status: "running" };
+  assert.equal(runningStep([msg("a", script), msg("b", poll)]), script);
+  assert.equal(runningStep([msg("b", poll)]), poll, "alone it still counts");
+  assert.equal(runningStep([msg("a", script), { type: "turn_end", id: "e" }, msg("b", poll)]), poll, "never past the turn's start");
+});
