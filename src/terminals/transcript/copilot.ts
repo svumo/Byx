@@ -2,7 +2,7 @@
 // so the chat page renders both CLIs with no Copilot-specific code. Plus usage(): context size, window and session cost.
 // Mapping and edge cases: research ticket #117 (branch research/copilot-items); cost fields: #115 (branch research/copilot-cost).
 // Observed with copilot 1.0.114. Never forwarded: model.*, instruction.*, system.message, session.usage_* bodies (up to ~17 KB a line).
-import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, first, str, textBlocks, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
+import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, first, lineCount, str, textBlocks, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
 import type { Block, Hooks, J, Normalizer, ReaderOptions, Store } from "./base.ts";
 
 // A short label for a Copilot tool call. Copilot names its tools in lower case (view, create, edit, powershell, grep, glob, task ...).
@@ -43,7 +43,10 @@ function copilotHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   function toolBlock(r: J): Block {
     const { input, truncated } = clampInput(r.arguments);
     const b: Block = { type: "tool_use", id: str(r.toolCallId), name: str(r.name), label: toolLabel(r), input, status: "running", result: null };
-    if (truncated) b.truncated = true; return b;
+    if (truncated) b.truncated = true;
+    if (r.mcpServerName && r.mcpToolName) b.mcp = { server: str(r.mcpServerName), tool: str(r.mcpToolName) };
+    if (b.name === "create" && r.arguments && typeof r.arguments.file_text === "string") b.lines = { add: lineCount(r.arguments.file_text), del: 0 };      // a new file: every line of the whole text, before it is shortened
+    return b;
   }
 
   function userMessage(j: J, d: J): void {
@@ -68,14 +71,15 @@ function copilotHooks(s: Store, opts: ReaderOptions = {}): Hooks {
     touch(item as never);
   }
 
-  function toolComplete(d: J): void {
+  function toolComplete(j: J, d: J): void {
+    const endedAt = ts(j);
     const id = str(d.toolCallId), ok = d.success !== false;
     const text = ok ? str(d.result && d.result.content) : str((d.error && d.error.message) || (d.result && d.result.content) || "failed");
     const named: J[] = d.result && Array.isArray(d.result.binaryResultsForLlm) ? d.result.binaryResultsForLlm.filter((b: J) => b && b.type === "image") : [];
     const pics = named.map((b: J) => assets.get(str(b.assetId)) || { data: null, mediaType: b.mimeType });      // a picture whose bytes were not kept is counted, not shown
     const res: J = withImages({ text: clip(text, MAX_RESULT), isError: !ok, decision: decisions.get(id) || null }, pics, opts.image);      // its pictures by file name (base.ts resultImages)
     if (text.length > MAX_RESULT) res.truncated = true;
-    s.setBlock(id, (b) => ({ ...b, status: ok ? "done" : "error", result: res }));
+    s.setBlock(id, (b) => ({ ...b, status: ok ? "done" : "error", result: res, ...(endedAt ? { endedAt } : {}) }));
   }
 
   function usage(j: J, d: J): void {
@@ -104,14 +108,16 @@ function copilotHooks(s: Store, opts: ReaderOptions = {}): Hooks {
           if (!turns.has(str(d.turnId)) && !d.parentToolCallId && !lastMainHadTools) touch({ type: "turn_end", id: "turn-" + str(d.turnId) + "-" + s.order.length, at: ts(j), durationMs: lastUserAt ? Math.max(0, ts(j) - lastUserAt) : 0 });
           return;
         case "tool.execution_start": {
-          const id = str(d.toolCallId); if (!id || s.tools.has(id)) return;
+          const id = str(d.toolCallId); if (!id) return;
+          const startedAt = ts(j), b = toolBlock({ toolCallId: id, name: d.toolName, arguments: d.arguments, toolTitle: d.toolTitle, mcpServerName: d.mcpServerName, mcpToolName: d.mcpToolName });
+          if (s.tools.has(id)) { if (startedAt || b.mcp) s.setBlock(id, (old) => ({ ...old, ...(startedAt ? { startedAt } : {}), ...(b.mcp ? { mcp: b.mcp } : {}) })); return; }      // already known from assistant.message: it has started now
           const mid = "tool-" + id; s.tools.set(id, mid);
-          touch({ type: "message", id: mid, role: "assistant", at: ts(j), sidechain: !!turns.get(str(d.turnId)), blocks: [toolBlock({ toolCallId: id, name: d.toolName, arguments: d.arguments, toolTitle: d.toolTitle })] }); return;
+          touch({ type: "message", id: mid, role: "assistant", at: ts(j), sidechain: !!turns.get(str(d.turnId)), blocks: [startedAt ? { ...b, startedAt } : b] }); return;
         }
         case "session.binary_asset":
           if (opts.image && d.type === "image" && typeof d.data === "string" && d.assetId) { assets.delete(str(d.assetId)); assets.set(str(d.assetId), { data: d.data, mediaType: d.mimeType }); while (assets.size > KEEP_ASSETS) assets.delete(assets.keys().next().value!); }
           return;
-        case "tool.execution_complete": return toolComplete(d);
+        case "tool.execution_complete": return toolComplete(j, d);
         case "permission.requested": if (d.requestId && d.permissionRequest && d.permissionRequest.toolCallId) reqs.set(str(d.requestId), str(d.permissionRequest.toolCallId)); return;
         case "permission.completed": {
           const id = str(d.toolCallId) || reqs.get(str(d.requestId)), dec = decisionFor(d.result && d.result.kind, allowAll); if (!id || !dec) return;
