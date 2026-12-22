@@ -34,20 +34,42 @@ export function pickFrom(list, want) {
   return rows.some((m) => m.id === want) ? want : rows.length ? rows[0].id : "";
 }
 
-/** The picker's rows in order: defaults, other current models (Copilot: by maker), "Older versions", then deprecated ones. -> [{ head } | { id, label, disabled, why, note, selected }] */
-export function modelRows(list, { current = "", query = "" } = {}) {
+/** The rows shown before a list arrives. Only Copilot's starts with Auto and names other models: those sit under their maker, as in its real list. */
+export function fallbackList(rows) {
+  const all = rows.map(([id, label]) => ({ id, label })), grouped = all.length > 1 && all[0].id === "auto";
+  return { source: "builtin", fetchedAt: 0, defaults: grouped ? all.slice(0, 1) : all, models: grouped ? all.slice(1).map((m) => ({ ...m, group: /^claude/i.test(m.id) ? "Claude" : "Other" })) : [] };
+}
+
+export const OLDER = "Older versions";
+/**
+ * The picker's rows in order: defaults, other current models, the selected model when its group is closed, then one group row per maker (Copilot) and one for older and
+ * deprecated versions, each followed by its models when it is in `open`. With a search: every match, flat, with its maker.
+ * -> [{ group, count, open } | { id, label, disabled, why, note, selected, pinned? }]
+ */
+export function modelRows(list, { current = "", query = "", open = new Set() } = {}) {
   const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
   const match = (m) => words.every((w) => (m.label + " " + m.id + " " + (m.group || "")).toLowerCase().includes(w));
   const covered = new Set(list.defaults.map((d) => d.resolves).filter(Boolean));
   const rest = list.models.filter((m) => !covered.has(m.id));
-  const selected = list.defaults.some((m) => m.id === current) || list.models.some((m) => m.id === current && !covered.has(m.id)) ? current
+  const selected = list.defaults.some((m) => m.id === current) || rest.some((m) => m.id === current) ? current
     : (list.defaults.find((d) => d.resolves === current) || {}).id;
-  const row = (m) => ({ id: m.id, label: m.label, disabled: !!m.disabled, why: m.why || "", note: m.section === "deprecated" ? "Deprecated" : "", selected: m.id === selected });
-  const out = list.defaults.filter(match).map(row);
-  let group = "";
-  for (const m of rest.filter((x) => (x.section || "current") === "current" && match(x))) { if (m.group && m.group !== group) out.push({ head: (group = m.group) }); out.push(row(m)); }
-  const older = rest.filter((x) => x.section === "older" && match(x)), dead = rest.filter((x) => x.section === "deprecated" && match(x));
-  if (older.length || dead.length) out.push({ head: "Older versions" }, ...older.map(row), ...dead.map(row));
+  const copilot = list.models.some((m) => m.group);      // only Copilot's list names makers: its Auto says what it does
+  const row = (m, note = m.section === "deprecated" ? "Deprecated" : "") => ({ id: m.id, label: m.label, disabled: !!m.disabled, why: m.why || "", note, selected: m.id === selected });
+  const first = (d) => row(d, copilot && d.id === "auto" ? "Copilot picks the model" : "");
+  const recent = rest.filter((m) => (m.section || "current") === "current");
+  const older = [...rest.filter((m) => m.section === "older"), ...rest.filter((m) => m.section === "deprecated")];
+  if (words.length) return [...list.defaults.filter(match).map(first),
+    ...[...recent, ...older].filter(match).map((m) => row(m, [m.group, m.section === "deprecated" ? "Deprecated" : ""].filter(Boolean).join(" · ")))];
+  const groups = [...new Set(recent.map((m) => m.group).filter(Boolean))].map((name) => [name, recent.filter((m) => m.group === name)]);
+  if (older.length) groups.push([OLDER, older]);
+  const out = [...list.defaults.map(first), ...recent.filter((m) => !m.group).map((m) => row(m))];
+  const hidden = groups.flatMap(([, models]) => models).find((m) => m.id === selected);
+  // the current choice shows without opening anything. It stays while its group is open, so the group row does not move under the pointer.
+  if (hidden) out.push({ ...row(hidden), pinned: true });
+  for (const [name, models] of groups) {
+    out.push({ group: name, count: models.length, open: open.has(name) });
+    if (open.has(name)) out.push(...models.map((m) => row(m)));
+  }
   return out;
 }
 export const SEARCH_ABOVE = 12;

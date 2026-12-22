@@ -5,8 +5,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
-- One model picker for New chat, the quick window and a chat's model chip. It shows the models each account's own tool lists now, with a search box for long lists, a Refresh row and when the list was read. The pick is saved per account.
+- One model picker for New chat, the quick window and a chat's model chip. It shows the models each account's own tool lists now, with a search box for long lists, older versions (and each maker's models on Copilot) folded away, a Refresh row and when the list was read. The pick is saved per account.
 - A linked server at protocol level 12 shows its own model list.
+- A Copilot chat on Auto is started with `--model auto`, so Copilot picks the model, not the default in your Copilot settings.
 
 ### Changed
 - A chat shows the model that is really answering, also after `/model` typed in the terminal. It resumes on the version you picked; if the tool no longer offers it, on the family's current default, with a line saying so.

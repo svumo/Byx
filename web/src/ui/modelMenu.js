@@ -2,7 +2,7 @@
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { popover, closeMenu } from "../components.js";
-import { listFor, onLists, askList, modelRows, updatedText, SEARCH_ABOVE } from "../lib/modelList.js";
+import { listFor, onLists, askList, modelRows, fallbackList, updatedText, SEARCH_ABOVE } from "../lib/modelList.js";
 
 let openAt = null;
 
@@ -12,8 +12,9 @@ let openAt = null;
  */
 export function openModelMenu(anchor, { link = null, account = "", fallback = [], current = "", onPick }) {
   if (openAt === anchor) { closeMenu(true); return; }      // a second press on the same button closes it
-  const list = () => (link && listFor(link.origin, account)) || { source: "builtin", fetchedAt: 0, defaults: fallback.map(([id, label]) => ({ id, label })), models: [] };
+  const list = () => (link && listFor(link.origin, account)) || fallbackList(fallback);
   let query = "", waiting = false;
+  const open = new Set();      // the groups opened in this menu; forgotten when it closes
   const search = h("input", { class: "mm-search", type: "search", placeholder: "Search models", "aria-label": "Search models", autocomplete: "off" });
   const rows = h("div", { class: "mm-rows", role: "listbox", "aria-label": "Model" });
   const foot = h("div", { class: "mm-foot" });
@@ -22,7 +23,7 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
   // Rows are kept by id and changed in place: a list arriving while the menu is open must not swap what is under the pointer or move the scroll.
   const kept = new Map(), keep = (key, make) => kept.get(key) || (kept.set(key, make()), kept.get(key));
   const modelRow = (r) => {
-    const el = keep("r:" + r.id, () => {
+    const el = keep((r.pinned ? "p:" : "r:") + r.id, () => {
       const n = h("button", { type: "button", class: "mm-row", role: "option", "data-id": r.id, "data-value": r.id, onClick: () => { closeMenu(true); onPick(r.id, n.pickLabel); } });
       return n;
     });
@@ -35,6 +36,24 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
     }
     return el;
   };
+  const groupRow = (r) => {
+    const el = keep("g:" + r.group, () => {
+      const n = h("button", { type: "button", class: "mm-row mm-group", "data-group": r.group, onClick: () => {
+        if (!open.delete(r.group)) open.add(r.group);
+        draw();
+        // a group row at the foot of a full list would open out of sight: show its first model, and move no further
+        const first = open.has(r.group) && n.nextElementSibling, over = first ? first.getBoundingClientRect().bottom - rows.getBoundingClientRect().bottom : 0;
+        if (over > 0) rows.scrollTop += over;
+      } });
+      return n;
+    });
+    const sig = JSON.stringify([r.count, r.open]);
+    if (el.sig !== sig) {
+      el.sig = sig; el.setAttribute("aria-expanded", r.open ? "true" : "false");
+      clear(el); put(el, h("span", { class: "mm-ck", "aria-hidden": "true" }, icon("chevron", 12)), h("span", { class: "mm-l" }, r.group), h("span", { class: "mm-n" }, String(r.count)));
+    }
+    return el;
+  };
   const refreshText = document.createTextNode(""), updated = h("small", null);
   const refresh = link && h("button", { type: "button", class: "mm-row mm-refresh", "data-id": "", onClick: () => { waiting = true; link.send({ type: "v2_models_refresh", account }); draw(); } },
     h("span", { class: "mm-ck", "aria-hidden": "true" }), h("span", { class: "mm-l" }, refreshText, updated));
@@ -42,7 +61,7 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
   function draw() {
     const l = list(), at = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null;
     search.hidden = l.defaults.length + l.models.length <= SEARCH_ABOVE;
-    const want = modelRows(l, { current, query }).map((r) => (r.head ? keep("h:" + r.head, () => h("div", { class: "menu-title" }, r.head)) : modelRow(r)));
+    const want = modelRows(l, { current, query, open }).map((r) => (r.group ? groupRow(r) : modelRow(r)));
     if (!want.length) want.push(keep("none", () => h("div", { class: "menu-note" }, "No model matches")));
     for (const n of [...rows.children]) if (!want.includes(n)) n.remove();
     want.forEach((n, i) => { if (rows.children[i] !== n) rows.insertBefore(n, rows.children[i] || null); });
@@ -54,6 +73,8 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
     const all = options(), i = all.indexOf(document.activeElement), go = (j) => { e.preventDefault(); const n = all[(j + all.length) % all.length]; if (n) n.focus(); };
     if (e.key === "ArrowDown") return go(i + 1);
     if (e.key === "ArrowUp") return go(i < 0 ? all.length - 1 : i - 1);
+    const g = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.group;
+    if (g && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { e.preventDefault(); if ((e.key === "ArrowRight") !== open.has(g)) document.activeElement.click(); return; }
     if (e.key === "Enter" && document.activeElement === search) { e.preventDefault(); if (all[0]) all[0].click(); return; }
     if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey && document.activeElement !== search && !search.hidden) search.focus();      // typing goes to the search box
   });
@@ -62,7 +83,8 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
   function pin() {
     const pop = box.parentElement; if (!pop || !anchor.getBoundingClientRect) return;
     const r = anchor.getBoundingClientRect(), down = innerHeight - r.bottom - 14, up = r.top - 14;
-    const above = down < Math.max(pop.scrollHeight, link ? Math.min(innerHeight * 0.52, 420) + 90 : 0) && up > down;
+    const grows = link || list().models.length;      // a list still to arrive, or a group still to open
+    const above = down < Math.max(pop.scrollHeight, grows ? Math.min(innerHeight * 0.52, 420) + 90 : 0) && up > down;
     pop.style.maxHeight = Math.max(120, above ? up : down) + "px";
     pop.style.top = above ? "auto" : r.bottom + 6 + "px"; pop.style.bottom = above ? innerHeight - r.top + 6 + "px" : "auto";
     pop.dataset.side = above ? "top" : "bottom";

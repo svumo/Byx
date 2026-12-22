@@ -20,7 +20,7 @@ let fake, browser, cdp, origin, profile;
 test.before(async () => {
   if (SKIP) return;
   const port = await free();
-  fake = cp.spawn(process.execPath, [path.join(ROOT, "test", "fixtures", "v2-term", "fake-server.js"), String(port)], { cwd: ROOT, env: { ...process.env, BYX_FAKE_NOW: "1795600000000", BYX_FAKE_MODELS: "1", BYX_CHROME_DIR: path.join(TEST_CHROME_DIR, "model-menu-test") }, stdio: ["ignore", "pipe", "ignore"] });
+  fake = cp.spawn(process.execPath, [path.join(ROOT, "test", "fixtures", "v2-term", "fake-server.js"), String(port)], { cwd: ROOT, env: { ...process.env, BYX_FAKE_NOW: "1795600000000", BYX_FAKE_MODELS: "1", BYX_FAKE_KINDS: "1", BYX_CHROME_DIR: path.join(TEST_CHROME_DIR, "model-menu-test") }, stdio: ["ignore", "pipe", "ignore"] });
   await new Promise((res, rej) => { let s = ""; fake.stdout.on("data", (d) => { s += d; if (s.includes("fake Byx on")) res(); }); fake.on("exit", (c) => rej(new Error("fake server exited " + c))); });
   origin = "http://127.0.0.1:" + port;
   profile = fs.mkdtempSync(path.join(os.tmpdir(), "byx-model-menu-test-"));
@@ -45,7 +45,9 @@ async function page(route, w, h = 800) {
   const mouse = (type, x, y) => S("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
   const rect = (find) => ev("(() => { const e = " + find + "; if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; })()");
   const click = async (find) => { await waitFor("!!(" + find + ")"); const r = await rect(find), x = (r.l + r.r) / 2, y = (r.t + r.b) / 2; await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y); await sleep(500); };
-  return { ev, waitFor, rect, click, mouse, close: () => cdp.send("Target.closeTarget", { targetId }) };
+  const key = (o) => S("Input.dispatchKeyEvent", o);
+  const reload = () => load(() => S("Page.reload"));
+  return { ev, waitFor, rect, click, mouse, key, reload, close: () => cdp.send("Target.closeTarget", { targetId }) };
 }
 
 const MENU = "document.querySelector('.mm-pop')";
@@ -59,22 +61,103 @@ function anchored(m, c, w, h, say) {
   assert.ok(m.l >= 0 && m.t >= 0 && m.r <= w && m.b <= h, "it is inside the window: " + at);
 }
 
-/** Open the menu from the chip, then let lists and a chat's state arrive: nothing may move, be replaced or close. -> the page is left with the menu closed by a second press */
+const ROWS = "[...document.querySelectorAll('.mm-rows .mm-row')].map((n) => (n.dataset.group ? n.dataset.group + ' (' + n.querySelector('.mm-n').textContent + ')' : n.dataset.id) + (n.getAttribute('aria-selected') === 'true' ? ' *' : ''))";
+const group = (name) => "document.querySelector('.mm-group[data-group=\"" + name + "\"]')";
+const OLDER = group("Older versions");
+const key = async (p, k, code) => { for (const type of ["keyDown", "keyUp"]) await p.key({ type, key: k, code: k, windowsVirtualKeyCode: code, ...(k === "Enter" && type === "keyDown" ? { text: "\r" } : {}) }); await sleep(200); };
+/** The edge next to the chip and the sides are where they were: the menu only grew or shrank away from the chip. */
+async function unmoved(p, first, side, w, say) {
+  const m = await p.rect(MENU);
+  assert.deepEqual([m.l, m.r, side === "top" ? m.b : m.t], [first.l, first.r, side === "top" ? first.b : first.t], say + "the anchored edge did not move");
+  assert.ok(m.t >= 0 && m.b <= 800 && m.l >= 0 && m.r <= w, say + "inside the window: " + JSON.stringify(m));
+}
+
+/** Open the menu from the chip, open and close "Older versions", then let lists and a chat's state arrive: nothing may move, be replaced or close. -> the page is left with the menu closed by a second press */
 async function check(p, chip, w, say, push = "") {
   await p.click(chip);
-  await p.waitFor("document.querySelectorAll('.mm-pop .mm-row').length > 20");
-  const first = await p.rect(MENU);
+  await p.waitFor("!!" + OLDER);
+  assert.deepEqual((await p.ev(ROWS)).map((r) => r.replace(" *", "")), ["sonnet", "fable", "opus", "haiku", "Older versions (24)"], say + "older versions are collapsed");
+  assert.equal(await p.ev(OLDER + ".getAttribute('aria-expanded')"), "false");
+  const first = await p.rect(MENU), side = await p.ev(MENU + ".dataset.side");
   anchored(first, await p.rect(chip), w, 800, say);
+  if (w < 900) assert.ok(await p.ev("[...document.querySelectorAll('.mm-rows .mm-row')].every((n) => n.getBoundingClientRect().height >= 44)"), say + "rows are 44px on a phone");
+  assert.equal(await p.ev("getComputedStyle(document.querySelector('.mm-rows')).scrollbarWidth"), "auto", say + "the styled bar with no arrows, not the browser's thin one");
+  await p.click(OLDER);
+  assert.equal(await p.ev(OLDER + ".getAttribute('aria-expanded')"), "true");
+  assert.ok(await p.ev(OLDER + ".nextElementSibling.getBoundingClientRect().bottom <= document.querySelector('.mm-rows').getBoundingClientRect().bottom + 1"), say + "the first older model is in sight");
+  await unmoved(p, first, side, w, say + "open: ");
+  await p.click(OLDER);
+  assert.equal(await p.ev("document.querySelectorAll('.mm-rows .mm-row').length"), 5, say + "a second press closes the group");
+  await unmoved(p, first, side, w, say + "closed: ");
+  await p.ev(OLDER + ".focus()"); await key(p, "ArrowRight", 39);
+  assert.equal(await p.ev(OLDER + ".getAttribute('aria-expanded')"), "true", say + "Right arrow opens it");
+  await key(p, "Enter", 13);
+  assert.equal(await p.ev(OLDER + ".getAttribute('aria-expanded')"), "false", say + "Enter closes it");
+  await key(p, "Enter", 13);
+  await p.waitFor("document.querySelectorAll('.mm-pop .mm-row').length > 20");
+  const grown = await p.rect(MENU);
   await p.ev("(() => { const rows = document.querySelector('.mm-rows'); rows.scrollTop = 150; window.__menu = " + MENU + "; window.__row = [...rows.querySelectorAll('.mm-row')][8]; return true; })()");
   const at = await p.rect("window.__row"), top = await p.ev("document.querySelector('.mm-rows').scrollTop");
   assert.ok(top > 0, say + "the list scrolls");
   await p.mouse("mouseMoved", (at.l + at.r) / 2, (at.t + at.b) / 2);
   await p.ev("fetch('/fake/models-push" + push + "').then((r) => r.ok)"); await sleep(500);
-  assert.deepEqual(await p.rect(MENU), first, say + "the menu did not move");
+  assert.deepEqual(await p.rect(MENU), grown, say + "the menu did not move");
+  assert.equal(await p.ev(OLDER + ".getAttribute('aria-expanded')"), "true", say + "a refresh keeps the group open");
   assert.equal(await p.ev("document.querySelector('.mm-rows').scrollTop"), top, say + "the list did not scroll");
   assert.ok(await p.ev("window.__menu === " + MENU + " && window.__row.isConnected && window.__row.matches(':hover')"), say + "the same menu, and the row under the pointer is the same element");
   await p.click(chip);
   assert.equal(await p.ev("!!" + MENU), false, say + "a second press on the chip closes it");
+}
+
+const CHIP = "document.querySelector('.composer .chip[title=\"Model\"]')";
+const type = (text) => "(() => { const s = document.querySelector('.mm-search'); s.value = " + JSON.stringify(text) + "; s.dispatchEvent(new Event('input', { bubbles: true })); return true; })()";
+const shows = (name) => CHIP + "?.innerText.trim() === " + JSON.stringify(name);
+/** New chat with these localStorage values. */
+async function newChat(w, store) {
+  const p = await page("#/new", w);
+  await p.ev("(() => { for (const [k, v] of Object.entries(" + JSON.stringify(store) + ")) localStorage.setItem(k, v); return true; })()");
+  await p.reload();
+  return p;
+}
+
+for (const w of [1280, 400]) {
+  test("At " + w + " px a selected older model shows while its group is closed, and search finds a collapsed one", { skip: SKIP, timeout: 120000 }, async () => {
+    const p = await newChat(w, { "byx.v2.model.account.default": "claude-old-5" });
+    try {
+      await p.click(CHIP);
+      await p.waitFor("!!" + OLDER);
+      assert.deepEqual(await p.ev(ROWS), ["sonnet", "fable", "opus", "haiku", "claude-old-5 *", "Older versions (24)"]);
+      await p.ev(type("model 24"));
+      assert.deepEqual(await p.ev(ROWS), ["claude-old-23"]);
+      await p.ev(type(""));
+      assert.equal(await p.ev("document.querySelectorAll('.mm-rows .mm-row').length"), 6, "back to the collapsed view");
+    } finally { await p.close(); }
+  });
+  test("At " + w + " px a new Copilot chat starts on Auto, makers are collapsed, and a saved choice is kept", { skip: SKIP, timeout: 120000 }, async () => {
+    let p = await newChat(w, { "byx.v2.accountPref": "cop" });
+    try {
+      await p.waitFor(shows("Auto"));      // the accounts arrive after the page: until then the chip is the default account's
+      await p.click(CHIP);
+      await p.waitFor("!!" + group("GPT"));
+      assert.deepEqual(await p.ev(ROWS), ["auto *", "Claude (6)", "GPT (6)", "Gemini (3)", "Other (1)"]);
+      assert.equal(await p.ev("document.querySelector('.mm-row[data-id=auto] small').textContent"), "Copilot picks the model");
+      const first = await p.rect(MENU), side = await p.ev(MENU + ".dataset.side");
+      const auto = "document.querySelector('.mm-row[data-id=auto]')", tall = (await p.rect(auto)).b - (await p.rect(auto)).t;
+      await p.click(group("GPT")); await unmoved(p, first, side, w, "Copilot open: ");
+      const a = await p.rect(auto); assert.equal(a.b - a.t, tall, "a full list does not squash the two-line row");
+      await p.click(group("GPT")); await unmoved(p, first, side, w, "Copilot closed: ");
+      await p.ev(type("sol"));
+      assert.deepEqual(await p.ev("[...document.querySelectorAll('.mm-rows .mm-l')].map((n) => n.innerText.replace(/\\s+/g, ' '))"), ["gpt-6.2-sol GPT"], "search shows the maker");
+    } finally { await p.close(); }
+    p = await newChat(w, { "byx.v2.accountPref": "cop", "byx.v2.model.account.cop": "gpt-6" });
+    try {
+      await p.waitFor(shows("gpt-6"));
+      await p.click(CHIP);
+      await p.waitFor("!!" + group("GPT"));
+      assert.deepEqual(await p.ev(ROWS), ["auto", "gpt-6 *", "Claude (6)", "GPT (6)", "Gemini (3)", "Other (1)"]);
+      assert.equal(await p.ev("localStorage.getItem('byx.v2.model.account.cop')"), "gpt-6", "the saved choice is not overwritten");
+    } finally { await p.close(); }
+  });
 }
 
 for (const w of [1280, 400]) {

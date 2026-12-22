@@ -24,10 +24,10 @@ test("copilot launch: its own binary, session id, no auto-update, mode and model
   fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true });
 });
 
-test("copilot launch: auto = no --model, bypass = --allow-all-tools, resume uses --resume=<id>; a stop sends Ctrl+C, not Esc", () => {
+test("copilot launch: auto = --model auto, bypass = --allow-all-tools, resume uses --resume=<id>; a stop sends Ctrl+C, not Esc", () => {
   const dir = tmp(), cwd = tmp(), pty = fakePty(), m = mk(dir, {}, pty);
   const t = m.create({ cwd, name: "c", account: "copilot", model: "auto", permissionMode: "bypassPermissions" });
-  assert.ok(!pty.spawned[0].args.includes("--model")); assert.ok(pty.spawned[0].args.includes("--allow-all-tools"));
+  assert.equal(pty.spawned[0].args[pty.spawned[0].args.indexOf("--model") + 1], "auto"); assert.ok(pty.spawned[0].args.includes("--allow-all-tools"));
   m.kill(t.id); t.p = null; m.resume(t.id);
   assert.ok(pty.spawned[1].args.includes("--resume=" + t.sid));
   fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true });

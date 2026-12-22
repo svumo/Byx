@@ -221,7 +221,11 @@ async function runTurn(t, text) {
 // BYX_FAKE_MODELS=1 (test/v2-model-menu-browser.test.js): every account has a long model list, answered as v2/index.js answers v2_models. GET /fake/models-push
 // sends the lists again (a newer one arriving while a picker is open) and, with ?id=&status=, a chat's change of state. Nothing changes without it.
 const MODELS = process.env.BYX_FAKE_MODELS === "1";
-const modelList = (account) => ({ type: "v2_models", account, source: "tool", fetchedAt: now,
+// With BYX_FAKE_KINDS=1 the Copilot account "cop" answers with Auto and models by maker.
+const COPILOT_IDS = { Claude: ["claude-sonnet-5.5", "claude-opus-5.5", "claude-haiku-5.5", "claude-fable-5.1", "claude-sonnet-5", "claude-opus-5"], GPT: ["gpt-6.2", "gpt-6.2-sol", "gpt-6.1", "gpt-6", "gpt-6-mini", "gpt-5.6"], Gemini: ["gemini-4-pro", "gemini-4-flash", "gemini-3-pro"], Other: ["mai-code-1"] };
+const copilotList = (account) => ({ type: "v2_models", account, source: "tool", fetchedAt: now, defaults: [{ id: "auto", label: "Auto", section: "current" }],
+  models: Object.entries(COPILOT_IDS).flatMap(([group, ids]) => ids.map((id) => ({ id, label: id, group, section: "current" }))) });
+const modelList = (account) => account === "cop" ? copilotList(account) : ({ type: "v2_models", account, source: "tool", fetchedAt: now,
   defaults: [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.2"], ["opus", "Opus 5.6"], ["haiku", "Haiku 5.5"]].map(([id, label]) => ({ id, label, section: "current" })),
   models: Array.from({ length: 24 }, (_, i) => ({ id: "claude-old-" + i, label: "Older model " + (i + 1), section: "older" })) });
 
