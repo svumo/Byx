@@ -4,6 +4,13 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-22
+
+### Fixed
+- Byx Desktop: a linked server's page uses the app's accent colour, as it already did its light or dark theme, once that server supports it.
+- Memory: a note's title has its own line, so it is no longer squeezed to a few letters a line beside the buttons, and the "may hold a secret value" notice keeps its text at full width.
+- Queued messages are sent when their chat finishes even while another chat is on screen, also for chats on a linked server, as long as the window is open. One that can't be sent shows a notice, also when its chat was closed first. A new server version no longer reloads the page while messages are still queued.
+
 ## [2.3.1] - 2026-12-22
 
 ### Changed

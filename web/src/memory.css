@@ -22,7 +22,8 @@
 .mm-sq { width: 10px; height: 10px; border-radius: 3px; display: block; }
 
 /* notes */
-.mm-notes { display: grid; gap: 8px; min-width: 0; }
+.mm-notes { display: grid; gap: 8px; min-width: 0; container-type: inline-size; }
+@container (max-width: 400px) { .mm-colh .tag { display: none; } }      /* the count is in the project list too: a narrow column keeps the project's name readable */
 .mm-colh { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
 .mm-colh b { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mm-list { display: grid; }
@@ -39,14 +40,17 @@
 
 /* the editor column */
 .mm-ed { display: grid; gap: 12px; min-width: 0; }
-.mm-edcard .det-h b { font-size: 14px; }
+.mm-edcard .det-h b { font-size: 14px; flex: 1 1 100%; }      /* the title has its own line: beside the project, Edit | Preview, History and Save it was squeezed to a few letters a line */
+.mm-edcard .det-h .mm-view { margin-right: auto; }
 .mm-text { box-sizing: border-box; width: 100%; min-height: 240px; height: 46vh; resize: vertical; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-m);
   background: var(--bg0); color: var(--tx); font: 12.5px/1.7 var(--mono); tab-size: 2; }
 .mm-text:focus { outline: 2px solid var(--accl); outline-offset: 1px; }
 .mm-meta { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
 .mm-small { font-size: 12px; }
 .mm-acts .grow { flex: 1 1 auto; }
-.mm-conflict .banner { border-radius: var(--r-m); flex-wrap: wrap; }
+.mm-conflict .banner, .mm-secret .banner { border-radius: var(--r-m); flex-wrap: wrap; }
+.mm-edcard .banner[data-kind] { padding: 10px 14px; }
+.mm-edcard .banner[data-kind] .bt { flex: 1 1 calc(100% - 25px); }      /* the buttons go under the text instead of squeezing it */
 .mm-pick { color: var(--tx3); }
 .mm-extra { display: grid; }
 
