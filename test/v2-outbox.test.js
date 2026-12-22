@@ -53,3 +53,14 @@ test("outbox: the chat view uses the shared one, so leaving the chat does not ho
   const src = require("fs").readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
   assert.match(src, /term: createTermView\(\{[^\n]*outbox: \(\) => outbox/); assert.match(src, /mux: createMux\(\{[^\n]*outbox: \(\) => outbox, outboxFor/); assert.match(src, /remote: createRemoteChat\(\{[^\n]*outboxFor/);
 });
+
+test("outbox: a chat that was closed, or whose id now names another chat, gets nothing: its queue is dropped with a notice", async () => {
+  const s = await make(); s.list = [{ id: "t5", status: "running", createdAt: 111 }];
+  s.box.queue.add("t5", { text: "for the old chat" }); s.box.arm();
+  const old = s.list; s.list = null; await s.tick();                                   // the link drops
+  s.list = [{ id: "t5", status: "idle", createdAt: 222 }]; await s.tick();              // back: t5 is a new chat there
+  assert.deepEqual(s.sent, [], "never into the other chat"); assert.equal(s.box.queue.size("t5"), 0); assert.match(s.failed[0][1], /closed before the message could be sent/);
+  s.list = old; old[0].status = "idle"; s.box.queue.add("t5", { text: "a" }); s.box.queue.add("t5", { text: "b" }); s.box.arm(); s.box.queue.pause("t5");
+  s.list = []; s.box.pump();
+  assert.equal(s.box.queue.size("t5"), 0); assert.match(s.failed[1][1], /its 2 messages/, "a removed chat's queue is said, not dropped silently"); assert.equal(s.sent.length, 0);
+});

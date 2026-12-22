@@ -159,12 +159,12 @@ test("outbox: the 1 s pump runs only while a chat has queued messages that can g
   fakeDom(); t.mock.timers.enable({ apis: ["setInterval"] }); const c = countTimers(t);
   const { createOutbox } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "outbox.js")).href);
   let asked = 0;
-  const box = createOutbox({ call: async () => null, terms: () => { asked++; return [{ id: "t1", status: "running" }]; } }), q = box.queue;
+  const box = createOutbox({ call: async () => null, terms: () => { asked++; return [{ id: "t1", status: "running", createdAt: 5 }]; } }), q = box.queue;
   box.arm(); t.mock.timers.tick(5000);
   assert.equal(c.set, 0, "an empty queue starts no timer"); assert.equal(asked, 0);
-  q.add("t1", { text: "a" }); box.arm(); box.arm(); assert.equal(c.set, 1, "a queued message starts one");
-  t.mock.timers.tick(3000); assert.equal(asked, 3, "it pumps every second");
-  q.clear("t1"); t.mock.timers.tick(1000); assert.equal(c.cleared, 1, "an empty queue stops it"); t.mock.timers.tick(5000); assert.equal(asked, 4);
+  q.add("t1", { text: "a" }); box.arm(); box.arm(); assert.equal(c.set, 1, "a queued message starts one"); assert.equal(asked, 1, "asked once, for which chat the message is for");
+  t.mock.timers.tick(3000); assert.equal(asked, 4, "it pumps every second");
+  q.clear("t1"); t.mock.timers.tick(1000); assert.equal(c.cleared, 1, "an empty queue stops it"); t.mock.timers.tick(5000); assert.equal(asked, 5);
   const it = q.add("t1", { text: "b" }).item; box.arm(); assert.equal(c.set, 2, "and the next queued message starts it again");
   q.pause("t1"); t.mock.timers.tick(1000); assert.equal(c.cleared, 2, "Stop pauses the queue: the timer stops"); box.arm(); assert.equal(c.set, 2, "and a redraw does not start it");
   q.resume("t1"); box.arm(); assert.equal(c.set, 3, "resume starts it");

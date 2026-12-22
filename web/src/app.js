@@ -79,6 +79,7 @@ function readSidebar(s) {
 function readJson(s) { try { const v = JSON.parse(s); return v && typeof v === "object" ? v : {}; } catch { return {}; } }
 
 export function start(root) {
+  let queuedAny = () => false;
   let accent = loadAccent(localStorage), theme = Theme.load(localStorage);
   const resolved = () => document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";      // the theme actually showing (system resolves to one of these)
   applyAccent(document.documentElement, accent, resolved());
@@ -118,7 +119,7 @@ export function start(root) {
       }
       if (m.type === "v2_link_requests") { if (Array.isArray(m.pending)) store.set({ linkRequests: m.pending }); return; }      // a Byx Desktop asked to link, or a request was answered (v2/security.js)
       if (m.type === "v2_sync_out") { if (syncPrefs) syncPrefs.apply(m.servers); return; }      // the engine's Sync state for each Linked Server
-      if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.fresh.composer.hasContent() && !views.term.composer.hasContent() && !views.mux.hasContent()) location.reload(); } return; }
+      if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.fresh.composer.hasContent() && !views.term.composer.hasContent() && !views.mux.hasContent() && !queuedAny()) location.reload(); } return; }
       if (m.type === "v2_settings") {
         const a = m.settings && m.settings.accent;
         if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false);
@@ -233,6 +234,7 @@ export function start(root) {
   const outbox = createOutbox({ call: (m, ms) => ws.call(m, ms), terms: () => { const st = store.get(); return st.termsLoaded && st.conn === "open" ? st.v2terms || [] : null; },
     onFail: (id, why) => { const t = (store.get().v2terms || []).find((x) => x.id === id); notSent(id, "Queued message", chatName(id) || (t && t.name) || "", why); } });
   const outboxes = new Map();
+  queuedAny = () => [outbox, ...outboxes.values()].some((x) => x.queue.ids().length > 0);      // a new server version does not reload the page over messages still waiting to be sent
   const outboxFor = (mid) => {
     let b = outboxes.get(mid);
     if (!b) outboxes.set(mid, b = createOutbox({ call: (m, ms) => { const s = sessionOf(mid); return s ? s.ws.call(m, ms) : Promise.resolve({ ok: false, error: "not connected" }); }, terms: () => { const s = sessionOf(mid); return s && s.open() ? s.terms() : null; },

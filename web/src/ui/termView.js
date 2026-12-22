@@ -53,8 +53,9 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     const b = outbox ? outbox() : own;
     if (!watched.has(b)) { watched.add(b); b.watch((id, e) => {
       if (id !== curId || b !== box()) return false;
-      if (e.type === "failed") flash("err", "A queued message was not sent: " + e.why); else if (e.type === "busy" && e.why) flash("err", e.why);
-      draw(getState()); return true;
+      const seen = tab === "chat" && el.isConnected && !el.closest("[hidden]");      // on its Terminal tab, or behind a split window's Files tab: the app's notice says it instead
+      if (seen && e.type === "failed") flash("err", "A queued message was not sent: " + e.why); else if (seen && e.type === "busy" && e.why) flash("err", e.why);
+      draw(getState()); return seen;
     }); }
     return b;
   };
@@ -148,11 +149,11 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     }
     if (s.status === "needs_you") return flash("err", who(s) + " is waiting for your answer above. Answer it first.");
     if (s.status === "stopped") return flash("err", "This terminal is stopped. Resume it first.");
-    const id = curId, queue = box().queue, paused = queue.isPaused(id);
+    const id = curId, b0 = box(), queue = b0.queue, paused = queue.isPaused(id);
     const keep = (why) => {
       const q = queue.add(id, { text, images, files });
       if (!q.ok) return flash("err", q.error);
-      composer.clear(); drafts.delete(id); followUps.draw(); flash("", why);
+      composer.clear(); drafts.delete(id); b0.arm(); followUps.draw(); flash("", why);      // b0: the chat may be another Server's by the time a busy answer comes back
     };
     // Claude is working (or earlier messages are still queued, which go first): keep it and send it when the turn is over.
     // A paused queue (the person pressed Stop) does not hold a new message back: it goes out now and the pause ends.
@@ -308,7 +309,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
         wantTerm = (st.route && st.route.tab) === "term";
         loadZoom(createdAtOf(st));      // a chat opens at the levels it was left at (100% when new)
       } else if (createdAtOf(st) && createdAtOf(st) !== zoomStamp) loadZoom(createdAtOf(st));      // the list came after the chat, or the id is a new chat now
-      if (st.termsLoaded) { const live = (st.v2terms || []).map((t) => t.id); parked.prune(live); box().queue.prune(live); pendingFirst.prune(live); }
+      if (st.termsLoaded) { const live = (st.v2terms || []).map((t) => t.id); parked.prune(live); pendingFirst.prune(live); }
       if (st.conn !== "open") opened = false;
       if (curId && isTermId(curId) && st.conn === "open" && !opened) { opened = true; ws.send({ type: "v2_term_open", id: curId, limit: wantLimit }); }
       if (wantTerm && opened) { wantTerm = false; setTab("term"); return; }      // opened by link on the Terminal tab (sign-in chat): once, after the chat is open

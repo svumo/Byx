@@ -15,6 +15,9 @@ export function createOutbox({ call, terms, errText = plain, onFail = () => {}, 
   /** @type {Set<(id: string, e: { type: string, why?: string }) => boolean | void>} */ const views = new Set();
   /** @type {Set<(id: string) => boolean>} */ const holds = new Set();
   /** @type {any} */ let timer = 0;
+  // id -> createdAt of the chat its queued messages were typed for. A Server gives a closed chat's id to the next new chat, so the id alone does not say it is the same chat.
+  /** @type {Map<string, number>} */ const born = new Map();
+  const stamp = (/** @type {any[] | null} */ list) => { if (list) for (const id of queue.ids()) if (!born.has(id)) { const s = list.find((t) => t.id === id); if (s && s.createdAt) born.set(id, s.createdAt); } };
   const held = (/** @type {string} */ id) => [...holds].some((f) => { try { return !!f(id); } catch { return false; } });
   // Tell the views; true when one of them shows this chat.
   const tell = (/** @type {string} */ id, /** @type {{ type: string, why?: string }} */ e) => { let seen = false; for (const f of views) if (f(id, e) === true) seen = true; return seen; };
@@ -37,7 +40,15 @@ export function createOutbox({ call, terms, errText = plain, onFail = () => {}, 
   function pump() {
     const list = terms();
     if (list) {
-      const by = new Map(list.map((t) => [t.id, t])); queue.prune([...by.keys()]);
+      const by = new Map(list.map((t) => [t.id, t]));
+      for (const id of queue.ids()) {      // a chat that was closed, or whose id is another chat's now: its messages are not sent, and the person is told
+        const s = by.get(id), was = born.get(id);
+        if (s && !(was && s.createdAt && s.createdAt !== was)) continue;
+        const n = queue.clear(id); born.delete(id);
+        if (n) { tell(id, { type: "dropped" }); onFail(id, "its chat was closed before " + (n === 1 ? "the message" : "its " + n + " messages") + " could be sent"); }
+      }
+      queue.prune([...by.keys()]); stamp(list);
+      for (const id of [...born.keys()]) if (!queue.size(id)) born.delete(id);
       for (const id of going()) {
         const s = by.get(id); if (!s) continue;
         queue.noteStatus(id, s.status);
@@ -48,7 +59,7 @@ export function createOutbox({ call, terms, errText = plain, onFail = () => {}, 
     if (timer && !going().length) { clearTimer(timer); timer = 0; }
   }
   /** Start the pump if anything can go (after an add, a resume or a retry). */
-  function arm() { if (!timer && going().length) timer = setTimer(pump, 1000); }
+  function arm() { if (queue.ids().some((id) => !born.has(id))) stamp(terms()); if (!timer && going().length) timer = setTimer(pump, 1000); }
 
   return {
     queue, deliver, pump, arm,
