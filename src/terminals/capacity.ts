@@ -6,10 +6,13 @@
 // A turn that ended while background agents still work (Claude Code's own subagents and workflows, which write their transcripts under <session>/subagents/) is not idle:
 // bgActiveAt is the newest write there (index.ts reads it), and the idle clock starts from it. While a write is under BG_FRESH_MS old the terminal never gives way:
 // not for idle closing, not when recycled for a new chat, and not for the memory watchdog's total-memory stop or critical-pressure close (the sampler refreshes bgActiveAt too).
+// The chat's own session file works the same way (transcriptAt): a turn a Stop hook kept going (/goal, a loop) fires no new UserPromptSubmit, so its status reads idle while it
+// writes. A write under BG_FRESH_MS old that landed clearly (TRANSCRIPT_AFTER_MS) after the turn ended holds the chat like background work; the last writes of a normally finished
+// turn land at Stop, so that chat stays recyclable at once. The per-terminal hard memory limit never asks keepReason, so it is unchanged.
 import type { Env } from "../platform/types.ts";
 import type { Term } from "./types.ts";
 
-export const DEFAULT_MAX = 4, DEFAULT_IDLE_CLOSE_MIN = 30, VIEWED_MS = 5 * 60000, MAX_MAX = 64, BG_FRESH_MS = 3 * 60000;
+export const DEFAULT_MAX = 4, DEFAULT_IDLE_CLOSE_MIN = 30, VIEWED_MS = 5 * 60000, MAX_MAX = 64, BG_FRESH_MS = 3 * 60000, TRANSCRIPT_AFTER_MS = 10000;
 
 export interface Limits { max: number; idleCloseMs: number }
 
@@ -40,11 +43,25 @@ export function keepReason(t: Term, queued: (id: string) => boolean, now: number
   if (t.status !== "idle") return t.status;
   if (!memory && (t.bgWork || 0) > 0) return "background work running";      // sub-agents, background jobs or monitors the bridge reads in its session file
   if (t.bgActiveAt && now - t.bgActiveAt < BG_FRESH_MS) return "background agents running";
+  if (transcriptBusy(t, now)) return "still writing its session file";
   return null;
 }
 
+/** When its turn ended (ms): the status code's idle mark, else the last activity or the launch. */
+const turnEnded = (t: Term): number => t.idleSince || t.lastActiveAt || t.launchedAt || 0;
+
+/** The session file was written in the last BG_FRESH_MS and clearly after the turn ended: the turn goes on although the status reads idle. */
+export const transcriptBusy = (t: Term, now: number): boolean => !!t.transcriptAt && now - t.transcriptAt < BG_FRESH_MS && t.transcriptAt - turnEnded(t) > TRANSCRIPT_AFTER_MS;
+
+/** Notes the session file's last write (transcriptAt, never backwards) for a running idle terminal that has one; fs is the module (a test passes a stand-in). */
+export function noteTranscript(t: Term, fsx: { statSync(p: string): { mtimeMs: number } }): void {
+  if (!counts(t) || t.status !== "idle" || !t.transcript) return;
+  try { const m = fsx.statSync(t.transcript).mtimeMs; if (m > (t.transcriptAt || 0)) t.transcriptAt = m; } catch { /* gone: nothing to note */ }
+}
+
 /** Since when it has been idle (ms). The end of its background work counts too: the idle clock starts again then (bgEndedAt). */
-export const idleSince = (t: Term): number => Math.max(t.idleSince || t.lastActiveAt || t.launchedAt || 0, t.bgActiveAt || 0, t.bgEndedAt || 0);
+// The newest of the turn's end, background agent writes and the session file's last write (transcriptAt, see above).
+export const idleSince = (t: Term): number => Math.max(turnEnded(t), t.bgActiveAt || 0, t.bgEndedAt || 0, t.transcriptAt || 0);
 
 /**
  * The bridge's count of a chat's background work. When it drops to 0 the idle clock starts again: the end note usually starts the turn that reports the

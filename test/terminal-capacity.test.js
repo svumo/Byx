@@ -282,6 +282,21 @@ test("the watchdog: a chat whose background agents wrote a moment ago is kept by
   assert.ok(T._T.get(a.id).p, "a: its agents wrote a moment ago"); assert.equal(T._T.get(b.id).p, null, "b: idle, nothing in the background");
 });
 
+test("session file: with idle closing off, a new chat recycles a finished chat, not the idle-longest one whose session file is still being written; critical pressure keeps it too", async (t) => {
+  const { T, dir, level, sample } = memCore(t, { maxTerminals: 2, env: { BYX_WATCHDOG_RSS_MAX: "off", BYX_WATCHDOG_TOTAL_RSS_MAX: "off" } });
+  const a = T.create({ cwd: dir, name: "a" }), b = T.create({ cwd: dir, name: "b" });
+  const tra = path.join(dir, "sess-a.jsonl"), trb = path.join(dir, "sess-b.jsonl"), long = Date.now() - 40 * 60000, fresh = new Date(Date.now() - 30000);
+  fs.writeFileSync(tra, "{}\n"); fs.writeFileSync(trb, "{}\n"); fs.utimesSync(tra, fresh, fresh); fs.utimesSync(trb, new Date(long), new Date(long));
+  ready(T, a.id, { transcript: tra, idleSince: long }); ready(T, b.id, { transcript: trb, idleSince: long + 60000 });
+  level.now = () => 4; await sample();
+  assert.ok(T._T.get(a.id).transcriptAt > 0, "the sampler read the session file's time (idle closing is off)");
+  assert.ok(T._T.get(a.id).p, "a: still writing, kept by critical pressure"); assert.equal(T._T.get(b.id).p, null, "b: finished, closed");
+  level.now = () => 0; await sample(); T.resume(b.id);
+  ready(T, b.id, { transcript: trb, idleSince: long + 60000 });
+  const c = T.create({ cwd: dir, name: "c" });   // a is idle longest but still writing: b gives way, at once (idle closing is off)
+  assert.ok(T._T.get(a.id).p, "a runs on"); assert.equal(T._T.get(b.id).p, null, "b was recycled"); assert.ok(T._T.get(c.id).p);
+});
+
 test("background agents: the walk finds the live write behind hundreds of older agent files, and in workflows/", async (t) => {
   const { T, dir, sample } = memCore(t, { env: { BYX_WATCHDOG_RSS_MAX: "off", BYX_WATCHDOG_TOTAL_RSS_MAX: "off" } });
   const a = T.create({ cwd: dir, name: "a" });

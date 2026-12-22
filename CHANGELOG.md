@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- A chat that keeps working after its turn would have ended (a goal or a loop that carries on by itself) is no longer closed while it still works: its session file's last write counts as activity, so it is not closed for idling, not recycled to make room for a new chat, and not closed by the memory watchdog's total-memory stop or critical-pressure close (its per-chat memory limit is unchanged).
+
 ## [2.3.0] - 2026-12-21
 
 ### Changed
