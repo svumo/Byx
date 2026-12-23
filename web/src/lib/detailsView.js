@@ -2,9 +2,10 @@
 // "Running now" card say, the Chats tab's rows, and the Files tab's changed-file rows and diff lines. No DOM; tested in node (test/v2-details-view.test.js).
 import { statusInfo } from "./termData.js";
 import { activityOf, liveStatus, runningText } from "./activity.js";
-import { modeLabel } from "./termControls.js";
+import { autoTag, modeLabel } from "./termControls.js";
 import { accountKind, toolFull, toolWord } from "./accounts.js";
 import { ROWS } from "./slashCatalog.js";
+import { listFor, labelIn, pickOf } from "./modelList.js";
 
 // ---- Overview
 
@@ -56,9 +57,9 @@ export function statusChip(t) {
   return { kind: k, text: s === "running" ? runningText(activityOf(t)) : statusInfo(s).label };
 }
 /** The chip row under the tabs: status, kind · model, account, mode ([{ key, text, tone? }]); the mode chip is red when nothing asks first. */
-export function overviewChips(session) {
+export function overviewChips(session, origin = "") {      // origin: the Linked Server the chat runs on ("" = this computer), whose model lists name its model
   if (!session) return [];
-  const kind = toolFull(accountKind(session.account || "")), model = shortModel(session.model);
+  const of = accountKind(session.account || ""), kind = toolFull(of), model = autoTag(pickOf(session, of), session.model) + (labelIn(listFor(origin, session.account), session.model) || shortModel(session.model));
   const mode = session.mode || "default", danger = mode === "bypassPermissions";
   return [
     { key: "status", ...statusChip(session) },

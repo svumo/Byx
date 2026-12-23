@@ -33,6 +33,7 @@ function createTranslator() {
       case "session.permissions_changed": mode = d.allowAllPermissions ? "bypassPermissions" : mode === "bypassPermissions" ? "default" : mode; ev.push(out({ hook_event_name: "ModeChange" }, at)); break;
       case "user.message": text = ""; tools = false; ev.push(out({ hook_event_name: "UserPromptSubmit", prompt: clip(d.content, 2000), prompt_id: d.messageId || null }, at)); break;
       case "assistant.message": {
+        if (d.model && !d.parentToolCallId) ev.push(out({ hook_event_name: "ModelRunning", model: String(d.model) }, at));      // the model on a main-thread answer
         const calls = Array.isArray(d.toolRequests) ? d.toolRequests.length : 0;
         tools = calls > 0; if (typeof d.content === "string" && d.content.trim()) text = d.content; break;
       }

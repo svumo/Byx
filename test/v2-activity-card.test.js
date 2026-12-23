@@ -1,0 +1,168 @@
+// The activity card in the chat (web/src/ui/termChat.js createTermLog): updated row by row, keeping what the person opened.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const { pathToFileURL } = require("url");
+const dom = require("./helpers/mini-dom.js");
+const imp = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", f)).href);
+
+const use = (id, name, input, extra = {}) => ({ type: "tool_use", id, name, input, label: "", status: "done", result: { text: "ok", isError: false }, ...extra });
+const running = (id, name, input, extra) => use(id, name, input, { status: "running", result: null, ...extra });
+const entry = (...steps) => ({ kind: "tools", key: "tools:" + steps[0].id, steps, src: steps });
+
+async function setup(t) {
+  const restore = dom.install(); t.after(restore);
+  const { createTermLog } = await imp("ui/termChat.js");
+  const log = createTermLog({ media: () => {} });
+  log.el.isConnected = true; document.body.append(log.el);
+  const rows = () => log.el.querySelectorAll("details.tact-row");
+  return { log, rows, row: (k) => log.el.querySelector('[data-key="' + k + '"]') };
+}
+const toggle = (d, open) => { if (open) d.setAttribute("open", ""); else d.removeAttribute("open"); d.open = open; d.dispatchEvent(dom.makeEvent("toggle")); };
+
+test("a new step leaves the other row nodes as they are, and open rows and items stay open", async (t) => {
+  const { log, row } = await setup(t);
+  const a = use("1", "Read", { file_path: "/w/a.js" }), b = use("2", "Edit", { file_path: "/w/b.js", old_string: "x", new_string: "y" });
+  log.sync([entry(a, b)], null);
+  const card = log.el.querySelector(".tact"), read = row("read"), edit = row("edit");
+  assert.equal(read.querySelectorAll(".tstep").length, 0, "items are built when a row is first opened");
+  toggle(read, true); const item = read.querySelector(".tstep"); item.setAttribute("open", "");
+  log.sync([entry(a, b, use("3", "Bash", { command: "ls" }))], null);
+  assert.equal(log.el.querySelector(".tact"), card); assert.equal(row("read"), read); assert.equal(row("edit"), edit);
+  assert.equal(read.querySelector(".tstep"), item); assert.ok(item.hasAttribute("open")); assert.equal(read.open, true);
+  log.sync([entry(a, b, use("4", "Read", { file_path: "/w/c.js" }))], null);
+  assert.equal(row("read"), read); assert.equal(read.querySelector(".tstep"), item); assert.equal(read.querySelectorAll(".tstep").length, 2);
+});
+
+test("a failure that arrives while the chat is on screen opens its row once, and it stays closed after the person closes it", async (t) => {
+  const { log, row } = await setup(t);
+  const ok = use("0", "Bash", { command: "ls" }), bad = use("1", "Bash", { command: "npm test" }, { status: "error", result: { text: "boom", isError: true } });
+  log.sync([entry(ok)], null, { live: true });
+  assert.equal(row("run").open, undefined, "nothing failed: closed");
+  log.sync([entry(ok, bad)], null, { live: true });
+  const run = row("run"); assert.equal(run.open, true, "the failure arrived on screen"); assert.equal(run.querySelectorAll(".tstep").length, 2);
+  toggle(run, false);
+  log.sync([entry(ok, bad, use("2", "Bash", { command: "ls" }))], null, { live: true });
+  assert.equal(row("run"), run); assert.equal(run.open, false);
+  // a new card that arrives with its failure, in the turn the chat is working on
+  const later = { kind: "tools", key: "tools:9", steps: [use("9", "Read", { file_path: "/w/gone.js" }, { status: "error", result: { text: "no such file", isError: true } })] };
+  log.sync([entry(ok, bad), { kind: "text", key: "x1", text: "hm" }, later], null, { live: true });
+  assert.equal(log.el.querySelectorAll(".tact")[1].querySelector('[data-key="read"]').open, true);
+});
+
+test("history: a failed row of a chat that is opened again stays closed (red, with its count), also one the person had closed, and older cards paged in", async (t) => {
+  const { log, row } = await setup(t);
+  const bad = use("1", "Bash", { command: "npm test" }, { status: "error", result: { text: "boom", isError: true } }), ok = use("2", "Bash", { command: "ls" });
+  const again = () => { log.reset(); log.sync([entry(bad, ok)], null); return row("run"); };
+  for (const live of [false, true]) {
+    log.reset(); log.sync([entry(bad, ok)], null, { live });
+    const run = row("run");
+    assert.notEqual(run.open, true, "closed when the chat opens (live " + live + ")"); assert.equal(run.querySelectorAll(".tstep").length, 0);
+    assert.ok(run.classList.contains("bad"), "still red"); assert.equal(run.querySelector(".tact-count").textContent, "1 of 2");
+    assert.notEqual(again().open, true, "and every time it is opened again");
+  }
+  // an older card loaded later (paging back) is history too
+  const old = { kind: "tools", key: "tools:old", steps: [use("o1", "Read", { file_path: "/w/gone.js" }, { status: "error", result: { text: "no", isError: true } })] };
+  log.sync([old, { kind: "user", key: "u1", text: "next" }, entry(bad, ok)], null, { live: true });
+  assert.notEqual(log.el.querySelectorAll(".tact")[0].querySelector('[data-key="read"]').open, true, "an earlier turn's card");
+  // a failure that arrives in a history card after it was drawn still opens
+  const run = row("run"); log.sync([old, { kind: "user", key: "u1", text: "next" }, entry(bad, ok, use("3", "Read", { file_path: "/w/x.js" }, { status: "error", result: { text: "no", isError: true } }))], null, { live: true });
+  assert.equal(row("read") && log.el.querySelectorAll(".tact")[1].querySelector('[data-key="read"]').open, true, "a new failure on screen opens its own row"); assert.notEqual(run.open, true, "the old one stays as it was");
+});
+
+test("an opened Searched row shows on each search the number of results its output states", async (t) => {
+  const { log, row } = await setup(t);
+  const grep = (id, pattern, text) => use(id, "Grep", { pattern }, { result: { text, isError: false } });
+  log.sync([entry(grep("1", "hidden items", "Found 6 matches\na.js:1"), grep("2", "totalCount", "Found 2 files\na.js"), grep("3", "nothing", "No matches found"))], null);
+  const find = row("find"); toggle(find, true);
+  const items = find.querySelectorAll(".tstep");
+  assert.deepEqual(items.map((d) => { const n = d.querySelector("summary .tact-note"); return n ? n.textContent : null; }), ["6 matches", "2 files", null], "the count the output states, and nothing made up");
+  assert.match((await require("fs").promises.readFile(path.join(__dirname, "..", "web", "src", "chat.css"), "utf8")), /\.tact-note \{/);
+});
+
+test("live times run on one timer that stops when the work ends or the log leaves the page", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  const { log, row } = await setup(t);
+  let set = 0, cleared = 0; const s = globalThis.setInterval, c = globalThis.clearInterval;
+  globalThis.setInterval = (...a) => { set++; return s(...a); }; globalThis.clearInterval = (id) => { cleared++; return c(id); };
+  t.after(() => { globalThis.setInterval = s; globalThis.clearInterval = c; });
+  const r = running("1", "Bash", { command: "npm test" }, { startedAt: 990_000 });
+  log.sync([entry(r)], null, { live: true });
+  const count = row("run").querySelector(".tact-count");
+  assert.equal(count.textContent, "10s"); assert.equal(set, 1);
+  t.mock.timers.tick(2000); assert.equal(count.textContent, "12s");
+  log.el.isConnected = false; t.mock.timers.tick(1000); assert.equal(cleared, 1);
+  log.el.isConnected = true; log.sync([entry(r)], null, { live: true }); assert.equal(set, 2);
+  log.sync([entry(r)], null, { live: false });
+  assert.equal(cleared, 2, "the chat stopped"); assert.equal(row("run").querySelector(".tact-word").textContent, "No result");
+});
+
+test("a call an earlier turn left without a result does not start ticking again when the chat works on", async (t) => {
+  const { log, row } = await setup(t);
+  const lost = running("1", "Bash", { command: "npm test" }, { startedAt: Date.now() - 9000 });
+  log.sync([entry(lost), { kind: "user", key: "u", text: "go on", src: [] }], null, { live: true });
+  assert.equal(row("run").querySelector(".tact-word").textContent, "No result"); assert.equal(log.el.querySelector(".tact").getAttribute("data-state"), "done");
+});
+
+test("clocks: whole seconds, never 60 of them, and not read out by a screen reader", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  const { log, row } = await setup(t);
+  log.sync([entry(running("1", "Bash", { command: "npm test" }, { startedAt: 1_000_000 - 119_700 }))], null, { live: true });
+  assert.equal(row("run").querySelector(".tact-count").textContent, "1m 59s"); assert.equal(row("run").querySelector(".tact-count").getAttribute("aria-live"), "off");
+  assert.equal(log.el.querySelector(".tact-top .tact-t").getAttribute("aria-live"), "off");
+  log.sync([entry(use("1", "Bash", { command: "npm test" }, { startedAt: 1, endedAt: 119_701 }))], null, { live: true });
+  row("run").setAttribute("open", ""); toggle(row("run"), true);
+  assert.equal(row("run").querySelector(".tstep .tact-t").textContent, "2m 00s");
+  log.sync([], null);
+});
+
+test("Agents: the hidden subagent messages are counted on the Agents row, or on the top line without one", async (t) => {
+  const { log, row } = await setup(t);
+  const task = use("1", "Task", { description: "look around" }), read = use("2", "Read", { file_path: "/w/a.js" });
+  log.sync([{ ...entry(task, read), side: 3 }, { ...entry(use("9", "Read", { file_path: "/w/b.js" })), side: 2 }], null);
+  assert.equal(row("agent").querySelector(".tact-count").textContent, "1 agent · +3 subagent");
+  const tops = log.el.querySelectorAll(".tact-side").map((x) => x.textContent); assert.deepEqual(tops, ["", "+2 subagent"]);
+});
+
+test("questions, plans, denied tags, input and output can all be reached from their row; items without the new fields draw", async (t) => {
+  const { log, row } = await setup(t);
+  const plan = use("1", "ExitPlanMode", { plan: "Step one" }), no = use("2", "Bash", { command: "rm x" }, { status: "error", result: { text: "refused", isError: true, decision: "denied" } });
+  const ask = use("3", "AskUserQuestion", { questions: [{ question: "Which one?", header: "Pick", options: [{ label: "A" }, { label: "B" }] }] }), old = use("4", "mcp__docs__find", { q: "x" });
+  log.sync([entry(plan, no, ask, old)], null);
+  for (const k of ["other", "run", "mcp:docs"]) { row(k).setAttribute("open", ""); toggle(row(k), true); }
+  assert.match(row("other").textContent, /Step one/); assert.match(row("other").textContent, /Which one\?/);
+  assert.equal(row("run").querySelector(".tdec--no").textContent, "denied"); assert.match(row("run").textContent, /rm x[\s\S]*refused/);
+  assert.equal(row("mcp:docs").querySelector(".tact-word").textContent, "docs"); assert.equal(row("mcp:docs").querySelector(".tstep .tact-t").textContent, "", "no time: none shown");
+});
+
+test("a script in an earlier card is what the chat is doing while the last card only polls", async (t) => {
+  const { log } = await setup(t); t.after(() => log.reset());      // its clock would keep the test process alive
+  const s = use("1", "REPL", { code: "x" }, { script: { state: "running" }, startedAt: Date.now() - 3000 });
+  log.sync([entry(s), { kind: "text", key: "t", text: "Waiting for it", src: [] }, entry(running("2", "Poll", {}))], null, { live: true });
+  assert.deepEqual(log.el.querySelectorAll(".tact-head").map((x) => x.textContent), ["Running a script", "Running a script"]);
+});
+
+test("a killed script's opened item says Stopped", async (t) => {
+  const { log, row } = await setup(t);
+  log.sync([entry(use("1", "REPL", { code: "x" }, { script: { state: "running" }, startedAt: 1 }))], null, { live: false });
+  row("run").setAttribute("open", ""); toggle(row("run"), true);
+  assert.equal(row("run").querySelector(".tstep .tact-t").textContent, "Stopped"); assert.equal(row("run").querySelector(".tglyph").textContent, "–");
+});
+
+test("an Edited row with a failed and a finished edit shows how many failed and the +/- counts", async (t) => {
+  const { log, row } = await setup(t);
+  const ok = use("1", "Edit", { file_path: "/w/a.js" }, { lines: { add: 12, del: 4 } }), bad = use("2", "Edit", { file_path: "/w/b.js" }, { status: "error", result: { text: "no match", isError: true } });
+  log.sync([entry(ok, bad)], null);
+  assert.equal(row("edit").querySelector(".tact-count").textContent, "1 of 2 failed · +12 −4");
+  log.sync([entry(ok)], null);
+  assert.equal(row("edit").querySelector(".tact-count").textContent, "+12 −4");
+});
+
+test("a card with only finished Poll calls and hidden subagent messages does not say Finished while the chat works", async (t) => {
+  const { log } = await setup(t);
+  const e = { ...entry(use("1", "Poll", {}), use("2", "ToolSearch", {})), side: 2 }, card = () => log.el.querySelector(".tact"), head = () => log.el.querySelector(".tact-head").textContent;
+  log.sync([e], null, { live: true });
+  assert.equal(head(), "Working"); assert.equal(card().getAttribute("data-state"), "working");
+  log.sync([e], null, { live: false });
+  assert.equal(head(), "Finished"); assert.equal(card().getAttribute("data-state"), "done");
+});

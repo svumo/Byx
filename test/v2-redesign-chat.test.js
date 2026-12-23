@@ -218,6 +218,10 @@ test("stepDiff: Edit, MultiEdit and Write give a file and changed lines; other t
   const m = stepDiff("MultiEdit", { file_path: "x", edits: [{ old_string: "1", new_string: "2" }, { old_string: "3", new_string: "4" }, null] });
   assert.deepEqual(m.lines.map((l) => l.t), ["-", "+", "-", "+"]);
   const w = stepDiff("Write", { file_path: "n.txt", content: "one\ntwo" }); assert.deepEqual(w.lines, [{ t: "+", s: "one" }, { t: "+", s: "two" }]);
+  const p = stepDiff("apply_patch", { input: "*** Begin Patch\r\n*** Update File: a.js\r\n-old\r\n+new\r\n*** End Patch\r\n" });
+  assert.deepEqual(p.lines, [{ t: " ", s: "*** Update File: a.js" }, { t: "-", s: "old" }, { t: "+", s: "new" }], "Codex, with Windows line ends");
+  assert.deepEqual(stepDiff("edit", { path: "a", old_str: "x", new_str: "y" }).lines.map((l) => l.t), ["-", "+"], "Copilot");
+  assert.deepEqual(stepDiff("create", { path: "a", file_text: "x" }).lines.map((l) => l.t), ["+"]);
   assert.equal(stepDiff("Bash", { command: "ls" }), null); assert.equal(stepDiff("Edit", { old_string: "same", new_string: "same" }), null);
   assert.equal(stepDiff("Edit", null), null); assert.equal(stepDiff("Edit", { old_string: 1 }), null);
   const big = stepDiff("Write", { content: Array.from({ length: 100 }, (_, i) => "l" + i).join("\n") });
@@ -230,7 +234,9 @@ test("transcript look and header styles (spec 6.3) come from tokens: bubble, lin
   assert.match(css, /\.a \.bub \{[^}]*line-height: 1\.6;/);
   assert.match(css, /\.tools \{[^}]*border: 1px solid var\(--line\);[^}]*background: var\(--bg1\);/);
   assert.match(css, /\.tthink-l \{[^}]*font-style: italic;/);
-  for (const sel of [".tchat .chat-head.chd", ".chd-sq", ".chd-sub", ".chd-acts", ".chd-acct", ".chd-kbd", ".ctabs", ".tdiff", ".tdiff .tdiff-a", ".tdiff .tdiff-d", ".tcnt"]) assert.ok(css.includes(sel + " {") || css.includes(sel + " "), "rule for " + sel);
+  assert.match(css, /@media \(max-width: 899px\) \{ \.tact-row > summary \{ min-height: 44px; \}/, "a card row is a whole tap target on a phone");
+  assert.match(css, /\.tact-names \{[^}]*text-overflow: ellipsis;/); assert.match(css, /\.tact-count \{[^}]*white-space: nowrap;/);
+  for (const sel of [".tchat .chat-head.chd", ".chd-sq", ".chd-sub", ".chd-acts", ".chd-acct", ".chd-kbd", ".ctabs", ".tdiff", ".tdiff .tdiff-a", ".tdiff .tdiff-d", ".tact", ".tact-row"]) assert.ok(css.includes(sel + " {") || css.includes(sel + " "), "rule for " + sel);
   const r7 = css.slice(css.indexOf("/* the desktop header (spec 6.3"), css.indexOf(".tdiff .tdiff-m"));
   assert.doesNotMatch(r7, /#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i, "colours only from tokens");
 });

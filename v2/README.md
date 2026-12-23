@@ -6,6 +6,7 @@ marked lines in `server.js`. The HTTP routes sit after the identity and step-up 
 
 | File | What it does |
 |---|---|
+| `model-lists.js`, `model-sources.js` | Each account's model list: where it is read, the saved copy and the built-in fallback (`v2_models`, `v2_models_refresh`) |
 | `attachments.js` | Attach model: scopes, closest-wins resolver, `summarize` for parent scopes, change notes, new-chat preamble, the JSON store |
 | `skills.js` | Lists skills from `~/.claude*/skills` and `<project>/.claude/skills` (name, description, where found; never paths) |
 | `settings.js` | Accent, theme, density per Tailscale login |

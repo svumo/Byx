@@ -23,7 +23,7 @@
 
 /* notes */
 .mm-notes { display: grid; gap: 8px; min-width: 0; container-type: inline-size; }
-@container (max-width: 400px) { .mm-colh .tag { display: none; } }      /* the count is in the project list too: a narrow column keeps the project's name readable */
+@container (max-width: 400px) { .mm-colh--hub .tag { display: none; } }      /* a project's count is in the project list too: a narrow column keeps the project's name readable. Search results keep theirs: it is shown nowhere else */
 .mm-colh { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
 .mm-colh b { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mm-list { display: grid; }

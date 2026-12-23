@@ -66,6 +66,19 @@ const T_ = {
 };
 // BYX_FAKE_FULL=1: t4's context window is nearly full and it reports what runs beside its main turn (the details panel's red "Context is full" card and its
 // "Running now" rows: lib/detailsView.js). Off by default (parity shots unchanged).
+if (process.env.BYX_FAKE_CARDS === "1") {      // activity cards: finished, failed and working, under each CLI's tool names
+  const at = (s) => now - 90000 + s * 1000, timed = (b, from, to, extra = {}) => ({ ...b, startedAt: at(from), ...(to == null ? {} : { endedAt: at(to) }), ...extra });
+  const cards = (id, title, n) => {
+    const t = (i, name, input, status, out, label = "") => tool(id + i, n[name] || name, label, input, status, out);
+    const look = [timed(t("a", "mcp__github__list_issues", {}), 0, 1), timed(t("b", "grep", { pattern: "hidden items" }, "done", "Found 6 matches"), 2, 3), timed(t("c", "read", { file_path: "/demo/cart.js", path: "/demo/cart.js" }), 3, 4),
+      timed(t("d", "edit", { file_path: "/demo/cart.js", old_string: "return total;", new_string: "return total - hidden;", old_str: "return total;", new_str: "return total - hidden;" }), 4, 6, { lines: { add: 12, del: 4 } })];
+    return [user(id + "p1", at(0), "The cart total counts hidden items."), asst(id + "1", at(1), [...look, timed(t("e", "run", { command: "npm test" }), 7, 40)]),
+      asst(id + "2", at(41), [{ type: "text", text: "One test still expects the old total." }, timed(t("f", "run", { command: "npm test" }, "error", "Tests: 1 test failed"), 42, 55), timed(t("g", "run", { command: "git status" }), 55, 56)]),
+      asst(id + "3", at(57), [{ type: "text", text: "Updating it." }, timed(t("h", "read", { file_path: "/demo/cart.test.js", path: "/demo/cart.test.js" }), 58, 59), timed(t("i", "run", { command: "npm test", description: "Running the tests" }, "running"), 60, null)])];
+  };
+  const chats = { claude: { run: "Bash", read: "Read", edit: "Edit", grep: "Grep" }, copilot: { run: "powershell", read: "view", edit: "edit" }, codex: { run: "shell", read: "read_file", edit: "apply_patch", grep: "rg" } };
+  Object.entries(chats).forEach(([cli, names], i) => { const id = "t" + (80 + i); T_[id] = { ...T_.t6, id, name: "Activity " + cli, title: "Activity card (" + cli + ")", pid: 4180 + i, sid: "act-" + cli, items: cards(id, cli, names) }; });
+}
 if (process.env.BYX_FAKE_FULL === "1") Object.assign(T_.t4, { status: "running", stats: { ...T_.t4.stats, tokens: 188000, pct: 94 }, activity: { subagents: 1, background: 2, monitors: 1 } });
 // BYX_FAKE_ACTIVITY=1: chats whose main turn ended but whose background work still runs (src/terminals/bridge/activity.ts), for the chat list pictures
 // (scripts/parity/shots-chats.js): a monitor, two background jobs, and a working chat with a sub-agent. Off by default.
@@ -138,7 +151,7 @@ const KINDS = process.env.BYX_FAKE_KINDS === "1" && !DEMO;
 if (KINDS) {
   const kb = { cwd: "C:\\Users\\you\\byx", project: "byx", source: "ui", status: "idle", needs: null, failure: null, live: true, turns: 1, createdAt: t0(40), lastActiveAt: t0(3), permissionMode: "default", items: [user("k1", t0(4), "hello"), asst("k2", t0(3), [{ type: "text", text: "Hi." }])] };
   Object.assign(T_, {
-    t31: { ...kb, id: "t31", name: "Copilot chat", title: "Copilot chat", account: "cop", model: "gpt-5", pid: 4131, sid: "k31" },
+    t31: { ...kb, id: "t31", name: "Copilot chat", title: "Copilot chat", account: "cop", picked: "auto", model: "gpt-6.2", pid: 4131, sid: "k31" },
     t32: { ...kb, id: "t32", name: "Routed chat", title: "Routed chat", account: "rt", model: "glm-5.3", pid: 4132, sid: "k32" },
     t33: { ...kb, id: "t33", name: "No Auto chat", title: "No Auto chat", account: "work", model: "claude-sonnet-5-5", pid: 4133, sid: "k33", noAuto: true },
   });
@@ -233,6 +246,17 @@ async function runTurn(t, text) {
   upsert(t, { type: "turn_end", id: "te" + id, at: Date.now(), durationMs: 3200 }); setStatus(t, "idle");
 }
 
+// BYX_FAKE_MODELS=1 (test/v2-model-menu-browser.test.js): every account has a long model list, answered as v2/index.js answers v2_models. GET /fake/models-push
+// sends the lists again (a newer one arriving while a picker is open) and, with ?id=&status=, a chat's change of state. Nothing changes without it.
+const MODELS = process.env.BYX_FAKE_MODELS === "1";
+// With BYX_FAKE_KINDS=1 the Copilot account "cop" answers with Auto and models by maker.
+const COPILOT_IDS = { Claude: ["claude-sonnet-5.5", "claude-opus-5.5", "claude-haiku-5.5", "claude-fable-5.1", "claude-sonnet-5", "claude-opus-5"], GPT: ["gpt-6.2", "gpt-6.2-sol", "gpt-6.1", "gpt-6", "gpt-6-mini", "gpt-5.6"], Gemini: ["gemini-4-pro", "gemini-4-flash", "gemini-3-pro"], Other: ["mai-code-1"] };
+const copilotList = (account) => ({ type: "v2_models", account, source: "tool", fetchedAt: now, defaults: [{ id: "auto", label: "Auto", section: "current" }],
+  models: Object.entries(COPILOT_IDS).flatMap(([group, ids]) => ids.map((id) => ({ id, label: id === "gpt-6.2" ? "GPT-6.2" : id, group, section: "current" }))) });
+const modelList = (account) => account === "cop" ? copilotList(account) : ({ type: "v2_models", account, source: "tool", fetchedAt: now,
+  defaults: [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.2"], ["opus", "Opus 5.6"], ["haiku", "Haiku 5.5"]].map(([id, label]) => ({ id, label, section: "current" })),
+  models: Array.from({ length: 24 }, (_, i) => ({ id: "claude-old-" + i, label: "Older model " + (i + 1), section: "older" })) });
+
 const ws = new WebSocketServer({ noServer: true });
 ws.on("connection", (c) => {
   clients.add(c); c.send(JSON.stringify({ type: "ver", v: "fake" }));
@@ -262,6 +286,7 @@ ws.on("connection", (c) => {
         out({ type: "v2_term_ack", id: t.id, op: "answer", n: o.n }); setStatus(t, "running"); await wait(1500);
         const last = t.items[t.items.length - 1]; if (last && last.blocks) upsert(t, { ...last, blocks: last.blocks.map((b) => (b.type === "tool_use" ? { ...b, status: o.choice === "deny" ? "error" : "done", result: { text: o.choice === "deny" ? "The user denied this tool call." : "built in 105ms", isError: o.choice === "deny", decision: o.choice === "deny" ? "denied" : o.choice === "allow_task" ? "session" : "once" } } : b)) });
         return setStatus(t, "idle"); }
+      case "v2_models": case "v2_models_refresh": if (MODELS) out(modelList(m.account)); return;
       case "v2_server_usage_sub": if (m.on === true) setTimeout(() => reply({ type: "v2_server_usage", snapshot: usageSnap(now + 5000, 12) }), 200); return;
       case "v2_term_mode": {      // stop, resume in the new --permission-mode, ack (v2/term-restarts.js mode()); a chat whose Claude Code has no Auto stays where it was and says so
         if (!t) return err("no such terminal", "no_such_terminal"); if (!MODES.includes(m.mode)) return err("mode must be one of " + MODES.join(", "), "bad_request");
@@ -288,6 +313,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === "/") { res.writeHead(302, { location: "/v2/" }); return res.end(); }
   if (LB.matchesAgent(p)) return LB.handleAgent(req, res, u, { sendJson: json });
+  if (MODELS && p === "/fake/models-push") {
+    const t = T_[u.searchParams.get("id")]; if (t) setStatus(t, u.searchParams.get("status") || t.status);
+    for (const a of ["default", "work", "spare"]) bcast(modelList(a));
+    return json(res, 200, { ok: true });
+  }
   if (p === "/fake/browser-key") return json(res, 200, { key: LB.keyFor(u.searchParams.get("id") || "t4") });      // so a driver can speak as that chat's MCP server
   // BYX_FAKE_DEMO=1: the README pictures (demo-data.js). Accounts, projects, the terminal list and the logins come from the demo set; there is no usage, limit or guard data anywhere.
   if (DEMO) {

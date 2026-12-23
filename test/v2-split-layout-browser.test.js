@@ -53,7 +53,7 @@ const muxOf = (ids, tree = null) => ({ ids, groups: ids.map((id) => ({ u: id, ch
 
 // Every window's transcript grows to about 600 rows (copies of its own), then: the median time of one layout after one short line is added at the end of
 // the first window's transcript. Run with split.css as it is, and again with the rules this test guards switched off.
-const FILL = "(() => { for (const l of document.querySelectorAll('.mwin .log')) { const rows = [...l.children].filter((x) => x.matches('.row, .tgroup, details, .tevent')); if (!rows.length) continue; let i = 0; while (l.children.length < 600) l.append(rows[i++ % rows.length].cloneNode(true)); } return [...document.querySelectorAll('.mwin .log')].map((l) => l.children.length); })()";
+const FILL = "(() => { for (const l of document.querySelectorAll('.mwin .log')) { const rows = [...l.children].filter((x) => x.matches('.row, .tact, details, .tevent')); if (!rows.length) continue; let i = 0; while (l.children.length < 600) l.append(rows[i++ % rows.length].cloneNode(true)); } return [...document.querySelectorAll('.mwin .log')].map((l) => l.children.length); })()";
 const COST = "(() => { const last = document.querySelector('.mwin .log').lastElementChild, t = []; void document.body.offsetHeight; for (let i = 0; i < 21; i++) { const s = document.createElement('span'); s.textContent = ' line ' + i; last.append(s); const a = performance.now(); void document.body.offsetHeight; t.push(performance.now() - a); } t.sort((a, b) => a - b); return t[10]; })()";
 const OFF = ".msplit { contain: none !important; min-width: 0 !important; min-height: 0 !important; } .mwin { contain: none !important; } .mwin .log { scrollbar-gutter: auto !important; }";
 async function costs(p) {

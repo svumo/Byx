@@ -23,7 +23,7 @@
 
 export const WS_MAX_PAYLOAD = 12 << 20;            // /ws: pictures go over it (v2_term_send, v2_term_create, v2_term_attach_image)
 export const TERM_WS_MAX_PAYLOAD = 128 << 10;      // /term-ws: keystrokes and resizes only
-export const PROTOCOL_LEVEL = 12;                 // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none); 7: answer on v2_term_answer with choice "trust" (the folder-trust card's two buttons; an older engine refuses the choice); 8: one field that was always null here left the chat summary (an older client or engine is unaffected); 9: notAvailable / wanted on the v2_term_ack of a mode change, v2_term_mode_note, and a `modes` list on each account of v2_term_list (an older client ignores them; an older engine sends none, so a linked chat is offered only its server's own list); 10: turns on v2_term_state (the done sound tells one finish of a chat from the next by it; an older client ignores it, an older engine sends none); 11: activity on a chat's summary and v2_term_state (sub-agents, background jobs and monitors still running; an older client shows the chat idle); 12: undelivered on the v2_term_ack of an answer with a note, and needs.notes on a permission card whose engine types the note itself (an older engine sends neither: the page queues a screen prompt's note as before)
+export const PROTOCOL_LEVEL = 12;                 // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none); 7: answer on v2_term_answer with choice "trust" (the folder-trust card's two buttons; an older engine refuses the choice); 8: one field that was always null here left the chat summary (an older client or engine is unaffected); 9: notAvailable / wanted on the v2_term_ack of a mode change, v2_term_mode_note, and a `modes` list on each account of v2_term_list (an older client ignores them; an older engine sends none, so a linked chat is offered only its server's own list); 10: turns on v2_term_state (the done sound tells one finish of a chat from the next by it; an older client ignores it, an older engine sends none); 11: activity on a chat's summary and v2_term_state (sub-agents, background jobs and monitors still running; an older client shows the chat idle); 12: v2_models / v2_models_refresh and their v2_models answer (each account's own model list; an older engine is never sent them), and resumeNote and picked on a chat's summary (an older client shows neither; an older engine sends no picked, so the running model counts as the pick); also undelivered on the v2_term_ack of an answer with a note, and needs.notes on a permission card whose engine types the note itself (an older engine sends neither: the page queues a screen prompt's note as before)
 export const MIN_CLIENT_LEVEL = 1;                // the oldest client level this engine serves
 
 /** What GET /api/hello and the first /ws message carry. features: what this engine offers beyond the level ("pairing": the device routes below, Servers only; "sync": the sync routes, unless BYX_SYNC=0). */
@@ -89,7 +89,13 @@ export interface TermSummary {
   credentialNotes?: string[];
   /** Background work still running (src/terminals/bridge/activity.ts): sent only while there is some. The page shows the chat as running ("Running · 1 monitor"). */
   activity?: TermActivity;
+  /** The model the person chose (the version it is pinned to; "auto"; "" = none), beside `model`, the one that answers. Absent from an older engine. */
+  picked?: string;
+  /** The model version the chat was pinned to is no longer offered: one line saying what it resumed on. */
+  resumeNote?: string;
 }
+/** One model of an account's list (v2/model-sources.js). */
+export interface ModelRow { id: string; label: string; group?: string; section?: "current" | "older" | "deprecated"; resolves?: string; disabled?: boolean; why?: string }
 /** Sub-agents (foreground or background), background shell jobs and monitors of a Claude Code chat. */
 export interface TermActivity { subagents: number; background: number; monitors: number }
 /** How many terminals run now, of how many may (BYX_MAX_TERMINALS), whether they run under tmux, and whether new chats are refused for critical memory pressure. */
@@ -121,6 +127,8 @@ export interface AttachNote { chat: string; file: null; at: number; text?: strin
 export type TermOp = "list" | "open" | "close" | "send" | "attach_image" | "interrupt" | "answer" | "create" | "continue" | "carry_on" | "resume" | "stop" | "model" | "mode";
 export type WsClientMessage =
   | ({ type: "v2_sync" } & Req)
+  | ({ type: "v2_models"; account: string } & Req)
+  | ({ type: "v2_models_refresh"; account: string } & Req)
   | ({ type: "v2_term_list" } & Req)
   | ({ type: "v2_term_open"; id: string; limit?: number } & Req)
   | ({ type: "v2_term_close"; id: string } & Req)
@@ -178,6 +186,8 @@ export type WsServerMessage =
   | TermCreated
   | TermAck
   | TermModeNote
+  /** An account's model list: the answer to v2_models / v2_models_refresh, and pushed when a newer one was read. error: not an account a chat may be started on. failed: this Refresh could not read the list, so it is the one from before. */
+  | ({ type: "v2_models"; account: string; source?: "tool" | "settings" | "builtin"; fetchedAt?: number; bundled?: boolean; failed?: boolean; defaults?: ModelRow[]; models?: ModelRow[]; error?: string } & Answer)
   | ({ type: "v2_term_error"; id?: string; op: string; error: string; code: string } & Answer)
   | ({ type: "v2_web_state"; id: string; open: boolean; starting?: boolean; reason?: string; error?: string; url?: string; title?: string; loading?: boolean; paused?: boolean; busy?: boolean; w?: number; h?: number; log?: WebLogEntry[] } & Answer)
   | { type: "v2_web_frame"; id: string; data: string; w: number; h: number }
@@ -209,6 +219,8 @@ const ID = { id: "string" } as const;
 /** Every client type, whether it only reads (no CSRF token needed), and the fields its handler reads. */
 const WS_CLIENT = {
   v2_sync: { readOnly: true, fields: {} },
+  v2_models: { readOnly: true, fields: { account: "string" } },
+  v2_models_refresh: { readOnly: false, fields: { account: "string" } },
   v2_term_list: { readOnly: true, fields: {} },
   v2_term_open: { readOnly: true, fields: { ...ID, limit: "number" } },
   v2_term_close: { readOnly: true, fields: ID },

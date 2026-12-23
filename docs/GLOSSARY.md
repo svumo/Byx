@@ -36,6 +36,10 @@ _Avoid_: Workspace, tag, folder
 A session whose PTY runs on the Byx Desktop's own machine, under that machine's CLI login.
 _Avoid_: Offline session, desktop chat
 
+**Activity card**:
+The block in a terminal chat that stands for a run of tool calls: a headline and one row per kind of work.
+_Avoid_: Steps group, tool group
+
 **Input target**:
 Who a Claude Code terminal's input line talks to: the main conversation, or a background agent when the line shows "Message @<name>…". Read off the screen by `v2/screen-target.js` (that placeholder, or the ● row of the agent list under the footer). A message sent from Chat must reach main, so Byx first switches the line back through the agent list (Down, Down, Enter on main), or refuses.
 _Avoid_: Focus, recipient
@@ -91,3 +95,11 @@ _Avoid_: Background tasks, jobs (a job is one kind of it)
 **Demo data**:
 The made-up projects, accounts and chats the fake server serves with `BYX_FAKE_DEMO=1` (`test/fixtures/v2-term/demo-data.js`), which the README pictures are taken from. It has no failures, usage or limit data, and only placeholder names.
 _Avoid_: Sample data, mock data (those are the fake server's other fixtures)
+
+**Picked model**:
+The model the person chose for a chat. A resume goes back to it.
+_Avoid_: selected model, default model
+
+**Running model**:
+The model that answered the chat last. The chat shows it, after "Auto · " when the picked model is Auto. When it differs from the picked model, the model menu ticks the picked one and marks this one "running now".
+_Avoid_: current model, active model

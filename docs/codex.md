@@ -29,7 +29,7 @@ You can also add it in **Settings → Accounts** (pick OpenAI Codex, give it a n
 | Ask each time (default) | `--sandbox workspace-write --ask-for-approval on-request` |
 | Plan | `--sandbox read-only --ask-for-approval on-request` |
 | Bypass | `--dangerously-bypass-approvals-and-sandbox`, **only** when the host sets `BYX_ALLOW_BYPASS=1` (Byx Desktop: its "Allow Bypass perms" switch) |
-| Model | `--model <name>`. "Auto" passes no model, so Codex uses your own config. Any other name is passed as typed |
+| Model | `--model <name>`. "Auto" passes no model, so Codex uses your own config. Otherwise a name from the account's list (any well-formed name while no list could be read) |
 | Always | `--no-daemon` (each terminal on its own, under its own login), and `-c check_for_update_on_startup=false` (so an update prompt does not stop a chat before it starts) |
 
 Byx creates the `CODEX_HOME` folder before it starts Codex (Codex exits if the folder is missing). It does not pass `--add-dir`: with an untrusted folder Codex's sandbox ends up read-only, and it then refuses to start with that flag.
@@ -49,6 +49,10 @@ Your messages, Codex's replies and its thinking summaries, tool calls (shell com
 Approval questions ("Would you like to run the following command?") are read off Codex's screen and shown as a card with the command; Yes, "Yes, and don't ask again" and No map to the three buttons. A refusal is sent as Esc. This is the part most likely to need a fix once someone tries it with a live session, and the Terminal tab always works.
 
 Esc stops a turn (Ctrl+C is Copilot's key). Codex terminals do not get the live browser tab, and Byx does not answer Codex's own start-up questions (for example the Windows sandbox setup, if Codex asks it): answer those in the Terminal tab.
+
+## The model list
+
+Byx runs `codex debug models` with the account's `CODEX_HOME` (`--bundled` if that fails) and shows the listed models. The bundled list can lack newer models, so it never replaces a full list, a model it lacks still starts and resumes, and the full list is tried again when a list is asked for 10 minutes later. No prompt is sent and there is no timer: it runs when a list is asked for and is over a day old or Codex's version changed, or on Refresh. Without `--bundled`, Codex may contact OpenAI under its own login to refresh its list.
 
 ## What Byx does not do with Codex
 

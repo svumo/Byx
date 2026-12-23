@@ -78,11 +78,12 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
 }
 
 /** Why the queue is not sending now, in words for the person ("" when it is just waiting for Claude to finish). */
-export function queueHint({ status, held, paused, error }) {
+export function queueHint({ status, held, paused, error, waits = false }) {
   if (paused) return "Paused because you stopped Claude.";
   if (error) return "This message was not sent: " + error;
   if (status === "stopped") return "The terminal is stopped. Resume it and the queued messages are sent.";
   if (status === "needs_you") return "Waiting for your answer above.";
+  if (waits) return "Sent once the open question is answered. Check the Terminal tab.";      // the server still waits for an answer the chat shows no card for
   if (held) return "Held while the account limit is handled.";
   return "Sent when Claude finishes, while this window is open.";
 }

@@ -21,9 +21,13 @@ A chat on that account is launched with that folder as `COPILOT_HOME`. `GH_TOKEN
 ## Modes, model and what you see
 
 - **Modes:** plan, ask each time (default), and bypass only when the host sets `BYX_ALLOW_BYPASS=1` (Byx Desktop: its "Allow Bypass perms" switch).
-- **Model:** a launch flag. Changing it (or the mode) restarts the terminal and resumes the conversation.
+- **Model:** a launch flag. Changing it (or the mode) restarts the terminal and resumes the conversation. New chats start on **Auto**, passed as `--model auto`, so Copilot picks the model, not the default in your own Copilot settings. A chat already set to Auto gets the flag too the next time it restarts. A saved choice is kept.
 - **Chat:** your messages, replies, tool calls with results, turn end, token use and failures, read from the session log (`events.jsonl` under `COPILOT_HOME`). Permission questions are read off the screen and shown as cards; a refusal is sent as Esc, because on Copilot's "No, and tell Copilot..." row a digit only moves the cursor.
 - Ctrl+C stops a turn. Copilot terminals do not get the live browser tab, and Byx does not answer Copilot's own start-up questions (use the Terminal tab).
+
+## The model list
+
+Byx runs `copilot help config` with the account's `COPILOT_HOME` and reads the names under the `model` setting. No prompt is sent and there is no timer: it runs when a list is asked for and is over a day old or Copilot's version changed, or on Refresh. The list may include a model your plan cannot use.
 
 ## What Byx does not do with Copilot
 

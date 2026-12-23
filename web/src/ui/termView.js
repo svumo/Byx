@@ -3,6 +3,7 @@
 // inline card with one button per numbered line on the screen; the header carries Stop (Esc). Talks to the server over the shared /ws (v2_term_*)
 // and the transcript HTTP route. This file wires the parts together and keeps the transcript; the header, banners, chips, question card
 // and queued follow-ups are drawn by termHead.js, termBanners.js, termChips.js, termNeeds.js and termFollowUps.js.
+import { onLists } from "../lib/modelList.js";
 import { h, clear } from "../lib/dom.js";
 import { segmented, menuButton, openLayers } from "../components.js";
 import { createOutbox } from "../lib/outbox.js";
@@ -19,7 +20,7 @@ import { changeNote, modeRefusal } from "../lib/termControls.js";
 import { localNet } from "../lib/net.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
 import { createZoomStore, createZoomKeys, zoomWheel, apply as zoomApply } from "../lib/chatZoom.js";
-import { isTermId, answerMessage, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool, termAsSession, withoutStaleNeeds, pendingFirst, withPendingFirst } from "../lib/termData.js";
+import { isTermId, answerMessage, createNoteBox, upsertItems, buildTimeline, runningSince, runningStep, termAsSession, withoutStaleNeeds, pendingFirst, withPendingFirst } from "../lib/termData.js";
 
 const zoomStore = createZoomStore();      // one for the page: every split window reads and writes the same stored levels (keyed by chat)
 const zoomKeys = createZoomKeys();        // one for the page too: a single key listener picks the chat a zoom key acts on
@@ -42,7 +43,7 @@ export const viewContext = (/** @type {any} */ c) => c;
  * zoomKey(id): the name this chat's zoom is kept under (a Linked Server's chat ids repeat this computer's).
  */
 export function createTermView({ ws, bus, getState, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, setStats = () => {}, compact = false, onSplit = null, panelOpen = () => false,
-  net = localNet, readOnly = () => "", accounts = null, lead = null, attachSheet = true, zoomKey = (id) => id, outbox = null }) {
+  net = localNet, readOnly = () => "", accounts = null, lead = null, attachSheet = true, zoomKey = (id) => id, modelLink = () => ({ origin: "", send: (m) => ws.send(m) }), outbox = null }) {
   let wantTerm = false, curId = null, tab = "chat", opened = false, flashTimer = 0, moreBusy = false, wantLimit = 300;      // wantLimit: how far back the person has paged (kept across a reconnect)
   const narrow = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };    // narrow layout: one slim header row, one row of chips under the composer
   const phone = window.matchMedia ? window.matchMedia("(max-width: 599px)") : { matches: false };     // a phone (the phone chat tabs' width): the header row holds the Chat/Terminal switch as icons and a ... menu; 600-899 px keeps the strip under the row
@@ -212,11 +213,13 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     wheelAt = now; doZoom(a);
   }, { capture: true, passive: false });
 
-  const ctx = viewContext({ ws, getState, nav, narrow, phone, readOnly, accounts, compact, outbox: box, get queue() { return box().queue; }, who, summary, changed, flash, call, errText, setTab,
+  const ctx = viewContext({ ws, getState, nav, narrow, phone, readOnly, accounts, compact, outbox: box, get queue() { return box().queue; }, who, summary, rawStatus: () => ((getState().v2terms || []).find((t) => t.id === curId) || {}).status || "", changed, flash, call, errText, setTab,
     planFb: () => planFb, setPlanFb: (x) => { planFb = x; draw(getState()); if (x) composer.focus(); },
     zoomLevel: () => zoom[zoomTab()], zoomTab, doZoom,
     dropDraft,
     id: () => curId, tab: () => tab, doc: () => doc, lastErr: () => lastErr, redraw: () => draw(getState()), drawQueue: () => followUps.draw() });
+  ctx.modelLink = modelLink;      // where this chat's model lists are asked (ui/termChips.js); null on a Linked Server below level 12
+  onLists(() => { if (curId) draw(getState()); });
   // A note that went with a denial leaves the composer (or the stored draft, when another chat is on screen by now); anything typed since stays.
   function dropDraft(id, text) {
     if (id === curId) { if (composer.getText().trim() === text) composer.setText(""); }
@@ -242,8 +245,8 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (shown.settled) pendingFirst.clear(curId);
     const entries = shown.entries;
     const live = s.status === "running";
-    if (live) runTail.set({ since: runningSince(doc.items), toolName: (pendingTool(doc.items) || {}).name || "" });
-    log.sync(entries, live ? runTail.el : null);
+    if (live) runTail.set({ since: runningSince(doc.items), step: runningStep(doc.items) });
+    log.sync(entries, live ? runTail.el : null, { live: live || s.status === "needs_you" });      // waiting on a permission is still running: a call with no result has not been lost
     const none = !entries.length;
     empty.hidden = !none;
     if (none) {

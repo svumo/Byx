@@ -2,6 +2,7 @@
 // (v2/terminal-bridge.README.md), and the permission dialog. Shapes follow that contract exactly.
 import { statusText, reachable } from "./machines.js";
 import { activityOf, liveStatus } from "./activity.js";
+import { hiddenScripts, isIdleCall, isQuietStep, isRunning } from "./activityRows.js";
 
 export const isTermId = (id) => /^t\d{1,8}$/.test(String(id || ""));
 
@@ -115,7 +116,7 @@ export function termRows(terms) {
 export function termAsSession(t) {
   if (!t || !isTermId(t.id)) return null;
   return {
-    id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", model: t.model || "", account: t.account || "", acc: t.account || "", accKnown: !!t.account,
+    id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", model: t.model || "", picked: t.picked, account: t.account || "", acc: t.account || "", accKnown: !!t.account,
     mode: t.permissionMode || "default", project: t.project || null, pid: t.pid || null, alive: t.status !== "stopped", running: liveStatus(t) === "running", started: t.createdAt || 0, term: true, status: t.status || "idle",
     activity: activityOf(t),      // what runs beside the main turn (sub-agents, background jobs, monitors; lib/activity.js): lib/detailsView.js runningNow
   };
@@ -140,12 +141,12 @@ const textOf = (blocks) => (blocks || []).filter((b) => b.type === "text").map((
 /**
  * Items -> ordered timeline entries with stable keys, so the view can update one row at a time:
  *  user (text, images, notes), text (assistant markdown), thinking, tools (consecutive tool calls folded into one group),
- *  turn (duration), compact. Subagent (sidechain) messages are hidden and counted on the tool group that precedes them.
+ *  turn (duration), compact. A tools entry's hide lists its finished scripts that add nothing (activityRows.js hiddenScripts); a card with nothing left is left out. Subagent (sidechain) messages are hidden and counted on the tool group that precedes them.
  *  shots: the pictures a tool returned (result.images: file names, src/terminals/transcript/base.ts resultImages), right under the group with that call, so they show
  *  without opening it; the calls after them start a new group.
  */
 export function buildTimeline(items, { sidechain = false } = {}) {
-  const out = []; let last = null;
+  const out = [], turns = [[]]; let last = null;      // turns: the tool calls of each turn, to tie scripts to their calls across cards
   const push = (e) => { out.push(e); last = e; return e; };
   for (const it of items || []) {
     if (!it) continue;
@@ -157,6 +158,7 @@ export function buildTimeline(items, { sidechain = false } = {}) {
         const ev = userEvent(text);
         if (ev && !ev.hide) push({ kind: "event", key: it.id + "#ev", tone: ev.tone, label: ev.label, sub: ev.sub || "", at: it.at });
         const rest = ev ? ev.rest || "" : text;
+        if (rest) turns.push([]);
         if (rest || images || fileNames.length) push({ kind: "user", key: it.id, text: rest, images, imageNames: imgs.filter((b) => b.name).map((b) => b.name), ...(fileNames.length ? { fileNames } : {}), at: it.at, src: [it] });
         for (const n of notes) push({ kind: "note", key: it.id + "#r" + n.toolUseId, text: n.text, bad: !!n.isError });
         continue;
@@ -165,16 +167,19 @@ export function buildTimeline(items, { sidechain = false } = {}) {
         if (b.type === "text") { if (b.text && b.text.trim()) push({ kind: "text", key: it.id + "#" + i, text: b.text, at: it.at, side: it.sidechain || undefined, src: [b] }); }
         else if (b.type === "thinking") { if (b.text && b.text.trim()) push({ kind: "thinking", key: it.id + "#" + i, text: b.text, src: [b] }); }      // Claude Code keeps most thinking as a signature only: an empty block is not drawn, so the tool groups around it join up
         else if (b.type === "tool_use") {
+          if (!it.sidechain) turns[turns.length - 1].push(b);
           if (last && last.kind === "tools") { last.steps.push(b); last.src.push(b); }
           else push({ kind: "tools", key: "tools:" + b.id, steps: [b], src: [b] });
           const pics = b.result && Array.isArray(b.result.images) ? b.result.images.filter((p) => p && typeof p.name === "string" && p.name) : [];
           if (pics.length) push({ kind: "shots", key: "shots:" + b.id, tool: String(b.name || ""), names: pics.map((p) => p.name), left: Number(b.result.imagesLeft) || 0, src: [b] });
         } else if (b.type === "image") push({ kind: "note", key: it.id + "#img" + i, text: "[image]" });
       });
-    } else if (it.type === "turn_end") push({ kind: "turn", key: it.id, ms: it.durationMs || 0 });
+    } else if (it.type === "turn_end") turns.push([]), push({ kind: "turn", key: it.id, ms: it.durationMs || 0 });
     else if (it.type === "compact") push({ kind: "compact", key: it.id, text: it.text || "", at: it.at });
   }
-  return out;
+  const hidden = hiddenScripts(turns);
+  if (hidden.size) for (const e of out) if (e.kind === "tools") { const hide = e.steps.filter((s) => hidden.has(s.id)).map((s) => s.id); if (hide.length) e.hide = hide; }
+  return out.filter((e) => e.kind !== "tools" || e.side || e.steps.some((s) => !isQuietStep(s) && !(e.hide && e.hide.includes(s.id))));
 }
 
 /**
@@ -200,46 +205,9 @@ export function userEvent(text) {
 export function sameEntry(a, b) {
   if (!a || !b || a.kind !== b.kind || a.key !== b.key) return false;
   if (!a.src || !b.src) return JSON.stringify(a) === JSON.stringify(b);
-  if (a.src.length !== b.src.length || (a.side || 0) !== (b.side || 0)) return false;
+  if (a.src.length !== b.src.length || (a.side || 0) !== (b.side || 0) || String(a.hide || "") !== String(b.hide || "")) return false;
   for (let i = 0; i < a.src.length; i++) if (a.src[i] !== b.src[i]) return false;
   return true;
-}
-
-// Tools that are plumbing, not work: left out of a group's title and list (a running or failed one still shows).
-const QUIET = new Set(["Poll", "ToolSearch"]);
-export const isQuietStep = (s) => QUIET.has(s.name) && s.status !== "running" && s.status !== "error";
-const VERB = [
-  [/^(Bash|REPL|PowerShell|BashOutput|KillShell)$/, "Ran", "command", "commands"],
-  [/^Read$/, "Read", "file", "files"],
-  [/^(Edit|MultiEdit|Write|NotebookEdit)$/, "Edited", "file", "files"],
-  [/^(Grep|Glob|LSP)$/, "Searched", "time", "times", "Searched the code"],
-  [/^(WebFetch|WebSearch)$/, "Looked up", "page", "pages", "Searched the web"],
-  [/^(Agent|Task)$/, "Ran", "agent", "agents"],
-  [/^mcp__.*browser/, "Used the browser", "", ""],
-  [/^TodoWrite$/, "Updated the to-do list", "", ""],
-  [/^AskUserQuestion$/, "Asked you", "question", "questions"],
-  [/^ExitPlanMode$/, "Proposed a plan", "", ""],
-  [/^Skill$/, "Loaded", "skill", "skills"],
-];
-/** What a tool group did, in words: "Ran 3 commands, edited 2 files". Plumbing (Poll) is left out; an empty group says "Waited". */
-export function toolsActivity(steps) {
-  const counts = new Map(), files = new Map();
-  for (const s of steps) {
-    if (isQuietStep(s)) continue;
-    const v = VERB.find(([re]) => re.test(s.name || "")), k = v ? v[1] + "|" + v[2] : "Used " + String(s.name || "a tool").replace(/^mcp__[^_]+__/, "");
-    counts.set(k, { v, n: ((counts.get(k) || {}).n || 0) + 1 });
-    if (v && v[2] === "file") { const p = (s.input && (s.input.file_path || s.input.path)) || s.label || ""; if (!files.has(k)) files.set(k, new Set()); files.get(k).add(p); }
-  }
-  const parts = [...counts.entries()].map(([k, { v, n }]) => {
-    if (!v) return k;
-    if (!v[2]) return v[1];
-    if (v[4] && n === 1) return v[4];
-    const m = files.has(k) ? files.get(k).size || n : n;
-    return v[1] + " " + (m === 1 ? (v[2] === "command" ? "a command" : v[2] === "agent" ? "an agent" : "1 " + v[2]) : m + " " + v[3]);
-  });
-  if (!parts.length) return "Waited";
-  const shown = parts.slice(0, 3).map((p, i) => (i ? p[0].toLowerCase() + p.slice(1) : p)).join(", ");
-  return shown + (parts.length > 3 ? " +" + (parts.length - 3) + " more" : "");
 }
 
 /**
@@ -256,13 +224,6 @@ export function planLabel(raw) {
 }
 /** The plan line that opens Claude's feedback field ("Tell Claude what to change"): it is not answered by a click alone, the person types first. */
 export const isPlanFeedback = (raw) => /^tell \w+ what to change/i.test(String(raw || "").trim());
-
-/** "Read, Grep, Write" for a tool group, and how many of its steps are running or failed. */
-export function toolsSummary(steps) {
-  const names = [...new Set(steps.map((s) => s.name))];
-  const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? " +" + (names.length - 3) : "");
-  return { names: shown, n: steps.length, running: steps.filter((s) => s.status === "running").length, failed: steps.filter((s) => s.status === "error").length };
-}
 
 export function decisionLabel(d) { return d === "once" ? "allowed once" : d === "session" ? "allowed for the session" : d === "denied" ? "denied" : ""; }
 
@@ -303,6 +264,20 @@ export function pendingTool(items) {
     for (let j = it.blocks.length - 1; j >= 0; j--) { const b = it.blocks[j]; if (b.type === "tool_use" && b.status === "running") return b; }
   }
   return null;
+}
+
+/** The call the live line talks about: the newest one of this turn with no result yet, or a script that still runs. A waiting call (Poll) counts only when nothing else runs. A call an earlier turn left without a result is not running. */
+export function runningStep(items) {
+  let idle = null;
+  for (let i = (items || []).length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.type === "turn_end") return idle;
+    if (it.type !== "message" || it.sidechain) continue;
+    if (it.role === "user" && it.blocks.some((b) => b.type === "text")) return idle;
+    if (it.role !== "assistant") continue;
+    for (let j = it.blocks.length - 1; j >= 0; j--) { const b = it.blocks[j]; if (b.type !== "tool_use" || !isRunning(b)) continue; if (!isIdleCall(b)) return b; idle = idle || b; }
+  }
+  return idle;
 }
 
 /** Short mono preview of a tool call's input (never the whole thing). */
@@ -454,6 +429,7 @@ export function termBanners(s, { who = "Claude", mem = "", kind = "", byxText = 
   if (mem && s.status !== "stopped") out.push({ key: "mem", kind: "need", title: "Near its memory limit.", text: mem, action: "" });
   if (s.browserRestart && s.live) out.push({ key: "restart", kind: "need", title: "Restart this chat to use its browser.", text: byxText("It was started by an earlier Byx and kept running, so its built-in browser cannot reach this one. Stop it and press Resume: the conversation carries on."), action: "" });
   // Library > Credentials: a credential that should have been loaded into this chat's environment at its start and was not (names and why, never a value). It started anyway.
+  if (s.resumeNote) out.push({ key: "model", kind: "need", title: String(s.resumeNote), text: "", action: "" });      // the pinned model version is gone (src/terminals/bridge/model.ts)
   if (Array.isArray(s.credentialNotes) && s.credentialNotes.length && s.status !== "stopped") out.push({ key: "creds", kind: "need", title: s.credentialNotes.length === 1 ? String(s.credentialNotes[0]) : s.credentialNotes.length + " credentials were not loaded.",
     text: (s.credentialNotes.length > 1 ? s.credentialNotes.join(" ") + " " : "") + "The chat started without " + (s.credentialNotes.length === 1 ? "it" : "them") + ". Fix it in Library > Credentials, then stop and resume the chat.", action: "" });
   if (s.status === "stopped") out.push(closedBanner(s.closedIdle ? s.closedIdle.why : "", { closed: !!s.closedIdle, who, account: acct, byxText }));

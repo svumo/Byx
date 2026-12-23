@@ -54,11 +54,11 @@ export function createCopilot(d: CopilotDeps): Agent {
     interruptKey: "\x03",      // Copilot: Ctrl+C once stops a running turn (Esc does nothing there)
     notLoggedMsg: () => "Copilot is not signed in on this machine. Run `copilot login` in a terminal (or /login in a Copilot chat), then try again",
     // Copilot launch flags. Modes: plan -> --mode plan, bypass -> --allow-all-tools (only with BYX_ALLOW_BYPASS=1), anything else asks each time. The model
-    // is a flag (a change restarts the terminal); no model = Copilot's Auto. imagesDir (<data>/term-images, src/terminals/imagesDir.ts) is the folder chat pictures are saved in: without --add-dir
+    // is a flag (a change restarts the terminal); "auto" is passed as it is (Copilot picks), no model = the person's own Copilot default. imagesDir (<data>/term-images, src/terminals/imagesDir.ts) is the folder chat pictures are saved in: without --add-dir
     // Copilot stops on an "Allow path access" prompt when the prompt names one.
     args(t, l) {
       const a = ["--no-auto-update"]; if (l.resume) a.push("--resume=" + t.sid); else a.push("--session-id", t.sid);
-      if (t.model && t.model !== "auto" && !CLAUDE_ONLY_MODEL.test(t.model)) a.push("--model", t.model);      // not Claude Code's own aliases ("sonnet"): Copilot says Model "sonnet" is not available
+      if (t.model && !CLAUDE_ONLY_MODEL.test(t.model)) a.push("--model", t.model);      // not Claude Code's own aliases ("sonnet"): Copilot says Model "sonnet" is not available
       const mode = d.modes().includes(t.permissionMode) ? t.permissionMode : "default";
       if (mode === "plan") a.push("--mode", "plan"); else if (mode === "bypassPermissions") a.push("--allow-all-tools");
       const imgs = d.imagesDir; try { fs.mkdirSync(imgs, { recursive: true }); } catch {}

@@ -339,3 +339,37 @@ label.prow { cursor: pointer; }
    with the name of what is moving follows the pointer (it never catches the pointer itself) */
 .dnd-on, .dnd-on * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
 .dnd-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 220px; padding: 4px 10px; border-radius: 8px; background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); color: var(--tx); font: 600 12px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the model picker (ui/modelMenu.js) */
+.mm-pop { display: flex; flex-direction: column; }      /* on a short screen the rows give way and scroll, not the whole box */
+.mm { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; }
+.mm-search { width: 100%; box-sizing: border-box; min-height: 34px; padding: 6px 10px; border: 1px solid var(--line2); border-radius: var(--r-s); background: var(--bg0); color: var(--tx); font: 13.5px var(--font); }
+.mm-search, .mm-foot { flex: none; }
+.mm-rows { display: grid; grid-auto-rows: max-content; gap: 1px; min-height: 88px; max-height: min(52vh, 420px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.mm-foot { border-top: 1px solid var(--line2); padding-top: 2px; }
+.mm-foot:empty { display: none; }
+.mm-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 34px; padding: 5px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx); font: 13.5px var(--font); text-align: left; cursor: pointer; }
+.mm-row:hover:not([disabled]), .mm-row:focus-visible, .mm-row[aria-selected="true"] { background: var(--bg3); }
+.mm-row:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.mm-row[disabled] { color: var(--tx3); cursor: default; }
+.mm-ck { flex: none; width: 14px; height: 14px; display: inline-flex; color: var(--accl); }
+.mm-l { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mm-l small { display: block; color: var(--tx3); font-size: 12px; }
+.menu .mm-l small { margin: 0; max-width: none; white-space: normal; }
+.mm-group .mm-ck svg { transform: rotate(-90deg); }      /* closed points right, open points down */
+.mm-group[aria-expanded="true"] .mm-ck svg { transform: none; }
+.mm-n { flex: none; color: var(--tx3); font-size: 12px; }
+/* thin and rounded with no arrow buttons: Chrome draws arrows for the console's scrollbar-width (tokens.css), and reads the rules below only without it */
+@supports selector(::-webkit-scrollbar) {
+  .mm-rows { scrollbar-width: auto; scrollbar-color: auto; }
+  .mm-rows::-webkit-scrollbar { width: 8px; }
+  .mm-rows::-webkit-scrollbar-track { background: transparent; }
+  .mm-rows::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+  .mm-rows::-webkit-scrollbar-button { display: none; }
+}
+/* touch: 44px rows, and no space between them: the folded list with the current model above its groups (6 rows) then fits over or under New chat's chip on a phone without scrolling */
+@media (max-width: 899px), (pointer: coarse) {
+  .mm-row, .mm-search { min-height: 44px; }
+  .menu.mm-pop { padding: 2px 6px; }
+  .mm, .mm-rows { gap: 0; }
+  .mm-foot { padding-top: 0; }
+}

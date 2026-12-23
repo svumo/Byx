@@ -193,7 +193,7 @@ test("New chat: / opens the commands and skills menu (button or typed), the pick
   const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
   const { createNewChat } = await imp("ui/newChat.js");
   const sent = [];
-  const nc = createNewChat({ ws: { send: (m) => { sent.push(m); return true; } }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
+  const nc = createNewChat({ ws: { send: (m) => { if (m.type !== "v2_models") sent.push(m); return true; } }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
   document.body.append(nc.el); nc.update(state);
   const ta = nc.el.querySelector(".composer textarea");
   nc.el.querySelector(".composer .c-sl").dispatchEvent(new Event("click"));
@@ -418,7 +418,7 @@ test("New chat on a Linked Server: its own accounts (first one by default), the 
   const ask = r.asks[0][1];
   assert.deepEqual([ask.account, ask.permission, ask.plan], ["home", "acceptEdits", false]);
   assert.equal(typeof ask.model, "string"); assert.ok(ask.model, "a model is passed");
-  assert.deepEqual(JSON.parse(r.mem[KEY]), { account: "home", permission: "acceptEdits", model: ask.model }, "remembered per Server on this device");
+  assert.deepEqual(JSON.parse(r.mem[KEY]), { account: "home", permission: "acceptEdits", models: { home: ask.model } }, "remembered per Server on this device");
   // coming back: the same picks
   const again = await renderRemote(t, { store: { [KEY]: r.mem[KEY] } });
   assert.ok(again.chips().some((c) => /home/.test(c)), again.chips().join("|"));
@@ -508,7 +508,7 @@ test("New chat on a Linked Server: every account it lists is a Claude login, eve
   assert.ok(r.items().some((s) => /^Edits/.test(s)), "Edits allowed is offered (this computer's Copilot has no such mode, the Server's Claude does): " + r.items());
   r.pickItem("Edits"); r.nc.update(r.state);
   r.chipOf(/work/).click(); r.pickItem("home"); r.nc.update(r.state);      // and 'home', which is a provider here
-  r.chipOf(new RegExp("^" + labels[1])).click();
+  r.chipOf(new RegExp("^" + labels[0])).click();      // a model pick is kept per account: 'home' has none yet
   assert.deepEqual(r.items(), labels, "still the Claude models for 'home', not the provider's list");
   document.body.querySelector(".menu").querySelectorAll("button")[0].click();
   await r.start();
@@ -581,7 +581,7 @@ async function spaceScreen(t, { route = {}, spaces = ["s\ta\tWork", "s\tb\tHome"
   const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
   const { createNewChat } = await imp("ui/newChat.js");
   const sent = [], handlers = {}, layout = [], started = [];
-  const nc = createNewChat({ ws: { send: (m) => { sent.push(m); return true; } }, bus: { on: (type, f) => { handlers[type] = f; return () => {}; } }, getState: () => state, nav: () => {},
+  const nc = createNewChat({ ws: { send: (m) => { if (m.type !== "v2_models") sent.push(m); return true; } }, bus: { on: (type, f) => { handlers[type] = f; return () => {}; } }, getState: () => state, nav: () => {},
     setLayout: (p) => { layout.push(p); state.sidebar = { ...state.sidebar, ...p }; },
     remoteStart: async (id, ask) => { started.push([id, ask]); return state.remoteAnswer || { ok: true, id: "studio~t5" }; } });
   document.body.append(nc.el); nc.update(state); await flush(); nc.update(state);

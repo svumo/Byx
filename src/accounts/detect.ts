@@ -112,6 +112,15 @@ export function routeOf(dir: string | null, { home = "" }: { home?: string } = {
   routes.set(f, { size: st.size, mtime: st.mtimeMs, v }); return v;
 }
 
+/** The organisation id of a Claude login, for naming its model catalogue file (v2/model-sources.js). Server only: it never goes into an API answer. */
+export function orgIdOf(dir: string | null, { home = "" }: { home?: string } = {}): string {
+  try {
+    const f = claudeFile(dir, home); if (fs.statSync(f).size > MAX_JSON) return "";
+    const j = JSON.parse(fs.readFileSync(f, "utf8").replace(/^\uFEFF/, ""));
+    return str(j && j.oauthAccount && j.oauthAccount.organizationUuid, 80);
+  } catch { return ""; }
+}
+
 /** Which login a folder holds (see the top of the file). dir null: the tool's default with no folder set (Claude: ~/.claude.json). */
 export function identityOf(kind: LoginKind, dir: string | null, { home = "" }: { home?: string } = {}): Identity {
   if (kind === "claude") {

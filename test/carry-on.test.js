@@ -30,9 +30,10 @@ test("carryOnText: a chat with nothing in it still gives a short, valid note; lo
 
 test("chat controls follow the tool: Copilot and Codex have their own models and no 'Edits allowed'; a model change on them is a restart; wording names the right tool", async () => {
   const C = await import("../web/src/lib/termControls.js");
-  assert.deepEqual(C.modelItems("auto", "codex").map((i) => i.value), ["auto"]);
-  assert.deepEqual(C.modelItems("sonnet").map((i) => i.value), ["sonnet", "fable", "opus", "haiku"], "no kind = Claude, as before");
-  assert.ok(C.modelItems("auto", "copilot").some((i) => i.value === "claude-sonnet-5.5"));
+  const { modelsFor } = await import("../web/src/lib/newChatModels.js"), ids = (kind) => modelsFor(kind).map((m) => m[0]);
+  assert.deepEqual(ids("codex"), ["auto"]);
+  assert.deepEqual(ids(), ["sonnet", "fable", "opus", "haiku"], "no kind = Claude, as before");
+  assert.ok(ids("copilot").includes("claude-sonnet-5.5"));
   assert.equal(C.modelChipLabel("auto", "codex"), "Auto (your Codex default)");
   const modes = ["bypassPermissions"];
   assert.ok(C.modeItems("default", modes).some((m) => m.value === "acceptEdits"));
