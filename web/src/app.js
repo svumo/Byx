@@ -55,7 +55,7 @@ import { updateShell } from "./lib/shell.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteSeenTerms, remoteKeep, remoteKeepBase, remoteCounts, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
 import { desktopLinks, engineSyncPrefs, OLD_SYNC_KEY } from "./lib/linkedServers.js";
-import { gateCtx, privateSwitchOn, serverOrigin } from "./lib/features.js";
+import { gateCtx, privateSwitchOn, serverLinked, serverOrigin } from "./lib/features.js";
 import { createServerPages, serverNav, chatActions, ROUTE as SERVER_PAGE } from "./lib/serverPages.js";
 import { createServerPage, openServerSheet } from "./ui/serverPage.js";
 import { createRemoteChat } from "./ui/remoteChat.js";
@@ -241,7 +241,7 @@ export function start(root) {
   queuedAny = () => [outbox, ...outboxes.all()].some((x) => x.queue.ids().length > 0);      // a new server version does not reload the page over messages still waiting to be sent
   const outboxFor = (mid) => outboxes.for(mid);
   // A terminal list that changed runs its outbox once: a paused or failed queue has no timer, so this is what drops (and says) the queue of a chat that was closed while no view drew.
-  // A Server that was unlinked, or Server switching turned off, takes its outbox with it: its queued messages are dropped and said, and no longer hold a reload back.
+  // A Server that was unlinked or revoked this device, or Server switching turned off, takes its outbox with it: its queued messages are dropped and said, and no longer hold a reload back.
   let boxTerms = null, boxMachines = null; const boxNames = new Map();
   store.subscribe((st) => {
     if (st.v2terms !== boxTerms) { boxTerms = st.v2terms; outbox.pump(); }
@@ -249,7 +249,7 @@ export function start(root) {
     if (list === boxMachines) return; boxMachines = list;
     for (const m of list) boxNames.set(m.id, m.name);
     if (!st.switching || st.machinesLoaded) {
-      const gone = outboxes.keepOnly((mid) => st.switching && !!machineOf(list, mid)).map((g) => { const name = boxNames.get(g.id) || "Server"; boxNames.delete(g.id); return { name, dropped: g.dropped }; });
+      const gone = outboxes.keepOnly((mid) => st.switching && serverLinked(machineOf(list, mid))).map((g) => { const name = boxNames.get(g.id) || "Server"; boxNames.delete(g.id); return { name, dropped: g.dropped }; });
       const note = outboxGoneNotice(gone, st.switching); if (note) toasts.notice({ key: "queue-gone", ...note });
     }
     for (const b of outboxes.all()) b.pump();

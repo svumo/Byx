@@ -25,7 +25,7 @@ export function createOutboxes(make) {
   return {
     for(/** @type {string} */ id) { let b = map.get(id); if (!b) map.set(id, b = make(id)); return b; },
     all: () => [...map.values()],
-    /** Servers that keep(id) no longer names (unlinked, or Server switching is off) lose their outbox. Returns [{ id, dropped }]: how many queued messages went with each. */
+    /** Servers that keep(id) no longer names (unlinked, this device revoked, or Server switching is off) lose their outbox. Returns [{ id, dropped }]: how many queued messages went with each. */
     keepOnly(/** @type {(id: string) => boolean} */ keep) {
       const gone = [];
       for (const [id, b] of [...map]) if (!keep(id)) { map.delete(id); gone.push({ id, dropped: b.drop() }); }
