@@ -84,7 +84,7 @@ const rows = (input) => {
 function diffBody(kind, input) {
   const file = str(input.file_path) || str(input.path) || str(input.notebook_path);
   let d = null;
-  if (kind === "write") d = stepDiff("Write", { file_path: file, content: typeof input.content === "string" ? input.content : input.file_text });
+  if (kind === "write") { d = stepDiff("Write", { file_path: file, content: typeof input.content === "string" ? input.content : input.file_text }); if (d) d = { ...d, whole: true }; }
   else if (Array.isArray(input.edits)) d = stepDiff("MultiEdit", { file_path: file, edits: input.edits });
   else d = stepDiff("Edit", { file_path: file, old_string: input.old_string ?? input.old_str, new_string: input.new_string ?? input.new_str });
   return d && file ? { type: "diff", ...d, everywhere: input.replace_all === true || (Array.isArray(input.edits) && input.edits.some((e) => e && e.replace_all === true)) } : null;
@@ -98,6 +98,11 @@ function oneLine(input, key, known = []) {
   return line && list.every(([k]) => k === key || known.includes(k)) ? { type: "text", text: line } : rows(Object.fromEntries(list));
 }
 
+// What the request asks for besides what the body shows, so nothing is approved unseen. A command's description and time limit are left out: they change nothing it may do.
+const WORDS = { dangerouslyDisableSandbox: "Runs outside the sandbox.", run_in_background: "Runs in the background." };
+const warns = (input, shown) => Object.entries(input).filter((e) => says(e) && !shown.includes(e[0]))
+  .map(([k, v]) => (v === true && Object.hasOwn(WORDS, k) ? WORDS[k] : k + ": " + (typeof v === "string" ? v : JSON.stringify(v))));
+
 /** The title, the icon and the body for one tool call. */
 function action({ tool, input, raw, asked }, cwd) {
   if (asked) return { title: "", icon: "act-other", body: { type: "text", text: raw } };
@@ -110,12 +115,12 @@ function action({ tool, input, raw, asked }, cwd) {
   if (name === "apply_patch" || patch) { const body = patch ? patchBody(patch) : null; return out(body && body.files > 1 ? "Edit these files?" : "Edit this file?", "act-edit", body || (patch ? { type: "text", text: patch } : rows(i))); }
   if (COMMAND.has(name)) {
     const command = commandText(i.command ?? i.cmd);
-    return out("Run this command?", "act-run", command ? { type: "command", command, folder: str(i.workdir) || cwd } : rows(i));
+    return out("Run this command?", "act-run", command ? { type: "command", command, folder: str(i.workdir) || cwd, also: warns(i, ["command", "cmd", "workdir", "description", "timeout"]) } : rows(i));
   }
   if (EDIT.has(name)) return out("Edit this file?", "act-edit", diffBody("edit", i) || rows(i));
   if (WRITE.has(name)) return out("Write this file?", "act-edit", diffBody("write", i) || rows(i));
-  if (READ.has(name)) { const file = str(i.file_path) || str(i.path); return out("Read this file?", "act-read", file ? { type: "file", file } : rows(i)); }
-  if (WEB.has(name)) return out("Open this page?", "act-web", oneLine(i, "url", ["prompt"]));
+  if (READ.has(name)) { const file = str(i.file_path) || str(i.path); return out("Read this file?", "act-read", file ? { type: "file", file, also: warns(i, ["file_path", "path"]) } : rows(i)); }
+  if (WEB.has(name)) return out("Open this page?", "act-web", oneLine(i, "url"));
   if (SEARCH.has(name)) return out("Search the web?", "act-web", oneLine(i, "query"));
   return out(tool ? "Use " + tool + "?" : "", "act-other", rows(i));
 }

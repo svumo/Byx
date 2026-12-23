@@ -76,6 +76,16 @@ test("edit, MCP and write bodies", async (t) => {
   assert.equal(w.title(), "Write this file?"); assert.ok(w.text().includes("Shortened. The full request is in the terminal.")); assert.equal(w.host.querySelector(".perm-counts"), null);
 });
 
+test("nothing a request asks for is left out: outside the sandbox, in the background, other arguments", async (t) => {
+  const c = await card(t, held({ input: { command: "npm i", description: "Install", timeout: 60000, dangerouslyDisableSandbox: true, run_in_background: true, shellId: 3 } }));
+  const also = (x) => [...x.host.querySelectorAll(".perm-also")].map((e) => e.textContent);
+  assert.deepEqual(also(c), ["Runs outside the sandbox.", "Runs in the background.", "shellId: 3"]);
+  assert.deepEqual(also(await card(t, held({ input: { command: "ls", description: "List", dangerouslyDisableSandbox: false } }))), []);
+  assert.deepEqual(also(await card(t, held({ tool: "Read", input: { file_path: "a.txt", offset: 5 } }))), ["offset: 5"]);
+  const w = await card(t, held({ tool: "Write", input: { file_path: "a.txt", content: "one\n" } }));
+  assert.ok(w.text().includes("+1") && !w.text().includes("-0"), "a Write does not say that nothing is removed");
+});
+
 test("lib/permView.js: Codex and Copilot names, argv commands and patches", async () => {
   const { permView } = await imp("lib/permView.js");
   const v = (tool, input) => permView({ needs: held({ tool, input }), items: [] });
@@ -89,7 +99,8 @@ test("lib/permView.js: Codex and Copilot names, argv commands and patches", asyn
   assert.equal(v("edit", { path: "a.js", old_str: "1", new_str: "2" }).body.added, 1);
   assert.equal(v("create", { path: "a.js", file_text: "x" }).title, "Write this file?");
   assert.equal(v("view", { path: "a.js" }).title, "Read this file?");
-  for (const input of [{ url: "https://example.com/a" }, { url: "https://example.com/a", prompt: "Sum it up" }]) { const w = v("WebFetch", input); assert.equal(w.title, "Open this page?"); assert.deepEqual(w.body, { type: "text", text: "https://example.com/a" }); }
+  const w = v("WebFetch", { url: "https://example.com/a" }); assert.equal(w.title, "Open this page?"); assert.deepEqual(w.body, { type: "text", text: "https://example.com/a" });
+  assert.deepEqual(v("WebFetch", { url: "https://example.com/a", prompt: "Sum it up" }).body.rows, [["url", "https://example.com/a"], ["prompt", "Sum it up"]], "what is asked of the page is shown too");
   const q = v("WebSearch", { query: "byx release notes", mode: "standard", allowed_domains: [] }); assert.equal(q.title, "Search the web?"); assert.equal(q.icon, "act-web"); assert.deepEqual(q.body, { type: "text", text: "byx release notes" });
   assert.deepEqual(v("WebSearch", { query: "a", mode: "deep", allowed_domains: ["example.com"] }).body.rows, [["query", "a"], ["mode", "deep"], ["allowed_domains", '["example.com"]']], "anything that is not a default is shown");
   assert.equal(v("Other", { mode: "standard" }).body.rows.length, 1, "other tools as before");

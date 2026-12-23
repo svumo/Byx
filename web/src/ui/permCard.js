@@ -23,13 +23,14 @@ function bodyEls(pv) {
     if (b.folder) out.push(h("div", { class: "perm-cwd", title: b.folder }, "in " + b.folder));
   } else if (b && b.type === "diff") {
     out.push(h("div", { class: "perm-file" }, h("code", { class: "mono" }, b.file),
-      pv.cut || b.everywhere ? null : h("span", { class: "perm-counts mono" }, h("span", { class: "perm-add" }, "+" + b.added), h("span", { class: "perm-del" }, "-" + b.removed))));
+      pv.cut || b.everywhere ? null : h("span", { class: "perm-counts mono" }, h("span", { class: "perm-add" }, "+" + b.added), b.whole ? null : h("span", { class: "perm-del" }, "-" + b.removed))));
     if (b.everywhere) out.push(h("div", { class: "perm-folder" }, "Replaces every occurrence."));
     out.push(scrollBox(h("div", { class: "perm-box tdiff", role: "group", "aria-label": "Changes to " + b.file }, ...b.lines.map((l) => h("div", { class: DIFF_CLS[l.t] || "tdiff-c" }, l.t + l.s)),
       b.more ? h("div", { class: "tdiff-m" }, b.more + " more line" + (b.more > 1 ? "s" : "")) : null)));
   } else if (b && b.type === "file") out.push(h("div", { class: "perm-file" }, h("code", { class: "mono" }, b.file)));
   else if (b && b.type === "rows") out.push(scrollBox(h("div", { class: "perm-box perm-rows" }, ...b.rows.map(([k, v]) => h("div", { class: "perm-row" }, h("span", { class: "perm-k" }, k), h("span", { class: "perm-v mono" }, v))))));
   else if (b && b.type === "text") out.push(scrollBox(h("pre", { class: "perm-box" }, h("code", null, b.text))));
+  for (const line of (b && b.also) || []) out.push(h("div", { class: "perm-folder perm-also" }, line));
   if (pv.cut) out.push(h("div", { class: "tneeds-m perm-cut" }, "Shortened. The full request is in the terminal."));
   return out;
 }

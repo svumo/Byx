@@ -300,6 +300,7 @@ pre code { background: none; padding: 0; }
 .tneeds.perm .perm-dollar { color: var(--tx3); user-select: none; }
 .tneeds.perm .tdiff > div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tneeds.perm .perm-cwd { margin-top: -2px; font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tneeds.perm .perm-also { color: var(--tx); }
 .tneeds.perm .perm-folder { font-size: 11.5px; color: var(--tx2); overflow-wrap: anywhere; }
 .tneeds.perm .perm-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; overflow-wrap: anywhere; }
 .tneeds.perm .perm-counts { display: inline-flex; gap: 6px; }
