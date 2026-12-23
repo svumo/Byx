@@ -121,7 +121,7 @@ export function createActivityCard({ history = false } = {}) {
   function makeRow(row) {
     const word = h("span", { class: "tact-word" }), names = h("span", { class: "tact-names" }), count = h("span", { class: "tact-count", "aria-live": "off" }), box = h("div", { class: "tact-items" });
     const d = h("details", { class: "tact-row tact-row--" + row.kind, dataset: { key: row.key } }, h("summary", null, icon("act-" + row.kind, 18), word, names, count), box);
-    const rec = { el: d, word, names, count, box, items: new Map(), sig: null, row, built: false, opened: false };
+    const rec = { el: d, word, names, count, box, items: new Map(), sig: null, row, built: false, failures: new Set() };
     d.addEventListener("toggle", () => { if (d.open && !rec.built) { rec.built = true; fill(rec); } });
     return rec;
   }
@@ -142,9 +142,10 @@ export function createActivityCard({ history = false } = {}) {
     else if (row.lines) { clear(rec.count); if (row.failed) rec.count.append(row.tally + " failed · "); rec.count.append(linesEl(row.lines)); }
     else setText(rec.count, row.tally + extra);
     if (rec.built) fill(rec);
-    // A failed row opens by itself once, when its failure arrives while the chat is on screen. In history it stays closed (red, with its count): opening the chat
+    // A row opens by itself once for each new failure, when it arrives while the chat is on screen. In history it stays closed (red, with its count): opening the chat
     // again must not open rows the person had closed.
-    if (row.failed && !rec.opened) { rec.opened = true; if (!(history && first)) { rec.el.open = true; if (!rec.built) { rec.built = true; fill(rec); } } }
+    const fresh = row.items.filter((i) => i.state === "failed" && !rec.failures.has(i.id));
+    if (fresh.length) { for (const i of fresh) rec.failures.add(i.id); if (!(history && first)) { rec.el.open = true; if (!rec.built) { rec.built = true; fill(rec); } } }
   }
 
   function update(e, { live = false, current = false, doing = null, now = Date.now() } = {}) {

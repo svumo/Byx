@@ -10,14 +10,15 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - A Copilot chat on Auto is started with `--model auto`, so Copilot picks the model, not the default in your Copilot settings. An existing chat set to Auto does the same from its next restart.
 
 ### Changed
-- A chat shows the model that is really answering, also after `/model` typed in the terminal. It resumes on the version you picked; if the tool no longer offers it, on the family's current default, with a line saying so until you carry on. A chat saved by an earlier Byx resumes on the version it last ran. Picking a family's default row (Opus, say) moves a chat that is still on an older version. A chat on Auto shows both ("Auto · GPT-6.2"); its menu ticks Auto and marks the model that answers "running now", and picking that one keeps it.
+- A chat shows the model that is really answering, also after `/model` typed in the terminal. It resumes on the version you picked; if the tool no longer offers it, on the family's current default, with a line saying so until you carry on. A chat saved by an earlier Byx resumes on the version it last ran when that belongs to its saved choice; otherwise the saved choice is used. Picking a family's default row (Opus, say) moves a chat that is still on an older version. A chat on Auto shows both ("Auto · GPT-6.2"); its menu ticks Auto and marks the model that answers "running now", and picking that one keeps it.
 - Protocol level 12: `v2_models`, `v2_models_refresh`, and `resumeNote` and `picked` on a chat's summary.
-- Terminal chats: the "N steps" group is now an activity card. A headline says what is happening now, and each kind of work has its own row (Edited, Read, Searched, Ran, each MCP server, Web, Agents, Other) that opens to the files, commands, changes and output. A row that fails opens by itself once. Times and +/- counts are shown only when the session file has them.
+- Terminal chats: the "N steps" group is now an activity card. A headline says what is happening now, and each kind of work has its own row (Edited, Read, Searched, Ran, each MCP server, Web, Agents, Other) that opens to the files, commands, changes and output. A row opens by itself when a new failure arrives while the chat is on screen, and stays closed if you close it until the next one; rows that had already failed when you open a chat stay closed. An opened search shows the number of results its output states. Times and +/- counts are shown only when the session file has them.
 
 ### Fixed
 - Queued messages: when a message waits because the terminal still has an open question that the chat shows no card for, the queue says "Sent once the open question is answered. Check the Terminal tab." instead of "Sent when Claude finishes".
 - Queued messages: when a chat is closed while its queue is paused or waiting on Retry, the queue is dropped with a notice straight away, also when no chat is on screen.
-- Byx Desktop: unlinking a server, or turning server switching off, drops the messages still queued for its chats and says so in a notice. Before, they stayed queued unseen and kept the page from reloading on a new version.
+- Queued messages: Send now is off while the queue says it waits for an open question.
+- Byx Desktop: unlinking a server, a server removing this device, or turning server switching off, drops the messages still queued for its chats and says so in a notice. Before, they stayed queued unseen and kept the page from reloading on a new version.
 - Memory: the number of search results stays visible in a narrow notes column. Only a project's note count is hidden there.
 
 ## [2.3.2] - 2026-12-22
