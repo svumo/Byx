@@ -83,6 +83,32 @@ test("a follow-up queued behind a send that then fails: the first is still in th
   const b = await chat(t, { reply: () => ({ type: "v2_term_error", code: "busy", error: "busy" }) }); b.type(FIRST); await b.enter(); b.append(" " + NEXT); await b.enter(); await b.ack();
   assert.deepEqual(b.queued(), [FIRST, NEXT]); assert.equal(b.text(), "");
 });
+// Pictures go with the message they were added for, once. The shrink needs a browser: a stand-in gives each picture its own data.
+async function withPicture(t, o) {
+  const s = await chat(t, o), { composerFiles } = await imp("ui/composer.js"), make = document.createElement, was = globalThis.createImageBitmap; let n = 0;
+  document.createElement = (tag) => { const e = make.call(document, tag); if (tag === "canvas") { const data = "PIC" + ++n; e.getContext = () => ({ drawImage() {} }); e.toDataURL = () => "data:image/jpeg;base64," + data; } return e; };
+  globalThis.createImageBitmap = async () => ({ width: 10, height: 10 });
+  t.after(() => { globalThis.createImageBitmap = was; });
+  s.picture = () => composerFiles.get(s.view.el.querySelector(".composer"))([{ name: "a.png", type: "image/png", size: 10 }]);
+  s.pics = () => s.view.el.querySelectorAll(".pv").length; s.sentPics = () => s.sent.map((m) => (m.images || []).map((p) => p.data)); s.queuedAll = () => s.box.queue.list("t1").map((i) => [i.text, i.images.map((p) => p.data)]);
+  return s;
+}
+test("a message with only a picture is sent once, also when Enter is pressed again before the answer", async (t) => {
+  const s = await withPicture(t); await s.picture(); await s.enter(); await s.enter(); assert.deepEqual(s.sentPics(), [["PIC1"]]); assert.deepEqual(s.queuedAll(), []);
+  await s.ack(); assert.equal(s.pics(), 0); assert.deepEqual(s.sentPics(), [["PIC1"]]);
+});
+test("a caption typed behind a picture that is on its way is a message of its own, without that picture", async (t) => {
+  const s = await withPicture(t); await s.picture(); await s.enter(); s.type("the caption"); await s.enter();
+  assert.deepEqual(s.queuedAll(), [["the caption", []]]); assert.equal(s.text(), ""); assert.equal(s.pics(), 1, "the first is still on its way");
+  await s.ack(); assert.equal(s.pics(), 0); assert.deepEqual(s.queuedAll(), [["the caption", []]]);
+  const k = await withPicture(t); await k.picture(); await k.enter(); k.type("not entered yet"); await k.ack(); assert.deepEqual([k.text(), k.pics()], ["not entered yet", 0]);
+});
+test("a new text and a new picture behind a message with a picture: only the new ones are queued", async (t) => {
+  for (const second of [FIRST + " " + NEXT, NEXT]) {
+    const s = await withPicture(t); s.type(FIRST); await s.picture(); await s.enter(); s.type(second); await s.picture(); await s.enter();
+    assert.deepEqual(s.queuedAll(), [[NEXT, ["PIC2"]]]); await s.ack(); assert.deepEqual(s.sentPics(), [["PIC1"]]); assert.deepEqual([s.text(), s.pics()], ["", 0]);
+  }
+});
 test("a queued follow-up waits for the send before it, then goes once", async (t) => {
   const s = await chat(t); s.type(FIRST); await s.enter(); s.type(NEXT); await s.enter();
   assert.deepEqual(s.queued(), [NEXT]); s.box.pump(); await tick(); assert.deepEqual(s.texts(), [FIRST], "the first is still on its way");

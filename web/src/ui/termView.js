@@ -162,21 +162,20 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
       if (!q.ok) return flash("err", q.error);
       took(); b0.arm(); followUps.draw(); flash("", why);      // b0: the chat may be another Server's by the time a busy answer comes back
     };
-    // The message on its way is still in the box: Enter now means only what was added behind it. The first stays in the box until the server has answered.
-    const going = way.get(id), rest = going && !isBtw(text) ? afterSent(text, going.text) : null;
-    if (rest !== null) {
-      const more = { text: rest, images: (images || []).filter((p) => !going.images.has(p.data)), files: files.filter((f) => !going.files.has(f)) };
-      if (!rest && !more.images.length && !more.files.length) return;      // Enter pressed twice
+    // One at a time: a second message sent behind one still on its way would be typed into whatever the tool shows by then, which may be a question. The one on its way is
+    // still in the box (its pictures too) until the server has answered: Enter now means only what is new.
+    const going = isBtw(text) ? null : way.get(id);
+    if (going) {
+      const rest = afterSent(text, going.text), more = { text: rest === null ? text : rest, images: (images || []).filter((p) => !going.images.has(p.data)), files: files.filter((f) => !going.files.has(f)) };
+      if (!more.text && !more.images.length && !more.files.length) return;      // Enter pressed twice
       const q = queue.add(id, more); if (!q.ok) return flash("err", q.error);
-      composer.setText(going.text); composer.dropSent(more.images, more.files);
+      composer.setText(rest === null ? "" : going.text); composer.dropSent(more.images, more.files);
       b0.arm(); followUps.draw(); return flash("", BEHIND);
     }
     // Claude is working (or earlier messages are still queued, which go first): keep it and send it when the turn is over.
     // A paused queue (the person pressed Stop) does not hold a new message back: it goes out now and the pause ends.
     // /btw is a side question Claude Code answers while its turn runs (owner, 2026-11-29): it goes in now, never into the queue.
     if (!isBtw(text) && (s.status === "running" || (!paused && queue.size(id)))) return keep("Queued. It is sent when " + who(s) + " finishes, while this window is open.");
-    // One at a time: a second message sent behind one still on its way would be typed into whatever the tool shows by then, which may be a question.
-    if (!isBtw(text) && way.has(id)) return keep(BEHIND);
     const mark = !way.has(id); if (mark) way.set(id, { text, images: new Set((images || []).map((p) => p.data)), files: new Set(files) });      // (a /btw may go while another is on its way)
     let r; try { r = await ws.call({ type: "v2_term_send", id, text, images, ...(files.length ? { files } : {}) }); } finally { if (mark) way.delete(id); }
     if (r && r.type === "v2_term_ack" && r.ok !== false) { took(); if (paused) { queue.resume(id); draw(getState()); } return; }

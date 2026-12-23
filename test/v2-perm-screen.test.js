@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const DIALOG = require("../v2/dialog");
+const DIALOG = require("../v2/dialog"), { aboutRequest } = require("../v2/about-request");
 const { createScreenNeeds } = require("../v2/screen-needs");
 const PERM = require("../server/terminal-perm");
 
@@ -20,7 +20,7 @@ async function statusOn(t) {
   let rows = BLANK, clock = Date.now(); const real = Date.now; Date.now = () => clock; t.after(() => { Date.now = real; });
   const term = { id: "t1", perm, needsInput: null, permReq: null, screen: { lines: () => rows } };
   const st = createStatus({ get: () => term, notify() {}, info: () => ({}), persist() {}, log() {}, agentOf: () => ({}) });
-  const ask = (rid, command) => fs.writeFileSync(path.join(dir, rid + ".req.json"), JSON.stringify({ rid, pid: 1, at: Date.now(), tool: "Bash", label: command, input: { command }, preview: "" }));
+  const ask = (rid, command, more = {}) => fs.writeFileSync(path.join(dir, rid + ".req.json"), JSON.stringify({ rid, pid: 1, at: Date.now(), tool: "Bash", label: command, input: { command }, preview: "", ...more }));
   const show = (next, polls = 10) => { rows = next; for (let i = 0; i < polls; i++) { clock += 400; st.permPoll(term); } };
   return { term, ask, show, deferred: (rid) => fs.existsSync(path.join(dir, rid + ".res.json")) };
 }
@@ -38,10 +38,17 @@ test("answered in the terminal: the running or idle screen ends the card", async
 });
 test("only the dialog says whose it is: the same words in the chat above it do not count", async (t) => {
   const next = ["❯ 1) touch probe-file.txt 2) make deploy", "", ...FIVE];
-  assert.equal(DIALOG.aboutRequest(REQ, next), false);
-  assert.equal(DIALOG.aboutRequest({ tool: "Edit", input: { file_path: "/home/you/app/a.js", new_string: "const two = 2;" } }, ["─".repeat(30), " Edit file a.js", " 1 + const one = 1;", " Do you want to make this edit to a.js?", " ❯ 1. Yes", "   2. No"]), false);
+  assert.equal(aboutRequest(REQ, next), false);
+  assert.equal(aboutRequest({ tool: "Edit", input: { file_path: "/home/you/app/a.js", new_string: "const two = 2;" } }, ["─".repeat(30), " Edit file a.js", " 1 + const one = 1;", " Do you want to make this edit to a.js?", " ❯ 1. Yes", "   2. No"]), false);
   const s = await statusOn(t); s.ask("aaaaaa", "touch probe-file.txt"); s.show(FOUR); s.show(next);
   assert.equal(s.term.permReq, null, "another prompt's dialog ends the first one's hold");
+});
+test("an edit answered in the terminal hands its hook back, also when only the file could be recognised", async (t) => {
+  const far = screen("permission-edit-far-120"), cut = far.filter((l) => !/^\s+9 [+-]/.test(l)), nine = ["fjord market", "garnet bicycle", "hazel compass"];
+  for (const rows of [far, cut]) {
+    const s = await statusOn(t); s.ask("aaaaaa", "", { tool: "Edit", input: { file_path: "/home/you/app/far.txt", old_string: [...nine, "indigo teapot"].join("\n"), new_string: [...nine, "indigo kettle"].join("\n") } });
+    s.show(rows); assert.ok(s.term.permReq); assert.equal(s.deferred("aaaaaa"), false); s.show(RUNNING); assert.equal(s.term.permReq, null); assert.equal(s.deferred("aaaaaa"), true);
+  }
 });
 test("two prompts in a row: the second is a new prompt with its own time", async (t) => {
   const s = await statusOn(t); s.ask("aaaaaa", "touch probe-file.txt"); s.show(FOUR); const first = s.term.needsInput.at;

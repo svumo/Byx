@@ -217,14 +217,16 @@ function movedOn(rows) {
   const L = rowsText(rows);
   return !parseScreen(L) && (inputBox(L) || L.slice(-6).some((l) => /esc to interrupt/i.test(l)));
 }
-/** What the dialog says above its answers (the tool, the command, the question), with spaces and box lines dropped so another width reads the same. */
-function promptText(rows) {
+/** The rows of the dialog above its answers (the tool, the command, the question), without the rule on top. */
+function promptRows(rows) {
   const L = rowsText(rows);
   let at = -1; for (let i = L.length - 1; i >= 0; i--) { const m = OPT.exec(L[i].replace(/^\s*[│┃]/, "")); if (m && m[2] === "1") { at = i; break; } }
-  if (at < 0) return "";
+  if (at < 0) return [];
   let top = 0; for (let i = at - 1; i >= top; i--) if (SOLID.test(L[i])) { top = i + 1; break; }
-  return squash(L.slice(top, at).join("\n"));
+  return L.slice(top, at);
 }
+/** The same as one text, with spaces and box lines dropped so another width reads the same. */
+const promptText = (rows) => squash(promptRows(rows).join("\n"));
 /** Claude Code's input box is on the screen with nothing typed in it (the dim hint of an empty box counts as nothing): a message can go in as it is. */
 function inputEmpty(rows) {
   const L = rowsText(rows);
@@ -239,17 +241,4 @@ function promptLines(rows) {
   const lines = L.slice(top + 1, at).map((l) => l.replace(/^\s*[│┃]\s?|\s*[│┃]\s*$/g, "").trim()).filter((l) => l && !/^[╌╭╮╰╯─━\s]+$/.test(l));
   return lines.slice(0, -1).join("\n").slice(0, 2000);      // the last line is the question itself
 }
-/** Whether the dialog on these rows is about this held request. Only the dialog itself counts (the chat above it may name the same command), and all that identifies the
- *  request must be in it: the command's first lines, or the file and its first changed line, or the address, or the tool. In doubt: no. */
-function aboutRequest(req, rows) {
-  const text = promptText(rows), i = (req && req.input) || {};
-  const str = (v) => (typeof v === "string" ? v : "");
-  const lines = (s, n) => String(s).split("\n").map((l) => squash(l).slice(0, 200)).filter(Boolean).slice(0, n);
-  const mcp = /^mcp__.+?__(.+)$/.exec(str(req && req.tool)), file = str(i.file_path) || str(i.path) || str(i.notebook_path), url = str(i.url);
-  const changed = str(i.content) || str(i.new_string) || str(i.old_string);
-  const wanted = str(i.command) ? lines(i.command, 6) : file ? [...lines(file.split(/[\\/]/).pop(), 1), ...lines(changed, 1).map((l) => l.slice(0, 24))]
-    : url ? lines(url.replace(/^\w+:\/\//, "").split("/")[0], 1) : lines(mcp ? mcp[1] : str(req && req.label), 1).map((l) => l.slice(0, 24));
-  return wanted.every((w) => text.includes(w));
-}
-
-module.exports = { parseScreen, tabsOf, livePermission, movedOn, inputEmpty, promptText, promptLines, aboutRequest, squash };
+module.exports = { parseScreen, tabsOf, livePermission, movedOn, inputEmpty, promptRows, promptText, promptLines, squash };

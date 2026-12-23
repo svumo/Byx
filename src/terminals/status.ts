@@ -3,6 +3,7 @@
 // and on an Esc that stops a turn (no hook fires for that). Other modules (the bridge) change a record only through the verbs here.
 import fs from "node:fs";
 import DIALOG from "../../v2/dialog.js";
+import ABOUT from "../../v2/about-request.js";
 import turnFailure from "../../server/turn-failure.js";
 import { settleNote } from "./bridge/model.ts";
 import type { Agent } from "./agents/types.ts";
@@ -91,7 +92,7 @@ export function createStatus(d: StatusDeps) {
       try {
         const rows = t.screen.lines(), m = readMemo.get(t);      // an unchanged screen (v2/screen.js) is not read again
         if (m && m.rows === rows && m.rid === p.rid) is = m.is;
-        else { is = DIALOG.livePermission(rows) ? (DIALOG.aboutRequest(p, rows) ? "shown" : "over") : DIALOG.movedOn(rows) ? "over" : "unknown"; readMemo.set(t, { rows, rid: p.rid, is }); }
+        else { is = DIALOG.livePermission(rows) ? (ABOUT.matchRequest(p, rows) !== "no" ? "shown" : "over") : DIALOG.movedOn(rows) ? "over" : "unknown"; readMemo.set(t, { rows, rid: p.rid, is }); }
       } catch { /* no rows: unknown */ }
       if (is === "shown") p.seen = true;
       if (is !== "over" || !p.seen) p.gone = 0;

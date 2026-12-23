@@ -18,6 +18,7 @@
 // `w` is the bridge's watcher for the terminal: it supplies w.scr (state), w.norm (the transcript normaliser, for the pending call) and, with no emulator, w.dialog / w.needsKey.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const DIALOG = require("./dialog");
+const { aboutRequest } = require("./about-request");      // is this dialog the held request's?
 const { surveyForm, submitReview, FormError } = require("./form-answer");
 const { classify, parseDialog } = require("./raw-dialog");
 const PERM = require("../server/terminal-perm");
@@ -257,7 +258,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null;
     if (!rows) return null;
     const d = DIALOG.parseScreen(rows);
-    if (!d || d.kind !== "permission" || (held ? !DIALOG.livePermission(rows, d) || !DIALOG.aboutRequest(held, rows) : !isPermission(w, t, d, rows))) return null;
+    if (!d || d.kind !== "permission" || (held ? !DIALOG.livePermission(rows, d) || !aboutRequest(held, rows) : !isPermission(w, t, d, rows))) return null;
     return { options: optionsOn(d), sig: sigOf(held, d, rows), question: d.question, unsafe: !!d.unsafe };
   }
   const sigOfScreen = (t) => { const rows = terms.screenLines(t.id), d = rows && DIALOG.parseScreen(rows); return d ? sigOf(null, d, rows) : ""; };
@@ -271,7 +272,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     let start = null;
     const look = () => {
       const rows = io.rows(), d = rows ? DIALOG.parseScreen(rows) : null;
-      if (!d || d.unsafe || (held && !(DIALOG.livePermission(rows, d) && DIALOG.aboutRequest(held, rows)))) return null;
+      if (!d || d.unsafe || (held && !(DIALOG.livePermission(rows, d) && aboutRequest(held, rows)))) return null;
       if (!start) start = { kind: d.kind, text: DIALOG.promptText(rows) };
       return { sig: sigOf(held, d, rows), cursor: d.cursor };
     };
@@ -413,7 +414,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
       if (d && d.kind === "permission") {
         const p = prompt(w, t);
         if (p) {
-          const rows = terms.screenLines(t.id), was = w.scr.lastHeld, about = was && DIALOG.aboutRequest(was, rows), dialog = DIALOG.promptLines(rows);
+          const rows = terms.screenLines(t.id), was = w.scr.lastHeld, about = was && aboutRequest(was, rows), dialog = DIALOG.promptLines(rows);
           return { ...base, kind: "permission", notes: true, question: p.question, ...screenFields(p), ...(dialog ? { dialog } : {}),
             ...(about ? { tool: was.tool, ...(was.input ? { input: was.input } : {}), ...(was.inputCut ? { inputCut: true } : {}), ...(was.cwd ? { cwd: was.cwd } : {}) } : {}) };
         }
