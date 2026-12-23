@@ -19,6 +19,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Terminal chats: the "N steps" group is now an activity card. A headline says what is happening now, and each kind of work has its own row (Edited, Read, Searched, Ran, each MCP server, Web, Agents, Other) that opens to the files, commands, changes and output. A row opens by itself when a new failure arrives while the chat is on screen, and stays closed if you close it until the next one; rows that had already failed when you open a chat stay closed. An opened search shows the number of results its output states. Times and +/- counts are shown only when the session file has them.
 
 ### Fixed
+- iPhone: opening the keyboard no longer pushes the chat off the top of the screen or leaves a gap above the keyboard, and a long message scrolls inside the box after about four lines while the keyboard is open.
 - A permission card in the chat no longer disappears after switching to the Terminal tab, resizing or reloading while the terminal is still asking.
 - Answering from the chat works wherever the terminal's highlight is and never types into the terminal's text fields (it could corrupt a "don't ask again" rule). An answer that cannot be confirmed says so instead of showing as answered.
 - A note sent with Deny reaches Claude as your own message.

@@ -70,7 +70,7 @@ body.has-tb { --tb-h: 38px; }
 body.has-tb .app { height: calc(100dvh - var(--tb-h)); }
 /* A phone: the app is as tall as what is visible above the on-screen keyboard (lib/viewportHeight.js sets --vvh; without it, 100dvh as before) */
 @media (max-width: 899px) {
-  .app { height: var(--vvh, 100dvh); }
+  .app { height: var(--vvh, 100dvh); top: var(--vvt, 0px); }
   body.has-tb .app { height: calc(var(--vvh, 100dvh) - var(--tb-h)); }
 }
 .tb { height: var(--tb-h); display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--bg1); border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; cursor: default; position: relative; z-index: 60; }

@@ -451,6 +451,7 @@ pre code { background: none; padding: 0; }
   .tchat .chat-head .chd-more.on { background: var(--accbg); color: var(--accl); }      /* zoomed (not 100%): the level is in its menu, the row has no N% chip */
   /* the 12 keys: 6 x 2, each at least 44 px tall ((390 - 2 x 12 - 5 x 4) / 6 = 57 px wide at 390 px); the mini composer types into the terminal */
   .raw-dock { padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .kb-open .raw-dock { padding-bottom: 8px; }
   .pkeys { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); overflow: visible; }
   .pkeys button { min-width: 0; height: auto; min-height: 44px; padding: 0 2px; font-size: 13px; }
   .raw-mini { display: flex; align-items: center; gap: 6px; min-width: 0; }
