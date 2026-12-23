@@ -43,7 +43,8 @@ export function createOutboxes(make) {
 export function createOutbox({ call, terms, errText = plain, onFail = () => {}, now = Date.now, setTimer = (fn, ms) => setInterval(fn, ms), clearTimer = (t) => clearInterval(t) }) {
   const queue = createFollowQueue({ now });
   /** @type {Set<(id: string, e: { type: string, why?: string }) => boolean | void>} */ const views = new Set();
-  // Extension point: a build with features of its own that take a terminal for a while (no caller in this repo) registers hold(fn) to keep queued messages out meanwhile.
+  // hold(fn) keeps queued messages out while something else has the terminal. The chat view (ui/termView.js) does so while a message typed there is on its way; a build with
+  // features of its own that take a terminal for a while can too.
   /** @type {Set<(id: string) => boolean>} */ const holds = new Set();
   /** @type {any} */ let timer = 0;
   // id -> createdAt of the chat its queued messages were typed for. A Server gives a closed chat's id to the next new chat, so the id alone does not say it is the same chat.
@@ -98,7 +99,7 @@ export function createOutbox({ call, terms, errText = plain, onFail = () => {}, 
     watch(/** @type {(id: string, e: { type: string, why?: string }) => boolean | void} */ fn) { views.add(fn); },
     /** The engine is gone (its Server was unlinked): every queued message is dropped and the pump stops. Returns how many were dropped. */
     drop() { let n = 0; for (const id of queue.ids()) n += queue.clear(id); born.clear(); if (timer) { clearTimer(timer); timer = 0; } return n; },
-    /** fn(id) -> true while something else has that terminal: nothing queued goes in meanwhile. Extension point (see holds above): kept for builds that add such a feature. */
+    /** fn(id) -> true while something else has that terminal: nothing queued goes in meanwhile. Called by the chat view (ui/termView.js) for a message on its way; see holds above. */
     hold(/** @type {(id: string) => boolean} */ fn) { holds.add(fn); },
   };
 }

@@ -50,6 +50,21 @@ function scriptEvents(text: string): { evalId: string; failed: boolean }[] {
 /** A line on the way from a script's inner call back to the script: what it proves (script), what it delivered (evals), or where to look next (parent; neither: stop). */
 interface Link { parent?: string; script?: string; asyncOf?: string; evals?: string[] }
 
+// Claude Code puts pasted text (a message Byx sends is a paste) between <pasted_content id="a1b2"> and </pasted_content id="a1b2">, each on a line of its own. Those two lines
+// go, the text between them stays as it is. Only a pair with one id counts: a tag inside a line, or without its other half, is the person's own text.
+const PASTE_OPEN = /^<pasted_content id="([^"<>]+)">$/;
+export function unwrapPasted(text: string): string {
+  if (!text.includes("<pasted_content id=")) return text;
+  const lines = text.split("\n"), out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = PASTE_OPEN.exec(lines[i]!), end = m ? lines.indexOf('</pasted_content id="' + m[1] + '">', i + 1) : -1;
+    if (end < 0) { out.push(lines[i]!); continue; }
+    if (out.every((l) => !l.trim())) out.length = 0;      // the blank lines Claude Code adds in front
+    out.push(...lines.slice(i + 1, end)); i = end;
+  }
+  return out.join("\n");
+}
+
 function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   const seen = new Set<string>();
   let title: string | null = null;
@@ -78,6 +93,7 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
     return undefined;
   }
 
+  const typed = (text: unknown): Block[] => textBlocks(unwrapPasted(String(text == null ? "" : text)), clean);
   function userLine(j: J): void {
     if (j.isMeta) return;
     if (j.isCompactSummary) { touch({ type: "compact", id: j.uuid || "compact-" + s.order.length, at: ts(j), text: clip(resultText(j.message && j.message.content), MAX_COMPACT) }); return; }
@@ -85,11 +101,11 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
     let link: Link = inner ? { parent: j.parentUuid } : {};
     const results = Array.isArray(c) ? (c as J[]).filter((b) => b && b.type === "tool_result").length : 0;
     const tur: J | null = results === 1 && j.toolUseResult && typeof j.toolUseResult === "object" ? j.toolUseResult : null;      // the line's own structured result: only unambiguous with one result
-    if (typeof c === "string") blocks.push(...textBlocks(c, clean));
+    if (typeof c === "string") blocks.push(...typed(c));
     else if (Array.isArray(c)) {
       for (const b of c as J[]) {
         if (!b || typeof b !== "object") continue;
-        if (b.type === "text") blocks.push(...textBlocks(b.text, clean));
+        if (b.type === "text") blocks.push(...typed(b.text));
         else if (b.type === "image") {
           const src = b.source || {}, blk: Block = { type: "image", mediaType: src.media_type || "image/*" };
           if (src.type === "byx-image" && typeof src.sha256 === "string" && /^[0-9a-f]{64}$/.test(src.sha256)) blk.sha256 = src.sha256;      // a picture a Byx Desktop synced (sync-redact.js): stored on the Server by its hash

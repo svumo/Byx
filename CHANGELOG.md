@@ -24,6 +24,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - A note sent with Deny reaches Claude as your own message.
 - Answering one permission prompt no longer dismisses the next one when it comes up straight away.
 - Without the `@xterm/headless` package, a prompt that can only be answered on the screen points to the Terminal tab instead of showing buttons that cannot work.
+- A message Byx is typing into the terminal no longer answers a permission prompt or question that opens just before its Enter. The Enter is held back and the message waits in the queue until the question is answered.
+- "The answer did not go through" is shown only on the prompt it was about, not on the next one that takes its place.
+- Queued messages: when the first message failed, is sent again and the terminal is busy, the ones behind it no longer wait for Retry. They go out after it, in order.
+- A message with pasted lines no longer shows Claude Code's `pasted_content` tags in the chat.
+- A long path or word that the terminal cut at its right edge is shown whole in the chat's answers, without a space in the middle.
 - A chat stopped with Esc in the Terminal tab no longer stays on "Thinking..." with queued messages held.
 - A message typed while the one before it was still being sent could vanish from the box, or be sent together with the first one again. Now the sent text leaves the box and what you wrote behind it stays; pressing Enter before then queues only the new part.
 - Queued messages: when a message waits because the terminal still has an open question that the chat shows no card for, the queue says "Sent once the open question is answered. Check the Terminal tab." instead of "Sent when Claude finishes".

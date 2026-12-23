@@ -161,6 +161,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     const keep = (why, first = false) => {
       const q = queue.add(id, { text, images, files, first });
       if (!q.ok) return flash("err", q.error);
+      if (first && paused) queue.resume(id);      // it is in front of them now: what waited for it (or for the person, after Stop) goes after it, as when it is taken at once
       took(); b0.arm(); followUps.draw(); flash("", why);      // b0: the chat may be another Server's by the time a busy answer comes back
     };
     // One at a time: a second message sent behind one still on its way would be typed into whatever the tool shows by then, which may be a question. The one on its way is

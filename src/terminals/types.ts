@@ -51,6 +51,8 @@ export interface Term {
   status: Status; needsInput: NeedsInput | null; sessionStarted: boolean; ready: boolean; idleSince?: number; bgActiveAt?: number; transcriptAt?: number; bgWork?: number; bgEndedAt?: number; turnStart?: number; lastEventAt: number;
   promptId: string | null; lastPrompt: string; lastText: string; lastError: string | null; needsLogin: boolean; needsChk: number; needsChkAt?: number;
   perm?: PermBroker | null; permReq?: PermReq | null; /** when the turn last moved on (Stop, a new prompt, ...): a held request older than this is over (status.ts) */ permMarkAt?: number; interruptedAt?: number; changing?: boolean; lastInputAt?: number;
+  /** text typed into the input box whose Enter was held back by a dialog (input.ts), whitespace removed; turn: the last prompt taken before it */
+  left?: { text: string; lines: number; head: string; tail: string; turn: number | undefined } | null;
   // ---- the cap and idle closing (capacity.ts): prompts being typed now, who has it open, and why it was last closed by Byx
   typing?: number; waitingReady?: number; viewers?: number; viewedAt?: number; closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
   /** re-attached after a restart, but started by a Byx from before the live browser's key file: the browser works again once the chat is restarted (B13) */

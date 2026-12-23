@@ -38,6 +38,14 @@ const SESSION = [
   ev("task_complete", { turn_id: "turn-1", last_agent_message: "Two files, patched.", duration_ms: 4200 }),
 ].join("");
 
+test("a Codex command given as an argv array: only [shell, -c, script] is cut to the script; any other list, longer ones too, is shown whole", () => {
+  const label = (command) => toolLabel("shell", { command });
+  assert.equal(label(["bash", "-lc", "ls -la"]), "ls -la");
+  assert.equal(label(["bash", "-lc", "ls \"$1\"", "sh", "/tmp"]), "bash -lc ls \"$1\" sh /tmp");
+  assert.equal(label(["git", "commit", "-m", "two words"]), "git commit -m two words");
+  const x = createNormalizer(); x.push(item("function_call", { name: "shell", arguments: JSON.stringify({ command: ["rg", "-n", "--glob", "*.ts", "argv"] }), call_id: "c9" }));
+  assert.equal(x.items()[0].blocks[0].label, "rg -n --glob *.ts argv");
+});
 test("codex transcript: typed text, replies, thinking and tools become chat items; injected context and mirrors are dropped", () => {
   const x = createNormalizer(); x.push(SESSION);
   assert.deepEqual(x.items().map(proj), [

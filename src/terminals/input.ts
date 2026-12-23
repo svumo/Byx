@@ -4,6 +4,7 @@ import DIALOG from "../../v2/dialog.js";
 import SP from "../../v2/startup-prompt.js";
 import ST from "../../v2/screen-target.js";
 import { PASTED, cleanInput, fail, nows, sleep, stripAnsi } from "./text.ts";
+import { unwrapPasted } from "./transcript/claude.ts";
 import type { Agent } from "./agents/types.ts";
 import type { Core, Term } from "./types.ts";
 
@@ -46,22 +47,79 @@ const holds = (box: string | null, head: string, tail: string): boolean => !!box
 
 export function createInput(d: InputDeps) {
   const { get, core } = d, log = core.log;
+  // Is a dialog (a permission, a question, a plan) on the screen, so that Enter would answer it? Not while the input box is there: a numbered list above it is only text.
+  function dialogUp(t: Term, head = "", tail = ""): boolean {
+    const rows = rowsOf(t); if (!rows) return false;
+    const box = inputBox(rows);
+    if (box !== null && (holds(box, head, tail) || !/^[1-9]\./.test(box))) return false;      // ("❯ 1. Yes" between two rules is the dialog's own row)
+    const p = DIALOG.parseScreen(rows as string[]);
+    return !!p && (p.cursor != null || d.agentOf(t).kind === "claude");
+  }
+  const asks = (t: Term, head: string, tail: string): boolean => !!t.needsInput || !!t.permReq || dialogUp(t, head, tail);
+  const busyAsking = (t: Term) => fail(d.agentOf(t).label + " has a question open on its screen, so the message was not sent: answer it first", { code: "busy" });
+  // A dialog is up: Enter is not pressed. The caller gets "busy" and keeps the message; what was typed may still be in the input box, so it is remembered and cleared
+  // before anything else is typed (clearLeft).
+  function holdBack(t: Term, typed: string, head: string, tail: string): never {
+    t.left = { text: same(typed), lines: typed.split("\n").length, head, tail, turn: t.turnStart };
+    log("terminal " + t.id + ": a question opened before Enter was pressed: not pressing it, the message is handed back");
+    throw busyAsking(t);
+  }
+  const same = (s: string): string => nows(s).replace(/-\d{10,15}-[0-9a-f]{6}(?=\.)/g, "");      // a picture is saved again when its message is sent again: its file's time and random part do not count
+  // The last look before Enter, for text Byx has typed: with a dialog up, Enter would answer it. The look and the Enter are in one tick, which leaves a dialog the program
+  // has opened and Byx has not been told of yet (its bytes or its hook event are still on their way here), and one that Byx cannot read as a dialog.
+  async function enterUnlessAsked(t: Term, typed: string, head: string, tail: string): Promise<void> {
+    await sleep(5);      // the emulator parses what has already arrived
+    if (!t.p) return;
+    d.pollEvents(t);
+    if (asks(t, head, tail)) holdBack(t, typed, head, tail);
+    t.p.write("\r");
+  }
+  // Text an earlier send left in the input box (enterUnlessAsked). The person may have sent it since from the Terminal tab: then true when it is this same message
+  // (it has gone, once). Else it is cleared with Ctrl+U, a line or a line break each, so the next text is not glued to it; when it does not go, nothing is typed.
+  async function clearLeft(t: Term, typed: string): Promise<boolean> {
+    const l = t.left; if (!l || !t.p) return false;
+    d.pollEvents(t);
+    if (t.turnStart !== l.turn) {      // a prompt went in since: this very text (status.ts keeps the first 2000 characters of it), or something else?
+      const p = String(t.lastPrompt || ""), went = same(unwrapPasted(p).replace(/^\s*<pasted_content id="[^"]*">\n/, ""));
+      if (went && (p.length >= 2000 ? l.text.startsWith(went) : went === l.text)) { t.left = null; return l.text === same(typed); }
+    }
+    const there = () => { const rows = rowsOf(t), box = inputBox(rows); return box !== null ? holds(box, l.head, l.tail) : !rows || holds(nows(rows.join("")), l.head, l.tail); };
+    if (there()) {
+      for (let i = 0; i < Math.min(400, 2 * l.lines + 2) && t.p; i++) { if (asks(t, l.head, l.tail)) throw busyAsking(t); if (inputBox(rowsOf(t)) === "") break; t.p.write("\x15"); await sleep(40); }
+      for (const end = Date.now() + 1500; t.p && inputBox(rowsOf(t)) !== null && there();) {
+        if (Date.now() > end) throw fail("an earlier message is still in the terminal's input box and could not be cleared, so this one was not typed: check the Terminal tab", { code: "not_ready" });
+        await sleep(50);
+      }
+    }
+    t.left = null; return false;
+  }
   // Type a line into the TUI as keystrokes (not a paste), so a slash command such as /model is recognised as a command.
-  async function typeLine(id: unknown, text: unknown): Promise<void> { const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); t.needsInput = null; t.typing = (t.typing || 0) + 1; try { t.p.write(cleanInput(text).replace(/\n/g, " ")); await sleep(500); if (t.p) t.p.write("\r"); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); } }
+  async function typeLine(id: unknown, text: unknown): Promise<void> {
+    const t = get(id); if (!t || !t.p) throw fail("terminal is not running");
+    t.needsInput = null; t.typing = (t.typing || 0) + 1;
+    try {
+      const line = cleanInput(text).replace(/\n/g, " "), flat = nows(line);
+      if (await clearLeft(t, line)) return;
+      t.p.write(line); await sleep(500); await enterUnlessAsked(t, line, flat.slice(0, 12), flat.slice(-12));
+    } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
+  }
 
   // Type a prompt into the TUI like a person would: bracketed paste, then Enter once the TUI has taken the paste in.
   // Claude Code absorbs a paste asynchronously (a big one is shown as "[Pasted text #1 +61 lines]" a second or more later, much later on a busy host)
   // and an Enter that arrives meanwhile is swallowed, so a fixed delay (it used to be 450 ms) loses the prompt. A person presses Enter when they SEE the
   // paste, so do the same: wait until the placeholder (or the start/end of the text) is on screen and the output has gone quiet, then press Enter.
   // pasteWaitMs caps the wait (then Enter goes anyway, never re-pressed). A paste that was seen is checked after Enter (confirmEnter). Returns true when the paste was seen.
+  // A dialog that opens before that Enter: see enterUnlessAsked.
   async function sendPrompt(t: Term, text: unknown): Promise<boolean> {
+    if (await clearLeft(t, cleanInput(text))) return true;
     // guarded: the keyboard was, or still is, on Claude Code's agent list, where Enter picks a row: it is pressed only once the paste shows on main's input line
     const guarded = !!t.p && d.agentOf(t).kind === "claude" && await focusMain(t);
     const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12);
     t.p!.write("\x1b[200~" + clean + "\x1b[201~");
-    const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0;
+    const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0, asked = 0;
     while (t.p && Date.now() < end) {
       await sleep(50);
+      asked = t.sessionStarted && dialogUp(t, head, tail) ? asked + 1 : 0; if (asked >= 2) holdBack(t, clean, head, tail);      // the box is gone behind a dialog: the paste will not show
       const fresh = nows(t.buf.slice(-Math.min((t.outTotal || 0) - mark + 400, t.buf.length)));
       const onLine = () => holds(inputBox(rowsOf(t)), head, tail);
       const shown = (t.outTotal || 0) > mark && (guarded
@@ -83,7 +141,7 @@ export function createInput(d: InputDeps) {
     }
     if (t.p) log("terminal " + t.id + (seen ? ": paste on screen after " + (Date.now() - started) + " ms, pressing Enter" : ": paste not seen on screen after " + Math.round(d.pasteWaitMs / 1000) + " s, pressing Enter anyway"));
     const turn = t.turnStart;
-    if (t.p) t.p.write("\r");
+    await enterUnlessAsked(t, clean, head, tail);
     if (t.p && seen) await confirmEnter(t, head, tail, turn);
     return seen;
   }
@@ -145,6 +203,7 @@ export function createInput(d: InputDeps) {
   function heldBy(t: Term): string | null {
     if (t.needsInput) return String(t.needsInput.message || t.needsInput.type || "a question");
     const rows = rowsOf(t); if (!rows) return null;
+    if (t.sessionStarted && dialogUp(t)) return "a question on its screen";
     const sp = SP.startupPrompt(rows as string[], { quietMs: Date.now() - (t.lastOutAt || Date.now()), started: !!t.sessionStarted, cli: d.agentOf(t).kind });
     // once the session has started, only a live menu or prompt counts (a cursor on a numbered menu, or an interactive footer on a quiet screen), not words left on the screen
     return sp && (!t.sessionStarted || sp.id === "menu" || sp.id === "waiting") ? sp.title : null;
@@ -196,6 +255,7 @@ export function createInput(d: InputDeps) {
   // Type a message into a terminal and press Enter without waiting for the answer (the phone "send" box).
   async function submit(id: unknown, text: unknown): Promise<void> {
     const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); if (!String(text).trim()) throw fail("empty message"); if (String(text).length > 100000) throw fail("message too large");
+    if (t.sessionStarted && dialogUp(t)) throw busyAsking(t);      // already up: nothing is typed into it
     t.needsInput = null; t.typing = (t.typing || 0) + 1;      // (capacity.ts: a terminal being typed into is never closed to make room)
     try { await sendPrompt(t, text); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
   }

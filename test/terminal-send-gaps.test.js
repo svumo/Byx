@@ -16,11 +16,13 @@ const RULE = "\u2500".repeat(60);
 function fakeTui({ swallow = 0, pasteMs = 150, spin = false } = {}) {
   const spawned = [];
   return { spawned, spawn() {
-    const h = { written: [], times: [], dataCb: null, exitCb: null, box: "", enters: 0, n: 0, onSubmit: null, shownAt: 0, screen: null };
+    const h = { written: [], times: [], dataCb: null, exitCb: null, box: "", enters: 0, n: 0, onSubmit: null, shownAt: 0, screen: null, onPaste: null, approved: 0 };
     h.draw = () => { if (!h.dataCb) return; h.n++; h.dataCb(h.screen != null ? "\x1b[2J\x1b[H" + h.screen : "\x1b[2J\x1b[H\u25cf Working " + h.n + "\r\n\r\n" + RULE + "\r\n\u276f " + h.box + "\r\n" + RULE + "\r\n  ? for shortcuts"); };
     h.p = { pid: 7000 + spawned.length, onData: (cb) => { h.dataCb = cb; }, onExit: (cb) => { h.exitCb = cb; }, resize() {}, kill() { clearInterval(h.iv); if (h.exitCb) h.exitCb({ exitCode: 0 }); },
       write: (d) => { h.written.push(d); h.times.push(Date.now());
-        if (d.startsWith("\x1b[200~")) setTimeout(() => { h.box = d.slice(6, -6); h.shownAt = Date.now(); h.draw(); }, pasteMs);
+        if (d.startsWith("\x1b[200~")) setTimeout(() => { h.box = d.slice(6, -6); h.shownAt = Date.now(); if (h.onPaste) h.onPaste(); h.draw(); }, pasteMs);
+        else if (d === "\r" && h.dialog) h.approved++;      // Enter answers the highlighted "Yes"
+        else if (d === "\x15") { if (h.screen == null) { h.box = h.box.split("\n").slice(0, -1).join("\n"); h.draw(); } }
         else if (d === "\r") { h.enters++; if (h.enters <= swallow || !h.box) return; const p = h.box; h.box = ""; h.draw(); if (h.onSubmit) h.onSubmit(p); }
       } };
     if (spin) h.iv = setInterval(() => h.draw(), 20);
@@ -262,4 +264,64 @@ test("a started chat whose screen shows the sign-in screen's words (Claude's own
   S.h.screen = null; S.h.draw(); await sleep(100);
   await S.m.submit(S.term.id, "thanks, carry on");
   assert.equal(enters(S.h), 1); assert.equal(S.m.info(S.term).needsLogin, false);
+});
+
+// A permission dialog that opens after the paste landed and before the final Enter: that Enter would answer it ("Yes" is highlighted).
+const DIALOG_ROWS = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", "permission-bash-highlight-1.txt"), "utf8").split(/\r?\n/).join("\r\n");
+const openDialog = (h) => { h.dialog = true; h.screen = DIALOG_ROWS; h.draw(); }, closeDialog = (h) => { h.dialog = false; h.screen = null; h.draw(); };
+const ready = async (S) => { S.h.draw(); S.ev({ hook_event_name: "SessionStart" }); await sleep(200); };
+const MSG = "please run the tests\nand tell me what failed";
+const sentTexts = (S) => { const got = [], was = S.h.onSubmit; S.h.onSubmit = (p) => { got.push(p); was(p); }; return got; };
+
+test("a permission dialog opens before the final Enter: it is not answered, the message is handed back as busy, and sending it again sends it once", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S);
+  S.h.onPaste = () => openDialog(S.h);
+  await assert.rejects(S.m.submit(S.term.id, MSG), (e) => e.code === "busy");
+  assert.equal(S.h.approved, 0, "the dialog was not answered"); assert.equal(enters(S.h), 0);
+  await assert.rejects(S.m.submit(S.term.id, MSG), (e) => e.code === "busy", "still up: nothing is typed into it");
+  assert.equal(S.h.written.filter((w) => w.startsWith("\x1b[200~")).length, 1);
+  S.h.onPaste = null; closeDialog(S.h); await sleep(100); assert.equal(S.h.box, MSG, "Claude Code shows the unsent text again");
+  await S.m.submit(S.term.id, MSG);
+  assert.deepEqual(got, [MSG], "once, and not glued to the text that was left in the box"); assert.equal(S.h.approved, 0);
+});
+test("a dialog known only from the hook (not drawn yet) holds the Enter back too", async (t) => {
+  const S = setup(t); await ready(S);
+  S.h.onPaste = () => S.ev({ hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission" });
+  await assert.rejects(S.m.submit(S.term.id, MSG), (e) => e.code === "busy"); assert.equal(enters(S.h), 0);
+});
+test("the text left in the box is sent by the person in the terminal: the queued copy does not go a second time", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S);
+  S.h.onPaste = () => openDialog(S.h); await assert.rejects(S.m.submit(S.term.id, MSG), (e) => e.code === "busy");
+  S.h.onPaste = null; closeDialog(S.h); S.h.p.write("\r"); await sleep(100); assert.deepEqual(got, [MSG]);
+  await S.m.submit(S.term.id, MSG); assert.deepEqual(got, [MSG]);
+  await S.m.submit(S.term.id, MSG); assert.deepEqual(got, [MSG, MSG], "the same words written again later are a new message");
+});
+test("the same, for a message with a picture: the queued copy names the picture's file anew and is still the same message", async (t) => {
+  const S = setup(t), got = sentTexts(S), withPic = (n) => "[image: /x/term-images/t1-176000000000" + n + "-abcde" + n + ".png]\nwhat is this"; await ready(S);
+  S.h.onPaste = () => openDialog(S.h); await assert.rejects(S.m.submit(S.term.id, withPic(1)), (e) => e.code === "busy");
+  S.h.onPaste = null; closeDialog(S.h); S.h.p.write("\r"); await sleep(100); await S.m.submit(S.term.id, withPic(2)); assert.deepEqual(got, [withPic(1)]);
+});
+test("another prompt of the person's that only contains the held-back words is not taken for it: the message is still sent", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S);
+  S.h.onPaste = () => openDialog(S.h); await assert.rejects(S.m.submit(S.term.id, "yes"), (e) => e.code === "busy");
+  S.h.onPaste = null; S.h.box = "yesterday it worked"; closeDialog(S.h); S.h.p.write("\r"); await sleep(100);
+  await S.m.submit(S.term.id, "yes"); assert.deepEqual(got, ["yesterday it worked", "yes"]);
+});
+test("text left in the box that cannot be cleared: the next message is refused, not glued to it", async (t) => {
+  const S = setup(t); await ready(S);
+  S.h.onPaste = () => openDialog(S.h); await assert.rejects(S.m.submit(S.term.id, MSG), (e) => e.code === "busy");
+  S.h.onPaste = null; closeDialog(S.h); await sleep(100); const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15") S.h.written.push(d); else write(d); };
+  await assert.rejects(S.m.submit(S.term.id, "another one"), (e) => e.code === "not_ready"); assert.equal(enters(S.h), 0); assert.equal(S.h.box, MSG);
+});
+test("a slash command (typeLine) does not answer a dialog that opens before its Enter", async (t) => {
+  const S = setup(t); await ready(S);
+  setTimeout(() => openDialog(S.h), 200);
+  await assert.rejects(S.m.typeLine(S.term.id, "/model sonnet"), (e) => e.code === "busy"); assert.equal(S.h.approved, 0);
+});
+test("the first message of a new chat that met a dialog is typed again once it is answered", async () => {
+  const { createChatStarter } = require("../server/chat-start"); const sent = [], logs = []; let n = 0;
+  const terms = { create: () => ({ id: "t1" }), waitReady: async () => { n++; }, submit: async (id, text) => { if (n < 3) throw Object.assign(new Error("a question is open"), { code: "busy" }); sent.push(text); } };
+  createChatStarter({ terms, creatable: [], log: (l) => logs.push(l) }).start({ cwd: "/", message: "hello" });
+  for (let i = 0; i < 60 && !sent.length; i++) await sleep(50);
+  assert.deepEqual(sent, ["hello"]); assert.deepEqual(logs, []);
 });

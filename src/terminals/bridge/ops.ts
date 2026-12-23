@@ -57,7 +57,7 @@ export function createOps(d: OpsDeps) {
         if (terms.takeInterrupted(t.id)) { terms.write(t.id, "\x15"); await sleep(150); }   // Claude Code puts a prompt that was stopped before it answered back into the input box: clear it (Ctrl+U) or the new message is glued onto the old one
         await terms.submit(t.id, out.full);
       });
-    } catch (e) { out.failed(); throw e; }
+    } catch (e) { out.failed(); if (e && (e as Any).code === "busy") throw bad(String((e as Error).message), "busy"); throw e; }      // busy: a dialog held the Enter back (input.ts): the page keeps the message and sends it again
     out.sent();
     setImmediate(() => update(w)); return { op: "send", ...(out.noted ? { noted: true } : {}), ...(interrupted ? { interrupted: true } : {}) };
   }

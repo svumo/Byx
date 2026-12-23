@@ -101,6 +101,30 @@ test("a held request carries the dialog's own answers, at any width, and keeps t
     assert.equal(n.screen, true); assert.ok(n.sig); assert.deepEqual(n.input, REQ.input);
   }
 });
+// At 46 columns, with the wraps of a real prompt: Claude Code fills a row to one column short of the edge and cuts a word that is longer than a row; other words move down whole.
+const CUT = ["─".repeat(46), " Bash command", "   node -e", "", " Do you want to proceed?", " ❯ 1. Yes",
+  "   2. Yes, and don't ask again for \"node -e", "      \\\"require('fs').writeFileSync('L1.txt',", "      'x')\\\"\" and \"node -e \\\"require('fs').wr", "      iteFileSync('L2.txt','x')\\\"\" commands",
+  "      in /tmp/work-1000/s/046683119074/scra", "      tchpad/permreal/home", "   3. No", "", " Esc to cancel"];
+test("a word the terminal cut at its edge comes back whole; rows that broke between words keep their space", async () => {
+  assert.equal(CUT[8].length, 45); CUT[10] = CUT[10].replace("work-1000", "claude-1000".padEnd(9 + 45 - CUT[10].length, "0")); assert.equal(CUT[10].length, 45);
+  const label = DIALOG.parseScreen(CUT).options[1].label;
+  assert.match(label, /require\('fs'\)\.writeFileSync\('L2\.txt'/); assert.match(label, /scratchpad\/permreal\/home$/); assert.match(label, /'L1\.txt','x'\)/); assert.match(label, /commands in \/tmp/);
+  const two = (a, b) => DIALOG.parseScreen([...CUT.slice(0, 6), "   2. " + a, "      " + b, "   3. No", "", " Esc to cancel"]).options[1].label;
+  assert.equal(two("x".repeat(20) + " and " + "y".repeat(14), "short words"), "x".repeat(20) + " and " + "y".repeat(14) + " short words", "a full row that ends with a whole word");
+  assert.equal(two("/a/long/path/" + "y".repeat(20), "z".repeat(30)), "/a/long/path/" + "y".repeat(20) + " " + "z".repeat(30), "not a full row");
+  const noRule = DIALOG.parseScreen(CUT.slice(1)).options[1].label; assert.match(noRule, /wr iteFileSync/, "the width is not known: left as it is");
+  for (const f of ["permission-bash-four-narrow", "permission-edit-far-45", "claude-websearch-46", "permission-plan-write-wrapped"]) for (const o of DIALOG.parseScreen(screen(f)).options) assert.doesNotMatch(o.label, /tohome|modehandles|editsand|toolin|editscommon/, f);
+});
+test("an answer whose label was joined is accepted, also from a page that still shows it with the space", async () => {
+  const { createOps } = await import("../src/terminals/bridge/ops.ts");
+  for (const spaced of [false, true]) {
+    const b = bridge({ rows: CUT }), n = b.read(), o = n.options[2], long = n.options[1]; assert.match(long.label, /writeFileSync\('L2/);
+    const ops = createOps({ terms: { permRequest: () => null, screenLines: () => b.state.rows, clearNeeds() {} }, sn: b.sn, restarts: { busy: () => false }, need: () => ({ t: b.term, w: b.w }), update() {}, bad: (m, code) => Object.assign(new Error(m), { code }), now: Date.now, sleep: async () => {} });
+    let at = 1; const cur = () => CUT.map((l) => l.replace("❯", " ")).map((l) => (l.startsWith("   " + at + ". ") ? " ❯ " + l.slice(3) : l));
+    b.state.rows = cur(); const push = b.state.keys.push.bind(b.state.keys); b.state.keys.push = (k) => { if (k === "\x1b[B") { at++; b.state.rows = cur(); } return push(k); };
+    const r = await ops.opAnswer({ id: "t1", choice: "option", n: 2, label: spaced ? long.label.replace("writeFileSync('L2", "wr iteFileSync('L2") : long.label, sig: n.sig }); assert.equal(r.n, 2); assert.equal(at, 2); assert.ok(o);
+  }
+});
 test("until the dialog is read, or when it is another request's, the safe answers show", () => {
   for (const [rows, held] of [[BLANK, REQ], [FIVE, REQ]]) {
     const n = bridge({ rows, held }).read();

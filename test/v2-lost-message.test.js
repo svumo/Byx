@@ -82,6 +82,15 @@ test("a follow-up behind a first message that failed waits for Retry, or for the
   const b = await start(); ok = true; await b.enter(); assert.deepEqual(b.texts(), [FIRST, FIRST], "the first can be sent again, ahead of it"); await b.ack(); b.status("running"); b.box.pump(); b.status("idle"); await pump(b); assert.deepEqual(b.texts(), [FIRST, FIRST, NEXT]);
   const c = await start(); await c.enter(); await c.ack(); await pump(c); assert.deepEqual([c.texts(), c.queued()], [[FIRST, FIRST], [NEXT]], "failed again: still waiting");
 });
+test("a first message that failed is sent again and the server is busy: it is queued ahead, and both go out in order without Retry", async (t) => {
+  let answer = { type: "v2_term_error", code: "failed", error: "no" };
+  const s = await chat(t, { reply: () => answer }), pump = async () => { s.now += 5000; s.box.pump(); await tick(); await s.ack(); };
+  s.type(FIRST); await s.enter(); s.append(" " + NEXT); await s.enter(); await s.ack(); assert.deepEqual(s.queued(), [NEXT]);
+  answer = { type: "v2_term_error", code: "busy", error: "busy" }; await s.enter(); await s.ack();
+  assert.deepEqual([s.queued(), s.text()], [[FIRST, NEXT], ""]);
+  answer = { type: "v2_term_ack", ok: true }; await pump(); await pump();
+  assert.deepEqual(s.texts(), [FIRST, FIRST, FIRST, NEXT]); assert.deepEqual(s.queued(), []);
+});
 test("a stored draft of another chat loses only the sent text", async (t) => {
   const s = await chat(t); s.type(FIRST); await s.enter(); s.append("\n" + NEXT); s.show("t2"); await s.ack(); s.show("t1"); assert.equal(s.text(), NEXT);
 });

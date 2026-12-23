@@ -782,6 +782,13 @@ test("a review page the person reached in the Terminal tab is NOT submitted for 
   assert.equal(sumOf(warn).needs.review.warning.length > 0, true); assert.deepEqual(warn.calls.write, []);
 });
 
+test("a send that a dialog held back is answered as busy, so the page keeps it queued; a new chat's first message is typed again", async () => {
+  const r = rig(), submit = r.terms.submit; let open = true;
+  r.terms.submit = async (id, text) => { if (open) throw Object.assign(new Error("claude has a question open on its screen"), { code: "busy" }); return submit(id, text); };
+  const [e] = await r.ask({ type: "v2_term_send", id: "t1", text: "hello" }, "v2_term_error"); assert.equal(e.code, "busy"); assert.match(e.error, /question open/);
+  await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created"); assert.deepEqual(r.calls.submit, []);
+  open = false; assert.ok(await until(() => r.calls.submit.length === 1, 3000)); assert.deepEqual(r.calls.submit, [["t2", "start here"]]);
+});
 test("a stall is shown: the answer is refused with the reason, the need stays with an error the card can show, busy is cleared, and it ends when the person moves on", async () => {
   const s = sim([Q.colour, Q.size], { plan: true, stuckReview: true }), r = planRig(s);
   r.sync(); r.sync(); await settle(r);
