@@ -1,0 +1,99 @@
+"use strict";
+// Workflows: a short chain of steps the person starts by hand on an API key, watches, and approves or stops. Never on a plan login.
+//   GET  /api/v2/flows                the switch, workflows, runs, keys (set or unset only), which accounts may be used
+//   GET  /api/v2/flows/run?id=<id>    one run
+//   POST /api/v2/flows { op, ... }    every change (needPost: a Read only device can watch and nothing else)
+// The modules: store.js, template.js, runner.js, keys.js, accounts-rule.js, claude-step.js, permission-mcp.js, worktree.js, cost.js.
+const path = require("path");
+const { createRoutes, readBody } = require("../../server/http-kit");
+const { createStore, newId } = require("./store");
+const { createKeys } = require("./keys");
+const { createRunner } = require("./runner");
+const { cleanPrice } = require("./cost");
+const RULE = require("./accounts-rule");
+const TEMPLATE = require("./template");
+const WORKTREE = require("./worktree");
+
+const bad = (m) => Object.assign(new Error(m), { code: "bad_request" });
+const summary = (r) => ({ id: r.id, name: r.name, state: r.state, wait: r.wait ? r.wait.kind : null, at: r.at, steps: r.steps.length, spentUsd: r.spentUsd, spentTokens: r.spentTokens, unpriced: !!r.unpriced, createdAt: r.createdAt, project: r.project });
+
+function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null, lookup, allowBypass, worktreeRoot, env = process.env, projects = () => [], bcast = () => {}, push = null, record = () => {}, log = () => {} }) {
+  const dir = path.join(dataDir, "flows");
+  const store = createStore({ dir, log });
+  const keys = createKeys({ file: path.join(dataDir, "flow-keys.json"), credentials, env, log });
+  const notify = ({ kind, run, body }) => { if (!push) return; Promise.resolve(push.notify({ kind, title: run.name, body, tag: "flow:" + run.id + ":" + kind + ":" + run.at, url: "/v2/#/flows/run/" + run.id })).catch(() => { /* best effort */ }); };
+  const runner = createRunner({ store, keys, accounts, lookup, allowBypass, worktreeRoot, env, log, notify, onChange: (run) => bcast({ type: "v2_flow_changed", id: run.id, state: run.state }) });
+  runner.recover();
+
+  const audit = (who, what) => record({ kind: "flows", what, who });
+  const enabled = () => store.settings.get().enabled;
+  const mustBeOn = () => { if (!enabled()) throw bad("Workflows are off. Turn them on in Settings > Workflows."); };
+  const accountRows = () => accounts.publicList().map((a) => { const r = RULE.checkNow(a.id, { keys, accounts }); return { id: a.id, label: a.label, kind: accounts.kindOf(a.id), allowed: r.ok, why: r.ok ? "" : r.why }; });
+  const warnings = (def) => def.steps.filter((s) => s.kind === "ai").map((s) => { const r = RULE.checkNow(s.account, { keys, accounts }); return r.ok ? "" : s.name + ": " + r.why; }).filter(Boolean);
+
+  function seed() {
+    const s = store.settings.get(); if (s.seeded || !s.enabled) return;
+    store.defs.put({ id: newId("d"), createdAt: Date.now(), ...TEMPLATE.example() });
+    store.settings.set({ seeded: true });
+  }
+  function state() {
+    const s = store.settings.get();
+    return { ok: true, enabled: s.enabled, prices: s.prices, keys: keys.list(), bypass: !runner.bypassProblem(), accounts: s.enabled ? accountRows() : [], defs: s.enabled ? store.defs.list() : [], runs: store.runs.list().slice(0, 100).map(summary), projects: s.enabled ? projects() : [], credentials: s.enabled && credentials ? credentials.list().map((c) => c.name || c.id).filter(Boolean) : [] };
+  }
+
+  const OPS = {
+    enable(b, who) { store.settings.set({ enabled: b.on === true }); if (b.on === true) seed(); else runner.stopAll(); audit(who, "Workflows turned " + (b.on === true ? "on" : "off")); },
+    save(b, who) {
+      mustBeOn();
+      const def = TEMPLATE.cleanDef(b.def), old = b.def && b.def.id ? store.defs.get(b.def.id) : null;
+      const row = store.defs.put({ id: old ? old.id : newId("d"), createdAt: old ? old.createdAt : Date.now(), ...def });
+      audit(who, "Workflow saved: " + row.name);
+      return { def: row, warnings: warnings(row) };
+    },
+    delete(b, who) { store.defs.remove(b.id); audit(who, "Workflow deleted"); },
+    async start(b, who) { mustBeOn(); const run = await runner.start(b); audit(who, "Workflow run started: " + run.name); return { run }; },
+    approve(b, who) { mustBeOn(); runner.approve(b.id); audit(who, "Workflow step approved"); },
+    refuse(b, who) { runner.refuse(b.id); audit(who, "Workflow step refused"); },
+    allow(b, who) { mustBeOn(); runner.permission(b.id, b.ask, true); audit(who, "Workflow action allowed"); },
+    deny(b, who) { runner.permission(b.id, b.ask, false); audit(who, "Workflow action refused"); },
+    continue(b, who) { mustBeOn(); runner.continue(b.id); audit(who, "Workflow run continued"); },
+    sendBack(b, who) { mustBeOn(); runner.sendBack(b.id); audit(who, "Workflow step sent back"); },
+    addMore(b, who) { mustBeOn(); runner.addMore(b.id); audit(who, "Workflow limit raised"); },
+    stop(b, who) { runner.stop(b.id); audit(who, "Workflow run stopped"); },
+    worktreeChanges(b) { const r = store.runs.get(b.id); if (!r || !r.branch) throw bad("that run has no worktree"); return { changes: WORKTREE.changes(r.cwd) }; },
+    removeWorktree(b, who) {
+      const r = store.runs.get(b.id); if (!r || !r.branch || r.removed) throw bad("that run has no worktree");
+      if (runner.busy(r.id) || r.state === "running" || r.state === "waiting") throw bad("stop the run first");
+      try { WORKTREE.removeWorktree(r.repo, r.cwd); } catch (e) { throw bad("could not remove the worktree: " + String(e.stderr || e.message).trim().slice(0, 200)); }
+      r.removed = true; if (r.state === "interrupted") r.state = "stopped"; store.runs.put(r); audit(who, "Workflow worktree removed");
+    },
+    addKey(b, who) { const key = keys.add(b); audit(who, "Workflow API key added: " + key.label); return { key }; },
+    removeKey(b, who) { keys.remove(b.id); audit(who, "Workflow API key removed"); },
+    async testKey(b, who) { audit(who, "Workflow API key tested"); return { test: await keys.test(b.id) }; },
+    price(b, who) {
+      const prices = { ...store.settings.get().prices }, id = String(b.account || ""), p = cleanPrice(b);
+      if (!accounts.get(id) || accounts.kindOf(id) !== "api") throw bad("no such provider");
+      if (p) prices[id] = p; else delete prices[id];
+      store.settings.set({ prices }); audit(who, "Workflow provider price changed");
+    },
+  };
+
+  const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => {
+    const known = e && ["bad_request", "bad_json", "too_large"].includes(e.code);
+    if (!known) log("flows: " + String((e && e.message) || e).slice(0, 200));
+    sendJson(res, known ? 400 : (e && e.status) || 500, { ok: false, error: known ? e.message : "that did not work" });
+  } });
+  api.get("/api/v2/flows", (req, res) => { seed(); sendJson(res, 200, state()); });
+  api.get("/api/v2/flows/run", (req, res, url) => { const run = store.runs.get(url.searchParams.get("id") || ""); sendJson(res, run ? 200 : 404, run ? { ok: true, enabled: enabled(), run } : { ok: false, error: "no such run" }); });
+  api.post("/api/v2/flows", async (req, res) => {
+    const b = await readBody(req, { limit: 200000 });
+    const op = Object.prototype.hasOwnProperty.call(OPS, b.op) ? OPS[b.op] : null;
+    if (!op) return sendJson(res, 400, { ok: false, error: "unknown op" });
+    const out = await op(b, String(req.headers["tailscale-user-login"] || "you").toLowerCase());
+    sendJson(res, 200, { ...state(), ...out });
+  });
+
+  return { matches: (p) => p === "/api/v2/flows" || p === "/api/v2/flows/run", handleApi: (req, res, url) => api.handle(req, res, url), stop: () => runner.stopAll(), _store: store, _keys: keys, _runner: runner };
+}
+
+module.exports = { createFlows };
