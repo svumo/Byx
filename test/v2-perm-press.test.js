@@ -75,7 +75,7 @@ for (const n of [1, 2, 3, 4]) for (const held of [REQ, null]) {
 }
 test("an older page's bare number is refused while the list has only just changed, and when the screen has another list than the page", async () => {
   const b = fakeClaude({ held: REQ }), send = await ops(b), dialog = b.s.after;
-  b.s.after = [""]; assert.equal(b.needs().options[2].label, "No"); b.wait(SETTLED);      // the hook's own list: 3 is No
+  b.s.after = [""]; assert.equal(b.needs().options[1].label, "No"); b.wait(SETTLED);      // the hook's own list: 2 is No
   b.s.after = dialog;                                                                        // the dialog is up, the page has not been told
   for (const n of [1, 2, 3, 4]) await assert.rejects(send({ n }), /changed/);
   b.needs();                                                                                 // told just now: the press may still be for the old list
@@ -92,7 +92,7 @@ test("an older page's bare number is refused when another request took the place
 });
 test("an older page's bare number for the hook's own list goes through the hook", async () => {
   const b = fakeClaude({ held: REQ }), send = await ops(b);
-  b.s.after = [""]; b.needs(); b.wait(SETTLED); await send({ n: 3 });
+  b.s.after = [""]; b.needs(); b.wait(SETTLED); await send({ n: 2 });
   assert.deepEqual(b.s.hook, [{ via: "deny" }]); assert.deepEqual(b.s.keys, []);
 });
 test("an older page's bare number for the first list of a prompt needs no wait: there was no other list it could mean", async () => {
@@ -102,6 +102,36 @@ test("an older page's bare number for the first list of a prompt needs no wait: 
 test("an older page's number that is not in its list is refused", async () => {
   const b = fakeClaude({ held: REQ }), send = await ops(b);
   b.needs(); b.wait(SETTLED); await assert.rejects(send({ n: 9 }), /not offered/); assert.deepEqual(b.s.keys, []);
+});
+// The hook's own list has an identity too: request A on the page, B held by the time the press arrives.
+const pick = (needs, label, extra) => { const o = needs.options.find((x) => x.label === label); return { n: o.n, label: o.label, sig: needs.sig, ...extra }; };
+for (const [name, screenOf] of [["its dialog not read yet", () => [""]], ["a dialog that is only maybe its own", () => HL[0].map((l) => l.replace("console.log(50+1)", "console.log(50+1)' && ls"))], ["no emulator", () => null]]) {
+  test("the simple answers with " + name + ": an answer to A is refused once B is held, and goes through for the request it was for", async () => {
+    const start = async () => { const b = fakeClaude({ held: REQ }); b.terms.screenLines = screenOf; return { b, needs: b.needs(), send: await ops(b) }; };
+    const { needs } = await start(), labels = needs.options.map((o) => o.label); assert.ok(needs.sig); assert.equal(needs.screen, undefined);
+    assert.equal(labels.some((l) => /this session/.test(l)), name === "no emulator", "for the whole session only where no dialog can be read at all");
+    for (const next of [{ ...REQ, rid: "bbbbbb" }, { ...REQ, rid: "bbbbbb", canAlways: false }]) for (const label of labels) for (const extra of [{}, { note: "use pnpm" }]) {
+      const { b, needs: a, send } = await start(); b.s.held = next;
+      await assert.rejects(send(pick(a, label, extra)), /changed/, label); b.needs(); await assert.rejects(send(pick(a, label, extra)), /changed/, label);
+      assert.deepEqual([b.s.hook, b.s.keys, b.s.submitted], [[], [], []]);
+    }
+    for (const label of labels) { const { b, needs: a, send } = await start(); await send(pick(a, label)); assert.deepEqual(b.s.hook, [{ via: label === "Yes" ? "allow" : label === "No" ? "deny" : /this session/.test(label) ? "always" : "defer" }]); }
+  });
+}
+test("an answer with words but no signature, or with other words than the answer it names, is refused; so is a choice with an old signature", async () => {
+  for (const dialog of [true, false]) {
+    const b = fakeClaude({ held: REQ }), send = await ops(b); if (!dialog) b.s.after = [""]; const needs = b.needs(), sig = needs.sig;
+    for (const m of [{ n: 1, label: "Yes" }, { n: 1, label: "No", sig }, { n: 1, sig }, { n: 2, label: "Yes", sig }, { choice: "allow_once", sig: "0123456789abcdef" }]) await assert.rejects(send(m), /changed/, JSON.stringify(m));
+    assert.deepEqual([b.s.hook, b.s.keys], [[], []]);
+  }
+});
+test("the simple answers still on the page when the dialog is read: the same request, so they still count", async () => {
+  const b = fakeClaude({ held: REQ }), send = await ops(b), dialog = b.s.after; b.s.after = [""]; const needs = b.needs();
+  b.s.after = dialog; await send(pick(needs, "No")); assert.deepEqual(b.s.hook, [{ via: "deny" }]); assert.deepEqual(b.s.keys, []);
+});
+test("Deny with a note and no emulator: the note goes with the hook's denial, as there is no screen to say when it can be typed", async () => {
+  const b = fakeClaude({ held: REQ }); b.terms.screenLines = () => null; const needs = b.needs();
+  const r = await (await ops(b))(pick(needs, "No", { note: " use pnpm " })); assert.deepEqual(b.s.hook, [{ via: "deny", message: "use pnpm" }]); assert.equal(r.undelivered, undefined); assert.deepEqual(b.s.submitted, []);
 });
 test("while one answer is being pressed, another is refused, also one that would go through the hook", async () => {
   const b = fakeClaude({ held: REQ }), needs = b.needs(), send = await ops(b); let second;

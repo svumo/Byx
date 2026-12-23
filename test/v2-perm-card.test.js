@@ -110,6 +110,11 @@ test("where the action comes from: request, preview, the only matching call; nev
   }
 });
 
+test("the simple answers go back with the signature they came with, the link too", async (t) => {
+  const c = await card(t, held({ sig: "abc" })); c.all().find((b) => b.classList.contains("btn--ok") || /Allow once/.test(b.textContent)).click(); await tick();
+  assert.deepEqual([c.sent[0].n, c.sent[0].label, c.sent[0].sig], [1, "Yes", "abc"]);
+  const l = await card(t, held({ sig: "abc" })); l.links()[0].click(); await tick(); assert.equal(l.sent[0].sig, "abc");
+});
 test("number keys are labels only; the link hands a held prompt back then opens the Terminal tab; with the dialog on screen it only opens the tab", async (t) => {
   const c = await card(t, held({ input: { command: "npm test" } }));
   assert.equal(c.needs.press, undefined); assert.ok(c.numbered().every((b) => !b.getAttribute("aria-keyshortcuts")));

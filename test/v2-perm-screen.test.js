@@ -67,6 +67,15 @@ function bridge({ rows, held = null, type = "permission_prompt", cli }) {
 }
 const REQ = { rid: "aaaaaa", at: 5, tool: "Bash", input: { command: "touch probe-file.txt" }, label: "touch probe-file.txt", preview: "", canAlways: true };
 
+test("rows that change above a prompt with no rule over it are not part of the prompt", () => {
+  const codex = fs.readFileSync(path.join(__dirname, "fixtures", "codex-term", "approval-exec.txt"), "utf8").split(/\r?\n/), tick = (n) => ["• Working (" + n + "s • esc to interrupt)", "", ...codex];
+  const sig = (rows, cli) => bridge({ rows, cli, type: null }).read().sig;
+  assert.ok(sig(tick(2), "codex")); assert.equal(sig(tick(2), "codex"), sig(tick(3), "codex"));
+  assert.notEqual(sig(tick(2), "codex"), sig(tick(2).map((l) => l.replace("left-pad", "right-pad")), "codex"), "the command is part of it");
+  const boxed = (n, cmd) => ["Thinking " + n + "s", "╭" + "─".repeat(40) + "╮", "│ " + cmd, "│ Do you want to run this command?", "│ ❯ 1. Yes", "│   2. No", "│ Esc to cancel", "╰" + "─".repeat(40) + "╯"];
+  assert.equal(DIALOG.promptText(boxed(2, "ls")), DIALOG.promptText(boxed(3, "ls"))); assert.notEqual(DIALOG.promptText(boxed(2, "ls")), DIALOG.promptText(boxed(2, "rm x")));
+  const cut = ["  make deploy", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel"]; assert.match(DIALOG.promptText(cut), /makedeploy/, "Claude Code's question comes under the command: what is above it stays");
+});
 test("a menu that is not a permission raises no card; the prompts that are one still do", () => {
   const menu = (title, q, yes = "Yes", no = "No") => ["─".repeat(60), " " + title, "", " " + q, " ❯ 1. " + yes, "   2. " + no, "", " Enter to confirm · Esc to cancel"];
   const none = [menu("Switch model?", "This conversation is cached for the current model.", "Yes, switch to Sonnet 5.5", "No, go back"), menu("Switch model?", "The full history gets re-read. Continue?"), menu("Clear history", "Are you sure?"), menu("Settings", "Turn on notifications?")];
@@ -80,7 +89,7 @@ test("answers mixed with other screen text are not offered: a held request keeps
   const bad = { rule: swap(/2\. Yes/, (l) => [l + "   " + dots]), between: swap(/3\. Yes/, (l) => [dots, l]), twoOnARow: swap(/2\. Yes/, (l) => [l + "   3. Yes, and more"]), again: swap(/3\. Yes/, (l) => ["   2. Yes, and older text", l]) };
   for (const [name, rows] of Object.entries(bad)) {
     const b = bridge({ rows, held: REQ }), n = b.read();
-    assert.deepEqual(n.options.map((o) => o.label), PERM.optionsOf(REQ).map((o) => o.label), name); assert.equal(n.sig, undefined, name);
+    assert.deepEqual(n.options.map((o) => o.label), ["Yes", "No", "Answer in the terminal instead"], name); assert.equal(n.screen, undefined, name);
     assert.equal(b.read(FOUR).options.length, 4, name + ": read again");
     const open = bridge({ rows }).read(); assert.deepEqual([open.options, open.terminalOnly], [[], true], name + ": with nothing held there is only the terminal");
   }
@@ -95,7 +104,7 @@ test("a held request carries the dialog's own answers, at any width, and keeps t
 test("until the dialog is read, or when it is another request's, the safe answers show", () => {
   for (const [rows, held] of [[BLANK, REQ], [FIVE, REQ]]) {
     const n = bridge({ rows, held }).read();
-    assert.equal(n.sig, undefined); assert.deepEqual(n.options.map((o) => o.choice), ["allow_once", "allow_task", "deny", null]);
+    assert.equal(n.screen, undefined); assert.deepEqual(n.options.map((o) => o.choice), ["allow_once", "deny", null]);
   }
 });
 test("no hook and no flag (handed back, restart): the card comes back from the screen", () => {
@@ -136,6 +145,6 @@ test("a press is checked against the screen first: same prompt and same words, o
   assert.deepEqual(o.keys, ["\r"], "the highlight is on it already: Enter, never a digit"); assert.deepEqual(o.answered, [{ via: "defer" }], "the hook is released");
 });
 test("the safe answers still go through the hook before the dialog is read", async () => {
-  const s = bridge({ rows: BLANK, held: REQ }); s.read(); const p = await ops(s);
-  await p.press({ n: 1, label: "Yes" }); assert.deepEqual(p.answered, [{ via: "allow" }]); assert.deepEqual(p.keys, []);
+  const s = bridge({ rows: BLANK, held: REQ }); const { sig } = s.read(), p = await ops(s);
+  await p.press({ n: 1, label: "Yes", sig }); assert.deepEqual(p.answered, [{ via: "allow" }]); assert.deepEqual(p.keys, []);
 });

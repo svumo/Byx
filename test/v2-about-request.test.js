@@ -179,5 +179,5 @@ function card(rows, held) {
 }
 test("the card: the edit's own three answers; a Skill held while a command is on the screen keeps the hook's, so no press can approve the command", () => {
   const e = card(WIDE, { rid: "aaaaaa", at: 5, canAlways: true, cwd: "/home/you/app", ...EDIT }); assert.equal(e.screen, true); assert.equal(e.options.length, 3); assert.match(e.options[1].label, /switch to accept edits/);
-  const s = card(BASH, { rid: "aaaaaa", at: 5, tool: "Skill", label: "", input: { skill: "greet" } }); assert.equal(s.screen, undefined); assert.equal(s.sig, undefined); assert.equal(s.tool, "Skill"); assert.deepEqual(s.options.map((o) => o.label), ["Yes", "No", "Answer in the terminal instead"]);
+  const s = card(BASH, { rid: "aaaaaa", at: 5, tool: "Skill", label: "", input: { skill: "greet" } }); assert.equal(s.screen, undefined); assert.equal(s.tool, "Skill"); assert.deepEqual(s.options.map((o) => o.label), ["Yes", "No", "Answer in the terminal instead"]);
 });

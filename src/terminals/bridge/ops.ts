@@ -158,19 +158,21 @@ export function createOps(d: OpsDeps) {
       const list = sn.listShown(w, t); if (list === null) throw changed();
       if (list) { const o = (list.options as Any[]).find((x) => x.n === (m.n | 0)); if (!o) throw bad("that option is not offered", "not_offered"); label = o.label; seenSig = list.sig; }
     }
-    const signed = choice === "option" && typeof seenSig === "string";
-    if (held && !signed) {                                              // held by the PermissionRequest hook, its dialog not read yet: the answer goes back through the hook
-      const opts = PERM.optionsOf(held) as Any[], opt = choice === "option" ? opts.find((o) => o.n === (m.n | 0)) : opts.find((o) => o.choice === choice);
-      // The number could be meant for the dialog's list: the words must be the hook's own list's too
-      if (choice === "option" && label !== (opt && opt.label) && sn.prompt(w, t, held)) throw changed();
+    // From here on an answer with words or a signature counts only when both are those of a list this very prompt has now; one without either is an older page's.
+    const signed = typeof seenSig === "string", hook = held ? sn.hookList(t, held) : null;
+    if (!signed && label !== undefined) throw changed();
+    if (held && (!signed || seenSig === hook.sig)) {                     // the hook's own list: the answer goes back through the hook, whether or not the dialog has been read since
+      const opt = (hook.options as Any[]).find((o) => (choice === "option" ? o.n === (m.n | 0) : o.choice === choice));
+      if (signed && choice === "option" && (!opt || opt.label !== label)) throw changed();
       if (!opt) throw bad(choice === "option" ? "that option is not offered" : "this prompt does not offer " + choice, "not_offered");
-      if (!terms.answerPermission(t.id, { via: opt.via })) throw bad("that prompt is no longer waiting", "no_prompt");
-      return done(opt.n, opt.via === "deny");
+      const message = opt.via === "deny" && !(typeof terms.screenLines === "function" && terms.screenLines(t.id)) ? note.trim() : "";      // no emulator: nothing says when the note can be typed, so it goes with the denial
+      if (!terms.answerPermission(t.id, { via: opt.via, ...(message ? { message } : {}) })) throw bad("that prompt is no longer waiting", "no_prompt");
+      return done(opt.n, opt.via === "deny" && !message);
     }
     const p = sn.prompt(w, t, held);
     let opt: Any = null, sig = "";
     if (signed) {
-      opt = p && p.sig === seenSig ? (p.options as Any[]).find((o) => o.n === (m.n | 0) && RAW_SAME(o.label, label)) : null;
+      opt = p && p.sig === seenSig ? (p.options as Any[]).find((o) => (choice === "option" ? o.n === (m.n | 0) && RAW_SAME(o.label, label) : o.choice === choice)) : null;
       if (!opt) throw changed();
       sig = seenSig;
     } else {

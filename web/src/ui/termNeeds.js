@@ -105,7 +105,8 @@ export function createTermNeeds(v, { needsHost, composer }) {
     const pv = permView({ needs: s.needs, items: v.doc().items, who, cwd: s.cwd || "" });
     const { redraw, failed, pickDigit } = answerer(s, at);
     const fold = (b, note) => ({ at: s.needs.at, key: at, text: doneLine(b.outcome, (pv.held && !pv.screen) || !!note, who), denied: b.outcome === "denied" });      // a denial typed into the dialog stops Claude, as in the terminal; the hook's denial or a note carries on
-    const seen = (b) => (pv.screen ? { label: b.raw, sig: pv.sig } : pv.held ? { label: b.raw } : {});
+    const held = (label) => (pv.sig ? { label, sig: pv.sig } : {});      // an older linked server gives its list no signature: the number alone, as before
+    const seen = (b) => (pv.screen ? { label: b.raw, sig: pv.sig } : pv.held ? held(b.raw) : {});
     // Deny with a note. The server denies first and then types the note as the person's own message (a note that rides with a denial is not taken for theirs). The text stays in
     // the box unless the server says it went in.
     const onNote = async (text) => {
@@ -132,7 +133,7 @@ export function createTermNeeds(v, { needsHost, composer }) {
     const onTerminal = async () => {
       if (!pv.held || pv.screen || pv.link == null) return v.setTab("term");      // the dialog is on the terminal already
       stalls.delete(at); answering.set(at, "link"); redraw();      // held by the hook: hand the question back first, so the terminal shows it
-      const r = await v.call(answerMessage(id, pv.link, "", { label: (s.needs.options.find((o) => o.n === pv.link) || {}).label }));
+      const r = await v.call(answerMessage(id, pv.link, "", held((s.needs.options.find((o) => o.n === pv.link) || {}).label)));
       answering.delete(at);
       if (!r) failed(v.lastErr() || "the answer was not sent"); else if (v.id() === id) v.setTab("term");
     };

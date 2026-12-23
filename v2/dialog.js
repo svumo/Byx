@@ -210,6 +210,7 @@ const SOLID = /^\s*[─━]{6,}\s*$/;
 const INPUT = /^[❯>](?:\s|$)/;
 const inputBox = (L) => L.some((l, i) => i > 0 && INPUT.test(l) && !OPT.test(l) && SOLID.test(L[i - 1]) && L.slice(i + 1, i + 12).some((x) => SOLID.test(x)));
 const rowsText = (rows) => (rows || []).map((l) => String(l == null ? "" : l).replace(/\s+$/, ""));
+const BOX_TOP = /^\s*[╭┌]─/, CODEX_ASK = /^\s*(?:Would you like to|Do you want to approve)\b.*\?\s*$/i;
 const squash = (s) => String(s || "").replace(/[\s│┃|╌╭╮╰╯─━]+/g, "");
 
 /** The permission dialog the person can answer right now, or null: a numbered menu with the cursor on it and no input box on the screen. */
@@ -226,7 +227,9 @@ function promptRows(rows) {
   const L = rowsText(rows);
   let at = -1; for (let i = L.length - 1; i >= 0; i--) { const m = OPT.exec(L[i].replace(/^\s*[│┃]/, "")); if (m && m[2] === "1") { at = i; break; } }
   if (at < 0) return [];
-  let top = 0; for (let i = at - 1; i >= top; i--) if (SOLID.test(L[i])) { top = i + 1; break; }
+  // It starts under a rule, at the top of its box, or at Codex's question, which stands over the command. (Claude Code's question stands under it: with its rule off the
+  // screen, everything above the answers counts.)
+  let top = 0; for (let i = at - 1; i >= top; i--) if (SOLID.test(L[i]) || BOX_TOP.test(L[i])) { top = i + 1; break; } else if (CODEX_ASK.test(L[i])) { top = i; break; }
   return L.slice(top, at);
 }
 /** The same as one text, with spaces and box lines dropped so another width reads the same. */

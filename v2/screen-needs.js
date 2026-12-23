@@ -373,6 +373,12 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     return planFile(w, configDirOf(t), w.scr.planCache || (w.scr.planCache = {}), now(), evidence);
   }
   // The list of answers a page was last told (told), and when the one before it went (toldOld). A page from before protocol level 12 answers with the number alone, so this is what its number means.
+  /** The answers that go through the hook of a held request (while its dialog is not read, or not certainly its own), with a signature: this request and these words. "Don't ask
+   *  again this session" is only among them where no dialog can be read at all: else the terminal's own words say what is allowed, once they are certain. */
+  function hookList(t, held) {
+    const options = PERM.optionsOf({ ...held, canAlways: held.canAlways && !rowsOf(t) });
+    return { options, sig: crypto.createHash("sha1").update(JSON.stringify(["hook", held.rid, options.map((o) => o.label)])).digest("hex").slice(0, 16) };
+  }
   const heldOf = (t) => (typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null);
   const listKey = (t, n) => (!n || n.kind !== "permission" ? "" : n.sig || JSON.stringify([(heldOf(t) || {}).rid || "", n.options.map((o) => [o.n, o.label])]));
   /** For a bare number: { options, sig? } the page shows, null when that is not certain (the screen has another list by now, or this one replaced another so
@@ -396,7 +402,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     if (held) w.scr.lastHeld = held;      // handed back with its dialog still up: the card goes on describing it
     if (held) {      // the PermissionRequest hook is holding it for the chat. Claude Code draws its own dialog beside the hook: its answers are the card's, the tool's input comes from the hook
       const p = prompt(w, t, held);
-      const safe = () => { const options = PERM.optionsOf(held).map((o) => ({ n: o.n, label: o.label, choice: o.choice })); return { options, choices: choicesOf(options) }; };      // until the dialog is read
+      const safe = () => { const list = hookList(t, held), options = list.options.map((o) => ({ n: o.n, label: o.label, choice: o.choice })); return { options, choices: choicesOf(options), sig: list.sig }; };      // until the dialog is read
       return { ...base, kind: "permission", via: "hook", notes: true, question: base.message, ...(p ? screenFields(p) : safe()), tool: held.tool, preview: held.preview,
         ...(held.input ? { input: held.input } : {}), ...(held.inputCut ? { inputCut: true } : {}), ...(held.cwd ? { cwd: held.cwd } : {}) };
     }
@@ -460,7 +466,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
       .finally(() => { s.busy = false; s.cand = ""; s.seen = 0; try { onChange(w); } catch { /* nothing to tell */ } });
   }
 
-  return { newState, scan, needsOf, page, prompt, listShown, press, inputReady, sigOfScreen, dialogOf, questionsOf, ioFor, answered, arm, stalled };
+  return { newState, scan, needsOf, page, prompt, hookList, listShown, press, inputReady, sigOfScreen, dialogOf, questionsOf, ioFor, answered, arm, stalled };
 }
 
 module.exports = { createScreenNeeds, planOfCode, planIO, openingOfCode, openingOf, sameOpening };

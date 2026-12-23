@@ -204,7 +204,7 @@ test("no screen emulator: the card offers no answers and points at the terminal,
   const [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "allow_once" }, "v2_term_error"); assert.equal(e.code, "no_prompt"); assert.deepEqual(r.calls.write, []);
   r.t1.permReq = { rid: "aaaaaa", at: 5, tool: "Bash", preview: "", canAlways: false };
   assert.deepEqual(needs().options.map((o) => o.label), ["Yes", "No", "Answer in the terminal instead"]);
-  await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1, label: "Yes" }, "v2_term_ack"); assert.deepEqual(r.calls.perm, [["t1", { via: "allow" }]]);
+  await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1, label: "Yes", sig: needs().sig }, "v2_term_ack"); assert.deepEqual(r.calls.perm, [["t1", { via: "allow" }]]);
 });
 test("answer: the bridge moves to the answer the open dialog has for the choice with the arrow keys, then presses Enter", async () => {
   const three = menu(["─".repeat(40), " Do you want to create probe.txt?", " ❯ 1. Yes", "   2. Yes, and switch to accept edits", "   3. No", "", " Esc to cancel"]);
@@ -677,8 +677,8 @@ test("held permission (PermissionRequest hook): the card comes from the request,
   assert.deepEqual(n.options.map((o) => [o.n, o.choice]), [[1, "allow_once"], [2, "allow_task"], [3, "deny"], [4, null]]); assert.deepEqual(n.choices, ["allow_once", "allow_task", "deny"]);
   const ans = async (m) => (await r.ask({ type: "v2_term_answer", id: "t1", ...m }, "v2_term_ack"))[0];
   assert.equal((await ans({ choice: "allow_task" })).n, 2); assert.deepEqual(r.calls.perm[0], ["t1", { via: "always" }]);
-  hold(true, 12); r.sync(); const noted = await ans({ choice: "option", n: 3, note: "use the dev database" }); assert.deepEqual(r.calls.perm[1], ["t1", { via: "deny" }]);
-  assert.ok(noted.undelivered, "with no screen to say the prompt has closed, the note is handed back, never dropped"); assert.deepEqual(r.calls.submit, []);
+  hold(true, 12); r.sync(); const noted = await ans({ choice: "option", n: 3, note: "use the dev database" }); assert.deepEqual(r.calls.perm[1], ["t1", { via: "deny", message: "use the dev database" }]);
+  assert.equal(noted.undelivered, undefined, "with no screen to say the prompt has closed, the note goes with the denial"); assert.deepEqual(r.calls.submit, []);
   hold(true, 13); r.sync(); await ans({ choice: "option", n: 4 }); assert.equal(r.calls.perm[2][1].via, "defer", "'answer in the terminal' hands the dialog back to Claude Code");
   hold(false, 14); const none = (r.sync(), sumOf(r)).needs; assert.deepEqual(none.options.map((o) => o.choice), ["allow_once", "deny", null], "no 'for this session' when Claude offered nothing to remember");
   const [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "allow_task" }, "v2_term_error"); assert.equal(e.code, "not_offered");
