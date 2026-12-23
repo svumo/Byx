@@ -272,3 +272,36 @@ test("the page asks for its lists again once its account table was read again (a
     W.askList(link, "default"); W.askList({ ...link, origin: "https://s" }, "default"); assert.equal(sent.length, 3, "this computer's only");
   } finally { W.forgetLists(); A.setAccounts([]); }
 });
+
+// An account added in Settings is asked for its list before it is signed in. That failure belongs to the empty folder: once the folder holds a login the list is read at once.
+function signInCase() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-ml-"));
+  const st = { key: "", signedIn: false, runs: 0, fail: true, clock: 1000000, lines: [] };
+  const accounts = { get: (id) => ({ id, kind: "copilot" }), defaultId: () => "work", route: () => null, terminalDir: () => dir, configDir: () => dir, identity: () => ({ signedIn: st.signedIn, who: "", key: st.key }) };
+  const lists = L.createModelLists({ dataDir: dir, home: dir, accounts, now: () => st.clock, find: () => "/x/copilot", version: async () => "1.0.0", log: (s) => st.lines.push(s),
+    run: async () => { st.runs++; if (st.fail) throw new Error("not signed in"); return HELP; } });
+  return { st, lists };
+}
+
+test("a read that failed before the sign-in does not hold back the read after it", async () => {
+  const { st, lists } = signInCase();
+  assert.equal(lists.get("work").source, "builtin"); await lists.settled(); assert.equal(st.runs, 1);
+  lists.get("work"); await lists.settled(); assert.equal(st.runs, 1, "the same empty folder: not tried again for 10 minutes");
+  st.signedIn = true; st.key = "login-1"; st.fail = false;
+  assert.equal(lists.get("work").source, "builtin", "the answer at once is still the built-in list"); await lists.settled();
+  assert.equal(st.runs, 2, "the login changed: read now"); assert.equal(lists.peek("work").source, "tool");
+});
+
+test("a failed read of a signed-in account still waits 10 minutes, and a new login ends the wait", async () => {
+  const { st, lists } = signInCase(); st.signedIn = true; st.key = "login-1";
+  lists.get("work"); await lists.settled(); lists.get("work"); await lists.settled(); assert.equal(st.runs, 1);
+  st.clock += 11 * 60 * 1000; lists.get("work"); await lists.settled(); assert.equal(st.runs, 2, "after 10 minutes");
+  st.key = "login-2"; lists.get("work"); await lists.settled(); assert.equal(st.runs, 3, "another login in the folder");
+});
+
+test("a list that cannot be read is logged for a signed-in account only", async () => {
+  const { st, lists } = signInCase();
+  assert.equal((await lists.refresh("work")).failed, true); assert.deepEqual(st.lines, [], "not signed in yet: nothing to report");
+  st.signedIn = true; st.key = "login-1";
+  await lists.refresh("work"); assert.deepEqual(st.lines, ["model lists: could not read the copilot list of work"]);
+});

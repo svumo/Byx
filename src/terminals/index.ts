@@ -81,6 +81,8 @@ export interface TerminalsOpts {
   accountEnv?: (name: string) => { env?: Record<string, string>; error?: string };
   /** after a sign-in terminal ends: does the account's folder now hold a login that no other account has (accounts.js identity)? Then the same chat goes on as a normal chat */
   loginReady?: (name: string) => boolean;
+  /** an account has just signed in, or started a chat: its model list is read again when it is still the built-in one (tests replace it) */
+  refreshModels?: (account: string) => void;
   pty?: PtyLib | null;
   claudeBin?: string | null; copilotBin?: string | null; codexBin?: string | null;
   killPtyGroup?: ((pid: number) => Promise<unknown>) | null;
@@ -203,7 +205,15 @@ export function createTerminals(o: TerminalsOpts) {
   const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
 
   const status = createStatus({ get, agentOf, notify, info, persist, log });
-  const core: Core = { T, dataDir, env: envOf, log, notify, info, persist, onEvent: status.onEvent, modes, get allowBypass() { return bypassOn(); } };
+  // The account's own model list is read when it has just signed in (convertLogin) or a chat of it starts its session, and only while it still has the built-in one: a read
+  // tried before the sign-in found nothing, and Claude Code writes its catalogue once it runs. Events replayed from the file at start-up are not a start.
+  const refreshModels = o.refreshModels || ((account: string) => { try { const l = LISTS.lists(); if (l.peek(account).source === "builtin") void l.refresh(account); } catch { /* the list stays as it is */ } });
+  const onEvent: Core["onEvent"] = (t, ev) => {
+    const was = t.sessionStarted; status.onEvent(t, ev);
+    if (!was && t.sessionStarted && t.p && (!ev.t || Date.now() - Number(ev.t) < 60000)) refreshModels(t.account);
+  };
+  let signedIn: (account: string) => void = () => {};      // the host tells the open pages (setSignedIn)
+  const core: Core = { T, dataDir, env: envOf, log, notify, info, persist, onEvent, modes, get allowBypass() { return bypassOn(); } };
   const pollEvents = (t: Term, o?: Lazy) => agentOf(t).poll(t, core, o);
   const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault, enterCheckMs });
 
@@ -214,6 +224,7 @@ export function createTerminals(o: TerminalsOpts) {
       try { fs.unlinkSync(path.join(dataDir, t.id + ".browser.key.json")); } catch {}      // its live-browser key goes with it (written again at the next start or re-attach)
       t.browserRestart = false; if (o.browserForget) { try { o.browserForget(t.id); } catch {} }
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
+      if (t.source === "login" && t.killed) log("terminal " + t.id + ": the sign-in for " + t.account + " was stopped before it finished");
       if (t.source === "login" && !t.killed) setTimeout(() => loginDone(t), 0);
     } });
 
@@ -234,11 +245,16 @@ export function createTerminals(o: TerminalsOpts) {
     t.source = "ui"; t.signedInAt = Date.now(); t.needsLogin = false;
     t.name = String(ACC.label(t.account) || t.account || "chat").slice(0, 60);
     persist(); log("terminal " + t.id + " signed in: going on as a chat" + (start ? "" : " (not started)"));
+    if (start) refreshModels(t.account);      // not at engine start: nothing is read then
+    try { signedIn(t.account); } catch { /* a closed socket */ }
     if (!start) { notify(t, { type: "state", info: info(t) }); return true; }
     try { launch(t, { resume: false }); notify(t, { type: "state", info: info(t) }); } catch (e) { t.lastError = (e as Error).message; notify(t, { type: "exit", info: info(t) }); persist(); }
     return true;
   }
-  const loginDone = (t: Term) => { convertLogin(t, { start: true }); };
+  // The sign-in command ended and the folder holds no login a chat can go on with: one line, so a sign-in that came to nothing can be told from one never tried.
+  const loginDone = (t: Term) => {
+    if (!convertLogin(t, { start: true }) && !stopped && T.get(t.id) === t && t.source === "login" && !t.p) log("terminal " + t.id + ": the sign-in for " + t.account + " ended without a login it can use (not signed in, or the same login as another account)");
+  };
   // A chat whose CLI showed "Not logged in" (the screen, or a turn that failed on its login) while the account's folder does hold a login: that is stale, not shown.
   const signedInNow = (account: string) => { try { return !!ACC.identity(account || ACC.defaultId(), envHome(), envOf()).signedIn; } catch { return false; } };
   if (runner.conpty) log("terminals: ConPTY " + (runner.conpty === "dll" ? "node-pty's conpty.dll" : "built into Windows") + " (" + os.release() + ", BYX_CONPTY=" + (envOf().BYX_CONPTY || "auto") + ")");
@@ -513,5 +529,5 @@ export function createTerminals(o: TerminalsOpts) {
   const { liveOwn, outside, takeOver, closeOutside } = glue;
   const { typeLine, waitReady, submit, blocked, known } = input;
   const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, settleInterrupted, setChanging, takeInterrupted } = status;
-  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, get allowBypass() { return bypassOn(); }, liveOwn, outside, takeOver, closeOutside, available, create, setModel, noteModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, settleInterrupted, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, noteWork, attach, waitReady, submit, blocked, known, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
+  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, /** fn(account): a sign-in terminal's account now holds a login */ setSignedIn: (fn: (account: string) => void) => { signedIn = typeof fn === "function" ? fn : () => {}; }, limits, modes, get allowBypass() { return bypassOn(); }, liveOwn, outside, takeOver, closeOutside, available, create, setModel, noteModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, settleInterrupted, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, noteWork, attach, waitReady, submit, blocked, known, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
 }

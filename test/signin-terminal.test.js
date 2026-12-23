@@ -13,7 +13,7 @@ function mk(t, env = {}, extra = {}) {
   const dir = tmp(), cwd = tmp(), spawned = [];
   const pty = { spawn(file, args, opts) { const h = { file, args, opts, written: [] }; h.p = { pid: 9000 + spawned.length, onData: (cb) => (h.data = cb), onExit: (cb) => (h.exit = cb), resize() {}, kill() { if (h.exit) h.exit({ exitCode: 0 }); }, write: (d) => h.written.push(d) }; spawned.push(h); return h.p; } };
   const m = createTerminals({ pty, screen: () => ({ write() {}, resize() {}, dispose() {}, lines: () => ["Paste code here if prompted >"] }), claudeBin: "C:\\fake\\claude.exe", codexBin: "C:\\fake\\codex.cmd", copilotBin: "C:\\fake\\copilot.cmd",
-    dataDir: path.join(dir, "terms"), hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", pollMs: 1000000, env: { PATH: "x", USERPROFILE: dir, HOME: dir, ...env }, log() {}, sharedArgs: () => ["--shared-flag"], ...extra });
+    dataDir: path.join(dir, "terms"), hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", pollMs: 1000000, env: { PATH: "x", USERPROFILE: dir, HOME: dir, ...env }, log() {}, sharedArgs: () => ["--shared-flag"], refreshModels() {}, ...extra });
   t.after(() => { m.stop(); fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true }); });
   return { m, dir, cwd, spawned };
 }
@@ -100,6 +100,50 @@ test("a sign-in that did not finish, the same login as another account, or a sto
   const c = thr.m.create({ cwd: thr.cwd, name: "s", account: "default", login: true });
   thr.spawned[0].exit({ exitCode: 0 }); await tick();
   assert.equal(thr.spawned.length, 1); assert.equal(thr.m.info(c).source, "login");
+});
+
+test("a clean login reads the account's model list again and tells the host; a failed or stopped sign-in leaves one log line and no more", async (t) => {
+  ACC.configure(""); t.after(() => ACC.configure(""));
+  const lists = [], told = [], lines = [];
+  const ok = mk(t, {}, { loginReady: () => true, refreshModels: (a) => lists.push(a), log: (s) => lines.push(s) });
+  ok.m.setSignedIn((a) => told.push(a));
+  ok.m.create({ cwd: ok.cwd, name: "s", account: "default", login: true });
+  ok.spawned[0].exit({ exitCode: 0 }); await tick();
+  assert.deepEqual(lists, ["default"]); assert.deepEqual(told, ["default"]);
+  assert.equal(lines.filter((l) => /sign-in for default/.test(l)).length, 0, "a sign-in that worked is not reported as failed");
+  const noLines = [], noLists = [];
+  const no = mk(t, {}, { loginReady: () => false, refreshModels: (a) => noLists.push(a), log: (s) => noLines.push(s) });
+  const a = no.m.create({ cwd: no.cwd, name: "s", account: "default", login: true });
+  no.spawned[0].exit({ exitCode: 1 }); await tick();
+  assert.deepEqual(noLines.filter((l) => /sign-in/.test(l)), ["terminal " + a.id + ": the sign-in for default ended without a login it can use (not signed in, or the same login as another account)"]);
+  assert.deepEqual(noLists, [], "no login: nothing is read");
+  const stLines = [];
+  const st = mk(t, {}, { loginReady: () => true, log: (s) => stLines.push(s) });
+  const b = st.m.create({ cwd: st.cwd, name: "s", account: "default", login: true });
+  st.m.kill(b.id); await tick();
+  assert.deepEqual(stLines.filter((l) => /sign-in/.test(l)), ["terminal " + b.id + ": the sign-in for default was stopped before it finished"]);
+});
+
+test("Resume on an ended sign-in chat whose account has no usable login runs the sign-in again in the same chat", async (t) => {
+  ACC.configure(""); t.after(() => ACC.configure(""));
+  const { m, cwd, spawned } = mk(t, {}, { loginReady: () => false });
+  const a = m.create({ cwd, name: "Sign in: Claude", account: "default", login: true });
+  spawned[0].exit({ exitCode: 1 }); await tick();
+  m.resume(a.id);
+  assert.equal(spawned.length, 2); assert.deepEqual(spawned[1].args, ["auth", "login"]); assert.equal(m.list().length, 1, "the same chat, not another");
+  assert.equal(m.info(a).source, "login"); assert.equal(m.info(a).live, true);
+});
+
+test("a chat's first session start reads its account's model list again, once", (t) => {
+  ACC.configure(""); t.after(() => ACC.configure(""));
+  const lists = [];
+  const { m, cwd } = mk(t, {}, { refreshModels: (a) => lists.push(a) });
+  const a = m.create({ cwd, name: "chat", account: "default" });
+  const ev = (o) => fs.appendFileSync(a.eventsFile, JSON.stringify(o) + "\n");
+  ev({ hook_event_name: "SessionStart", t: Date.now() }); m._poll();
+  assert.deepEqual(lists, ["default"]);
+  ev({ hook_event_name: "SessionStart", t: Date.now() }); m._poll();
+  assert.deepEqual(lists, ["default"], "once per start");
 });
 
 test("the default check reads only which login each folder holds: a new login starts the chat, the same login as another account does not", async (t) => {
@@ -196,6 +240,21 @@ test("bridge: v2_term_create { signIn: true } starts a sign-in terminal on that 
   await assert.rejects(c.opCreate({ signIn: true, account: "prov" }), /no sign-in of its own/);
   assert.equal((await c.opCreate({ signIn: true })).type, "v2_term_created", "no account: the default one");
   assert.equal(made[made.length - 1].name, "Sign in: Claude");
+});
+
+test("bridge: Sign in on an account whose sign-in terminal is still running opens that one; an ended one does not count", async (t) => {
+  ACC.configure("work:Work:" + path.join(os.tmpdir(), "byx-signin-work")); t.after(() => ACC.configure(""));
+  const made = [], rows = [];
+  const terms = { create: (c) => { made.push(c); const r = { id: "t" + made.length, source: "login", live: true, account: c.account }; rows.push(r); return r; }, list: () => rows, remove() {} };
+  const { c } = bridge(t, { terms });
+  const first = await c.opCreate({ signIn: true, account: "work" }), again = await c.opCreate({ signIn: true, account: "work" });
+  assert.equal(made.length, 1, "one terminal"); assert.equal(again.type, "v2_term_created"); assert.equal(again.terminal.id, first.terminal.id);
+  await c.opCreate({ signIn: true });
+  assert.equal(made.length, 2, "another account has its own");
+  rows[0].live = false;
+  assert.equal((await c.opCreate({ signIn: true, account: "work" })).terminal.id, "t3", "the old one ended: a new sign-in");
+  rows[2].source = "ui";      // signed in and going on as a chat
+  assert.equal((await c.opCreate({ signIn: true, account: "work" })).terminal.id, "t4", "a chat on the account is not a sign-in");
 });
 
 test("protocol: signIn is a known boolean field of v2_term_create", () => {

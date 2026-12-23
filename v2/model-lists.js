@@ -2,7 +2,8 @@
 // The model list of each account: { account, source: "tool" | "settings" | "builtin", fetchedAt, defaults[], models[] }, a model being
 // { id, label, group, section: "current" | "older" | "deprecated", disabled?, why? }. bundled: true on a Codex list that is only what the program was built with (the full one could not
 // be read): it is shown, but a model it lacks is not gone or refused, and it never replaces a full list.
-// Read only when a client asks and the saved one is over a day old or the tool's version changed, or when Refresh is pressed. No timer, nothing at server start.
+// Read only when a client asks and the saved one is over a day old or the tool's version changed, when Refresh is pressed, or when the account has just signed in or started its
+// first chat and still has the built-in list (src/terminals/index.ts refreshModels). No timer, nothing at server start.
 // The last good list is saved owner-only in <data>/model-lists.json, keyed by account id plus a one-way hash of its login, so another login in the same folder starts clean.
 // An added provider has no login: its hash is of its settings (endpoint, model list address, models), so an edited one, or another one under the same id, starts clean too.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
@@ -33,6 +34,10 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
   const homeDir = () => home || require("../src/platform/index.ts").homeDir(env) || "";
   const settingsOf = (r) => JSON.stringify([(r.terminal || {}).baseUrl, ((providers && providers.list().find((p) => p.id === r.id)) || {}).modelsUrl, r.models, r.modelList]);
   const loginOf = (id) => { let key = ""; try { const r = accounts.get(id); key = r && r.kind === "api" ? settingsOf(r) : accounts.identity(id, homeDir(), env).key; } catch { /* unknown */ } return crypto.createHash("sha256").update(id + "|" + key).digest("hex").slice(0, 24); };
+  // a failed read holds back the next ones for RETRY, for the login it was read with only: a sign-in (or another login in the folder) is read at once
+  const fail = (id, login) => failed.set(id, { at: now(), login });
+  const heldBack = (id) => { const f = failed.get(id); return !!f && now() - f.at < RETRY && f.login === loginOf(id); };
+  const signedOut = (id) => { try { const r = accounts.get(id); return !!r && r.kind !== "api" && accounts.identity(id, homeDir(), env).signedIn === false; } catch { return false; } };
   const finder = (kind) => (find ? find(kind) : require("../src/terminals/agents/" + kind + ".ts")[{ claude: "findClaude", codex: "findCodex", copilot: "findCopilot" }[kind]](env));
   const versions = new Map();
   async function versionNow(kind) {
@@ -107,18 +112,20 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
     if (running.has(id)) return running.get(id);
     const kind = kindOf(accounts, id);
     const p = (async () => {
+      let login = "";
       try {
-        const ver = v !== undefined ? v : kind === "api" ? null : await versionNow(kind), login = loginOf(id);
+        const ver = v !== undefined ? v : kind === "api" ? null : await versionNow(kind); login = loginOf(id);
         const got = kind === "api" ? await readProvider(id) : await read(id, kind, ver);
         const good = saved[id] && saved[id].login === login && !saved[id].bundled;
-        if (got && got.bundled) failed.set(id, now()); else failed.delete(id);      // the full list is tried again after RETRY, not after a day
+        if (got && got.bundled) fail(id, login); else failed.delete(id);      // the full list is tried again after RETRY, not after a day
         if (got && got.bundled && good) return { ...peek(id), failed: true };
         if (got) {
           store(id, { login, version: ver, fetchedAt: now(), defaults: got.defaults, models: got.models, ...(got.asOf ? { asOf: got.asOf } : {}), ...(got.bundled ? { bundled: true } : {}) });
           const list = peek(id); try { onUpdate(list); } catch { /* a closed socket */ }
         }
       } catch {
-        failed.set(id, now()); log("model lists: could not read the " + kind + " list of " + id);      // no error text: it may hold a path or a login
+        fail(id, login || loginOf(id));
+        if (!signedOut(id)) log("model lists: could not read the " + kind + " list of " + id);      // no error text: it may hold a path or a login. Not signed in yet: nothing to report
         return { ...peek(id), failed: true };      // on this answer only
       } finally { running.delete(id); }
       return peek(id);
@@ -130,7 +137,7 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
   /** The answer at once; a stale list is read again behind it and sent through onUpdate. */
   function get(account) {
     const id = account || accounts.defaultId(), kind = kindOf(accounts, id), list = peek(id);
-    if (kind !== "api" && !running.has(id) && !(failed.has(id) && now() - failed.get(id) < RETRY)) {
+    if (kind !== "api" && !running.has(id) && !heldBack(id)) {
       pending = (async () => {
         const hit = saved[id] && saved[id].login === loginOf(id) ? saved[id] : null, v = await versionNow(kind);
         if (!hit || hit.bundled || now() - hit.fetchedAt > DAY || (v && hit.version !== v)) await refresh(id, v);
