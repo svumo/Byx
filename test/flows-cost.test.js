@@ -8,6 +8,16 @@ const { createRunner } = require("../v2/flows/runner");
 const { AGENT, ai } = require("./helpers/flows");
 const { waitFor, sleep } = require("./helpers/server");
 
+test("the price table: each model's own row, the long-prompt price of Haiku 5.5, and 1-hour cache writes at twice the input price", () => {
+  const cost = (model, usage) => { const m = createMeter({ kind: "key" }); m.add("a", usage, model); return Math.round(m.dollars() * 1e6) / 1e6; };
+  const million = { input_tokens: 1e6, output_tokens: 1e6, cache_creation_input_tokens: 1e6, cache_read_input_tokens: 1e6 };
+  for (const [model, want] of [["claude-fable-5-2", 58.2], ["claude-fable-5-1", 72.75], ["claude-fable-5", 73.5], ["claude-opus-5-5", 29.2], ["claude-opus-4-8", 36.75], ["claude-opus-4-1", 110.25],
+    ["claude-sonnet-5-5", 14.6], ["claude-sonnet-5", 14.7], ["claude-sonnet-4-6", 22.05], ["claude-haiku-4-5", 7.35]]) assert.equal(cost(model, million), want, model);
+  assert.equal(cost("claude-haiku-5-5", { input_tokens: 100000 }), 0.01);
+  assert.equal(cost("claude-haiku-5-5", { input_tokens: 1000, cache_read_input_tokens: 100000 }), 0.0055);
+  assert.equal(cost("claude-opus-5-6", { cache_creation_input_tokens: 1e6, cache_creation: { ephemeral_1h_input_tokens: 1e6 } }), 8);
+});
+
 test("the meter: a message counts once, cached tokens count, no price means no dollar figure", () => {
   const m = createMeter({ kind: "provider" });
   m.add("a", { input_tokens: 5, output_tokens: 1, cache_read_input_tokens: 100 }); m.add("a", { input_tokens: 5, output_tokens: 9, cache_read_input_tokens: 100 });

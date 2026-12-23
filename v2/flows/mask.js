@@ -4,7 +4,14 @@ const MASK = require("../../server/credential-mask");
 
 function maskSecret(name, value) {
   const b = Buffer.from(String(value));
-  for (const form of [String(value), b.toString("base64").replace(/=+$/, ""), b.toString("base64url"), encodeURIComponent(value)]) MASK.add(name, form);
+  const forms = [String(value), b.toString("base64").replace(/=+$/, ""), b.toString("base64url"), encodeURIComponent(value)];
+  // Base64 of text around the key (a base64 of the key file): the key can start at any of three places in a group of four characters. Each time, the characters
+  // made of the key's bytes alone are the same whatever stands around it.
+  for (let at = 0; at < 3; at++) {
+    const middle = Buffer.concat([Buffer.alloc(at), b]).toString("base64").slice(Math.ceil((at * 8) / 6), Math.floor(((at + b.length) * 8) / 6));
+    forms.push(middle, middle.replace(/\+/g, "-").replace(/\//g, "_"));
+  }
+  for (const form of forms) MASK.add(name, form);
 }
 
 module.exports = { maskSecret };

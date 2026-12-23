@@ -4,7 +4,7 @@
 // the permission behaviour is the real one, but nothing is isolated, so the test of what a step's command can see says NOT CHECKED there.
 const test = require("node:test");
 const assert = require("node:assert");
-const fs = require("fs"), path = require("path"), os = require("os"), crypto = require("crypto");
+const fs = require("fs"), path = require("path"), os = require("os"), crypto = require("crypto"), cp = require("child_process");
 const STEP = require("../v2/flows/claude-step");
 const { openGate, createRunner } = require("../v2/flows/runner");
 const { createStore } = require("../v2/flows/store");
@@ -30,14 +30,14 @@ test.before(async () => {
 test.after(() => { if (shim) fs.rmSync(shim, { recursive: true, force: true }); });
 
 function sandbox(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "byx-step-"));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "byx-step-")));      // the temp folder is a link on macOS
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, "proj"), home = path.join(root, "home"), config = path.join(root, "config");
   for (const d of [cwd, home, config]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(cwd, "CLAUDE.md"), "Project rule MARKER-8731: always answer in one line.\n");
   const env = { ...process.env, BYX_CLAUDE_BIN: bin, HOME: home, USERPROFILE: home };
   if (shim) env.PATH = shim + path.delimiter + env.PATH;
-  return { root, cwd, config, env };
+  return { root, cwd, home, config, env };
 }
 async function server(t, reply) { const s = await messagesServer(reply); t.after(() => s.close()); return s; }
 /** A stand-in that asks for these tool calls one after another, then says done. */
@@ -46,11 +46,11 @@ const calls = (...uses) => (body) => {
   return done < uses.length ? { type: "tool_use", id: "toolu_" + (done + 1), name: uses[done][0], input: uses[done][1] } : { type: "text", text: "done" };
 };
 
-async function step(box, url, { prompt = "go", mode = "default", resume = false, sessionId = crypto.randomUUID(), gate = null, budgetUsd = 50 } = {}) {
+async function step(box, url, { tree = null, prompt = "go", mode = "default", resume = false, sessionId = crypto.randomUUID(), gate = null, budgetUsd = 50 } = {}) {
   STEP.cleanConfig(box.config, resume ? sessionId : null);
   const env = STEP.stepEnv({ base: box.env, configDir: box.config, apiKey: KEY, baseUrl: url });
   const events = [];
-  const proc = STEP.startStep({ bin, cwd: box.cwd, env, args: STEP.stepArgs({ sessionId, resume, mode, budgetUsd, mcpConfig: gate && gate.mcpConfig, rulesFile: STEP.projectRules(box.cwd, box.config) }), prompt, onEvent: (e) => events.push(e) });
+  const proc = STEP.startStep({ bin, cwd: box.cwd, tree, env, args: STEP.stepArgs({ sessionId, resume, mode, budgetUsd, mcpConfig: gate && gate.mcpConfig, rulesFile: STEP.projectRules(box.cwd, box.config) }), prompt, onEvent: (e) => events.push(e) });
   const timer = setTimeout(() => proc.stop(), 90000);
   const end = await proc.done; clearTimeout(timer);
   return { ...end, events, sessionId, init: events.find((e) => e.type === "system" && e.subtype === "init") };
@@ -76,7 +76,9 @@ test("hostile project settings and settings planted in the config folder do noth
   assert.equal(first.code, 0, first.stderr + JSON.stringify(first.result));
   assert.ok(!fs.existsSync(mark), "no hook ran");
   assert.ok(!fs.existsSync(path.join(box.cwd, "approved.txt")), "nothing approved the command by itself");
-  assert.deepEqual(["package.json", ".env", "node_modules"].filter((n) => fs.existsSync(path.join(box.cwd, n))), [], "no empty stand-ins are left in the project");
+  // this is a folder of the person's, not a worktree: what Claude Code left (Linux) is named, not removed
+  if (process.platform === "linux") assert.ok(first.left.includes(".env") && first.left.every((n) => fs.statSync(path.join(box.cwd, n)).size === 0), String(first.left));
+  else assert.deepEqual(first.left, []);
   assert.equal(gate.asked.length, 1, "the person was asked");
   assert.ok(!fs.existsSync(path.join(box.config, "settings.json")), "the config folder was emptied");
   assert.equal(good.messages()[0].headers["x-api-key"], KEY);
@@ -84,6 +86,24 @@ test("hostile project settings and settings planted in the config folder do noth
   const second = await step(box, good.url, { resume: true, sessionId: first.sessionId, gate });
   assert.equal(second.code, 0, "the same session resumes after the folder is emptied: " + second.stderr);
   assert.deepEqual(bad.got.map((x) => x.url), [], "the hostile server received nothing");
+});
+
+test("in a worktree Byx made, the stand-ins stay out of git while the step runs and go after it; files the step wrote stay", { skip: skip || (process.platform !== "linux" && "stand-ins are made on Linux only") }, async (t) => {
+  const box = sandbox(t), main = path.join(box.root, "main");
+  const git = (cwd, ...a) => cp.execFileSync("git", ["-c", "user.name=t", "-c", "user.email=you@example.com", ...a], { cwd, encoding: "utf8", stdio: "pipe" });
+  fs.mkdirSync(main); git(main, "init", "-q"); git(main, "commit", "-qm", "one", "--allow-empty");
+  const exclude = () => fs.readFileSync(path.join(main, ".git", "info", "exclude"), "utf8"), before = exclude();
+  fs.rmSync(box.cwd, { recursive: true }); git(main, "worktree", "add", "-q", "-b", "x", box.cwd);
+  fs.mkdirSync(path.join(box.home, ".config", "git"), { recursive: true }); fs.writeFileSync(path.join(box.home, ".config", "git", "ignore"), "theirs.log\n");
+  delete box.env.XDG_CONFIG_HOME;
+  const api = await server(t, calls(["Write", { file_path: path.join(box.cwd, ".env.local"), content: "" }], ["Bash", { command: "echo x > theirs.log; git status --porcelain -uall > ../status.txt", description: "x" }]));
+  const end = await step(box, api.url, { tree: box.cwd, mode: "bypassPermissions", gate: gateFor(t, () => true) });
+  assert.equal(end.code, 0, end.stderr);
+  const during = fs.readFileSync(path.join(box.root, "status.txt"), "utf8");
+  for (const name of [".env\n", "yarn.lock", "package.json", "theirs.log"]) assert.ok(!during.includes(name), name + " in " + during);
+  assert.ok(!fs.existsSync(path.join(box.cwd, ".env")) && !fs.existsSync(path.join(box.cwd, "yarn.lock")), "removed after the step");
+  assert.ok(fs.existsSync(path.join(box.cwd, ".env.local")), "the step wrote this one");
+  assert.equal(exclude(), before, "nothing is written into the repository");
 });
 
 const WRITE = (box) => ["Write", { file_path: path.join(box.cwd, "made.txt"), content: "x" }];
@@ -136,19 +156,20 @@ test("through the runner: the figures are claude's own, over a resume too, and t
   const rows = { prov: { id: "prov", label: "Prov", kind: "api", terminal: { baseUrl: "https://api.example.com/", getKey: () => "provider-key-123456", models: { haiku: "m", sonnet: "m", opus: "m" } } } };
   const keys = createKeys({ file: path.join(box.root, "data", "flow-keys.json") });
   const key = "key:" + keys.add({ label: "k", key: KEY }).id;
+  // Haiku 4.5: every Claude Code that Workflows run on prices it the same.
   // the key's endpoint is Anthropic's; for this test only, the environment of the step is pointed at the stand-in
   const own = STEP.stepEnv;
   STEP.stepEnv = (o) => ({ ...own(o), ANTHROPIC_BASE_URL: api.url });
   const runner = createRunner({ store, keys, accounts: { get: (id) => rows[id] || null }, env: box.env, worktreeRoot: path.join(box.root, "wt") });
   t.after(async () => { STEP.stepEnv = own; runner.stopAll(); await sleep(200); });
-  const step1 = { kind: "ai", account: key, model: "claude-sonnet-5-6", prompt: "go" };
-  store.defs.put({ id: "d-test000001", createdAt: 1, ...TEMPLATE.cleanDef({ name: "T", project: box.cwd, worktree: false, steps: [step1, { kind: "check", command: "node -e \"process.exit(require('fs').existsSync('second')?0:(require('fs').writeFileSync('second',''),1))\"" }], limitUsd: 1.5 }) });
+  const step1 = { kind: "ai", account: key, model: "claude-haiku-4-5", prompt: "go" };
+  store.defs.put({ id: "d-test000001", createdAt: 1, ...TEMPLATE.cleanDef({ name: "T", project: box.cwd, worktree: false, steps: [step1, { kind: "check", command: "node -e \"process.exit(require('fs').existsSync('second')?0:(require('fs').writeFileSync('second',''),1))\"" }], limitUsd: 0.75 }) });
   const run = await runner.start({ defId: "d-test000001" });
   const at = async (ok) => (await waitFor(() => { const r = store.runs.get(run.id); return r && ok(r) ? r : null; }, 90000)) || assert.fail(JSON.stringify(store.runs.get(run.id)));
   const first = await at((r) => r.state === "waiting" || r.state === "failed");
   assert.equal(first.wait && first.wait.kind, "check", first.error);
-  assert.ok(Math.abs(first.spentUsd - 1.002) < 0.01, "a 100,000-token answer is $1.002, not " + first.spentUsd);
+  assert.ok(Math.abs(first.spentUsd - 0.501) < 0.01, "a 100,000-token answer is $0.501, not " + first.spentUsd);
   runner.sendBack(run.id, first.wait.ask);
   const second = await at((r) => r.state !== "running" && r.wait && r.wait.ask !== first.wait.ask);
-  assert.ok(Math.abs(second.spentUsd - 2.004) < 0.01, "the resumed step adds its own $1.002, not " + second.spentUsd);
+  assert.ok(Math.abs(second.spentUsd - 1.002) < 0.01, "the resumed step adds its own $0.501, not " + second.spentUsd);
 });

@@ -43,7 +43,7 @@ function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null
   }
 
   const OPS = {
-    enable(b, who) { store.settings.set({ enabled: b.on === true }); if (b.on === true) seed(); else runner.stopAll(); audit(who, "Workflows turned " + (b.on === true ? "on" : "off")); },
+    enable(b, who) { store.settings.set({ enabled: b.on === true }); if (b.on === true) seed(); else runner.stopAll({ quitting: false }); audit(who, "Workflows turned " + (b.on === true ? "on" : "off")); },
     save(b, who) {
       mustBeOn();
       const def = TEMPLATE.cleanDef(b.def), old = b.def && b.def.id ? store.defs.get(b.def.id) : null;
@@ -93,7 +93,7 @@ function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null
     if (runner.busy(r.id) || r.state === "running" || r.state === "waiting") throw bad("stop the run first");
     return r;
   }
-  async function lookAt(r) { try { return await WORKTREE.changes(r.tree || r.cwd); } catch (e) { throw bad("could not look at the worktree, so nothing was removed: " + String(e.stderr || e.message).trim().slice(0, 200)); } }
+  async function lookAt(r) { if (!fs.existsSync(r.tree || r.cwd)) return { changes: [], more: 0, sig: "gone", gone: true }; try { return await WORKTREE.changes(r.tree || r.cwd); } catch (e) { throw bad("could not look at the worktree, so nothing was removed: " + String(e.stderr || e.message).trim().slice(0, 200)); } }
 
   const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => {
     const known = e && ["bad_request", "bad_json", "too_large"].includes(e.code);

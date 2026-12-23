@@ -109,4 +109,4 @@ _Avoid_: current model, active model
 - **Workflow**: an ordered list of steps a person starts by hand, on an API key. In the code: a flow (`v2/flows/`).
 - **Run**: one start of a workflow: running, waiting, interrupted, done, failed or stopped.
 - **Step**: an AI step, Your approval, or a Check.
-- **Workflow key**: a Claude API key only workflows use. Not an account: chats never see it.
+- **Workflow key**: a Claude API key only workflows use. Not an account: a chat cannot pick it.

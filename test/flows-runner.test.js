@@ -19,7 +19,7 @@ function setup(t, over = {}) {
   const rows = { prov: { id: "prov", label: "Prov", kind: "api", terminal: { baseUrl: "https://api.example.com/", getKey: () => "provider-key-123456", models: { haiku: "m", sonnet: "m", opus: "m" } } } };
   const deps = { store, keys, accounts: { get: (id) => rows[id] || null }, lookup: async () => [{ address: "93.184.216.34", family: 4 }], worktreeRoot: path.join(root, "wt"), env, ...over };
   const runner = createRunner(deps);
-  t.after(async () => { runner.stopAll(); await sleep(100); fs.rmSync(root, { recursive: true, force: true }); });
+  t.after(async () => { runner.stopAll(); await sleep(100); fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); });
   const starts = () => { try { return fs.readFileSync(env.FLOW_AGENT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
   const start = (steps, extra = {}) => { const def = store.defs.put({ id: "d-test000001", createdAt: 1, ...TEMPLATE.cleanDef({ name: "T", project, worktree: false, steps, ...extra }) }); return runner.start({ defId: def.id }); };
   const until = async (id, ok) => (await waitFor(() => { const r = store.runs.get(id); return r && ok(r) ? r : null; }, 15000)) || assert.fail("never: " + JSON.stringify(store.runs.get(id)));

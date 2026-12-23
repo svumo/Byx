@@ -169,10 +169,11 @@ You should not need these. Byx sets some itself, and others exist for the test s
 
 Settings > Workflows. Off by default. Turn it on, add a Claude API key (pasted, or a Library > Credentials reference read at each step) and press Test. Test shows that the key is accepted, not that it has credit. A sidebar entry then lists your workflows and runs.
 
-- Steps: **AI step** (account, model, prompt, permissions), **Your approval**, **Check** (a command; it passes when it ends without an error, and cannot start `claude`, `codex` or `copilot` itself).
+- Steps: **AI step** (account, model, prompt, permissions), **Your approval**, **Check** (a command; it passes when it ends without an error, and the usual ways of starting `claude`, `codex` or `copilot` from it are refused). A Check does not get `GH_TOKEN`, `GITHUB_TOKEN` or `OPENAI_API_KEY`, so `gh` and tools that need those are signed out in it.
 - Permissions of an AI step: **Ask me** asks before changes and commands; **Edit files without asking** lets it edit inside the run's folder; **Plan only** takes the write tools and commands away; **Bypass** (only where chats may use it) asks nothing.
 - A run that has ended can be deleted. Remove its worktree first.
 - Each run has a limit (5 US dollars by default). For a custom provider, type its prices to get a dollar limit; without them the cost shows as unknown and a token limit applies (2,000,000 by default).
 - A run works in its own git worktree and branch unless you turn that off. Nothing is merged or pushed.
 - One switch per computer. In Byx Desktop, a Linked Server's own pages are separate.
 - On Linux, install bubblewrap (`sudo apt-get install bubblewrap`) first.
+- On Linux, Claude Code makes empty files such as `.env`, `.npmrc` or `yarn.lock` in the folder a step runs in. In a run's own worktree they are kept out of the step's git and removed after it. In your own folder they stay, and the run page names them.

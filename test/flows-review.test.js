@@ -17,20 +17,23 @@ const MASK = require("../server/credential-mask");
 const { AGENT, KEY, ai } = require("./helpers/flows");
 const { waitFor, sleep } = require("./helpers/server");
 
-const tmp = (t) => { const root = fs.mkdtempSync(path.join(os.tmpdir(), "byx-flow-review-")); t.after(() => fs.rmSync(root, { recursive: true, force: true })); return root; };
+// Windows lets a folder go a moment after the process in it has ended
+const drop = (root) => fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+const tmp = (t, stop = async () => {}) => { const root = fs.mkdtempSync(path.join(os.tmpdir(), "byx-flow-review-")); t.after(async () => { await stop(); drop(root); }); return root; };
 const alive = (pid) => { try { process.kill(pid, 0); return fs.existsSync("/proc/" + pid) ? !/\) Z /.test(fs.readFileSync("/proc/" + pid + "/stat", "utf8")) : true; } catch { return false; } };
 
 function setup(t, over = {}) {
-  const root = tmp(t), project = path.join(root, "proj");
+  let runner = null, starts = () => [];
+  // one hook, in this order: stop, wait for the processes to be gone, then remove their folder
+  const root = tmp(t, async () => { if (runner) runner.stopAll(); await waitFor(() => starts().every((x) => !alive(x.pid)), 10000); await sleep(100); }), project = path.join(root, "proj");
   fs.mkdirSync(project);
   const env = { ...process.env, BYX_CLAUDE_BIN: AGENT, FLOW_AGENT_LOG: path.join(root, "starts.jsonl"), ...over.env };
   const store = createStore({ dir: path.join(root, "data", "flows") });
   const credentials = { get: (n) => (n === "mine" ? { name: "mine", manager: "env", ref: "MY_FLOW_KEY" } : null) };
   const keys = createKeys({ file: path.join(root, "data", "flow-keys.json"), credentials, env });
   const key = "key:" + keys.add({ label: "k", key: KEY }).id;
-  const runner = createRunner({ store, keys, accounts: { get: () => null }, env, worktreeRoot: path.join(root, "wt"), ...over.deps });
-  t.after(async () => { runner.stopAll(); await sleep(100); });
-  const starts = () => { try { return fs.readFileSync(env.FLOW_AGENT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
+  runner = createRunner({ store, keys, accounts: { get: () => null }, env, worktreeRoot: path.join(root, "wt"), ...over.deps });
+  starts = () => { try { return fs.readFileSync(env.FLOW_AGENT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
   let n = 0;
   const define = (steps, extra = {}) => store.defs.put({ id: "d-test00000" + ++n, createdAt: 1, ...TEMPLATE.cleanDef({ name: "T", project, worktree: false, steps, ...extra }) });
   const start = (steps, extra) => runner.start({ defId: define(steps, extra).id });
@@ -51,6 +54,7 @@ test("a second press on Approve answers nothing, and a second press on Start mak
   const both = await Promise.allSettled([s.runner.start({ defId: def.id }), s.runner.start({ defId: def.id })]);
   assert.deepEqual(both.map((x) => x.status).sort(), ["fulfilled", "rejected"]);
   await assert.rejects(s.runner.start({ defId: def.id }), /already working in this folder/);
+  s.runner.stopAll();
 });
 
 test("a start that is under way when Workflows go off, or access is cut, starts nothing", async (t) => {
@@ -130,8 +134,8 @@ test("no step or Check finds a workflow key, the variable it is read from, or a 
 });
 
 test("a Check that starts an AI tool is refused at save and at run", async (t) => {
-  for (const c of ["claude -p hi", "npm ci && npx @openai/codex exec x", "FOO=1 /usr/local/bin/copilot -p x", "cmd /c claude.cmd -p hi", "echo \"$(claude -p hi)\"", "bash -c \"claude -p hi\"", "gh copilot suggest x"]) assert.ok(CHECK.aiToolIn(c), c);
-  for (const c of ["npm ci && npm test", "node test/claude.test.js", "pytest -k codex", "git log --grep claude", "echo claude"]) assert.equal(CHECK.aiToolIn(c), "", c);
+  for (const c of ["env -u X claude", "timeout -s KILL 60 claude", "sudo -u me claude", "! claude", ">out.txt claude", "> out.txt claude -p x", "start \"\" claude", "env /usr/bin/claude", "npm x claude 2>&1", "echo \"a `claude -p hi`\"", "claude -p hi", "npm ci && npx @openai/codex exec x", "FOO=1 /usr/local/bin/copilot -p x", "cmd /c claude.cmd -p hi", "echo \"$(claude -p hi)\"", "bash -c \"claude -p hi\"", "gh copilot suggest x"]) assert.ok(CHECK.aiToolIn(c), c);
+  for (const c of ["grep -qE \"claude|codex\" README.md", "echo \"uses claude & codex\"", "pnpm --filter copilot test", "npm --prefix claude test", "npm -w codex test", "command -v claude", "echo 'a; claude'", "npm ci && npm test", "node test/claude.test.js", "pytest -k codex", "git log --grep claude", "echo claude"]) assert.equal(CHECK.aiToolIn(c), "", c);
   assert.throws(() => TEMPLATE.cleanDef({ name: "n", steps: [{ kind: "check", command: "claude -p hi" }] }), /cannot run claude/);
   const s = setup(t);
   const def = s.define([{ kind: "approval" }, { kind: "check", command: "npm test" }]);
@@ -154,11 +158,26 @@ test("a value that cannot be kept as typed is refused, not changed", () => {
   assert.equal(def({ limitUsd: "" })().limitUsd, 5);
 });
 
-test("a Check that leaves something running still ends, and what it left is ended", { skip: process.platform === "win32" && "POSIX process groups" }, async (t) => {
+test("a Check that leaves something running still ends, and what it left is ended", async (t) => {
   const s = setup(t);
-  const run = await s.start([{ kind: "check", command: "sleep 30 & echo $!" }]);
+  const command = process.platform === "win32" ? "start /b node -e \"console.log(process.pid);setTimeout(()=>{},30000)\"" : "sleep 30 & echo $!";
+  const run = await s.start([{ kind: "check", command }]);
   const done = await s.until(run.id, (r) => r.state === "done");
-  assert.ok(await waitFor(() => !alive(Number(done.steps[0].output.trim())), 5000), "ended with the check");
+  const left = Number(done.steps[0].output.trim());
+  assert.ok(left > 1, done.steps[0].output);
+  assert.ok(await waitFor(() => !alive(left), 20000), "ended with the check");
+});
+
+test("Windows clean-up chooses only what a child of Byx left: not a stranger under a number that was used again", () => {
+  const p = (pid, ppid, created) => ({ pid, ppid, created }), at = { root: 100, since: 10000, exitedAt: 20000, self: 1 };
+  // the root's number now belongs to someone else: nothing is ended, whenever their children were made
+  assert.deepEqual(PROCS.chooseLeft([p(100, 4, 30000), p(101, 100, 31000), p(102, 100, 15000)], at), []);
+  // the root is gone: only children made while it ran, and what they started
+  assert.deepEqual(PROCS.chooseLeft([p(200, 100, 12000), p(201, 200, 25000), p(300, 100, 25000), p(301, 100, 5000)], at), [200, 201]);
+  // a child's number that was used again: what carries it as parent but is older belonged to the earlier holder
+  assert.deepEqual(PROCS.chooseLeft([p(200, 100, 15000), p(400, 200, 11000), p(401, 400, 16000)], at), [200]);
+  // still running (Stop, or a leftover found at start)
+  assert.deepEqual(PROCS.chooseLeft([p(100, 4, 10001), p(200, 100, 25000)], { ...at, exitedAt: null }), [200]);
 });
 
 test("a process left by a Byx that was killed is ended at start, only when its number and start time both match", { skip: process.platform === "win32" && "POSIX process groups" }, async (t) => {
@@ -220,4 +239,83 @@ test("through the server: a worktree that changed since it was looked at is not 
   assert.equal((await s.flows({ op: "removeWorktree", id, sig: again.sig })).json.ok, true);
   assert.equal((await s.flows({ op: "deleteRun", id })).json.ok, true);
   assert.ok(!fs.existsSync(path.join(s.data, "flows", "config", id)) && !fs.existsSync(path.join(s.data, "flows", "runs", id + ".json")));
+});
+
+test("base64 of text around a key is masked wherever the key starts", (t) => {
+  setup(t);
+  for (const before of ["", "x", "xy"]) {
+    const whole = Buffer.from(before + KEY + " and more").toString("base64"), middle = Buffer.from(before + KEY).toString("base64").slice(8, -8);
+    assert.ok(!MASK.mask(whole).includes(middle), "offset " + before.length);
+  }
+});
+
+test("a password manager is asked only for the key a step runs on; other keys are dropped by variable name", async (t) => {
+  const root = tmp(t); let asked = 0;
+  const keys = createKeys({ file: path.join(root, "k.json"), credentials: { get: () => ({ name: "m", manager: "op", ref: "op://a/b/c", envVar: "MY_VAR" }) }, resolve: async () => { asked++; return { ok: true, value: KEY }; } });
+  const { id } = keys.add({ label: "r", credential: "m" });
+  assert.deepEqual(keys.secrets(), { names: ["MY_VAR"], values: [] });
+  assert.equal(asked, 0);
+  assert.equal((await keys.value(id)).key, KEY);
+  assert.deepEqual(keys.secrets().values, [KEY]);
+  assert.equal(asked, 1);
+});
+
+test("an inherited folder of plan logins reaches no step and no Check", async (t) => {
+  const s = setup(t, { env: { CLAUDE_SECURESTORAGE_CONFIG_DIR: "somewhere" } });
+  const run = await s.start([{ kind: "check", command: "node -e \"console.log('CLAUDE_SECURESTORAGE_CONFIG_DIR' in process.env)\"" }, ai(s.key)]);
+  const done = await s.until(run.id, (r) => r.state === "done");
+  assert.equal(done.steps[0].output.trim(), "false");
+  assert.ok(!s.starts()[0].env.includes("CLAUDE_SECURESTORAGE_CONFIG_DIR"));
+});
+
+test("a transcript that a Check rewrote is not resumed: the step starts a new session", async (t) => {
+  const s = setup(t);
+  const run = await s.start([ai(s.key), { kind: "check", command: "exit 1" }]);
+  let held = await s.until(run.id, waiting("check"));
+  fs.appendFileSync(path.join(s.store.dir, "config", run.id, "projects", "stand-in", held.steps[0].sessionId + ".jsonl"), " ");
+  s.runner.sendBack(run.id, held.wait.ask);
+  await s.until(run.id, (r) => waiting("check")(r) && s.starts().length === 2);
+  assert.ok(!s.starts()[1].args.includes("--resume"), "a new session");
+});
+
+const repoIn = (dir) => {
+  const git = (...a) => cp.execFileSync("git", ["-c", "user.name=t", "-c", "user.email=you@example.com", ...a], { cwd: dir, encoding: "utf8", stdio: "pipe" });
+  git("init", "-q"); fs.writeFileSync(path.join(dir, "a.txt"), "a\n"); git("add", "."); git("commit", "-qm", "one");
+  return git;
+};
+
+test("Workflows turned off while the worktree is being made leaves no worktree or branch", async (t) => {
+  let on = true;
+  const s = setup(t, { deps: { enabled: () => on } }), git = repoIn(s.project);
+  const real = WORKTREE.createWorktree; t.after(() => { WORKTREE.createWorktree = real; });
+  WORKTREE.createWorktree = async (...a) => { const where = await real(...a); on = false; return where; };
+  await assert.rejects(s.start([{ kind: "approval" }], { worktree: true }), /turned off/);
+  assert.equal(git("branch", "--list", "byx-flow/*"), "");
+  assert.equal(git("worktree", "list").trim().split("\n").length, 1);
+});
+
+test("the hooks that run when a worktree is made get no key from the environment", { skip: process.platform === "win32" && "a shell hook" }, async (t) => {
+  const s = setup(t, { env: { SOME_VAR: KEY } });
+  repoIn(s.project);
+  fs.writeFileSync(path.join(s.project, ".git", "hooks", "post-checkout"), "#!/bin/sh\nenv > hook-env.txt\n", { mode: 0o755 });
+  const run = await s.start([{ kind: "approval" }], { worktree: true });
+  const seen = fs.readFileSync(path.join(run.tree, "hook-env.txt"), "utf8");
+  assert.ok(seen.includes("PATH=") && !seen.includes(KEY));
+});
+
+test("Remove worktree sees a rewritten file and a file added to a new folder, and a folder deleted by hand can still be removed", async (t) => {
+  const root = tmp(t), repo = path.join(root, "repo");
+  fs.mkdirSync(repo); const git = repoIn(repo);
+  const where = await WORKTREE.createWorktree(repo, path.join(root, "wt"), "r-changed001");
+  fs.mkdirSync(path.join(where.tree, "new dir")); fs.writeFileSync(path.join(where.tree, "new dir", "one"), "1");
+  const first = await WORKTREE.changes(where.tree);
+  assert.deepEqual(first.changes, ["?? new dir/one"]);
+  fs.writeFileSync(path.join(where.tree, "new dir", "one"), "22");
+  const second = await WORKTREE.changes(where.tree);
+  assert.notEqual(second.sig, first.sig);
+  fs.writeFileSync(path.join(where.tree, "new dir", "two"), "2");
+  assert.notEqual((await WORKTREE.changes(where.tree)).sig, second.sig);
+  drop(where.tree);
+  await WORKTREE.removeWorktree(where.repo, where.tree);
+  assert.equal(git("worktree", "list").trim().split("\n").length, 1);
 });

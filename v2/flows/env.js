@@ -20,4 +20,10 @@ function dropLocalProxy(env) {
   return env;
 }
 
-module.exports = { dropKeys, dropLocalProxy };
+/** An inherited folder that says where a plan login is kept: no step and no Check gets it. */
+function dropLoginDirs(env) {
+  for (const k of Object.keys(env)) if (/^CLAUDE_SECURESTORAGE_CONFIG_DIR$/i.test(k)) delete env[k];
+  return env;
+}
+
+module.exports = { dropKeys, dropLocalProxy, dropLoginDirs };

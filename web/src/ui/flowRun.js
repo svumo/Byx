@@ -64,7 +64,8 @@ export function createRunView({ act, say, arms }) {
   async function removeWorktree() {
     const r = await postJson(URL_, { op: "worktreeChanges", id: run.id });
     if (!r || !r.ok) return say((r && r.error) || "That did not work.");
-    const text = r.changes.length ? "These files are not committed or are ignored by git, and will be lost: " + r.changes.join(", ") + (r.more ? " and " + r.more + " more" : "")
+    const text = r.gone ? "The folder is already gone. The branch " + run.branch + " stays."
+      : r.changes.length ? "These files are not committed or are ignored by git, and will be lost: " + r.changes.join(", ") + (r.more ? " and " + r.more + " more" : "")
       : "Nothing uncommitted or ignored is in it. The branch " + run.branch + " stays.";
     if (await confirmDialog({ title: "Remove the worktree?", text, confirm: "Remove", warn: true })) act({ op: "removeWorktree", id: run.id, sig: r.sig });
   }
@@ -84,6 +85,7 @@ export function createRunView({ act, say, arms }) {
       ...text("off", !enabled, () => h("p", { class: "flw-note" }, "Workflows are off, so this run cannot continue.")),
       ["where", run.cwd + run.removed, () => h("p", { class: "flw-where" }, "Folder: ", h("code", null, run.cwd), run.branch ? [" · branch ", h("code", null, run.branch), ". " + FROM_COMMIT_NOTE] : null, run.removed ? " (removed)" : null)],
       ...text("note", run.note, () => h("p", { class: "flw-note" }, run.note)),
+      ...text("left", (run.leftEmpty || []).join(", "), () => h("p", { class: "flw-note" }, "Claude Code left empty files in this folder: " + run.leftEmpty.join(", ") + ". Delete the ones you did not make.")),
       ...text("warn", run.steps.some((s) => s.mode === "bypassPermissions"), () => h("p", { class: "flw-warn" }, CONTAIN_NOTE)),
       ...(card ? [["ask", run.wait.ask, () => card]] : []),
       ["steps", "", () => steps],

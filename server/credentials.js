@@ -187,6 +187,21 @@ function resolveOne(entry, { env = process.env, run = cp.execFileSync, timeoutMs
   return { ok: true, value };
 }
 
+/** resolveOne without holding the server up while the manager's program answers: the program runs first, resolveOne then reads its answer or its error. */
+async function resolveOneAsync(entry, { env = process.env, timeoutMs = 10000 } = {}) {
+  const M = MANAGERS[entry && entry.manager];
+  let got = null;
+  if (M && M.read && entry.manager !== "env" && !(M.needs && !env[M.needs])) {
+    got = await new Promise((resolve) => {
+      const child = cp.execFile(M.bin, M.read(entry.ref), { env: scrubEnv(env), timeout: timeoutMs, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 20 },
+        (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+      if (child.stdin) child.stdin.end();
+    });
+  }
+  const run = () => { if (got.error) throw Object.assign(got.error, { stderr: got.stderr, status: got.error.code }); return got.stdout; };
+  return resolveOne(entry, { env, timeoutMs, run });
+}
+
 /**
  * The values a chat starts with: of the entries named (the ones that apply to it), those with "Load into the chat's environment" on. Each value is masked from now on.
  * -> { env: { VAR: value }, notes: ["Credential x was not loaded: why"], loaded: [{ name, envVar }] }. The log gets names and reasons only.
@@ -219,4 +234,4 @@ function chatNote(entries, names, { max = 12 } = {}) {
     + "\nUse values only inside commands (op run --, $(op read …) piped into the tool); never print a value, never write one to a file or into the chat.";
 }
 
-module.exports = { MANAGERS, MANAGER_IDS, validEntry, createCredentialStore, managerStatus, resolveOne, resolveForChat, chatNote, readCommand, NAME_RE };
+module.exports = { MANAGERS, MANAGER_IDS, validEntry, createCredentialStore, managerStatus, resolveOne, resolveOneAsync, resolveForChat, chatNote, readCommand, NAME_RE };

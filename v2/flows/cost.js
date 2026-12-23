@@ -2,21 +2,32 @@
 // What a step has used. While it runs: an estimate from the stream. When it ends: Claude Code's own final figures from the result line, which are totals for
 // the whole session, so what the session had before is taken off. A workflow key counts dollars; a provider with prices the person typed counts dollars from
 // those prices (never Claude Code's figure); a provider without counts tokens, and its cost is unknown.
-// The table below is Claude Code 2.1.357's list prices in US dollars per million tokens (read from its own cost figures for a known usage). It only drives the live
-// estimate of a key. A model that is not in it is priced high on purpose, so the limit is reached early rather than late.
+// The table below is Anthropic's pricing page as read on 2026-12-23, in US dollars per million tokens: input, output, 5-minute cache write, cache read. A 1-hour
+// cache write costs twice the input price. It only drives the live estimate of a key. A model that is not in it is priced high on purpose, so the limit is
+// reached early rather than late.
 const price = (input, output, cacheWrite = input * 1.25, cacheRead = input * 0.1) => ({ input, output, cacheWrite, cacheRead });
 const UNKNOWN = price(15, 75);
+// Haiku 5.5 has a second price for a prompt (cache reads and writes included) of more than 100,000 tokens
+const HAIKU_55 = { ...price(0.1, 0.5, 0.125, 0.01), over: 100000, long: price(0.5, 2.5, 0.625, 0.05) };
 const CLAUDE = [
-  [/fable-5-2/i, price(8, 40, 10, 0.2)], [/fable|mythos/i, price(10, 50)],
-  [/opus-5-6/i, price(4, 20, 5, 0.2)], [/opus-(5|4-[5-9])/i, price(5, 25)], [/opus/i, price(15, 75)],
-  [/sonnet-5-6/i, price(2, 10, 2.5, 0.1)], [/sonnet/i, price(3, 15)],
-  [/haiku-5-5/i, price(0.1, 0.5, 0.125, 0.01)], [/haiku/i, price(1, 5)],
+  [/fable-5-2/i, price(8, 40, 10, 0.2)], [/fable-5-1/i, price(10, 50, 12.5, 0.25)], [/fable|mythos/i, price(10, 50, 12.5, 1)],
+  [/opus-5-[56]/i, price(4, 20, 5, 0.2)], [/opus-(5|4-[5-9])/i, price(5, 25)], [/opus/i, price(15, 75)],
+  [/sonnet-5-[56]/i, price(2, 10, 2.5, 0.1)], [/sonnet-5/i, price(2, 10, 2.5, 0.2)], [/sonnet/i, price(3, 15)],
+  [/haiku-5-5/i, HAIKU_55], [/haiku/i, price(1, 5)],
 ];
-const claudePrice = (model) => (CLAUDE.find(([re]) => re.test(String(model || ""))) || [null, UNKNOWN])[1];
 const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
 const KINDS = ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
 const tokensOf = (u) => KINDS.reduce((a, k) => a + n(u && u[k]), 0);
-const dollarsOf = (u, p) => (n(u.input_tokens) * p.input + n(u.output_tokens) * p.output + n(u.cache_creation_input_tokens) * (p.cacheWrite ?? p.input) + n(u.cache_read_input_tokens) * (p.cacheRead ?? p.input)) / 1e6;
+const hourOf = (u) => n(u && u.cache_creation && u.cache_creation.ephemeral_1h_input_tokens);
+/** The price of one message: by its model, and for some by the size of its prompt. */
+function claudePrice(model, usage = {}) {
+  const p = (CLAUDE.find(([re]) => re.test(String(model || ""))) || [null, UNKNOWN])[1];
+  return p.over && n(usage.input_tokens) + n(usage.cache_creation_input_tokens) + n(usage.cache_read_input_tokens) > p.over ? p.long : p;
+}
+function dollarsOf(u, p) {
+  const written = n(u.cache_creation_input_tokens), hour = p.cacheWrite == null ? 0 : Math.min(hourOf(u), written);      // typed prices know no cache prices
+  return (n(u.input_tokens) * p.input + n(u.output_tokens) * p.output + (written - hour) * (p.cacheWrite ?? p.input) + hour * p.input * 2 + n(u.cache_read_input_tokens) * (p.cacheRead ?? p.input)) / 1e6;
+}
 
 /** Typed prices, or null when they are not both there. */
 function cleanPrice(p) {
@@ -33,6 +44,7 @@ function createMeter({ kind, price: typed = null }) {
       if (!usage) return;
       const at = id || String(byId.size), row = byId.get(at) || { usage: {}, model: "" };
       for (const k of KINDS) if (n(usage[k]) > n(row.usage[k])) row.usage[k] = usage[k];
+      if (hourOf(usage) > hourOf(row.usage)) row.usage.cache_creation = { ephemeral_1h_input_tokens: hourOf(usage) };
       if (model) row.model = model;
       byId.set(at, row);
     },
@@ -40,7 +52,7 @@ function createMeter({ kind, price: typed = null }) {
     /** dollars so far, or null when they cannot be known */
     dollars() {
       if (kind !== "key" && !typed) return null;
-      return rows().reduce((a, r) => a + dollarsOf(r.usage, kind === "key" ? claudePrice(r.model) : typed), 0);
+      return rows().reduce((a, r) => a + dollarsOf(r.usage, kind === "key" ? claudePrice(r.model, r.usage) : typed), 0);
     },
   };
 }

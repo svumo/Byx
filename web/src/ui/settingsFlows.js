@@ -28,7 +28,7 @@ export function createFlowsSettings({ onChanged = () => {} } = {}) {
     const add = () => send({ op: "addKey", label: label.value, ...(cred && cred.value ? { credential: cred.value } : { key: key.value }) }, "Key saved.");
     const test = async (k) => { say("Asking Anthropic…"); const r = await send({ op: "testKey", id: k.id }); if (r && r.ok) say(r.test.ok ? "Anthropic accepts this key. That does not show whether it has credit." : r.test.error, !r.test.ok); };
     return h("div", { class: "grp" }, h("h3", null, "API keys for workflows"),
-      h("p", { class: "d" }, "Claude API keys, used by workflows only. Chats never see them. Anthropic is called only when you press Test."),
+      h("p", { class: "d" }, "Claude API keys, used by workflows only. A chat cannot pick one, but a key you keep in an environment variable of this app is visible to chats like any other variable. Anthropic is called only when you press Test."),
       data.keys.length ? card(data.keys.map((k) => item(k.label, k.set ? (k.source === "credential" ? "From the credential " + k.credential : "Key set") : "Not set",
         h("div", { class: "flw-acts" }, button("Test", { onClick: () => test(k) }), armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => send({ op: "removeKey", id: k.id }, "Removed.") })))), { list: true }) : null,
       h("div", { class: "flw-form" }, label, key, cred, button("Add key", { variant: "primary", onClick: add })));

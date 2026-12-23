@@ -20,7 +20,7 @@ test("keys: views carry no value, the value is masked, a plan token is refused w
   assert.ok(!MASK.mask(KEY).includes(KEY));
   if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   const ref = keys.add({ label: "ref", credential: "mine" });
-  assert.match(keys.value(ref.id).why, /plan token/);
+  assert.match((await keys.value(ref.id)).why, /plan token/);
   assert.equal(calls.length, 0, "nothing is called until Test");
   assert.deepEqual(await keys.test(added.id), { ok: true });
   assert.deepEqual(calls, [["https://api.anthropic.com/v1/models", KEY]]);

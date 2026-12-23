@@ -33,7 +33,7 @@ function checkNow(ref, { keys, accounts }) {
 async function check(ref, deps) {
   const r = checkNow(ref, deps);
   if (!r.ok) return r;
-  if (r.kind === "key") { const v = deps.keys.value(r.keyId); return v.ok ? { ...r, key: v.key } : no(v.why); }
+  if (r.kind === "key") { const v = await deps.keys.value(r.keyId); return v.ok ? { ...r, key: v.key } : no(v.why); }
   const net = await NET.inspectHost(r.host, { allowLoopback: false, lookup: deps.lookup });
   if (net.reason) return no("Workflows cannot use that provider: " + net.reason + ".");
   maskSecret("flow-provider-" + r.row.id, r.key);

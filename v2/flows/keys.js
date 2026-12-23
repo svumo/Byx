@@ -15,7 +15,7 @@ const HOST = "api.anthropic.com";
 const KEY = /^[\x21-\x7e]{8,400}$/;
 const bad = (m) => Object.assign(new Error(m), { code: "bad_request" });
 
-function createKeys({ file, credentials = null, resolve = CRED.resolveOne, fetchFn = pinnedFetch, lookup = undefined, env = process.env, log = () => {} }) {
+function createKeys({ file, credentials = null, resolve = CRED.resolveOneAsync, fetchFn = pinnedFetch, lookup = undefined, env = process.env, log = () => {} }) {
   const rows = () => {
     try { const j = JSON.parse(fs.readFileSync(file, "utf8")); return Array.isArray(j.keys) ? j.keys : []; }
     catch (e) { if (e.code !== "ENOENT") log("flows: could not read the key file"); return []; }
@@ -23,32 +23,36 @@ function createKeys({ file, credentials = null, resolve = CRED.resolveOne, fetch
   const save = (list) => writeSecretFile(file, JSON.stringify({ keys: list }, null, 1));
   const view = (r) => ({ id: r.id, label: r.label, set: !!(r.key || r.credential), source: r.credential ? "credential" : "pasted", ...(r.credential ? { credential: r.credential } : {}) });
 
+  const seen = new Map();      // key id -> the value last read from a password manager, in this process's memory only
+
   /** The value of one key, read now and masked from now on. -> { ok, key } or { ok: false, why } (why never holds a value). */
-  function value(id) {
+  async function value(id) {
     const r = rows().find((x) => x.id === id);
     if (!r) return { ok: false, why: "That workflow key is not there any more." };
     let key = r.key || "";
     if (r.credential) {
       const entry = credentials && credentials.get(r.credential);
       if (!entry) return { ok: false, why: "The credential " + r.credential + " is not in the Library." };
-      const got = resolve(entry, { env });
+      const got = await resolve(entry, { env });
       if (!got.ok) return { ok: false, why: "The credential " + r.credential + " could not be read: " + got.why + "." };
       key = got.value.trim();
     }
     if (isPlanToken(key)) return { ok: false, why: PLAN_TOKEN };
     if (!KEY.test(key)) return { ok: false, why: "That value does not look like an API key." };
     maskSecret("flow-key-" + r.id, key);
+    if (r.credential) seen.set(r.id, key);
     return { ok: true, key };
   }
   for (const r of rows()) if (r.key) maskSecret("flow-key-" + r.id, r.key);      // pasted keys are hidden from the start, not from their first use
 
-  /** For the environments of steps and Checks: the variables a key is read from, and every key's value. */
+  /** For the environments of steps and Checks: the variables a key is read from (every key), and the values of pasted keys and of those read already. No
+   *  password manager is asked here. */
   function secrets() {
     const names = [], values = [];
     for (const r of rows()) {
       const entry = r.credential && credentials && credentials.get(r.credential);
       if (entry) { if (entry.manager === "env") names.push(entry.ref); if (entry.envVar) names.push(entry.envVar); }
-      const v = value(r.id); if (v.ok) values.push(v.key);
+      const known = r.key || seen.get(r.id); if (known) values.push(known);
     }
     return { names, values };
   }
@@ -77,7 +81,7 @@ function createKeys({ file, credentials = null, resolve = CRED.resolveOne, fetch
     remove(id) { const list = rows(), next = list.filter((x) => x.id !== id); if (next.length === list.length) throw bad("no such key"); save(next); },
     /** Ask Anthropic's model list with the key. It shows the key is accepted, not that there is credit left. Never throws. */
     async test(id) {
-      const v = value(id); if (!v.ok) return { ok: false, error: v.why };
+      const v = await value(id); if (!v.ok) return { ok: false, error: v.why };
       try {
         const net = await NET.inspectHost(HOST, { lookup }); if (net.reason) return { ok: false, error: "Could not reach Anthropic: " + net.reason + "." };
         const r = await fetchFn("https://" + HOST + "/v1/models", { headers: { Accept: "application/json", "User-Agent": "byx-console", "x-api-key": v.key, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(12000), pin: net.addresses });
