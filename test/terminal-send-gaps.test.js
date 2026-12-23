@@ -339,7 +339,7 @@ test("text typed by hand in the Terminal tab and not sent is not joined to a Cha
   S.h.box = ""; S.h.draw(); await sleep(60); assert.equal(S.m.blocked(S.term.id), ""); assert.equal(await send(S, "from the chat"), "ok"); assert.deepEqual(got, ["from the chat"]);
 });
 test("Claude Code's grey words in an empty box (real captures) are not typed text; typed text is", async (t) => {
-  const fx = (n) => fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", n + ".raw"), "utf8"), S = setup(t); await ready(S); S.term.screen.resize(100, 40);
+  const fx = (n) => fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", n + ".raw"), "utf8").split(/\r?\n/).join("\r\n"), S = setup(t); await ready(S); S.term.screen.resize(100, 40);
   for (const [name, why] of [["input-suggestion", ""], ["input-queued", ""], ["input-typed", "unsent"], ["input-typed-long", "unsent"]]) {
     S.h.screen = fx(name); S.h.draw(); await sleep(60); assert.ok(S.term.screen.lines().some((l) => /^\u276f [a-zP]/.test(l)), name + " shows words");
     assert.equal(/unsent text/.test(S.m.blocked(S.term.id)), !!why, name + ": " + S.m.blocked(S.term.id));
