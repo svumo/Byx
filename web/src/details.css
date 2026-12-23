@@ -86,6 +86,7 @@ dl.kv.kv--sub { padding-left: 10px; font-size: 12px; }
   .app--sheet .panel-x { display: inline-flex; flex: none; }
   .app--sheet .panel-tabs { overflow-x: auto; }
 }
+@media (max-width: 899px) { .app--sheet .panel { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100dvh); } }      /* above the on-screen keyboard, as the app is */
 /* touch sizes (spec 3): the tab list keeps the concept's look and each tab's hit area reaches 44 px (components.css .seg button::after); the move and close buttons are 44 px */
 @media (max-width: 899px) {
   .panel-tabs .ptab { height: 44px; min-height: 44px; font-size: 14px; }

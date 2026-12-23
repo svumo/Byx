@@ -1,0 +1,88 @@
+// The message box on a phone in a REAL headless Chrome (skipped when no Chrome or Edge is installed, or the console is not built): the hint is one line, a long
+// text stops at about four lines while the keyboard is up, and a hidden box keeps its height. The fake server serves the built public/v2; nothing live is touched.
+// Chrome has no on-screen keyboard here: the page's visual viewport is made shorter by hand.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), path = require("path"), cp = require("child_process"), os = require("os"), net = require("net");
+const { findBrowser } = require("../v2/livebrowser");
+const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");      // the fake server's live browser never touches the real ~/.byx/chrome-profiles
+const { connect } = require("../v2/cdp");
+
+const ROOT = path.join(__dirname, "..");
+const CHROME = findBrowser(), BUILT = fs.existsSync(path.join(ROOT, "public", "v2", "index.html"));
+const SKIP = !CHROME ? "no Chrome or Edge here" : !BUILT ? "the console is not built (npm run web:build)" : false;
+const SHOTS = process.env.BYX_COMPOSER_SHOTS;      // a folder: keep the screenshots there, to look at
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+
+let fake, browser, cdp, origin, profile;
+test.before(async () => {
+  if (SKIP) return;
+  const port = await free();
+  fake = cp.spawn(process.execPath, [path.join(ROOT, "test", "fixtures", "v2-term", "fake-server.js"), String(port)], { cwd: ROOT, env: { ...process.env, BYX_FAKE_PERM: "1", BYX_CHROME_DIR: TEST_CHROME_DIR }, stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((res, rej) => { let s = ""; fake.stdout.on("data", (d) => { s += d; if (s.includes("fake Byx on")) res(); }); fake.on("exit", (c) => rej(new Error("fake server exited " + c))); });
+  origin = "http://127.0.0.1:" + port;
+  profile = fs.mkdtempSync(path.join(os.tmpdir(), "byx-phone-composer-test-"));
+  browser = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--force-device-scale-factor=1", "about:blank"], { stdio: "ignore" });
+  let ws = null; for (let i = 0; i < 200 && !ws; i++) { await sleep(100); try { const l = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n"); if (l[1]) ws = "ws://127.0.0.1:" + l[0].trim() + l[1].trim(); } catch { /* not yet */ } }
+  if (!ws) throw new Error("Chrome did not start");
+  cdp = await connect(ws, { timeoutMs: 30000 });
+});
+test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
+
+
+const page = async (id, w, h, mobile, fn) => {
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 });
+  const ev = async (expression) => { const r = await S("Runtime.evaluate", { expression, returnByValue: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
+  try {
+    for (const d of ["Page", "Runtime"]) await S(d + ".enable");
+    await S("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile });
+    await S("Page.navigate", { url: origin + "/v2/#/sessions/" + id });
+    let up = false; for (let i = 0; i < 100 && !up; i++) { await sleep(100); up = await ev("!!document.querySelector('.tchat .composer .ta')"); }
+    assert.ok(up, id + ": the message box is there"); await sleep(600);
+    return await fn(ev, async (name) => { if (SHOTS) fs.writeFileSync(path.join(SHOTS, name + ".png"), Buffer.from((await S("Page.captureScreenshot", { format: "png" })).data, "base64")); });
+  } finally { await cdp.send("Target.closeTarget", { targetId }); }
+};
+const BOX = "(() => { const t = document.querySelector('.tchat .composer .ta'), c = document.createElement('canvas').getContext('2d'), s = getComputedStyle(t); c.font = s.font; return { h: t.offsetHeight, hint: t.placeholder, room: t.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), need: c.measureText(t.placeholder).width, top: t.scrollTop, over: t.scrollHeight - t.clientHeight }; })()";
+const TYPE = "(() => { const t = document.querySelector('.tchat .composer .ta'); t.focus(); t.value = Array(12).fill('a line of text').join('\\n'); t.selectionStart = t.selectionEnd = t.value.length; t.dispatchEvent(new Event('input', { bubbles: true })); })()";
+const keyboard = (px) => "(() => { const v = window.visualViewport; Object.defineProperty(v, 'height', { configurable: true, get: () => innerHeight - " + px + " }); v.dispatchEvent(new Event('resize')); })()";
+
+for (const w of [393, 360]) test("the hint in an empty message box is whole and on one line at " + w + " px", { skip: SKIP, timeout: 60000 }, async () => {
+  for (const id of ["t5", "t6", "t4"]) await page(id, w, 740, true, async (ev, shot) => {
+    const b = await ev(BOX), at = id + ": " + JSON.stringify(b); await shot(id + "-" + w);
+    assert.ok(b.h <= 46, "one line: " + at); assert.ok(b.need <= b.room, "not cut: " + at);
+  });
+});
+
+test("while the keyboard is up a long text stops at about four lines with its end in view, and grows back when the keyboard goes", { skip: SKIP, timeout: 60000 }, () => page("t4", 393, 740, true, async (ev, shot) => {
+  await ev(TYPE); const full = (await ev(BOX)).h; assert.ok(full > 150, "" + full);
+  await ev(keyboard(300)); const up = await ev(BOX); await shot("keyboard");
+  assert.equal(up.h, 120, JSON.stringify(up)); assert.ok(up.over > 0 && Math.abs(up.top - up.over) <= 2, "the end is in view: " + JSON.stringify(up));
+  await ev(keyboard(0)); assert.equal((await ev(BOX)).h, full);
+}));
+
+test("a long text keeps its height after a visit to the Terminal tab", { skip: SKIP, timeout: 60000 }, async () => {
+  for (const [w, h, mobile] of [[1280, 800, false], [393, 740, true]]) await page("t4", w, h, mobile, async (ev) => {
+    await ev(TYPE); const was = (await ev(BOX)).h;
+    const go = (t) => ev("(() => { const b = [...document.querySelectorAll('.tchat button')].find((x) => x.getClientRects().length && (x.textContent.trim() === '" + t + "' || x.getAttribute('aria-label') === '" + t + "')); if (!b) throw new Error('no " + t + "'); b.click(); })()");
+    await go("Terminal"); await sleep(900); assert.equal((await ev(BOX)).h, 0, "hidden"); await go("Chat"); await sleep(300);
+    assert.equal((await ev(BOX)).h, was, w + " px");
+  });
+});
+
+test("the keyboard goes while the Terminal tab shows: back in Chat a long text has its full height", { skip: SKIP, timeout: 60000 }, () => page("t4", 393, 740, true, async (ev) => {
+  await ev(TYPE); const full = (await ev(BOX)).h; await ev(keyboard(300)); assert.equal((await ev(BOX)).h, 120);
+  const go = (t) => ev("[...document.querySelectorAll('.tchat button')].find((x) => x.getClientRects().length && (x.textContent.trim() === '" + t + "' || x.getAttribute('aria-label') === '" + t + "')).click()");
+  await go("Terminal"); await sleep(300); await ev(keyboard(0)); await go("Chat"); await sleep(300);
+  assert.equal((await ev(BOX)).h, full);
+}));
+
+test("a sheet with fields stays above the keyboard and scrolls inside", { skip: SKIP, timeout: 60000 }, () => page("t4", 393, 740, true, async (ev, shot) => {
+  await ev("(() => { const o = document.createElement('div'); o.className = 'ovl'; o.innerHTML = '<div class=\"sheet\" style=\"height:600px\"></div>'; document.body.append(o); })()");
+  const at = () => ev("(() => { const o = document.querySelector('.ovl').getBoundingClientRect(), s = document.querySelector('.ovl .sheet').getBoundingClientRect(); return { top: o.top, bottom: o.bottom, sheet: s.bottom }; })()");
+  assert.equal((await at()).bottom, 740); await ev(keyboard(336)); await shot("sheet");
+  const k = await at(); assert.equal(k.bottom, 404, JSON.stringify(k)); assert.ok(k.top === 0 && k.sheet <= 404 - 15, JSON.stringify(k));
+}));

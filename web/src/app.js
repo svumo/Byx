@@ -413,7 +413,7 @@ export function start(root) {
   root.replaceChildren(app);
   // The menu button: on a phone it opens the drawer; on a desktop it brings back a sidebar that was folded away.
   const phone = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };
-  startViewportHeight(window, document.documentElement);      // a phone: the app is as tall as what shows above the on-screen keyboard
+  startViewportHeight(window, document.documentElement, () => { for (const t of document.querySelectorAll(".composer .ta")) t.dispatchEvent(new Event("kb-change")); });      // a phone: the app is as tall as what shows above the on-screen keyboard
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === "\\" && !(e.target.closest && e.target.closest(".raw-screen"))) { e.preventDefault(); document.dispatchEvent(new CustomEvent("byx:sidebar")); } });      // Ctrl+\ : more room, and back
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && (e.code === "KeyB" || e.key === "b" || e.key === "B") && !(e.getModifierState && e.getModifierState("AltGraph") && e.key.length === 1 && !/^b$/i.test(e.key)) && !(e.target.closest && e.target.closest(".raw-screen"))) { e.preventDefault(); onTogglePanel(); } });      // Ctrl+Alt+B : the details pane, the right side's Ctrl+\\ (not when AltGr+B types a character, as on a Hungarian keyboard)
   // The drawer (899 px and below, spec 6.1): the menu button opens it with a scrim; navigation, the scrim and Esc close it, and focus goes back to the menu button.
