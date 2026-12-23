@@ -10,6 +10,8 @@
 //   GET  /api/v2/claude-memory/search?q=             { ok, hits: [{ hub, title, file, name, description }] }   (2+ characters, 40 at most)
 //   POST /api/v2/claude-memory/note                  { op: "save"|"delete"|"restore", hub, file, text?, base?, commit? }
 //   POST /api/v2/claude-memory/create                {}  ->  { ok, created, git, folder }   the Memory page's "Create the memory store" on a host that has none yet
+// Shared setup's "Project memory" (v2/shared-setup.js) links <login folder>/projects/<slug>/memory of every Claude account to the hub <slug> here, and moves an
+// account's own notes in with adopt() ("Merge into shared"). It makes its own store object on the same folder: the write lock is one per folder, not per object.
 // `base` is the hash the editor loaded. A save or delete whose base is not the file's current hash is refused with 409 and
 // { current }, so two people (or a PC sync and this screen) can never silently overwrite each other. The hash is the SHA-256 of the
 // file bytes in upper-case hex. Notes are plain text: this module never renders markup.
@@ -29,6 +31,9 @@ const fail = (status, message, extra) => Object.assign(new Error(message), { sta
 const one = (s, n = 200) => String(s == null ? "" : s).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 
 const slugOf = (p) => String(p).replace(/[^A-Za-z0-9]/g, "-");      // how Claude Code names a folder's project: every other character becomes "-"
+/** Where the store is: BYX_MEMORY, else ~/byx-memory (outside the app's own folder). */
+const memoryDirOf = (home, env = process.env) => env.BYX_MEMORY || path.join(home, "byx-memory");
+const CHAINS = new Map();      // store folder -> the tail of its write queue (every store object on one folder shares it)
 
 /**
  * A readable name for a hub folder: the project for a project hub, otherwise a plain description.
@@ -82,8 +87,7 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
   const root = path.resolve(dir);
   const gitBase = ["-C", root, "-c", "user.name=claude-memory", "-c", "user.email=claude-memory@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
   const runGit = (args) => new Promise((resolve) => execFile("git", [...gitBase, ...args], { timeout: 15000, windowsHide: true, maxBuffer: 2 << 20, env: scrubEnv(process.env) }, (err, stdout) => resolve({ ok: !err, out: String(stdout || ""), err })));
-  let chain = Promise.resolve();
-  const locked = (fn) => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };      // one write at a time: git has a single index
+  const locked = (fn) => { const p = (CHAINS.get(root) || Promise.resolve()).then(fn); CHAINS.set(root, p.catch(() => {})); return p; };      // one write at a time: git has a single index
 
   const available = () => { try { return fs.statSync(root).isDirectory(); } catch { return false; } };
   const hubDir = (hub) => { if (!HUB.test(String(hub || ""))) throw fail(400, "bad hub"); const d = path.join(root, hub); let st; try { st = fs.statSync(d); } catch { throw fail(404, "unknown hub"); } if (!st.isDirectory()) throw fail(404, "unknown hub"); return d; };
@@ -221,7 +225,66 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
     return { created, git: repo, folder: root };
   });
 
-  return { available, hubs, notes, read, search, head, save, remove, history, at, restore, create, root, titleOf };
+  /** The folder of a hub, made when it is not there yet (the store itself must exist: it is never made from here). Nothing is committed: git keeps no empty folder. */
+  function ensureHub(hub) {
+    if (!HUB.test(String(hub || ""))) throw fail(400, "bad hub");
+    if (!available()) throw fail(404, "no memory store");
+    const d = path.join(root, hub); fs.mkdirSync(d, { recursive: true }); return d;
+  }
+  // adopt: move the notes of a memory folder that is outside the store (one account's own <login folder>/projects/<slug>/memory) into a hub, losing none:
+  //   a name the hub does not have    moved
+  //   the same name, the same bytes   the copy is dropped
+  //   the same name, other bytes      both are kept, the incoming one as <name>-<tag>.md with an index line of its own
+  //   MEMORY.md                       the hub's lines, then the incoming lines it does not have yet
+  // A file is copied without overwriting, compared, and only then removed from where it was. Anything that is not a note (a folder, a link, another kind of file)
+  // is left, and the folder it came from is removed only when it ends up empty. -> { moved, dropped, renamed, left, index, removed, committed }
+  const adopt = (hub, fromDir, tag = "", { who = "" } = {}) => locked(async () => {
+    const d = ensureHub(hub), from = path.resolve(String(fromDir || ""));
+    tag = String(tag).replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 40) || "other";
+    let st; try { st = fs.lstatSync(from); } catch { throw fail(404, "no such folder"); }
+    if (!st.isDirectory()) throw fail(400, "bad folder");                                   // lstat: a link to a folder is not taken
+    const inside = path.relative(fs.realpathSync(root), fs.realpathSync(from));
+    if (!inside || (!inside.startsWith("..") && !path.isAbsolute(inside))) throw fail(400, "bad folder: it is in the store already");
+    const r = { moved: 0, dropped: 0, renamed: 0, left: 0, index: 0, removed: false, committed: false }, paths = [], lines = [];
+    const put = (src, buf, name) => {
+      const to = path.join(d, name); fs.copyFileSync(src, to, fs.constants.COPYFILE_EXCL);
+      if (sha(fs.readFileSync(to)) !== sha(buf)) { try { fs.unlinkSync(to); } catch { /* left for a look */ } throw new Error("copy differs"); }
+      fs.unlinkSync(src); paths.push(rel(hub, name));
+    };
+    const entries = fs.readdirSync(from, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
+    for (const e of entries) {
+      if (e.name === INDEX && e.isFile()) continue;                                         // merged below, after the notes
+      if (!e.isFile() || !FILE.test(e.name)) { r.left++; continue; }
+      const src = path.join(from, e.name);
+      try {
+        const buf = fs.readFileSync(src), mine = sha(buf), base = e.name.replace(/\.md$/, "");
+        let done = false;
+        for (let i = 0; i < 20 && !done; i++) {
+          const name = i === 0 ? e.name : base + "-" + tag + (i > 1 ? "-" + i : "") + ".md";
+          if (!FILE.test(name)) break;
+          const to = path.join(d, name);
+          if (!stat(to)) { put(src, buf, name); if (i) { r.renamed++; lines.push(indexLine(name, buf.toString("utf8").slice(0, 4000))); } else r.moved++; done = true; }
+          else if (sha(fs.readFileSync(to)) === mine) { fs.unlinkSync(src); r.dropped++; done = true; }
+        }
+        if (!done) r.left++;
+      } catch (er) { r.left++; log("claude-memory: a note was not merged into " + hub + " (" + String((er && er.code) || (er && er.message) || "error").slice(0, 80) + ")"); }
+    }
+    const fromIndex = path.join(from, INDEX);
+    let incoming = null; try { if (fs.lstatSync(fromIndex).isFile()) incoming = fs.readFileSync(fromIndex, "utf8"); } catch { /* no index there */ }
+    if (incoming !== null || lines.length) {
+      try {
+        const ip = path.join(d, INDEX), cur = stat(ip) ? fs.readFileSync(ip, "utf8") : "", have = new Set(cur.split("\n").map((l) => l.replace(/\s+$/, ""))), add = [];
+        for (const l of [...String(incoming || "").split("\n").map((x) => x.replace(/\s+$/, "")), ...lines]) { if (!l || have.has(l)) continue; have.add(l); add.push(l); }
+        if (add.length) { atomicWrite(ip, (cur && !cur.endsWith("\n") ? cur + "\n" : cur) + add.join("\n") + "\n"); paths.push(rel(hub, INDEX)); r.index = add.length; }
+        if (incoming !== null) fs.unlinkSync(fromIndex);
+      } catch (er) { r.left++; log("claude-memory: the index was not merged into " + hub + " (" + String((er && er.code) || "error").slice(0, 80) + ")"); }
+    }
+    try { fs.rmdirSync(from); r.removed = true; } catch { /* not empty: something was left, and stays */ }
+    if (paths.length) r.committed = await commit(paths, "memory: merge " + (r.moved + r.renamed) + " notes into " + hub + " from " + tag + (who ? " by " + one(who, 60) : ""));
+    return r;
+  });
+
+  return { available, hubs, notes, read, search, head, save, remove, history, at, restore, create, ensureHub, adopt, root, titleOf };
 }
 
 function createClaudeMemory({ dir, sendJson, needPost, readJson, loginOf = () => "", audit = () => {}, log = () => {}, git = true }) {
@@ -262,4 +325,4 @@ function createClaudeMemory({ dir, sendJson, needPost, readJson, loginOf = () =>
   return { matches, handleApi, store };
 }
 
-module.exports = { createClaudeMemory, createClaudeMemoryStore, hubTitle, frontMatter, sha, MAX_NOTE };
+module.exports = { createClaudeMemory, createClaudeMemoryStore, hubTitle, frontMatter, sha, MAX_NOTE, HUB, slugOf, memoryDirOf };
