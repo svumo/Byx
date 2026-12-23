@@ -26,8 +26,9 @@ function modeOf(approval, sandbox) {
 const errText = (e) => (!e ? "" : typeof e === "string" ? e : clip(e.message || e.error || JSON.stringify(e), 500));
 const textOf = (content) => (Array.isArray(content) ? content.map((c) => (c && typeof c.text === "string" ? c.text : "")).join("") : "");
 
-function createTranslator() {
-  let sid = null, text = "", mode = null, model = null;
+/** @param {{ model?: string | null }} [o] model: the model this run was started with (--model), so a first turn on another one is a /model typed before it. Nothing for Auto: then the first model is just what Codex uses. */
+function createTranslator({ model: started = null } = {}) {
+  let sid = null, text = "", mode = null, model = started || null;
   const out = (ev, at) => ({ ...ev, t: at, ...(mode ? { permission_mode: mode } : {}) });
 
   function push(raw) {
@@ -39,7 +40,7 @@ function createTranslator() {
       case "turn_context": {
         const m = modeOf(p.approval_policy, p.sandbox_policy);
         if (m && m !== mode) { mode = m; ev.push(out({ hook_event_name: "ModeChange" }, at)); }
-        // every turn_context says what runs; only a CHANGED one is a pick (the first is just the person's own config)
+        // every turn_context says what runs; only a CHANGED one is a pick (the first of a run started with no --model is just the person's own config)
         if (p.model && String(p.model) !== model) { if (model) ev.push(out({ hook_event_name: "ModelChange", model: String(p.model) }, at)); model = String(p.model); }
         if (p.model) ev.push(out({ hook_event_name: "ModelRunning", model }, at));
         break;

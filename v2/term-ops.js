@@ -9,7 +9,7 @@ const MODES = ["plan", "acceptEdits", "auto", "default", "bypassPermissions"];  
 const modesFor = (allowBypass) => MODES.filter((m) => allowBypass || m !== "bypassPermissions");
 const COPILOT_MODES = ["plan", "default", "bypassPermissions"];             // acceptEdits has no Copilot or Codex equivalent (Codex: plan = read-only sandbox, default = workspace-write, bypass = no sandbox, terminals.js codexArgs)
 const CODEX_MODELS = ["auto"];                                              // "auto" = no --model flag: the model in the person's own Codex config. Any other name Codex knows is accepted (CODEX_MODEL)
-const CODEX_MODEL = /^[\w.:/@\-]{1,60}$/;
+const CODEX_MODEL = /^[\w.:/@\-]{1,100}$/;
 const API_MODEL = /^[\w.:/@\-]{1,100}$/;                                      // a provider added in Settings: whatever model name that service uses
 /** "claude", "copilot", "codex" or "api" (a provider added in Settings): the model family a terminal on `account` speaks ("" = the default Claude account).
  *  A Claude account whose folder is routed to another endpoint in its own settings.json (accounts.js route: Z.ai's glm-* models, say) speaks that endpoint's model

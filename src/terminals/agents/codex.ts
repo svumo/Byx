@@ -84,7 +84,7 @@ export function createCodex(d: CodexDeps): Agent {
       const resume = !!l.resumeFile, a = resume ? ["resume"] : [];
       a.push("-c", "check_for_update_on_startup=false");      // the update prompt would sit on the screen before the first message
       if (codexNoDaemon(d.bin())) a.push("--no-daemon");
-      if (t.model && t.model !== "auto" && !CLAUDE_ONLY_MODEL.test(t.model)) a.push("--model", t.model);
+      if (t.model && t.model !== "auto" && !CLAUDE_ONLY_MODEL.test(t.model)) { a.push("--model", t.model); l.model = t.model; }
       const mode = d.modes().includes(t.permissionMode) ? t.permissionMode : "default";
       if (mode === "plan") a.push("--sandbox", "read-only", "--ask-for-approval", "on-request");
       else if (mode === "bypassPermissions") a.push("--dangerously-bypass-approvals-and-sandbox");
@@ -99,12 +99,12 @@ export function createCodex(d: CodexDeps): Agent {
     // `codex login` waits for the browser on this machine's port 1455; from another machine only the device code works (`--device-auth`)
     loginArgs: (l) => (l.remote ? ["login", "--device-auth"] : ["login"]),
     env: (base) => codexEnv(base),
-    reattach(t, l) { if (!l.dir) return; l.resumeFile = CS.findBySid(l.dir, t.sid); this.finish(t, {}, l); },
+    reattach(t, l) { if (!l.dir) return; l.resumeFile = CS.findBySid(l.dir, t.sid); if (t.model && t.model !== "auto") l.model = t.pinned || t.model; this.finish(t, {}, l); },
     finish(t, env, l) {
       const dir = l.dir!, file = l.resumeFile || null;
       try { fs.mkdirSync(dir, { recursive: true }); } catch { /* codex says so itself */ }      // codex stops with "CODEX_HOME points to ..., but that path does not exist" for a login folder it has not made yet; an empty folder is all this makes
       env.CODEX_HOME = dir;      // the folder the codex program keeps its own login and session files in; only the first line of a rollout file is read here, and the rollout file is tailed
-      t.transcript = file; t.cdx = { tr: createTranslator(), dir, found: !!file, nextLook: 0, loginChk: -1, tail: file ? createTail(file, { lastBytes: 0 }) : null };
+      t.transcript = file; t.cdx = { tr: createTranslator({ model: l.model }), dir, found: !!file, nextLook: 0, loginChk: -1, tail: file ? createTail(file, { lastBytes: 0 }) : null };
     },
     poll(t, core, o) {
       const c = t.cdx; if (!c) return;

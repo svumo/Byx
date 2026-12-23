@@ -65,6 +65,8 @@ test("what /model prints: an id, ANSI colours, a 1M label, and a name the list d
   feed(setModel("`Opus 5.5 (1M context)`")); assert.equal(M.shownModel(t), "opus[1m]");
   feed(setModel("`Brandnew 7`")); assert.equal(M.shownModel(t), "Brandnew 7");
   feed(answer("claude-brandnew-7")); assert.equal(M.shownModel(t), "claude-brandnew-7"); assert.equal(t.model, "claude-brandnew-7");
+  feed(setModel("`Opus 4.6 (1M context)`")); assert.equal(M.shownModel(t), "Opus 4.6 (1M)"); feed(answer("claude-opus-4-6")); assert.deepEqual([t.model, t.pinned, M.shownModel(t)], Array(3).fill("claude-opus-4-6[1m]"), "the 1M window stays");
+  feed(setModel("claude-brandnew-7"));
   const half = answer("claude-sonnet-5-5"); feed(half.slice(0, 40)); assert.equal(M.shownModel(t), "claude-brandnew-7"); feed(half.slice(40)); assert.equal(M.shownModel(t), "claude-sonnet-5-5", "a line cut in two");
 });
 
@@ -168,7 +170,12 @@ test("an alias keeps the version it ran on after the alias moves; an automatic s
     list.models.pop();      // 5.5 is withdrawn
     r.terms.kill(t.id); t.p = null; r.terms.resume(t.id);
     assert.equal(r.flag(2, "--model"), "opus[1m]"); assert.equal(r.note(t.id), "Opus 5.5 is no longer offered, so this chat resumed on Opus 5.6.");
-    r.terms.setModel(t.id, "sonnet"); assert.equal(r.note(t.id), undefined, "a new pick clears the line");
+    const prompt = () => { fs.appendFileSync(t.eventsFile, JSON.stringify({ t: Date.now(), session_id: t.sid, hook_event_name: "UserPromptSubmit", prompt: "x" }) + "\n"); r.terms._poll(); };
+    r.terms.kill(t.id); t.p = null; r.terms.resume(t.id); assert.ok(r.note(t.id), "restarted before it answered: still said");
+    prompt(); r.say(answer("claude-opus-5-6")); assert.equal(r.model(t.id), "claude-opus-5-6[1m]"); assert.ok(r.note(t.id), "through the first answer");
+    const kept = t.resumeNote; prompt(); assert.equal(r.note(t.id), undefined, "gone with the next message");
+    t.resumeNote = kept; r.terms.kill(t.id); t.p = null; r.terms.resume(t.id); assert.equal(r.note(t.id), undefined, "gone with the next start");
+    t.resumeNote = kept; r.terms.setModel(t.id, "sonnet"); assert.equal(r.note(t.id), undefined, "a new pick clears the line");
   } finally { r.end(); }
 });
 

@@ -40,7 +40,7 @@ import { createScheduler, slotOf } from "./scheduler.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 import { fail } from "./text.ts";
 import LISTS from "../../v2/model-lists.js";
-import { applyModel, lastRun, pickModel, resumeChoice } from "./bridge/model.ts";
+import { applyModel, lastRun, pickModel, resumeChoice, settleNote } from "./bridge/model.ts";
 import type { ModelEvent } from "./bridge/model.ts";
 import { CLAUDE_ONLY_MODEL } from "./agents/types.ts";
 import { imagesDirOf, removeChatImages } from "./imagesDir.ts";
@@ -371,6 +371,7 @@ export function createTerminals(o: TerminalsOpts) {
     if (ag.begin) ag.begin(t, l);
     // a resume uses the version the pick ran on (bridge/model.ts); one the tool no longer offers gives way to the family's current default, and the chat says so
     if (resume && !login && !made) readLastRun(t);
+    settleNote(t);
     let model = t.waitLabel ? "" : t.model;      // a /model name not matched to an id yet: no flag, or the pick before it would come back
     if (resume && !login && t.pinned) { const r = resumeChoice(t, LISTS.lists().forResume(t.account)); model = r.model; if (r.note) { pickModel(t, r.model); t.resumeNote = r.note; } }
     const args = login ? ag.loginArgs(l) : ag.args(model === t.model ? t : { ...t, model }, l);

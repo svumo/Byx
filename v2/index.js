@@ -48,6 +48,8 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   // credentialNote: the note a chat gets about the credentials that apply to it (credentials.js chatNote over this machine's list; names and references, never values)
   const credentialNote = credentials ? (names) => CRED.chatNote(credentials.list(), names) : null;
   const modelLists = LISTS.configure({ file: path.join(dataDir, "model-lists.json"), dataDir, home, providers: customProviders, log, onUpdate: (list) => bcast({ type: "v2_models", ...list }) });
+  // a provider added or edited in Settings changes its list at once: open pages are sent it (they ask only once per connection)
+  const offAccounts = ACC.subscribe((next) => { for (const r of next.rows) if (r.kind === "api") bcast({ type: "v2_models", ...modelLists.peek(r.id) }); });
   // "v2_models" (read) and "v2_models_refresh" (changes what is saved: needs write access, src/protocol.ts) answer in one shape; only for accounts a chat may be started on.
   function handleModels(m, reply) {
     if (m.type !== "v2_models" && m.type !== "v2_models_refresh") return false;
@@ -286,7 +288,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     return true;
   }
 
-  return { credentialEnv, record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
+  return { credentialEnv, record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
 }
 
 module.exports = { createV2 };

@@ -7,6 +7,7 @@ export type ModelEvent = { type: "pick"; id?: string; label?: string; at?: numbe
 const ONE_M = /\[1m\]$/i;
 const base = (id: string) => String(id || "").replace(ONE_M, "");
 const undated = (id: string) => base(id).replace(/-\d{8}$/, "");
+const LABEL_1M = " (1M)";      // how a name not in the list says its 1M window, until the answer gives the id
 const NEVER_PINNED = new Set(["", "auto", "default", "opusplan"]);
 const LIST_FRESH_MS = 24 * 3600 * 1000;
 const FAMILY = /^(sonnet|opus|haiku|fable)$/;
@@ -43,13 +44,16 @@ export function applyModel(t: Any, ev: ModelEvent): boolean {
   }
   const before = JSON.stringify([t.model, t.running, t.pinned, t.pickNewer, t.waitLabel]);
   t.running = ev.model; t.pickNewer = false;
-  if (t.waitLabel) { t.model = ev.model; t.waitLabel = ""; }
+  if (t.waitLabel) { t.model = ev.model + (t.waitLabel.endsWith(LABEL_1M) ? "[1m]" : ""); t.waitLabel = ""; }
   const fits = matches(t.model, ev.model);
   if (past) { t.pinned = fits ? pinOf(t.model, ev.model) : ""; t.oldPin = true; }
   else if (fits && (!t.pinned || t.oldPin)) { t.pinned = pinOf(t.model, ev.model); t.oldPin = false; }
   if (at) t.modelAt = at;
   return before !== JSON.stringify([t.model, t.running, t.pinned, t.pickNewer, t.waitLabel]);
 }
+
+/** The "no longer offered" line has been read once the model it names has answered: it goes with the person's next message or the next start. */
+export function settleNote(t: Any): void { if (t.resumeNote && !t.pickNewer) t.resumeNote = ""; }
 
 /** The model the chat shows: the newer of what answers and the last pick; before the first answer, the pick. An answer never names the 1M window, so that comes from the pick it matches. */
 export function shownModel(t: Any): string {
@@ -117,7 +121,7 @@ function idOf(name: string, list: Any): { id?: string; label?: string } {
   if (/^claude-[\w.\-]+$/.test(plain) || /^(sonnet|opus|haiku|fable|opusplan|default)$/.test(plain)) return { id: plain + tail };
   if (/^default$/i.test(plain)) return { id: "default" };
   const low = plain.toLowerCase(), hit = [...((list && list.models) || []), ...((list && list.defaults) || [])].find((m: Any) => m.label.toLowerCase() === low || m.id.toLowerCase() === low);
-  return hit ? { id: hit.id + tail } : { label: plain.slice(0, 60) };
+  return hit ? { id: hit.id + tail } : { label: plain.slice(0, 60) + (oneM ? LABEL_1M : "") };
 }
 
 /** Claude Code's session file -> model events. push(text): more of the file (a cut line waits for the rest). */

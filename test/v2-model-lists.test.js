@@ -234,3 +234,41 @@ test("a failed Refresh says so on its own answer and keeps the list and its time
   assert.equal(r.lists.peek("copilot").failed, undefined, "only on that answer");
   out = HELP; assert.equal((await r.lists.refresh("copilot")).failed, undefined);
 });
+
+test("an added provider that is added, edited, removed and added again under the same id: its list is always the current one, with and without an earlier Refresh, on the server and on an open page", async () => {
+  const web = (f) => import(require("url").pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href), W = await web("modelList.js"), N = await web("newChatModels.js");
+  const { createV2 } = require("../v2"), { createCustomProviders } = require("../v2/custom-providers"), dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-ml-prov-"));
+  for (const refreshed of [false, true]) {
+    let offered = ["far-1"];
+    const custom = createCustomProviders({ file: path.join(dir, refreshed + ".json"), lookup: async () => [{ address: "93.184.216.34", family: 4 }], fetchFn: async () => ({ status: 200, ok: true, json: async () => ({ data: offered }) }) });
+    const v2 = createV2({ dataDir: path.join(dir, String(refreshed)), home: dir, projScan: () => [], bcast: (m) => { if (m.type === "v2_models") W.putList("", m); }, sendJson: () => {}, writeAllowed: () => true, createAccounts: () => ACC.chatIds(), customProviders: custom, log: () => {} });
+    const row = { id: "ds", baseUrl: "https://a.example/api", modelsUrl: "https://a.example/models", key: "k".repeat(20), models: { sonnet: "a-main" }, modelList: ["a-main", "a-2"] };
+    const ask = (type) => new Promise((res) => v2.handleWs({ type, account: "ds" }, { reply: (m) => { W.putList("", m); res(m); }, login: "", ws: {} }));
+    const is = (want, say) => { const got = [L.lists().get("ds"), W.listFor("", "ds")].map((l) => l && l.models.map((m) => m.id)); assert.deepEqual(got, [want, want], say + (refreshed ? ", refreshed before" : "")); assert.equal(N.termModel("api:ds", "", W.listFor("", "ds")), want[0], say + ": what New chat starts on"); };
+    const again = async () => { if (refreshed) await ask("v2_models_refresh"); };
+    try {
+      custom.saveProvider(row); is(["a-main", "a-2"], "added");
+      await ask("v2_models"); await again(); if (refreshed) is(["a-main", "far-1"], "Refresh");
+      custom.saveProvider({ ...row, models: { sonnet: "b-main" }, modelList: ["b-main"] }); is(["b-main"], "models edited"); await again();
+      custom.saveProvider({ ...row, models: { sonnet: "b-main" }, modelList: ["b-main"], modelsUrl: "https://a.example/v2/models" }); is(["b-main"], "models address edited"); await again();
+      custom.saveProvider({ ...row, models: { sonnet: "b-main" }, modelList: ["b-main"], baseUrl: "https://a.example/other" }); is(["b-main"], "endpoint edited"); await again();
+      custom.removeProvider("ds"); custom.saveProvider({ ...row, baseUrl: "https://c.example/api", modelsUrl: "", models: { sonnet: "c-main" }, modelList: ["c-main"] }); is(["c-main"], "removed and added again");
+    } finally { if (v2.stop) v2.stop(); L.use(null); ACC.setExtra([]); W.forgetLists(); }
+  }
+});
+
+test("a Refresh still running while its provider is edited does not bring the old names back", async () => {
+  let release; const gate = new Promise((r) => { release = r; }), row = (name) => ({ id: "ds", kind: "api", label: "ds", color: "#ffffff", modelList: [name], models: {}, terminal: { dir: ".byx/providers/ds", baseUrl: "https://x.example", keyEnv: [], getKey: () => "k", models: {} } });
+  ACC.setExtra([row("old")]);
+  const r = rig({ providers: { list: () => [{ id: "ds", modelsUrl: "https://x.example/models" }], test: async () => { await gate; return { ok: true, models: ["old-far"] }; } } });
+  try { const p = r.lists.refresh("ds"); ACC.setExtra([row("new")]); release(); await p; assert.deepEqual(r.lists.get("ds").models.map((m) => m.id), ["new"]); } finally { ACC.setExtra([]); }
+});
+
+test("the page asks for its lists again once its account table was read again (a routed folder's names, another login)", async () => {
+  const web = (f) => import(require("url").pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href), W = await web("modelList.js"), A = await web("accounts.js"), sent = [], link = { origin: "", send: (m) => { sent.push(m.account); return true; } };
+  try {
+    W.askList(link, "default"); W.askList({ ...link, origin: "https://s" }, "default"); W.askList(link, "default"); assert.equal(sent.length, 2);
+    await A.loadAccounts({ storage: null, fetchFn: async () => ({ ok: true, json: async () => ({ ok: true, accounts: [{ id: "default", kind: "claude", label: "Claude", color: "#ffffff", default: true }] }) }) });
+    W.askList(link, "default"); W.askList({ ...link, origin: "https://s" }, "default"); assert.equal(sent.length, 3, "this computer's only");
+  } finally { W.forgetLists(); A.setAccounts([]); }
+});

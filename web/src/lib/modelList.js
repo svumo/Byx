@@ -26,6 +26,9 @@ export function askList(link, account, again = false) {
 /** A new connection to a Server: its lists are asked for again, and a Refresh sent on the old one gets no answer. */
 export const forgetAsked = (origin) => { for (const k of [...asked]) if (k.startsWith((origin || "") + "|")) asked.delete(k); for (const w of [...waits.values()]) if (w.origin === (origin || "")) w.end("Not connected"); };
 
+/** This computer's account table was read again: a login or a folder's settings may have changed, so each list is asked for once more. */
+export const relist = () => { for (const k of [...asked]) if (k.startsWith("|")) asked.delete(k); };
+
 // Refresh: always ends with one call of done(why), "" when a list came, else why not. The wait covers a Server that runs two listing commands of 15 s each.
 const waits = new Map(); let seq = 0;
 /** -> stop(): nobody waits any more (the menu closed). */

@@ -4,6 +4,7 @@
 // be read): it is shown, but a model it lacks is not gone or refused, and it never replaces a full list.
 // Read only when a client asks and the saved one is over a day old or the tool's version changed, or when Refresh is pressed. No timer, nothing at server start.
 // The last good list is saved owner-only in <data>/model-lists.json, keyed by account id plus a one-way hash of its login, so another login in the same folder starts clean.
+// An added provider has no login: its hash is of its settings (endpoint, model list address, models), so an edited one, or another one under the same id, starts clean too.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const ACC = require("../server/accounts");
 const SRC = require("./model-sources");
@@ -30,7 +31,8 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
   if (file) { try { const j = JSON.parse(fs.readFileSync(file, "utf8")); if (j && typeof j.accounts === "object") saved = j.accounts; } catch { /* none yet */ } }
   const running = new Map(), failed = new Map();
   const homeDir = () => home || require("../src/platform/index.ts").homeDir(env) || "";
-  const loginOf = (id) => { let key = ""; try { key = accounts.identity(id, homeDir(), env).key; } catch { /* unknown */ } return crypto.createHash("sha256").update(id + "|" + key).digest("hex").slice(0, 24); };
+  const settingsOf = (r) => JSON.stringify([(r.terminal || {}).baseUrl, ((providers && providers.list().find((p) => p.id === r.id)) || {}).modelsUrl, r.models, r.modelList]);
+  const loginOf = (id) => { let key = ""; try { const r = accounts.get(id); key = r && r.kind === "api" ? settingsOf(r) : accounts.identity(id, homeDir(), env).key; } catch { /* unknown */ } return crypto.createHash("sha256").update(id + "|" + key).digest("hex").slice(0, 24); };
   const finder = (kind) => (find ? find(kind) : require("../src/terminals/agents/" + kind + ".ts")[{ claude: "findClaude", codex: "findCodex", copilot: "findCopilot" }[kind]](env));
   const versions = new Map();
   async function versionNow(kind) {
