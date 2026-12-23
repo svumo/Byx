@@ -1,6 +1,7 @@
 "use strict";
 // The model list of each account: { account, source: "tool" | "settings" | "builtin", fetchedAt, defaults[], models[] }, a model being
-// { id, label, group, section: "current" | "older" | "deprecated", disabled?, why? }.
+// { id, label, group, section: "current" | "older" | "deprecated", disabled?, why? }. bundled: true on a Codex list that is only what the program was built with (the full one could not
+// be read): it is shown, but a model it lacks is not gone or refused, and it never replaces a full list.
 // Read only when a client asks and the saved one is over a day old or the tool's version changed, or when Refresh is pressed. No timer, nothing at server start.
 // The last good list is saved owner-only in <data>/model-lists.json, keyed by account id plus a one-way hash of its login, so another login in the same folder starts clean.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
@@ -55,7 +56,7 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
     const id = account || accounts.defaultId(), kind = kindOf(accounts, id);
     if (kind === "api") return settingsList(id);
     const hit = saved[id];
-    if (hit && hit.login === loginOf(id)) return { account: id, source: "tool", fetchedAt: hit.fetchedAt, defaults: hit.defaults, models: hit.models };
+    if (hit && hit.login === loginOf(id)) return { account: id, source: "tool", fetchedAt: hit.fetchedAt, defaults: hit.defaults, models: hit.models, ...(hit.bundled ? { bundled: true } : {}) };
     const b = BUILTIN[kind] || BUILTIN.claude;
     return { account: id, source: "builtin", fetchedAt: 0, defaults: b.defaults, models: b.models };
   }
@@ -80,7 +81,7 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
     const go = (args, extra = {}) => run({ bin, kind, args, env: { ...e, ...extra }, cwd });
     if (kind === "codex") {
       try { return SRC.codexModels(await go(["debug", "models"])); }
-      catch { return SRC.codexModels(await go(["debug", "models", "--bundled"])); }
+      catch { return { ...SRC.codexModels(await go(["debug", "models", "--bundled"])), bundled: true }; }      // what this Codex was built with: it can lack a newer model
     }
     return SRC.copilotModels(await go(["--no-auto-update", "help", "config"], { COPILOT_AUTO_UPDATE: "false" }));
   }
@@ -107,8 +108,10 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
       try {
         const ver = v !== undefined ? v : kind === "api" ? null : await versionNow(kind), login = loginOf(id);
         const got = kind === "api" ? await readProvider(id) : await read(id, kind, ver);
-        if (got) {
-          failed.delete(id); store(id, { login, version: ver, fetchedAt: now(), defaults: got.defaults, models: got.models, ...(got.asOf ? { asOf: got.asOf } : {}) });
+        const good = saved[id] && saved[id].login === login && !saved[id].bundled;
+        if (got && got.bundled) failed.set(id, now()); else failed.delete(id);      // the full list is tried again after RETRY, not after a day
+        if (got && !(got.bundled && good)) {
+          store(id, { login, version: ver, fetchedAt: now(), defaults: got.defaults, models: got.models, ...(got.asOf ? { asOf: got.asOf } : {}), ...(got.bundled ? { bundled: true } : {}) });
           const list = peek(id); try { onUpdate(list); } catch { /* a closed socket */ }
         }
       } catch {
@@ -126,7 +129,7 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
     if (kind !== "api" && !running.has(id) && !(failed.has(id) && now() - failed.get(id) < RETRY)) {
       pending = (async () => {
         const hit = saved[id] && saved[id].login === loginOf(id) ? saved[id] : null, v = await versionNow(kind);
-        if (!hit || now() - hit.fetchedAt > DAY || (v && hit.version !== v)) await refresh(id, v);
+        if (!hit || hit.bundled || now() - hit.fetchedAt > DAY || (v && hit.version !== v)) await refresh(id, v);
       })().catch(() => {});
     }
     return list;

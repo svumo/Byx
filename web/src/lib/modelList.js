@@ -50,8 +50,9 @@ export function labelIn(list, id) {
   const hit = list && rowFor(id, list.defaults, list.models);
   return hit ? hit.label + (bare(id) !== String(id) ? " (1M)" : "") : "";
 }
-/** The saved id when the list still offers it, else its first usable row. */
+/** The saved id when the list still offers it, else its first usable row. A bundled list (Codex could not fetch the full one) is no proof that a saved id is gone. */
 export function pickFrom(list, want) {
+  if (list && list.bundled && want && !all(list).some((m) => m.id === want)) return want;
   const rows = all(list).filter((m) => !m.disabled);
   return rows.some((m) => m.id === want) ? want : rows.length ? rows[0].id : "";
 }
@@ -62,6 +63,9 @@ export function fallbackList(rows) {
   return { source: "builtin", fetchedAt: 0, defaults: grouped ? all.slice(0, 1) : all, models: grouped ? all.slice(1).map((m) => ({ ...m, group: /^claude/i.test(m.id) ? "Claude" : "Other" })) : [] };
 }
 
+/** What pressing a row asks for: the row the current model ticks keeps that model's 1M window, any other row is taken as it is. */
+export const pressed = (list, current, id) => (/\[1m\]$/i.test(current || "") && modelRows(list, { current }).some((r) => r.selected && r.id === id) ? id + "[1m]" : id);
+
 export const OLDER = "Older versions";
 /**
  * The picker's rows in order: defaults, other current models, the selected model when its group is closed, then one group row per maker (Copilot) and one for older and
@@ -71,6 +75,7 @@ export const OLDER = "Older versions";
 export function modelRows(list, { current = "", query = "", open = new Set() } = {}) {
   const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
   const match = (m) => words.every((w) => (m.label + " " + m.id + " " + (m.group || "")).toLowerCase().includes(w));
+  if (list.bundled && current && !rowFor(current, list.defaults, list.models)) list = { ...list, models: [...list.models, { id: current, label: current, section: "current" }] };
   const covered = new Set(list.defaults.map((d) => d.resolves).filter(Boolean));
   const rest = list.models.filter((m) => !covered.has(m.id));
   const selected = (rowFor(current, list.defaults, rest) || {}).id;

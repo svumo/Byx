@@ -7,7 +7,7 @@ import { chip, keptChip, menu, segmented } from "../components.js";
 import { chatModeItems, modelChipLabel, modeLabel, changeBlocked, changeWaits, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
 import { modelKind } from "../lib/accounts.js";
 import { modelsFor } from "../lib/newChatModels.js";
-import { listFor, askList } from "../lib/modelList.js";
+import { listFor, askList, fallbackList, pressed } from "../lib/modelList.js";
 import { openModelMenu as openPicker } from "./modelMenu.js";
 import { accountColor } from "../lib/group.js";
 
@@ -53,8 +53,9 @@ export function createTermChips(v, { composer }) {
   }
 
   function openModelMenu(anchor, s) {
-    const kind = modelKind(s.account || "");
-    openPicker(anchor, { link: v.modelLink ? v.modelLink() : null, account: s.account || "", fallback: modelsFor(kind), current: s.model, onPick: async (value, label) => {
+    const kind = modelKind(s.account || ""), link = v.modelLink ? v.modelLink() : null;
+    openPicker(anchor, { link, account: s.account || "", fallback: modelsFor(kind), current: s.model, onPick: async (id, name) => {
+      const value = pressed((link && listFor(link.origin, s.account || "")) || fallbackList(modelsFor(kind)), s.model, id), label = value === id ? name : name + " (1M)";
       if (value === s.model) return;
       v.flash("", changeWaits(s.status) ? "Queued: " + label + " after this turn…" : "Switching to " + label + "…");
       const r = await v.call(modelMessage(v.id(), value), "", kind === "copilot" || kind === "codex" ? 60000 : undefined);

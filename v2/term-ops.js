@@ -31,7 +31,7 @@ function checkModel(model, account) {
   const list = LISTS.lists().peek(account), base = kind === "claude" ? m.replace(/\[1m\]$/, "") : m;
   const entry = [...list.models, ...list.defaults].find((x) => x.id === base);
   if (entry && entry.disabled) return no(entry.label + " cannot be used: " + entry.why);
-  const builtin = list.source === "builtin";
+  const builtin = list.source === "builtin" || !!list.bundled;      // a list that can lack models refuses none by name
   if (kind === "codex") return (builtin ? CODEX_MODELS.includes(m) || CODEX_MODEL.test(m) : !!entry) ? ok : no(m.slice(0, 40) + " is not a model " + (builtin ? "name " : "") + "a Codex terminal accepts");
   if (kind === "copilot") return entry ? ok : no(m.slice(0, 40) + " is not a model a Copilot terminal offers");
   if (!CLAUDE_MODEL.test(m) || (!builtin && !entry && !/^(?:sonnet|opus|haiku|fable|opusplan|default)$/.test(base))) return no(m.slice(0, 40) + " is not a model a Claude terminal accepts");

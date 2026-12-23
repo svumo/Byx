@@ -185,7 +185,7 @@ export type WsServerMessage =
   | TermAck
   | TermModeNote
   /** An account's model list: the answer to v2_models / v2_models_refresh, and pushed when a newer one was read. error: not an account a chat may be started on. */
-  | ({ type: "v2_models"; account: string; source?: "tool" | "settings" | "builtin"; fetchedAt?: number; defaults?: ModelRow[]; models?: ModelRow[]; error?: string } & Answer)
+  | ({ type: "v2_models"; account: string; source?: "tool" | "settings" | "builtin"; fetchedAt?: number; bundled?: boolean; defaults?: ModelRow[]; models?: ModelRow[]; error?: string } & Answer)
   | ({ type: "v2_term_error"; id?: string; op: string; error: string; code: string } & Answer)
   | ({ type: "v2_web_state"; id: string; open: boolean; starting?: boolean; reason?: string; error?: string; url?: string; title?: string; loading?: boolean; paused?: boolean; busy?: boolean; w?: number; h?: number; log?: WebLogEntry[] } & Answer)
   | { type: "v2_web_frame"; id: string; data: string; w: number; h: number }

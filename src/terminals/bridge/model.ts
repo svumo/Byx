@@ -82,12 +82,12 @@ const nameOf = (id: string, list: Any): string => {
 
 /**
  * The model a launch passes. The pinned version, unless a list read from the tool no longer offers it (or offers it only as disabled): then the current default of the same
- * family (Copilot and Codex: Auto) and a line for the chat. A built-in or missing list never does this, nor one that is over a day old or was made before the chat's last answer
+ * family (Copilot and Codex: Auto) and a line for the chat. A built-in, bundled or missing list never does this, nor one that is over a day old or was made before the chat's last answer
  * (list.asOf): a version newer than the list is not "gone". Nor when the family's default is no better (the same version, or disabled too).
  */
 export function resumeChoice(t: Any, list: Any, now = Date.now()): { model: string; note: string } {
   const pinned = String(t.pinned || "");
-  if (!pinned || !list || list.source !== "tool") return { model: pinned || t.model || "", note: "" };
+  if (!pinned || !list || list.source !== "tool" || list.bundled) return { model: pinned || t.model || "", note: "" };
   if (list.fetchedAt && now - list.fetchedAt > LIST_FRESH_MS || list.asOf && t.modelAt && list.asOf < t.modelAt) return { model: pinned, note: "" };
   const hit = list.models.find((m: Any) => undated(m.id) === undated(pinned));
   if (hit && !hit.disabled) return { model: pinned, note: "" };

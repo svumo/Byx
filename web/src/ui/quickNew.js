@@ -74,7 +74,8 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const st = getState(), projects = st.projects || [];
     let account = accountOrDefault(winAccount || ls.get("byx.v2.accountPref", "")), kind = modelKind(account), mode = "agent", perm = "default", busy = false, timer = 0;
     const localLink = { origin: "", send: (m) => ws.send(m) };
-    const savedModel = () => termModel(kind, loadChoice(ls, account, modelStorageKey(kind)), listFor("", account));
+    let picked = "";      // the model picked in this form (also saved): it stays when the account's list comes or is refreshed
+    const savedModel = () => termModel(kind, picked || loadChoice(ls, account, modelStorageKey(kind)), listFor("", account));
     let model = savedModel();
     let folder = projects.length && folderIssue(project, projects) ? "" : project;      // a window outside every project starts at home
     const tracker = createStartTracker();
@@ -99,7 +100,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     }
     const mPick = h("button", { type: "button", class: "pkb", "aria-haspopup": "dialog", onClick: () => {
       const n = modelNow();
-      openModelMenu(mPick, { link: n.link, account: n.account, fallback: modelsFor(n.kind), current: n.id, onPick: (v) => { if (remoteC()) remoteSaveModel(n.origin, n.account, v); else { model = v; saveChoice(ls, account, v); } drawModel(); } });
+      openModelMenu(mPick, { link: n.link, account: n.account, fallback: modelsFor(n.kind), current: n.id, onPick: (v) => { if (remoteC()) remoteSaveModel(n.origin, n.account, v); else { model = picked = v; saveChoice(ls, account, v); } drawModel(); } });
     } }, mText, h("i", { class: "pkb-c", "aria-hidden": "true" }, "▾"));
     const pPick = picker({ label: "Permissions", options: permOpts(), value: perm, onChange: (v) => { const c = remoteC(); if (c) { remoteSave(c.origin, { permission: v }); return; } perm = v; } });
     const fPick = picker({ label: "Project", value: folder, onChange: (v) => { folder = v; },
@@ -109,7 +110,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const aPick = picker({ label: "Account", value: account, disabled: accts.length < 2, options: acctOpts(),
       onChange: (v) => {      // another account can be another kind (Copilot, Codex, a provider): its own models and modes
         const c = remoteC(); if (c) { remoteSave(c.origin, { account: v }); applyWhere(); return; }      // a Server's account: every one of them is a Claude login, so the model list stays; its modes can differ (Auto)
-        account = v; kind = modelKind(account); model = savedModel();
+        account = v; kind = modelKind(account); picked = ""; model = savedModel();
         drawModel();
         if (!permOpts().some((x) => x.value === perm)) perm = "default";
         pPick.setOptions(permOpts()); pPick.setValue(perm);
@@ -174,7 +175,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
       }
       const issue = projects.length ? folderIssue(folder, projects) : ""; if (issue) { say("err", issue); return; }
       const t = tracker.begin({ text }); if (t.busy) return;
-      let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, project: folder, model, plan: mode === "plan", permission: startMode(perm, st.termModes, kind), rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
+      let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, list: listFor("", account), project: folder, model, plan: mode === "plan", permission: startMode(perm, st.termModes, kind), rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
       wantBeside = b; startSpace = space; lock(true); say("", "Starting…");
       timer = setTimeout(() => { if (tracker.expire()) fail("The server did not answer. Check the sidebar: the chat may have been started."); }, 20500);
       if (!ws.send(out)) { tracker.abort(); fail("Not connected to the server. Try again in a moment."); }
@@ -188,7 +189,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     });
     const offErr = bus.on("v2_term_error", (m) => { if (tracker.failure(m)) fail(m.error || "Could not start the chat"); });
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(false); } });
-    const offLists = onLists(() => { if (!mPick.disabled) drawModel(); });
+    const offLists = onLists(() => { model = savedModel(); if (!mPick.disabled) drawModel(); });
     drawModel();
     stop = () => { clearTimeout(timer); unwatch(); offOk(); offErr(); offLists(); };
     api.busy = () => busy;

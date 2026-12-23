@@ -117,6 +117,23 @@ test("Codex: --bundled when the first command fails; the account's own folder, n
   assert.ok(calls[0].cwd.startsWith(r.dir)); assert.deepEqual(fs.readdirSync(calls[0].cwd), []);
 });
 
+test("Codex: a --bundled list is no proof that a model is gone: it never replaces a good list, moves no resume, refuses no model and replaces no saved choice", async () => {
+  const M = require("../src/terminals/bridge/model.ts"), W = await import(require("url").pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "modelList.js")).href);
+  const out = (...ids) => JSON.stringify({ models: ids.map((slug) => ({ slug, visibility: "list" })) }); let online = false, runs = 0;
+  const r = rig({ run: async (o) => { runs++; if (o.args.includes("--bundled")) return out("gpt-6"); if (!online) throw new Error("offline"); return out("gpt-6", "gpt-6.2"); } }), chat = { model: "gpt-6.2", pinned: "gpt-6.2" };
+  L.use(r.lists);
+  try {
+    const got = await r.lists.refresh("codex"); assert.deepEqual(got.models.map((m) => m.id), ["gpt-6"], "with nothing saved it is shown");
+    assert.deepEqual(M.resumeChoice(chat, r.lists.forResume("codex"), r.clock.t), { model: "gpt-6.2", note: "" }); assert.equal(OPS.checkModel("gpt-6.2", "codex").ok, true); assert.equal(OPS.checkModel("a b", "codex").ok, false);
+    assert.equal(W.pickFrom(got, "gpt-6.2"), "gpt-6.2"); assert.equal(W.pickFrom(got, ""), "auto"); assert.deepEqual(W.modelRows(got, { current: "gpt-6.2" }).filter((x) => x.selected).map((x) => x.id), ["gpt-6.2"]);
+    assert.deepEqual(M.resumeChoice(chat, r.mk().forResume("codex"), r.clock.t).model, "gpt-6.2", "after a restart too");
+    r.lists.get("codex"); await r.lists.settled(); assert.equal(runs, 2, "not asked again at once");
+    online = true; r.clock.t += 11 * 60000; r.lists.get("codex"); await r.lists.settled(); assert.deepEqual(r.lists.peek("codex").models.map((m) => m.id), ["gpt-6", "gpt-6.2"], "the full list is tried again after 10 minutes, not after a day");
+    const at = r.lists.peek("codex").fetchedAt; assert.equal(OPS.checkModel("gpt-9", "codex").ok, false, "a full list decides");
+    online = false; r.clock.t += 2 * DAY; const kept = await r.lists.refresh("codex"); assert.deepEqual([kept.models.length, kept.fetchedAt], [2, at], "the good list stays, with its own date");
+  } finally { L.use(null); }
+});
+
 test("Claude: of two catalogues that disagree only the login's own is used, tok- and badges files never; the newest of several; none that match = built-in", async () => {
   const r = rig({ version: async () => "2.1.0" }), M = (id, name, section = "main", x = {}) => ({ id, name, section, ...x });
   fs.writeFileSync(path.join(r.dir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "you@example.com", organizationUuid: ORG } }));

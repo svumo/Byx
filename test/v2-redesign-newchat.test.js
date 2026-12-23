@@ -193,7 +193,7 @@ test("New chat: / opens the commands and skills menu (button or typed), the pick
   const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
   const { createNewChat } = await imp("ui/newChat.js");
   const sent = [];
-  const nc = createNewChat({ ws: { send: (m) => { sent.push(m); return true; } }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
+  const nc = createNewChat({ ws: { send: (m) => { if (m.type !== "v2_models") sent.push(m); return true; } }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
   document.body.append(nc.el); nc.update(state);
   const ta = nc.el.querySelector(".composer textarea");
   nc.el.querySelector(".composer .c-sl").dispatchEvent(new Event("click"));
@@ -581,7 +581,7 @@ async function spaceScreen(t, { route = {}, spaces = ["s\ta\tWork", "s\tb\tHome"
   const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
   const { createNewChat } = await imp("ui/newChat.js");
   const sent = [], handlers = {}, layout = [], started = [];
-  const nc = createNewChat({ ws: { send: (m) => { sent.push(m); return true; } }, bus: { on: (type, f) => { handlers[type] = f; return () => {}; } }, getState: () => state, nav: () => {},
+  const nc = createNewChat({ ws: { send: (m) => { if (m.type !== "v2_models") sent.push(m); return true; } }, bus: { on: (type, f) => { handlers[type] = f; return () => {}; } }, getState: () => state, nav: () => {},
     setLayout: (p) => { layout.push(p); state.sidebar = { ...state.sidebar, ...p }; },
     remoteStart: async (id, ask) => { started.push([id, ask]); return state.remoteAnswer || { ok: true, id: "studio~t5" }; } });
   document.body.append(nc.el); nc.update(state); await flush(); nc.update(state);

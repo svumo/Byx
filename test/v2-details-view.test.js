@@ -83,6 +83,17 @@ test("panelActions: Carry on and New chat here settle with an error when the ser
   assert.equal(c.ok, false); assert.deepEqual(navs, []);
 });
 
+test("panelActions: New chat here starts on the default of the account's own list, not on a built-in row it lacks or cannot use", async () => {
+  const { createPanelActions } = await imp("lib/panelActions.js"), L = await imp("lib/modelList.js"), A = await imp("lib/accounts.js"), f = fakeSocket(), a = createPanelActions({ ws: f.ws, bus: f.bus, nav() {} });
+  A.setAccounts([{ id: "work", kind: "claude" }, { id: "ds", kind: "api", models: { sonnet: "b-big" }, modelList: ["b-big"] }]);
+  try {
+    a.newChat({ id: "t1", account: "ds", cwd: "/home/demo/app" }); assert.equal(f.sent[0].model, "b-big", "a provider's own model");
+    L.putList("", { type: "v2_models", account: "work", source: "tool", fetchedAt: 1, defaults: [{ id: "sonnet", label: "Sonnet", disabled: true, why: "x" }, { id: "opus", label: "Opus 5.6" }], models: [] });
+    a.newChat({ id: "t1", account: "work", cwd: "/home/demo/app" }); assert.equal(f.sent[1].model, "opus");
+    for (const m of f.sent) f.emit("v2_term_error", { rid: m.rid, error: "x" });
+  } finally { L.forgetLists(); A.setAccounts([]); }
+});
+
 test("panelActions: Compact now sends /compact; Carry on and New chat here send one message each and open the chat the server answers with", async () => {
   const { createPanelActions } = await imp("lib/panelActions.js");
   const f = fakeSocket(), went = [], copied = [];

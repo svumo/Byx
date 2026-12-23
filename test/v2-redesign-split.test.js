@@ -260,6 +260,42 @@ test("quick start form on a Linked Server: the Server's own account, model and p
   assert.ok(!/Waiting for|did not list/.test(gate.visibleText(p2.el)));
 });
 
+const LISTS = {
+  claude: { defaults: [{ id: "sonnet", label: "Sonnet 5.5", resolves: "claude-sonnet-5-5" }, { id: "opus", label: "Opus 5.6", resolves: "claude-opus-5-6" }], models: [{ id: "claude-opus-5-6", label: "Opus 5.6" }, { id: "claude-opus-5-5", label: "Opus 5.5", section: "older" }, { id: "claude-opus-5-4", label: "Opus 5.4", section: "older" }] },
+  codex: { defaults: [{ id: "auto", label: "Auto" }], models: [{ id: "gpt-6.2", label: "GPT-6.2" }, { id: "gpt-6", label: "GPT-6" }] },
+  copilot: { defaults: [{ id: "auto", label: "Auto" }], models: [{ id: "gpt-6.2", label: "GPT-6.2", group: "GPT" }, { id: "gpt-6", label: "GPT-6", group: "GPT" }] },
+};
+for (const [kind, saved, picked, folded] of [["claude", "claude-opus-5-5", "claude-opus-5-4", "Older versions"], ["codex", "gpt-6.2", "gpt-6", ""], ["copilot", "gpt-6.2", "gpt-6", "GPT"]]) {
+  test("quick start form, " + kind + ": a model only the account's own list has is what Start sends, the saved one also when the list comes after the form opened", async (t) => {
+    const sent = [], { bus, Q, anchor, opts } = await openPop(t, { sent }), A = await imp("lib/accounts.js"), L = await imp("lib/modelList.js");
+    A.setAccounts([{ id: "acc", kind, color: "#5db8ff", default: true }]); t.after(() => { A.setAccounts([]); L.forgetLists(); });
+    localStorage.setItem(L.choiceKey("acc"), saved);
+    const open = () => { Q.closeQuickNew(); const p = Q.openAttachPopover(anchor, opts); p.el.querySelector(".tp-new").click(); return p; }, start = (p) => { p.el.querySelectorAll(".tp-acts button")[1].click(); return sent[sent.length - 1]; };
+    const model = (p) => p.el.querySelectorAll(".pkb")[0], list = { type: "v2_models", account: "acc", source: "tool", fetchedAt: 1, ...LISTS[kind] };
+    let p = open(); L.putList("", list);
+    assert.equal(model(p).value, saved, "the saved choice, once the list is there"); let m = start(p); assert.equal(m.type, "v2_term_create"); assert.equal(m.model, saved);
+    bus.emit("v2_term_created", { type: "v2_term_created", rid: m.rid, terminal: { id: "t9" } });
+    p = open(); model(p).click();
+    if (folded) document.body.querySelectorAll(".mm-group").find((n) => n.dataset.group === folded).click();
+    document.body.querySelector('.mm-row[data-id="' + picked + '"]').click();
+    L.putList("", { ...list, fetchedAt: 2 });
+    assert.equal(model(p).value, picked, "a refresh keeps the pick"); assert.equal(start(p).model, picked);
+  });
+}
+
+test("a chat's model chip: the ticked row of a 1M chat keeps the 1M window; another row is sent as it is", async (t) => {
+  withDom(t);
+  const { createTermChips } = await imp("ui/termChips.js"), L = await imp("lib/modelList.js"), A = await imp("lib/accounts.js");
+  A.setAccounts([{ id: "acc", kind: "claude", default: true }]); L.putList("", { type: "v2_models", account: "acc", source: "tool", fetchedAt: 1, ...LISTS.claude }); t.after(() => { A.setAccounts([]); L.forgetLists(); });
+  const chipsEl = document.createElement("div"), sent = []; document.body.append(chipsEl);
+  const v = { id: () => "t1", narrow: { matches: false }, changed: () => true, flash() {}, who: () => "Claude", carry: { open() {} }, modelLink: () => ({ origin: "", send: () => true }), call: async (m) => { sent.push(m.model); return { op: "model", changed: true }; } };
+  const chips = createTermChips(v, { composer: { chipsEl } });
+  const press = (model, id) => { chips.draw({ id: "t1", account: "acc", model, status: "idle", permissionMode: "default" }); chipsEl.querySelectorAll("button").find((b) => /model/.test(b.title)).click(); document.body.querySelector('.mm-row[data-id="' + id + '"]').click(); return sent.splice(0); };
+  assert.deepEqual(press("claude-opus-5-6[1m]", "opus"), ["opus[1m]"]);
+  assert.deepEqual(press("opus[1m]", "opus"), [], "nothing to change"); assert.deepEqual(press("claude-opus-5-5[1m]", "claude-opus-5-5"), []);
+  assert.deepEqual(press("claude-opus-5-5[1m]", "opus"), ["opus"], "another version"); assert.deepEqual(press("claude-opus-5-6", "opus"), ["opus"]);
+});
+
 test("quick start form: a Space picker only when a Space exists; the chat that started goes into it, after the start worked (this computer by its id, a Linked Server by Server/id)", async (t) => {
   const sent = [], { pop, anchor, bus, Q, opts } = await openPop(t, { sent });
   const state = { projects: PROJECTS, termModes: ["plan", "acceptEdits", "default"], switching: false, machines: [], sidebar: {} }, layout = [];

@@ -165,7 +165,8 @@ test("The keyboard alone: Enter opens the menu, typing searches, Down and Enter 
   const typed = async (s) => { for (const c of s) await p.key({ type: "char", text: c, key: c }); };
   try {
     await p.waitFor(shows("Auto"));
-    await p.ev("(() => { " + CHIP + ".focus(); return true; })()"); await key(p, "Enter", 13);
+    // the list can arrive between the focus and the key on a slow machine, and that redraw takes the focus off the chip: press again until the menu is there
+    for (let i = 0; i < 10 && !(await p.ev("!!" + MENU)); i++) { await p.ev("(() => { " + CHIP + ".focus(); return true; })()"); await key(p, "Enter", 13); }
     await p.waitFor("!!" + group("GPT"));
     assert.equal(await p.ev("document.activeElement.dataset.id"), "auto", "the current model has the focus");
     await p.key({ type: "keyDown", key: "g", code: "KeyG", windowsVirtualKeyCode: 71, text: "g" }); await p.key({ type: "keyUp", key: "g", code: "KeyG", windowsVirtualKeyCode: 71 });

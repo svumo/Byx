@@ -3,13 +3,14 @@
 // (test/v2-details-view.test.js) with a fake socket and bus.
 //   compact(id)        sends /compact to the chat, as typing it in the composer would (v2_term_send)
 //   carryOn(session)   "Carry on in a new chat" on the chat's own account (v2_term_carry_on: a new chat with a note of the last turns, the header's account menu does the same)
-//   newChat(session)   a new chat in the same folder, on the same account (v2_term_create with cwd; lib/newChatModels.js newChatMessage)
+//   newChat(session)   a new chat in the same folder, on the same account and the default of that account's model list (v2_term_create with cwd; lib/newChatModels.js newChatMessage)
 //   copy(text)         the clipboard
 // Each resolves { ok, error? }; carryOn and newChat open the new chat when the server answers with its id, and settle with an error when no answer comes
 // within waitMs (a lost reply must not leave the button on "Starting...").
 import { carryOnMessage } from "./termControls.js";
 import { newChatMessage } from "./newChatModels.js";
-import { accountKind } from "./accounts.js";
+import { modelKind } from "./accounts.js";
+import { listFor } from "./modelList.js";
 
 const rid = (p) => p + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
 
@@ -42,7 +43,7 @@ export function createPanelActions({ ws, bus, nav, clipboard = (typeof navigator
     },
     newChat(session) {
       if (!session || !session.cwd) return Promise.resolve({ ok: false, error: "This chat has no folder." });
-      let msg; try { msg = newChatMessage({ account: session.account || "", kind: accountKind(session.account || ""), project: session.cwd, model: "", name: "New chat", rid: rid("here") }); }
+      let msg; try { msg = newChatMessage({ account: session.account || "", kind: modelKind(session.account || ""), list: listFor("", session.account || ""), project: session.cwd, model: "", name: "New chat", rid: rid("here") }); }
       catch (e) { return Promise.resolve({ ok: false, error: String(e.message || e) }); }
       return start(msg);
     },
