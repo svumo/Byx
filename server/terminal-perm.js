@@ -27,7 +27,7 @@ function sessionSuggestions(list) {
 }
 // The structured copy of the input the card draws from: always valid JSON data, whatever was asked.
 const STR_MAX = 4000, ITEMS_MAX = 40, DEPTH_MAX = 4, JSON_MAX = 16000, KEY_MAX = 200;
-const KEY_FIELDS = ["command", "file_path", "path", "url"];      // kept first, so a long field cannot push them out
+const KEY_FIELDS = ["command", "file_path", "path", "url"];      // they get their room first, so a long field cannot push them out
 /** -> { input, cut }: cut is true when anything was shortened or dropped. */
 function limitInput(value) {
   let left = JSON_MAX, cut = false;
@@ -58,7 +58,10 @@ function limitInput(value) {
       if (x === undefined) { left += cost; continue; }
       if (list) out.push(x); else out[name] = x;
     }
-    return out;
+    if (list) return out;
+    // in the order the call has them: the dialog lists them so, and v2/about-request.js compares the two
+    const back = {}; for (const k of Object.keys(v)) { const name = k.slice(0, KEY_MAX); if (Object.hasOwn(out, name)) back[name] = out[name]; }
+    return back;
   }
   const input = walk(value, 1);
   return { input: input === undefined ? {} : input, cut };

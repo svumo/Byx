@@ -190,3 +190,14 @@ test("a captured web search at 46 columns: the query proves it, another query or
   for (const input of [{ query: "node.js release", mode: "standard" }, { query: "node.js release schedule 2027" }, { query: "node.js release schedule", mode: "extended" }, { query: "node.js release schedule", allowed_domains: ["example.com"] }]) assert.notEqual(m(input), "yes", JSON.stringify(input));
   assert.equal(matchRequest({ tool: "WebSearch", input: { query: "node.js release schedule" } }, rows.map((r) => r.replace('schedule")', 'schedule") && more'))), "maybe");
 });
+
+test("the hook's own copy of a request proves it too: its arguments stay in the order of the call", () => {
+  const { matchRequest } = require("../v2/about-request"), { describe } = require("../server/terminal-perm");
+  const via = (tool_name, tool_input, rows) => { const d = describe({ tool_name, tool_input, cwd: "/work" }); assert.deepEqual(Object.keys(d.input), Object.keys(tool_input)); return matchRequest(d, rows); };
+  assert.equal(via("Grep", { pattern: "TOKEN", path: "/etc" }, box("Search", 'Grep(pattern: "TOKEN", path: "/etc")')), "yes");
+  const get = { owner: "me", repo: "app", path: "a.txt" }, call = (p) => box("Tool use", 'github - get_file(owner: "me", repo: "app", path: "' + p + '") (MCP)');
+  assert.equal(via("mcp__github__get_file", get, call("a.txt")), "yes");
+  assert.notEqual(via("mcp__github__get_file", get, call("b.txt")), "yes");
+  const long = describe({ tool_name: "Write", tool_input: { content: "x".repeat(50000), file_path: "a.txt" } });
+  assert.deepEqual(Object.keys(long.input), ["content", "file_path"]); assert.equal(long.input.file_path, "a.txt", "a long field still does not push the path out");
+});
