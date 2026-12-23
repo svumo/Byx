@@ -67,16 +67,20 @@ export function createCreate(d: CreateDeps) {
   // Settings > Accounts > Sign in (signIn: true): a terminal that runs the account's CLI's own sign-in command in that account's folder (terminals: source "login"), in the
   // home folder, with no first message. The person finishes the sign-in in its Terminal tab; Settings then reads which login the folder holds (v2/account-store.js).
   // (An ended sign-in chat is started again by Resume, src/terminals/index.ts resume: the page's "Sign in again" on it asks for that.)
+  // An account whose last sign-in chat has ended gets its sign-in run again in that chat, so pressing Sign in more than once leaves one sign-in chat, not a pile of them.
   function opSignIn(m: Any) {
     const account = m.account ? String(m.account) : d.defaultAccount() || ""; if (!account || !d.creatable().includes(account)) throw bad("unknown account", "unknown_account");
     if (ACC.kindOf(account) === "api") throw bad("a provider added in Settings has no sign-in of its own: its key is its login", "bad_request");
     // One sign-in at a time per account: a second press (another tab, a reply that got lost) opens the one that is still running.
-    const open = (typeof terms.list === "function" ? (terms.list() as Any[]) : []).find((x) => x && x.source === "login" && x.live && x.account === account);
+    const mine = (typeof terms.list === "function" ? (terms.list() as Any[]) : []).filter((x) => x && x.source === "login" && x.account === account);
+    const open = mine.find((x) => x.live);
     if (open) { const w = d.watcherFor(open.id); d.update(w); return { type: "v2_term_created", terminal: JSON.parse(w.last), worktree: null }; }
+    const at = (x: Any) => Number(x.lastActiveAt || x.createdAt || 0);
+    const ended = typeof terms.resume === "function" ? mine.reduce((best: Any, x: Any) => (!best || at(x) >= at(best) ? x : best), null) : null;
     let t: Any;
-    try { t = terms.create({ cwd: home, name: String(m.name || "Sign in: " + ACC.label(account)).slice(0, 60), account, permissionMode: "default", login: true }); }
+    try { t = ended ? terms.resume(ended.id, { signIn: true }) : terms.create({ cwd: home, name: String(m.name || "Sign in: " + ACC.label(account)).slice(0, 60), account, permissionMode: "default", login: true }); }
     catch (e) { throw bad(String((e && (e as Error).message) || e).slice(0, 300), e && (e as Any).noRetry ? "bad_request" : "failed"); }
-    log("terminal bridge: sign-in terminal " + t.id + " for the account " + account);
+    log("terminal bridge: sign-in terminal " + t.id + " for the account " + account + (ended ? " (its earlier one, run again)" : ""));
     const w = d.watcherFor(t.id); d.update(w);
     return { type: "v2_term_created", terminal: JSON.parse(w.last), worktree: null };
   }

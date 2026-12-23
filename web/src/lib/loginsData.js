@@ -148,6 +148,25 @@ export function signInMessage({ id, kind, label, rid }) {
 /** "Sign in again" on a chat: an ended sign-in chat runs its sign-in again in the same chat (Resume: src/terminals/index.ts resume), so no second one is made. null: open the
  *  account's sign-in terminal (signInMessage; the engine opens the one that still runs when there is one). */
 export const signInAgain = (s) => (s && s.source === "login" && !s.live && s.id ? { type: "v2_term_resume", id: s.id } : null);
+/** The id of the account's sign-in chat that is still running, from the chat list (state.v2terms), or "": Sign in again on another chat of the account opens that one. */
+export function liveSignIn(terms, account) {
+  const t = (Array.isArray(terms) ? terms : []).find((x) => x && x.source === "login" && x.live && (x.account || "") === (account || ""));
+  return t && t.id ? String(t.id) : "";
+}
+/** Whether a chat's banner says which login its account holds (an ended sign-in chat, or a chat that began as a sign-in): it is read again when the accounts change. */
+export const followsAccounts = (s) => !!s && ((s.source === "login" && !s.live) || !!s.signedInAt);
+/**
+ * A reload that waits while something is being typed: ask() runs `run` now, or once `open()` is false again (closed() is called on every redraw). One reload for any number
+ * of asks. Settings > Accounts uses it so a change on another page does not rebuild a rename box or the add form under the person's hands.
+ */
+export function deferWhile(open, run) {
+  let waiting = false;
+  return {
+    ask() { if (open()) { waiting = true; return false; } waiting = false; run(); return true; },
+    closed() { if (!waiting || open()) return false; waiting = false; run(); return true; },
+    waiting: () => waiting,
+  };
+}
 export const SIGNIN_WAIT_MS = 20000;
 /** The one sign-in a page waits for: begin(id) -> its rid; take(rid) -> the account id when it is the answer waited for, else ""; no answer in ms: onTimeout(id), and Sign in can be pressed again. */
 export function signInWait({ ms = SIGNIN_WAIT_MS, onTimeout = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now } = {}) {

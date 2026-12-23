@@ -8,7 +8,7 @@ import { button, armedButton, segmented, card, item, acct } from "../components.
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
-import { signInWait, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
+import { signInWait, deferWhile, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/logins";
 
@@ -18,6 +18,8 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   // one sign-in is waited for at a time; an answer that never comes (a dropped connection) gives the buttons back after 20 s
   const wait = signInWait({ onTimeout: () => say("No answer from the server. Try again.", true) });
   const names = new Map();      // a found folder -> the name typed for it before Add
+  // a reload asked for by another page's change waits while a rename box or the add form is open (it would be rebuilt mid-typing), and runs when they close
+  const reload = deferWhile(() => !!renaming || !!form || busy, () => { loadedAt = 0; load(true); });
   const el = h("div", { class: "grp lg" });
 
   async function load(force) {
@@ -62,7 +64,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   if (bus) {
     bus.on("v2_term_created", (m) => { if (!m || !wait.take(m.rid)) return; const id = m.terminal && m.terminal.id; loadedAt = 0; if (id) { note = ""; nav(signInHash(id)); } else say("The server did not say which terminal it opened.", true); });
     bus.on("v2_term_error", (m) => { if (!m || !wait.take(m.rid)) return; say(m.error || "Could not start the sign-in.", true); });
-    bus.on("v2_accounts_changed", () => { loadedAt = 0; if (el.isConnected) load(true); });      // an account signed in, or the table changed on another page: Sign in / Sign in again follow
+    bus.on("v2_accounts_changed", () => { loadedAt = 0; if (el.isConnected) reload.ask(); });      // an account signed in, or the table changed on another page: Sign in / Sign in again follow
   }
 
   const field = (label, input, hint) => h("label", { class: "prov-f" }, h("span", null, label), input, hint ? h("small", null, hint) : null);
@@ -175,7 +177,8 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
       el.append(h("div", { class: "prov-btns" }, button("Add an account", { icon: "plus", variant: "primary", onClick: () => openForm("claude") })));
       if (note) el.append(h("div", { class: "prov-note" + (noteBad ? " prov-note--bad" : ""), role: "status" }, note));
     }
+    reload.closed();
   }
   draw();
-  return { el, update() { load(false); } };
+  return { el, update() { if (!renaming && !form) load(false); } };
 }

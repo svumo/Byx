@@ -242,7 +242,7 @@ test("bridge: v2_term_create { signIn: true } starts a sign-in terminal on that 
   assert.equal(made[made.length - 1].name, "Sign in: Claude");
 });
 
-test("bridge: Sign in on an account whose sign-in terminal is still running opens that one; an ended one does not count", async (t) => {
+test("bridge: Sign in on an account whose sign-in terminal is still running opens that one; a chat on the account is not a sign-in", async (t) => {
   ACC.configure("work:Work:" + path.join(os.tmpdir(), "byx-signin-work")); t.after(() => ACC.configure(""));
   const made = [], rows = [];
   const terms = { create: (c) => { made.push(c); const r = { id: "t" + made.length, source: "login", live: true, account: c.account }; rows.push(r); return r; }, list: () => rows, remove() {} };
@@ -255,6 +255,83 @@ test("bridge: Sign in on an account whose sign-in terminal is still running open
   assert.equal((await c.opCreate({ signIn: true, account: "work" })).terminal.id, "t3", "the old one ended: a new sign-in");
   rows[2].source = "ui";      // signed in and going on as a chat
   assert.equal((await c.opCreate({ signIn: true, account: "work" })).terminal.id, "t4", "a chat on the account is not a sign-in");
+});
+
+test("bridge: Sign in on an account whose sign-in chat has ended runs the sign-in again in that chat (the latest one), and makes no other", async (t) => {
+  ACC.configure("work:Work:" + path.join(os.tmpdir(), "byx-signin-work")); t.after(() => ACC.configure(""));
+  const made = [], resumed = [];
+  const rows = [{ id: "old", source: "login", live: false, account: "work", lastActiveAt: 10 }, { id: "new", source: "login", live: false, account: "work", lastActiveAt: 20 }, { id: "chat", source: "ui", live: false, account: "work", lastActiveAt: 30 }, { id: "other", source: "login", live: false, account: "default", lastActiveAt: 40 }];
+  const terms = { create: (c) => { made.push(c); const r = { id: "t" + made.length, source: "login", live: true, account: c.account }; rows.push(r); return r; }, resume: (id, o) => { resumed.push([id, o]); const r = rows.find((x) => x.id === id); r.live = true; return r; }, list: () => rows, remove() {} };
+  const { c } = bridge(t, { terms });
+  const r = await c.opCreate({ signIn: true, account: "work" });
+  assert.equal(r.type, "v2_term_created"); assert.equal(r.terminal.id, "new");
+  assert.deepEqual(resumed, [["new", { signIn: true }]]); assert.equal(made.length, 0, "no new chat");
+  assert.equal((await c.opCreate({ signIn: true, account: "work" })).terminal.id, "new", "and while it runs, that one is opened"); assert.equal(resumed.length, 1);
+  ACC.configure("work:Work:" + path.join(os.tmpdir(), "byx-signin-work") + ",side:Side:" + path.join(os.tmpdir(), "byx-signin-side"));
+  assert.equal((await c.opCreate({ signIn: true, account: "side" })).terminal.id, "t1", "an account with no sign-in chat gets one"); assert.equal(made.length, 1);
+});
+
+test("one sign-in terminal per account: Resume on an ended one while another runs gives the running one back and starts nothing", async (t) => {
+  ACC.configure(""); t.after(() => ACC.configure(""));
+  const { m, cwd, spawned } = mk(t, {}, { loginReady: () => false });
+  const a = m.create({ cwd, name: "Sign in: Claude", account: "default", login: true });
+  spawned[0].exit({ exitCode: 1 }); await tick();
+  const b = m.create({ cwd, name: "Sign in: Claude", account: "default", login: true });
+  assert.equal(spawned.length, 2);
+  assert.equal(m.resume(a.id).id, b.id, "the one that runs"); assert.equal(spawned.length, 2, "no second sign-in"); assert.equal(m.info(a).live, false);
+  assert.equal(m.list().filter((x) => x.source === "login" && x.live).length, 1);
+  spawned[1].exit({ exitCode: 1 }); await tick();
+  assert.equal(m.resume(a.id).id, a.id); assert.equal(spawned.length, 3, "none runs any more: its own sign-in again"); assert.deepEqual(spawned[2].args, ["auth", "login"]);
+});
+
+test("Sign in pressed for an account (resume with signIn) runs the sign-in again even when the folder holds a login by now; a plain Resume starts the chat", async (t) => {
+  ACC.configure(""); t.after(() => ACC.configure(""));
+  let ready = false;
+  const { m, cwd, spawned } = mk(t, {}, { loginReady: () => ready });
+  const a = m.create({ cwd, name: "Sign in: Claude", account: "default", login: true });
+  spawned[0].exit({ exitCode: 1 }); await tick();
+  ready = true;      // signed in somewhere else since
+  m.resume(a.id, { signIn: true });
+  assert.deepEqual(spawned[1].args, ["auth", "login"]); assert.equal(m.info(a).source, "login");
+});
+
+test("the open pages are told of every sign-in that ended: one that came to nothing and one stopped by hand too", async (t) => {
+  ACC.configure(""); t.after(() => ACC.configure(""));
+  const told = [];
+  const no = mk(t, {}, { loginReady: () => false }); no.m.setSignedIn((a) => told.push("no:" + a));
+  no.m.create({ cwd: no.cwd, name: "s", account: "default", login: true });
+  no.spawned[0].exit({ exitCode: 1 }); await tick();
+  assert.deepEqual(told, ["no:default"], "not signed in, or the same login as another account: the rows and warnings follow");
+  const st = mk(t, {}, { loginReady: () => true }); st.m.setSignedIn((a) => told.push("stop:" + a));
+  const b = st.m.create({ cwd: st.cwd, name: "s", account: "default", login: true });
+  st.m.kill(b.id); await tick();
+  assert.deepEqual(told, ["no:default", "stop:default"]);
+  const chat = mk(t, {}, {}); chat.m.setSignedIn((a) => told.push("chat:" + a));
+  chat.m.create({ cwd: chat.cwd, name: "c", account: "default" }); chat.spawned[0].exit({ exitCode: 0 }); await tick();
+  assert.equal(told.length, 2, "a normal chat that ends is no news about a login");
+});
+
+test("the model list at a chat start and at a sign-in, by default: a start goes through the list's own check, a sign-in reads at once, a bundled list counts as none", async (t) => {
+  ACC.configure(""); t.after(() => ACC.configure(""));
+  const LISTS = require("../v2/model-lists");
+  const calls = []; let now = { source: "builtin" };
+  LISTS.use({ peek: () => now, start: (a) => { calls.push(["start", a]); }, refresh: (a, v) => { calls.push(["refresh", a, v]); return Promise.resolve(now); }, get: (a) => { calls.push(["get", a]); return now; }, forResume: () => now });
+  t.after(() => LISTS.use(null));
+  const start = (extra = {}) => {
+    const x = mk(t, {}, { refreshModels: undefined, ...extra }), a = x.m.create({ cwd: x.cwd, name: "chat", account: "default" });
+    fs.appendFileSync(a.eventsFile, JSON.stringify({ hook_event_name: "SessionStart", t: Date.now() }) + "\n"); x.m._poll();
+  };
+  start(); assert.deepEqual(calls, [["start", "default"]], "never a direct read: a list that cannot be read is not read at every chat start");
+  calls.length = 0; now = { source: "tool", bundled: true }; start(); assert.deepEqual(calls, [["start", "default"]], "a bundled list is asked for again");
+  calls.length = 0; now = { source: "tool" }; start(); assert.deepEqual(calls, [], "a full list is left alone");
+  now = { source: "settings" }; start(); assert.deepEqual(calls, []);
+  now = { source: "tool", bundled: true };      // Codex after its sign-in: the bundled list it had before
+  const s = mk(t, {}, { refreshModels: undefined, loginReady: () => true });
+  const term = s.m.create({ cwd: s.cwd, name: "s", account: "default", login: true });
+  s.spawned[0].exit({ exitCode: 0 }); await tick();
+  assert.deepEqual(calls, [["refresh", "default", null]], "read at once, and the CLI is not run for its version");
+  calls.length = 0; fs.appendFileSync(term.eventsFile, JSON.stringify({ hook_event_name: "SessionStart", t: Date.now() }) + "\n"); s.m._poll();
+  assert.deepEqual(calls, [["refresh", "default", null]], "the first session of the chat it turned into reads once more: Claude Code has written its catalogue by then");
 });
 
 test("protocol: signIn is a known boolean field of v2_term_create", () => {

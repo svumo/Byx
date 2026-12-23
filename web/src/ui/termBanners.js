@@ -9,7 +9,7 @@ import { h, clear } from "../lib/dom.js";
 import { accountKind, accountLabel } from "../lib/accounts.js";
 import { termBanners } from "../lib/termData.js";
 import { memWarnText } from "../lib/fleet.js";
-import { signInMessage, signInHash, signInAgain, signInBanner, signInResult, signInReady, signInReadyIdle, readyHidden, hideReady } from "../lib/loginsData.js";
+import { signInMessage, signInHash, signInAgain, liveSignIn, followsAccounts, signInBanner, signInResult, signInReady, signInReadyIdle, readyHidden, hideReady } from "../lib/loginsData.js";
 import { getJson } from "../lib/socket.js";
 import { banner } from "../components.js";
 
@@ -21,11 +21,12 @@ export function createTermBanners(v, { banners }) {
   // A list that cannot be read, or has no row for the account, is not known: read again (3 tries, 2 s apart), then Check again. Never a reason to ask for a sign-in.
   const result = { key: "", row: null, failed: false, tries: 0, retrying: false };
   const RETRIES = 3, RETRY_MS = 2000;
-  async function checkLogin(s, again = false) {
+  // keep: the accounts changed (v2_accounts_changed, seen as state.accountsAt): read again behind the banner that is shown, which changes only if the answer does
+  async function checkLogin(s, again = false, keep = false) {
     const key = s.id + "|" + s.account + "|" + (s.lastActiveAt || "") + "|" + (s.exitCode == null ? "" : s.exitCode) + "|" + (s.createdAt || "") + "|" + (s.signedInAt || "");
     if (result.key === key && !again) return;
-    if (result.key !== key) result.tries = 0;
-    result.key = key; result.row = null; result.failed = false; result.retrying = false;
+    const same = result.key === key; if (!same) result.tries = 0;
+    result.key = key; result.retrying = false; if (!keep || !same) { result.row = null; result.failed = false; }
     let r = null; try { r = await getJson("/api/v2/logins"); } catch { r = null; }
     if (result.key !== key) return;
     const row = r && r.ok && Array.isArray(r.accounts) ? r.accounts.find((a) => a && a.id === s.account) : null;
@@ -40,6 +41,8 @@ export function createTermBanners(v, { banners }) {
   // "Sign in again": the same as Settings › Accounts › Sign in: a sign-in terminal for this account (the CLI's own sign-in command in its folder), opened at its Terminal tab.
   // again: the chat the button is on, when it is an ended sign-in chat with no usable login: its own sign-in runs again (Resume), so no second sign-in chat is made.
   async function signIn(acct, again = null) {
+    const open = liveSignIn(typeof v.getState === "function" ? v.getState().v2terms : [], acct);      // one sign-in per account: the one that still runs is opened
+    if (open && open !== v.id()) { v.nav(signInHash(open)); return; }
     const re = signInAgain(again);
     if (re) { v.call(re, "Starting the sign-in…"); if (typeof v.setTab === "function") v.setTab("term"); return; }
     if (signing || !acct || !v.ws) return;
@@ -65,8 +68,12 @@ export function createTermBanners(v, { banners }) {
     return !s.live && s.status !== "starting" ? signInReadyIdle(label, who) : signInReady(label, who);      // not running (converted at engine start, or its start failed): Start chat
   }
   function hide(id) { hiddenNow.add(id); hideReady(id); if (last) draw(last, true); }
+  let accountsAt = 0;
   function draw(s, force = false) {
     last = s;
+    // an account signed in or the table changed, here or on another page: a banner that says which login this chat's account holds is checked again
+    const at = (typeof v.getState === "function" && v.getState().accountsAt) || 0;
+    if (at !== accountsAt) { accountsAt = at; if (result.key && followsAccounts(s)) { result.tries = 0; checkLogin(s, true, true); } }
     const acct = s.account || "";
     const mem = memWarnText(s), login = s.source === "login", ready = readyBanner(s);
     if (!v.changed("banners", [s.status, s.failure, acct, !!s.needsLogin, s.live, mem, s.closedIdle ? s.closedIdle.why : "", !!s.browserRestart, (s.credentialNotes || []).join("|"), s.resumeNote || "", JSON.stringify(s.firstNote || ""), s.needs ? s.needs.kind : "", login, ready ? ready.title : "", login ? result.key + (result.row ? JSON.stringify(result.row) : "") + result.failed + result.retrying + (typeof v.tab === "function" ? v.tab() : "") : ""]) && !force) return;

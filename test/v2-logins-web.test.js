@@ -221,3 +221,26 @@ test("a just-added account's card says what it starts with: shared setup on (wha
   assert.match(startsWithText({ enabled: true, linked: 0, problems: [] }), /nothing needed linking into this account yet/);
   assert.match(startsWithText({ enabled: true, linked: 2, problems: ["Windows did not allow a link here"] }), /could not be linked into this account: Windows did not allow a link here\.$/);
 });
+
+test("one sign-in chat per account on the page: Sign in again opens the one that still runs; a banner about the login follows the accounts", async () => {
+  const D = await import("../web/src/lib/loginsData.js");
+  const terms = [{ id: "a", source: "login", live: false, account: "work" }, { id: "b", source: "login", live: true, account: "work" }, { id: "c", source: "ui", live: true, account: "work" }, { id: "d", source: "login", live: true, account: "" }];
+  assert.equal(D.liveSignIn(terms, "work"), "b"); assert.equal(D.liveSignIn(terms, ""), "d"); assert.equal(D.liveSignIn(terms, "side"), ""); assert.equal(D.liveSignIn(null, "work"), "");
+  assert.equal(D.liveSignIn([terms[0], terms[2]], "work"), "", "an ended sign-in chat or a normal chat is not one");
+  assert.equal(D.followsAccounts({ source: "login", live: false }), true, "an ended sign-in chat: signed in elsewhere since, it must not go on saying Sign in again");
+  assert.equal(D.followsAccounts({ source: "ui", signedInAt: 5, live: true }), true);
+  assert.equal(D.followsAccounts({ source: "login", live: true }), false); assert.equal(D.followsAccounts({ source: "ui", live: true }), false); assert.equal(D.followsAccounts(null), false);
+});
+
+test("Settings > Accounts: a reload asked for while a rename or the add form is open waits until it closes, then runs once", async () => {
+  const D = await import("../web/src/lib/loginsData.js");
+  let open = false, runs = 0;
+  const g = D.deferWhile(() => open, () => { runs++; });
+  assert.equal(g.ask(), true); assert.equal(runs, 1, "nothing open: at once");
+  open = true;
+  assert.equal(g.ask(), false); assert.equal(g.ask(), false); assert.equal(runs, 1, "typing: the row is not rebuilt"); assert.equal(g.waiting(), true);
+  assert.equal(g.closed(), false, "a redraw while it is still open"); assert.equal(runs, 1);
+  open = false;
+  assert.equal(g.closed(), true); assert.equal(runs, 2, "one reload for both asks");
+  assert.equal(g.closed(), false); assert.equal(runs, 2, "and no more");
+});
