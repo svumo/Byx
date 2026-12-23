@@ -24,7 +24,7 @@ test("the remote script: login zsh, everything inside main() with stdin from /de
   const z = read(ZSH);
   assert.match(z, /^main "\$@" <\/dev\/null\s*$/m, "a child that reads stdin cannot eat the rest of the script");
   assert.match(z, /npm ci --no-audit --no-fund/); assert.match(z, /npm run typecheck/);
-  assert.match(z, /--test-concurrency=2/); assert.match(z, /--test-reporter=junit --test-reporter-destination=mac-results\.xml/);
+  assert.match(z, /node scripts\/run-tests\.js --test-concurrency=2/, "the runner, so the Mac keeps no temp folders"); assert.match(z, /--test-reporter=junit --test-reporter-destination=mac-results\.xml/);
   assert.match(z, /LC_ALL=C TZ=UTC \/bin\/ps -o lstart=/, "it prints the lstart format the session files use");
   assert.ok(!/\bsudo\b/.test(z.replace(/#[^\n]*/g, "")), "never sudo");
 });

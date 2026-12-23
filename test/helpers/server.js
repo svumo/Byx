@@ -117,11 +117,11 @@ function runOnce({ env = {}, timeout = 4000 } = {}) {
 
 // The desktop profile's engine as Byx Desktop's shell runs it (src/desktop/startup.ts): BYX_PROFILE=desktop, its own BYX_DATA, a launch secret, PORT=0, no tailnet settings,
 // stdin a pipe the shell holds open (closing it stops the engine). Waits for the "BYX_READY <port>" line on stdout. Registers cleanup with t.after.
-//   opts: prefix, env (overrides, or a function (home) returning them; a key set to undefined is removed), setup(home), nodeArgs, timeout (ms to wait for the ready line),
+//   opts: prefix, env (overrides, or a function (home) returning them; a key set to undefined is removed), setup(home), nodeArgs, timeout (ms to wait for the ready line; 30 s, as startServer, for a cold start on a loaded host),
 //         home (start again on the home of an earlier one: a restart; that one's cleanup removes it)
 //   -> { port, home, data, proc, secret, env, stdout(), stderr(), engineLog() (the text of <data>/logs/engine.log), exited (a promise of { code, signal }) }
 const LAUNCH_SECRET = "5ec7e7".repeat(10) + "0a0b";       // 64 hex characters, the shape the shell sends (32 random bytes)
-async function startDesktop(t, { prefix = "byx-desk-", env = {}, setup, nodeArgs = [], timeout = 10000, home: again = null } = {}) {
+async function startDesktop(t, { prefix = "byx-desk-", env = {}, setup, nodeArgs = [], timeout = 30000, home: again = null } = {}) {
   const home = again || tempHome(prefix, { token: false }), data = path.join(home, "app-data");
   const full = serverEnv(home, 0, { PORT: "0", BYX_PROFILE: "desktop", BYX_DATA: data, BYX_LAUNCH_SECRET: LAUNCH_SECRET, BYX_ALLOWED: undefined, BYX_DEVICES: undefined, BYX_TOTP: undefined, BYX_PASSKEYS: undefined, BYX_TERMINALS_DIR: undefined, ...(typeof env === "function" ? env(home) : env) });
   for (const [k, v] of Object.entries(full)) if (v === undefined) delete full[k];
@@ -134,7 +134,7 @@ async function startDesktop(t, { prefix = "byx-desk-", env = {}, setup, nodeArgs
   const s = { home, data, proc, secret: LAUNCH_SECRET, env: full, exited, stdout: () => stdout, stderr: () => stderr, engineLog: () => { try { return fs.readFileSync(path.join(data, "logs", "engine.log"), "utf8"); } catch { return ""; } } };
   let gone = null; exited.then((e) => { gone = e; });
   const ready = await waitFor(() => gone || /^BYX_READY (\d+)\n/.exec(stdout), timeout);
-  if (!ready || gone) throw new Error("desktop engine " + (gone ? "exited (code " + gone.code + ")" : "printed no ready line") + ":\n" + stderr + "\nstdout: " + stdout.slice(0, 400));
+  if (!ready || gone) throw new Error("desktop engine " + (gone ? "exited (code " + gone.code + ")" : "printed no ready line") + ":\n" + stderr + "\nstdout: " + stdout.slice(0, 400) + "\nengine.log: " + s.engineLog().slice(-2000));
   s.port = +ready[1];
   return s;
 }

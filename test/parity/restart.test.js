@@ -3,6 +3,7 @@
 // The one intended difference is in test/parity/differences.js: terminals.backend and terminals.restart. With tmux (Linux, macOS) the agents keep running and
 // the new server re-attaches them with the same pids and a working screen; on Windows (ConPTY) they end with the server, the rows come back "stopped" and
 // Resume continues the same conversation. Either way nothing is left running that Byx does not know about, and Stop all ends everything.
+const { shortTmp } = require("../helpers/short-tmp");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), cp = require("child_process");
@@ -22,7 +23,7 @@ test("parity: a restart of Byx (killed outright): terminals " + AFTER + " afterw
   let tmuxEnv = null, sock = null;
   if (BACKEND === "tmux") {
     sock = "byxpar" + process.pid + Math.random().toString(36).slice(2, 6);
-    const tmpdir = fs.mkdtempSync("/tmp/byxp-");      // a short socket folder of this test's own (sun_path is 104 bytes on macOS)
+    const tmpdir = shortTmp("byxp-");      // a short socket folder of this test's own (sun_path is 104 bytes on macOS)
     Object.assign(env, { BYX_TMUX: "1", BYX_TMUX_BIN: TMUX, BYX_TMUX_SOCKET: sock, TMUX_TMPDIR: tmpdir });
     tmuxEnv = { ...process.env, TMUX_TMPDIR: tmpdir }; delete tmuxEnv.TMUX;
     t.after(() => { try { cp.execFileSync(TMUX, ["-L", sock, "kill-server"], { stdio: "ignore", env: tmuxEnv }); } catch { /* no server */ } fs.rmSync(tmpdir, { recursive: true, force: true }); });

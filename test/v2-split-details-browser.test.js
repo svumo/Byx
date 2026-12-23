@@ -55,6 +55,8 @@ async function page(w, h = 900, extra = {}) {
   await load(() => S("Page.reload"));
   const until = async (expr, ms = 10000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await ev(expr); if (v) return v; await sleep(120); } return v; };
   await until("document.querySelectorAll('.mwin').length === 2");
+  // the windows draw from the saved layout before the chat list arrives, with "Claude terminal" on every tab: wait for the real titles
+  await until("(() => { const t = [...document.querySelectorAll('.mwin .ctab-t')]; return t.length === 3 && t.every((x) => x.textContent !== 'Claude terminal'); })()");
   return { ev, until, reload: () => load(() => S("Page.reload")), close: () => cdp.send("Target.closeTarget", { targetId }) };
 }
 const STATE = "(() => { const b = document.querySelector('.mux-panel'), p = document.querySelector('.app > .panel'), r = p && p.getBoundingClientRect(); return { pressed: b && b.getAttribute('aria-pressed'), shown: !!p && getComputedStyle(p).display !== 'none' && r.width > 0, title: p ? (p.querySelector('.panel-dh-s') || {}).textContent : null, headShown: !!p && getComputedStyle(p.querySelector('.panel-dh')).display !== 'none', saved: localStorage.getItem('byx.v2.splitPanel'), right: r ? Math.round(r.right) : 0, left: r ? Math.round(r.left) : 0, gridRight: Math.round(document.querySelector('.mux-grid').getBoundingClientRect().right), sheet: document.querySelector('.app').classList.contains('app--sheet'), tabs: p ? [...p.querySelectorAll('.ptab')].filter((x) => x.offsetParent).map((x) => x.textContent) : [] }; })()";

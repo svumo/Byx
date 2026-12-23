@@ -3,6 +3,7 @@
 // (transcript-tail.ts, wire.ts), notifications (v2/push.js), or the tmux server's environment (global or the session's). Shown text has it masked, the terminal
 // stream included (the agent prints it in two chunks). A credential that cannot be read leaves a one-line note and the chat starts anyway.
 // tmux: Linux or macOS with tmux 3.2 or newer (skipped elsewhere); the node-pty path runs wherever the stand-in shell scripts do.
+const { shortTmp } = require("./helpers/short-tmp");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), crypto = require("crypto");
@@ -34,7 +35,7 @@ function setup(t, { tmux }) {
   const store = CRED.createCredentialStore({ file: path.join(lib, "credentials.json") });
   store.save({ name: "gh", manager: "1password", ref: "op://Dev/GitHub/token", envVar: "GH_TOKEN", load: true });
   store.save({ name: "gone", manager: "1password", ref: "op://Dev/Missing/token", envVar: "GONE_TOKEN", load: true });
-  const sock = "byxcred" + process.pid + "x" + Math.random().toString(36).slice(2, 7), tmpdir = tmux ? fs.mkdtempSync("/tmp/byxc-") : null;
+  const sock = "byxcred" + process.pid + "x" + Math.random().toString(36).slice(2, 7), tmpdir = tmux ? shortTmp("byxc-") : null;
   const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH, BYX_CLAUDE_BIN: agent, BYX_IDLE_CLOSE_MIN: "0", ...(tmux ? { BYX_TMUX: "1", BYX_TMUX_SOCKET: sock, BYX_TMUX_BIN: TMUX, TMUX_TMPDIR: tmpdir } : { BYX_TMUX: "0" }) };
   delete env.INVOCATION_ID; delete env.BYX_PROFILE; delete env.TMUX; delete env.BYX_MAX_TERMINALS;
   const logs = [];

@@ -9,13 +9,15 @@ const ROOT = path.join(__dirname, "..");
 const PLAT = require("../src/platform/index.ts");
 const REAL = [PLAT.chromeProfileBase(process.env), path.join(os.homedir(), ".byx", "chrome-profiles"), ...(process.env.BYX_CHROME_DIR ? [process.env.BYX_CHROME_DIR] : [])].map((p) => path.resolve(p));
 const inside = (p, dir) => { const r = path.relative(dir, p); return r === "" || (!!r && !r.startsWith("..") && !path.isAbsolute(r)); };
+// on Windows the Chrome root is outside npm test's run folder, under the original temp folder (helpers/chrome-dir.js)
+const TMP = path.resolve((process.platform === "win32" && process.env.BYX_TEST_BASE_TMP) || os.tmpdir());
 const notReal = (p, what) => { for (const r of REAL) assert.ok(!inside(path.resolve(p), r) && !inside(r, path.resolve(p)), what + " (" + p + ") must not be or hold the real Chrome profiles (" + r + ")"); };
 
 test("the test Chrome folder: baseDir() resolves under the temp folder, never to the real profiles, and stays the same between runs", () => {
   const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
   const { baseDir, dirFor } = require("../server/chrome-profile");
   assert.equal(baseDir(), TEST_CHROME_DIR, "requiring the helper sets BYX_CHROME_DIR for this process");
-  assert.ok(inside(baseDir(), path.resolve(os.tmpdir())), "under the temp folder");
+  assert.ok(inside(baseDir(), TMP), "under the temp folder");
   notReal(baseDir(), "baseDir()"); notReal(dirFor("livetest"), "the livetest slot");
   delete require.cache[require.resolve("./helpers/chrome-dir")];
   assert.equal(require("./helpers/chrome-dir").TEST_CHROME_DIR, TEST_CHROME_DIR, "a fixed folder, not a new one per run (a new profile folder costs a failed Windows logon)");
@@ -26,7 +28,7 @@ test("each test file has its own fixed subfolder (npm test runs files in paralle
   assert.equal(TEST_CHROME_DIR, chromeDirFor(__filename), "this file's folder is keyed by its own name");
   assert.equal(path.basename(TEST_CHROME_DIR), "test-chrome-dir");
   assert.equal(path.dirname(TEST_CHROME_DIR), TEST_CHROME_ROOT, "one level under the shared fixed root");
-  assert.ok(inside(TEST_CHROME_ROOT, path.resolve(os.tmpdir())), "the root is under the temp folder");
+  assert.ok(inside(TEST_CHROME_ROOT, TMP), "the root is under the temp folder");
   assert.equal(chromeDirFor(path.join("x", "y", "v2-livebrowser.test.js")), chromeDirFor(path.join("other", "v2-livebrowser.test.js")), "the same file name gives the same folder wherever the checkout is");
   assert.equal(path.dirname(chromeDirFor("../../evil name.test.js")), TEST_CHROME_ROOT, "a name never climbs out of the root");
   const drivers = fs.readdirSync(__dirname).filter((f) => f.endsWith(".test.js") && /require\(["']\.\/helpers\/chrome-dir["']\)/.test(fs.readFileSync(path.join(__dirname, f), "utf8")));

@@ -18,6 +18,12 @@ not on this page fails `npm test` on the OS where it shows up. `test/parity/tabl
 
 To refresh an expected file after an intended change: `BYX_PARITY_WRITE=1 node --test test/parity/<name>.test.js`, then check the diff.
 
+## Where `npm test` puts its temp folders
+
+`scripts/run-tests.js` makes one folder per run in the system temp folder and removes it at the end. On macOS it is under `/tmp`, because socket paths are
+limited to 104 bytes and the default temp path there is long. On Windows the Chrome test profile folder stays fixed, outside the run folder: each new
+profile folder costs a failed Windows logon.
+
 ## What the rest of `npm test` leaves out on Windows
 
 Skipped with the reason in the test output; they run on Linux and macOS: the tests that write or read systemd and launchd service files (`service.test.js`,
