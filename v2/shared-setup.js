@@ -239,7 +239,7 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
           continue;
         }
         if (linkKey(dest, text) !== linkKey(dest, textOf(id, slug))) { keep(id, slug, "it points somewhere else now"); continue; }
-        try { try { fs.unlinkSync(dest); } catch { fs.rmdirSync(dest); } removed++; delete made[id][slug]; audit({ event: "shared_unlink", who, account: a.id, item: "memory", name: slug }); }
+        try { try { fs.unlinkSync(dest); } catch (e1) { try { fs.rmdirSync(dest); } catch (e2) { throw e2.code === "ENOTDIR" ? e1 : e2; } } removed++; delete made[id][slug]; audit({ event: "shared_unlink", who, account: a.id, item: "memory", name: slug }); }
         catch (e) { keep(id, slug, "", e); }
       }
       if (!Object.keys(made[id]).length) delete made[id];
