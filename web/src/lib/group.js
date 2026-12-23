@@ -205,7 +205,7 @@ export function duration(ms) {
 }
 
 /** The sections under Settings that have a route of their own, "#/settings/<sec>" (lib/settingsNav.js SECTIONS). */
-export const SETTINGS_SUBS = ["general", "accounts", "projects", "shared", "providers", "notify", "servers", "usage", "security", "approvals", "updates"];
+export const SETTINGS_SUBS = ["general", "accounts", "projects", "shared", "providers", "flows", "notify", "servers", "usage", "security", "approvals", "updates"];
 /** Old destinations that moved into Settings (lib/settingsNav.js MOVED): the route is answered with that section and a redirect, so the address bar is replaced. */
 const MOVED_TO_SETTINGS = { security: "approvals" };
 
@@ -221,13 +221,14 @@ export function parseRoute(hash) {
     let id = null, sub = ""; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; sub = parts[2] ? decodeURIComponent(parts[2]) : ""; } catch { /* a bad escape: no page */ }
     return { dest: "srv", id, draft: false, project: "", sub, ...(q.get("to") ? { to: String(q.get("to")) } : {}) };
   }
+  if (first === "flows") return { dest: "flows", id: parts[2] || null, draft: false, project: "", sub: parts[1] || "" };      // #/flows, #/flows/edit/<id>, #/flows/run/<id>
   const dests = ["sessions", "earlier", "synced", "fleet", "library", "memory", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
   if (dest === "earlier" || dest === "synced") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat, or a record a Byx Desktop synced (both read-only)
   if (dest === "settings" && SETTINGS_SUBS.includes(parts[1])) return { dest, id: null, draft: false, project: "", sub: parts[1] };      // a section of Settings (or the Server usage page); an unknown one is plain Settings
   return { dest, id: (dest === "sessions" || dest === "fleet" || dest === "library") && parts[1] ? parts[1] : null, draft: false, project: "", ...(dest === "sessions" && parts[1] && q.get("tab") === "term" ? { tab: "term" } : {}) };      // tab: "term" opens a chat on its Terminal tab (the sign-in chat of Settings > Accounts)
 }
-export const routeHash = (r) => (r.draft ? "#/new" + [r.project ? "project=" + encodeURIComponent(r.project) : "", r.space ? "space=" + encodeURIComponent(r.space) : ""].filter(Boolean).map((p, i) => (i ? "&" : "?") + p).join("") : "#/" + r.dest + (r.id ? "/" + r.id : r.sub ? "/" + r.sub : ""));
+export const routeHash = (r) => (r.draft ? "#/new" + [r.project ? "project=" + encodeURIComponent(r.project) : "", r.space ? "space=" + encodeURIComponent(r.space) : ""].filter(Boolean).map((p, i) => (i ? "&" : "?") + p).join("") : "#/" + r.dest + (r.dest === "flows" && r.sub && r.id ? "/" + r.sub + "/" + r.id : r.id ? "/" + r.id : r.sub ? "/" + r.sub : ""));
 /**
  * The link of a New chat: in that folder (projectPath), else a fresh one in the default folder (fresh is what makes each press a new route). space: a Space
  * the chat goes into once it has started (ui/newChat.js). on: a Linked Server's id, the chat starts there and projectPath is that Server's own project name.

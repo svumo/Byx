@@ -8,6 +8,7 @@ const { findClaude } = require("../../src/terminals/agents/claude.ts");
 const { cleanEnv } = require("../../src/terminals/env.ts");
 const PLAT = require("../../src/platform/index.ts");
 const MASK = require("../../server/credential-mask");
+const { writeSecretFile } = require("../../server/secure-file");
 
 const NEEDED = ["--setting-sources", "--strict-mcp-config", "--max-budget-usd", "--output-format", "--session-id", "--permission-mode"];
 const command = (bin, args) => (/\.[cm]?js$/i.test(bin) ? [process.execPath, [bin, ...args]] : [bin, args]);      // BYX_CLAUDE_BIN may name a script (tests)
@@ -58,7 +59,7 @@ function projectRules(cwd, configDir) {
   }).filter(Boolean);
   if (!texts.length) return null;
   const file = path.join(configDir, "project-rules.md");
-  fs.writeFileSync(file, "The project's CLAUDE.md follows.\n\n" + texts.join("\n\n"), { mode: 0o600 });
+  writeSecretFile(file, "The project's CLAUDE.md follows.\n\n" + texts.join("\n\n"));
   return file;
 }
 
@@ -96,8 +97,10 @@ function startStep({ bin, cwd, env, args, prompt, onEvent = () => {} }) {
 
 /** The process and everything it started. */
 function killAll(pid) {
+  // Both are synchronous on purpose: Byx may be quitting, and nothing asynchronous runs after that.
+  if (process.platform === "win32") return void cp.spawnSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 10000 });
   PLAT.killTree(pid).catch(() => {});
-  if (process.platform !== "win32") { try { process.kill(-pid, "SIGTERM"); } catch { /* already gone */ } }      // synchronous too: Byx may be quitting
+  try { process.kill(-pid, "SIGTERM"); } catch { /* already gone */ }
 }
 
 module.exports = { canScrub, preflight, stepEnv, projectRules, stepArgs, startStep, killAll, command };

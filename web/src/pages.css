@@ -97,3 +97,27 @@ a.btn { text-decoration: none; }
   .wf-tabs .tab { flex: 1 1 auto; justify-content: center; gap: 5px; padding: 0 6px; font-size: 14px; }
   .wf-tabs .tab.on { font-weight: 700; }
 }
+
+/* Flows (ui/flows.js, flowBuilder.js, flowRun.js, settingsFlows.js) */
+.page.flows { min-height: 0; overflow: auto; }
+.flw-body { display: grid; gap: 14px; align-content: start; width: 100%; max-width: 860px; box-sizing: border-box; padding: 16px; margin: 0 auto; min-width: 0; }
+.flw-body h3 { margin: 6px 0 0; font-size: 15px; }
+.flw-builder, .flw-run { display: grid; gap: 12px; min-width: 0; }
+.flw-steps { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; min-width: 0; }
+.flw-step, .flw-ask { display: grid; gap: 10px; padding: 14px; min-width: 0; }
+.flw-ask { border-color: var(--warn); }
+.flw-step-h, .flw-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.flw-step-h b, .flw-step small, .flw-where { overflow-wrap: anywhere; }
+.flw-step small, .flw-kind, .flw-hint { color: var(--tx3); font-size: 12.5px; }
+.flw-f { display: grid; gap: 4px; min-width: 0; font-size: 12.5px; color: var(--tx2); }
+.flw-body textarea.field { height: auto; min-height: 96px; padding: 10px 12px; line-height: 1.5; resize: vertical; }
+.flw-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.flw-check, .flw-hint, .flw-acts, .flw-key, .flw-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.flw-key .field, .flw-form .field { flex: 1 1 200px; width: auto; min-width: 0; }
+.flw-acts .field { width: 110px; }
+.flw-body pre { margin: 6px 0 0; padding: 10px; max-height: 260px; overflow: auto; background: var(--bg2); border-radius: var(--r-s); font: var(--t-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.flw-body code { font: var(--t-mono); overflow-wrap: anywhere; }
+.flw-note, .flw-where, .flw-warn { margin: 0; color: var(--tx2); font-size: 12.5px; }
+.flw-note--bad { color: var(--err); }
+.flw-warn { color: var(--warn); }
+@media (pointer: coarse) { .flw-body summary, .flw-check, .flw-set a { min-height: 44px; display: flex; align-items: center; } .flw-set .switch { min-width: 44px; } }

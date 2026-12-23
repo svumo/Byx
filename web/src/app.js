@@ -35,6 +35,7 @@ import { createPanel } from "./ui/panel.js";
 import { atPath } from "./lib/filesView.js";
 import { createPlaceholder, createChangelog } from "./ui/pages.js";
 import { createSettings } from "./ui/settings.js";
+import { createFlowsPage } from "./ui/flows.js";
 import { createFleet } from "./ui/fleet.js";
 import { createLibrary } from "./ui/library.js";
 import { createClaudeMemory } from "./ui/claudeMemory.js";
@@ -109,7 +110,7 @@ export function start(root) {
 
   const ws = createSocket({
     onState: (conn) => { store.set({ conn, connLost: nextConnLost(store.get().connLost, conn) });      // connLost: the socket-lost banner over every screen (ui/connBar.js, spec 6.16)
-      if (conn === "open") { forgetAsked(""); ws.send({ type: "v2_term_list" }); if (syncPrefs) syncPrefs.load(); loadLinkRequests(); } },
+      if (conn === "open") { forgetAsked(""); loadFlowsOn(); ws.send({ type: "v2_term_list" }); if (syncPrefs) syncPrefs.load(); loadLinkRequests(); } },
     onMessage(m) {
       if (typeof m.type === "string" && m.type.startsWith("v2_term_")) {
         const prev = store.get().v2terms, next = reduceTerms(prev, m);
@@ -145,6 +146,9 @@ export function start(root) {
   });
 
   const nav = (hash) => { location.hash = hash; };
+  // Flows on this computer: whether their switch is on (the sidebar entry)
+  const setFlowsOn = (on) => { if (!!on !== !!store.get().flowsOn) store.set({ flowsOn: !!on }); };
+  function loadFlowsOn() { getJson("/api/v2/flows").then((j) => { if (j && j.ok) setFlowsOn(j.enabled); }, () => {}); }
   // newChat(path): a new chat in that folder. newChat("") (the sidebar's New session): a fresh one in the default folder, never the folder picked last time (that one is easy to miss).
   // newChat(path, { space, on }): the chat goes into that Space once it has started (New chat in a Space's or a chat's menu); on: a Linked Server, then path is its project name.
   const newChat = (projectPath, { space = "", on = "" } = {}) => nav(newChatHash(projectPath, { space, on }));
@@ -324,12 +328,13 @@ export function start(root) {
     memory: createClaudeMemory({ layout: () => store.get().sidebar, setLayout: (p) => setLayout(p) }),      // layout: Memory sets a project's colour too
     changelog: createChangelog({ updates }),
     soon: createPlaceholder(),
+    flows: createFlowsPage({ bus, nav, onChanged: setFlowsOn }),
     srv: createServerPage({ getState: () => store.get(), tokenFor, storage: localStorage, onChanged: (o) => srvPages.refresh(o), nav, theme: resolved, accent: () => accent }),      // a Linked Server's own page (Byx Desktop)
     // a chat on a Linked Server (Server switching): connected, the same chat view as a chat here, pointed at that Server through the paired device's token and tickets
     remote: createRemoteChat({ getState: () => store.get(), outboxFor, onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
       setStats: (id, stats) => { const k = "remote|" + id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ remoteStatsAt: Date.now() }); } },
       chatActions: (mid) => { const st = store.get(), m = machineOf(st.machines, mid); return m ? chatActions(m, st.serverPages, localStorage).map((a) => ({ id: a.id, label: a.label, run: serverSheet(m, a) })) : []; } }),
-    settings: createSettings({ updates, getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }), onProjects: (list) => store.set({ projects: list }),
+    settings: createSettings({ onFlows: setFlowsOn, updates, getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }), onProjects: (list) => store.set({ projects: list }),
       panelTabs: { tp: tabPrefs, existing: () => store.get().v2terms.map((t) => t.id) },
       switching: switchingAvailable(transportMode()) ? { get: () => ls.get(SWITCH_KEY, "") === "1", set: (v) => { ls.set(SWITCH_KEY, v ? "1" : "0"); applySwitching(); } } : null,
       extras: switchingAvailable(transportMode()) ? { storage: localStorage, sidebarOn: () => ls.get(SWITCH_KEY, "") === "1",
@@ -484,7 +489,7 @@ export function start(root) {
     connBar.update(st); paintPreview(st); linkBar.update(st);
     const r = st.route;
     if (r.redirect) { location.replace(r.redirect); return; }      // a destination that moved (#/security is Settings › Approvals and audit): the address bar follows, then this draws again
-    let key = r.dest === SERVER_PAGE ? "srv" : r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === SYNCED_ROUTE ? "synced" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : "soon";      // Server usage and Security are Settings sections (spec 6.9)
+    let key = r.dest === SERVER_PAGE ? "srv" : r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === SYNCED_ROUTE ? "synced" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : r.dest === "flows" ? "flows" : "soon";      // Server usage and Security are Settings sections (spec 6.9)
     // Sessions with no terminal chosen (or an id that is not a terminal, such as an old bookmark): open the one you had last, else the first live one, else the new-chat screen.
     if (key === "term" && st.switching && isRemoteId(r.id)) key = "remote";      // a chat on a Linked Server
     if (key === "term" && !isTermId(r.id) && st.termsLoaded) {

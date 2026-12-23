@@ -70,3 +70,7 @@ export function featureOn(name, ctx) {
   if (c.mode === "desktop") return c.linked && c.switchOn;  // Desktop: linked to that Server and switched on in Settings › Servers
   return true;                                            // that Server's own Web console: the capability is enough
 }
+
+/** This computer's own Workflows: on when its engine's switch is (GET /api/v2/flows enabled). Apart from every capability above, which is a private engine's. */
+/** @param {{ flowsOn?: boolean } | null | undefined} st */
+export const localFlowsOn = (st) => !!(st && st.flowsOn);

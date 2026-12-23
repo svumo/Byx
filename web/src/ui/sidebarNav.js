@@ -5,13 +5,16 @@
 import { h, clear } from "../lib/dom.js";
 import { isLive, statusOf } from "../lib/group.js";
 import { icon, hasIcon } from "../lib/icons.js";
-import { featureOn } from "../lib/features.js";
+import { featureOn, localFlowsOn } from "../lib/features.js";
 
 export const NAV = [
   { dest: "fleet", label: "Fleet", icon: "desktop" },
   { dest: "library", label: "Library", icon: "book" },
   { dest: "memory", label: "Memory", icon: "brain" },
 ];
+
+// This computer's own Workflows, shown while their switch is on (lib/features.js localFlowsOn): a gate apart from a private engine's entries in `extra`.
+export const FLOWS_NAV = { dest: "flows", label: "Workflows", icon: "flow" };
 
 export const FLEET_STATE_KEY = "byx.v2.fleet.state";             // Fleet's own state filter (ui/fleet.js reads and sets it)
 
@@ -60,7 +63,7 @@ export function createSidebarNav({ extra = [] } = {}) {
   }
   /** The destinations on screen: the public ones, with each private one the gate allows put before the one it names (or first). */
   const entries = (st) => {
-    const list = NAV.slice();
+    const list = localFlowsOn(st) ? [...NAV, FLOWS_NAV] : NAV.slice();
     for (const x of extra) if (featureOn(x.gate, st.gate)) { const at = list.findIndex((n) => n.dest === x.before); list.splice(at < 0 ? 0 : at, 0, x); }
     return list;
   };
