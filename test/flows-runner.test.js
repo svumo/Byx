@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path"), os = require("os"), cp = require("child_process");
 const { createStore } = require("../v2/flows/store");
-const { createRunner } = require("../v2/flows/runner");
+const { createRunner, openGate } = require("../v2/flows/runner");
 const { createKeys } = require("../v2/flows/keys");
 const TEMPLATE = require("../v2/flows/template");
 const { AGENT, KEY, ai } = require("./helpers/flows");
@@ -90,11 +90,23 @@ test("a permission question waits on the person: allow, refuse, and a late answe
 
 test("a rejected or out-of-credit key stops the run with one sentence, after one process", async (t) => {
   const s = setup(t);
-  for (const [word, want] of [["BADKEY", /key was not accepted/], ["NOCREDIT", /no credit left/]]) {
+  for (const [word, want] of [["BADKEY", /key was not accepted/], ["NOCREDIT", /no credit left/], ["RETRY401", /key was not accepted/], ["NOKEY", /did not ask Byx for the API key/]]) {
     const before = s.starts().length, run = await s.start([ai(s.key, word), ai(s.key)]);
     assert.match((await s.until(run.id, (r) => r.state === "failed")).error, want);
     assert.equal(s.starts().length, before + 1);
   }
+});
+
+test("the key is handed out once, and the helper fails after that", async () => {
+  const gate = openGate(() => {}, KEY);
+  const helper = () => new Promise((res) => cp.exec(gate.keyHelper, { encoding: "utf8" }, (error, stdout) => res([error ? error.code : 0, stdout])));
+  try {
+    assert.equal(gate.keyGiven(), false);
+    assert.deepEqual(await helper(), [0, KEY]);
+    assert.deepEqual(await helper(), [1, ""]);
+    assert.equal(gate.keyGiven(), true);
+    assert.ok(!gate.keyHelper.includes(KEY));
+  } finally { gate.close(); }
 });
 
 test("bypass is refused unless the terminals allow it", async (t) => {

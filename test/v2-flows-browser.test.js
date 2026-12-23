@@ -160,7 +160,7 @@ async function journey() {
   const bi = await q.ev("[...document.querySelectorAll('.flows .flw-step')].findIndex((e) => e.querySelector('b').textContent === 'Byp')"); await q.click("a", "Edit", bi); await q.until("!!document.querySelector('.flw-builder')");
   await q.pick("Permissions", "Bypass"); ok("Bypass: offered when allowed, with the plain warning", await q.until(has("Bypass is not a sandbox"), 5000), await q.text()); await q.click("button", "Save"); await q.until("location.hash === '#/flows'"); await sleep(400); await q.click("button", "Start", bi);
   await q.until("location.hash.startsWith('#/flows/run/')"); ok("Bypass: the run finishes", await q.until("[...document.querySelectorAll('.flw-line')].some((e) => e.innerText.includes('Done'))", 20000), await q.text());
-  const ba = b.starts().at(-1).args; ok("Bypass: the step really ran with it", ba[ba.indexOf("--permission-mode") + 1] === "bypassPermissions", JSON.stringify(ba));
+  const ba = b.starts().at(-1).args; ok("Bypass: the step really ran with it", ba[ba.indexOf("--allowedTools") + 1].split(",").includes("Bash"), JSON.stringify(ba));
   consoleErrors = [...new Set(consoleErrors)].filter((x) => !/status of 400 .*\/api\/v2\/flows$/.test(x));      // a refused press answers 400 on purpose
   ok("no console errors", !consoleErrors.length, consoleErrors.join(" | "));
 }

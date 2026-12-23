@@ -85,7 +85,6 @@ export function createRunView({ act, say, arms }) {
       ...text("off", !enabled, () => h("p", { class: "flw-note" }, "Workflows are off, so this run cannot continue.")),
       ["where", run.cwd + run.removed, () => h("p", { class: "flw-where" }, "Folder: ", h("code", null, run.cwd), run.branch ? [" · branch ", h("code", null, run.branch), ". " + FROM_COMMIT_NOTE] : null, run.removed ? " (removed)" : null)],
       ...text("note", run.note, () => h("p", { class: "flw-note" }, run.note)),
-      ...text("left", (run.leftEmpty || []).join(", "), () => h("p", { class: "flw-note" }, "Claude Code left empty files in this folder: " + run.leftEmpty.join(", ") + ". Delete the ones you did not make.")),
       ...text("warn", run.steps.some((s) => s.mode === "bypassPermissions"), () => h("p", { class: "flw-warn" }, CONTAIN_NOTE)),
       ...(card ? [["ask", run.wait.ask, () => card]] : []),
       ["steps", "", () => steps],

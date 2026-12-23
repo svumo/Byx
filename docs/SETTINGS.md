@@ -175,5 +175,3 @@ Settings > Workflows. Off by default. Turn it on, add a Claude API key (pasted, 
 - Each run has a limit (5 US dollars by default). For a custom provider, type its prices to get a dollar limit; without them the cost shows as unknown and a token limit applies (2,000,000 by default).
 - A run works in its own git worktree and branch unless you turn that off. Nothing is merged or pushed.
 - One switch per computer. In Byx Desktop, a Linked Server's own pages are separate.
-- On Linux, install bubblewrap (`sudo apt-get install bubblewrap`) first.
-- On Linux, Claude Code makes empty files such as `.env`, `.npmrc` or `yarn.lock` in the folder a step runs in. In a run's own worktree they are kept out of the step's git and removed after it. In your own folder they stay, and the run page names them.

@@ -42,7 +42,8 @@ test("on a workflow key the same run finishes, and the key is in no answer, reco
   const end = await s.until(id, (r) => r.state === "done" || r.state === "failed");
   assert.equal(end.state, "done", end.error);
   const starts = s.starts(); assert.equal(starts.length, 2);
-  assert.ok(starts[0].env.includes("ANTHROPIC_API_KEY") && starts[0].env.includes("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB") && starts[0].env.includes("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"));
+  assert.ok(!starts[0].env.some((n) => ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"].includes(n)), "the key is not in the environment, and no scrub is asked for");
+  assert.ok(starts[0].env.includes("CLAUDE_CODE_API_KEY_HELPER_TTL_MS") && !starts[0].env.includes("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"));      // that one makes claude ignore the helper
   assert.ok(!JSON.stringify(starts.map((x) => x.args)).includes(KEY), "the key is not on a command line");
   assert.ok(!JSON.stringify([await s.state(), end]).includes(KEY), "not in an answer");
   assert.ok(!allText(path.join(s.data, "flows")).includes(KEY), "not in a record");

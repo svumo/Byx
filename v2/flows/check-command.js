@@ -9,12 +9,14 @@ const WRAPPER = /^(npx|bunx|pnpx|env|exec|command|builtin|call|start|time|nice|n
 const VALUED = {
   npm: ["--prefix", "-w", "--workspace", "-C"], pnpm: ["--filter", "-F", "-C", "--dir"], yarn: ["--cwd"], env: ["-u", "--unset", "-C", "--chdir"],
   timeout: ["-s", "--signal", "-k", "--kill-after"], sudo: ["-u", "-g", "-C", "-h", "-p"], nice: ["-n"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E", "-a"],
-  powershell: ["-ExecutionPolicy"], pwsh: ["-ExecutionPolicy"],
+  powershell: ["-ExecutionPolicy"], pwsh: ["-ExecutionPolicy"], bun: ["--filter", "--cwd"],
 };
 const base = (w) => w.replace(/\\/g, "/").split("/").pop().replace(/\.(exe|cmd|bat|ps1|com)$/i, "");
 
+const DEPTH = 5;      // each level of nesting doubles the work, and nobody types more than a few
+
 /** The command line as commands of words. Only what is outside quotes splits; $( ) and backticks run inside double quotes too. */
-function commandsIn(text) {
+function commandsIn(text, depth = 0) {
   const out = [], nested = [];
   let words = [], word = null, quote = "";
   const add = (c) => { word = (word || "") + c; };
@@ -40,12 +42,12 @@ function commandsIn(text) {
     add(c);
   }
   endCommand();
-  return [...out, ...nested.flatMap(commandsIn)];
+  return depth < DEPTH ? [...out, ...nested.flatMap((inner) => commandsIn(inner, depth + 1))] : out;
 }
 
 /** The AI tool a command starts directly, or "". The usual ways only: the empty config folders (runner.js) are the real guard. */
-function aiToolIn(command) {
-  for (const words of commandsIn(String(command || ""))) {
+function aiToolIn(command, depth = 0) {
+  for (const words of commandsIn(String(command || ""), depth)) {
     let wrapper = "";
     for (let i = 0; i < words.length; i++) {
       const word = words[i];
@@ -57,12 +59,13 @@ function aiToolIn(command) {
         if (wrapper === "command" && /^-[vV]$/.test(word)) break;                  // only asks where it is
         if (wrapper === "start" && word === "") continue;                          // the window's title
         if (/^(-|\d+[smhd]?$)/.test(word) || /^\/[a-z?]$/i.test(word)) continue;
+        if ((wrapper === "start" || wrapper === "cmd") && word.startsWith("/")) continue;      // /wait, /v:on
       }
       if (PACKAGE.test(word)) return word;
       const name = base(word);
       if (AI.test(name)) return name.toLowerCase();
       if (name.toLowerCase() === "gh" && words[i + 1] === "copilot") return "gh copilot";
-      if (/\s/.test(word) && wrapper) { const inner = aiToolIn(word); if (inner) return inner; break; }
+      if (/\s/.test(word) && wrapper) { const inner = depth < DEPTH ? aiToolIn(word, depth + 1) : ""; if (inner) return inner; break; }
       if (!WRAPPER.test(name)) break;
       wrapper = name.toLowerCase();
     }

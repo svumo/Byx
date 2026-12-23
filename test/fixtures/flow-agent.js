@@ -1,8 +1,9 @@
 "use strict";
 // A stand-in for the claude program in the Workflows tests (BYX_CLAUDE_BIN), shaped like Claude Code 2.1.357 (test/flows-real-claude.test.js checks the real one):
-// a system:init line first that names the permission mode in force ("default" with the scrub on), usage in stream and assistant lines that only has the opening
+// a system:init line first that names the permission mode in force (Byx always asks for "default"), usage in stream and assistant lines that only has the opening
 // count (output_tokens 1) until message_delta, final figures in the result line (usage for this go; modelUsage and total_cost_usd for the whole session), and
 // --resume of a session that never began fails. It records each start and the NAMES of the variables it received in FLOW_AGENT_LOG, one JSON line each.
+// Like claude it gets its key from the apiKeyHelper of --settings, unless the prompt says NOKEY.
 // Words in the prompt choose what it does: ECHO_KEY, BADKEY, NOCREDIT, SPEND, HANG, EARLYHANG, DENIED, ASK, LONGASK.
 const fs = require("fs"), cp = require("child_process"), path = require("path"), crypto = require("crypto");
 const args = process.argv.slice(2);
@@ -14,6 +15,8 @@ let prompt = "";
 process.stdin.on("data", (d) => { prompt += d; });
 process.stdin.on("end", async () => {
   if (process.env.FLOW_AGENT_LOG) fs.appendFileSync(process.env.FLOW_AGENT_LOG, JSON.stringify({ pid: process.pid, args, env: Object.keys(process.env).sort(), cwd: process.cwd(), prompt }) + "\n");
+  let key = "";
+  if (!prompt.includes("NOKEY")) try { key = cp.execSync(JSON.parse(arg("--settings")).apiKeyHelper, { encoding: "utf8" }); } catch { /* the helper failed */ }
   const id = arg("--resume") || arg("--session-id");
   const dir = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "stand-in"), file = path.join(dir, id + ".jsonl");
   const zero = { input_tokens: 0, output_tokens: 0 };
@@ -40,6 +43,7 @@ process.stdin.on("end", async () => {
     const usd = (now.input * 2 + now.output * 10) / 1e6;
     out({ type: "result", subtype: "success", is_error: false, result, usage: used, total_cost_usd: usd, modelUsage: { [MODEL]: { inputTokens: now.input, outputTokens: now.output, costUSD: usd } }, permission_denials: [], ...extra });
   };
+  if (prompt.includes("RETRY401")) { out({ type: "system", subtype: "api_retry", error: "authentication_failed" }); setInterval(() => {}, 1000); return; }
   if (prompt.includes("BADKEY")) { finish("API Error: 401 authentication_error: invalid x-api-key", { is_error: true }); process.exitCode = 1; return; }
   if (prompt.includes("NOCREDIT")) { finish("Credit balance is too low", { is_error: true }); process.exitCode = 1; return; }
   if (prompt.includes("SPEND") && !args.includes("--resume")) { spend(2000000); setInterval(() => {}, 1000); return; }
@@ -57,5 +61,5 @@ process.stdin.on("end", async () => {
   }
   spend(10);
   fs.writeFileSync(path.join(process.cwd(), "made-by-step.txt"), "hello\n");
-  finish(prompt.includes("ECHO_KEY") ? "the key is " + process.env.ANTHROPIC_API_KEY : "done");
+  finish(prompt.includes("ECHO_KEY") ? "the key is " + key : "done");
 });

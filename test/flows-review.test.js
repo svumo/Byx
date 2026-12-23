@@ -134,8 +134,9 @@ test("no step or Check finds a workflow key, the variable it is read from, or a 
 });
 
 test("a Check that starts an AI tool is refused at save and at run", async (t) => {
-  for (const c of ["env -u X claude", "timeout -s KILL 60 claude", "sudo -u me claude", "! claude", ">out.txt claude", "> out.txt claude -p x", "start \"\" claude", "env /usr/bin/claude", "npm x claude 2>&1", "echo \"a `claude -p hi`\"", "claude -p hi", "npm ci && npx @openai/codex exec x", "FOO=1 /usr/local/bin/copilot -p x", "cmd /c claude.cmd -p hi", "echo \"$(claude -p hi)\"", "bash -c \"claude -p hi\"", "gh copilot suggest x"]) assert.ok(CHECK.aiToolIn(c), c);
-  for (const c of ["grep -qE \"claude|codex\" README.md", "echo \"uses claude & codex\"", "pnpm --filter copilot test", "npm --prefix claude test", "npm -w codex test", "command -v claude", "echo 'a; claude'", "npm ci && npm test", "node test/claude.test.js", "pytest -k codex", "git log --grep claude", "echo claude"]) assert.equal(CHECK.aiToolIn(c), "", c);
+  for (const c of ["env -u X claude", "timeout -s KILL 60 claude", "sudo -u me claude", "! claude", ">out.txt claude", "> out.txt claude -p x", "start \"\" claude", "env /usr/bin/claude", "npm x claude 2>&1", "echo \"a `claude -p hi`\"", "claude -p hi", "npm ci && npx @openai/codex exec x", "FOO=1 /usr/local/bin/copilot -p x", "cmd /c claude.cmd -p hi", "echo \"$(claude -p hi)\"", "bash -c \"claude -p hi\"", "gh copilot suggest x", "start /wait claude", "cmd /v:on /c claude"]) assert.ok(CHECK.aiToolIn(c), c);
+  for (const c of ["grep -qE \"claude|codex\" README.md", "echo \"uses claude & codex\"", "pnpm --filter copilot test", "npm --prefix claude test", "npm -w codex test", "command -v claude", "echo 'a; claude'", "npm ci && npm test", "node test/claude.test.js", "pytest -k codex", "git log --grep claude", "echo claude", "bun --filter copilot test", "bun --cwd claude test"]) assert.equal(CHECK.aiToolIn(c), "", c);
+  const began = Date.now(); CHECK.aiToolIn('echo "' + "$(".repeat(40) + ")".repeat(40) + '"'); assert.ok(Date.now() - began < 1000, "deep nesting does not hang");
   assert.throws(() => TEMPLATE.cleanDef({ name: "n", steps: [{ kind: "check", command: "claude -p hi" }] }), /cannot run claude/);
   const s = setup(t);
   const def = s.define([{ kind: "approval" }, { kind: "check", command: "npm test" }]);
@@ -276,6 +277,15 @@ test("a transcript that a Check rewrote is not resumed: the step starts a new se
   s.runner.sendBack(run.id, held.wait.ask);
   await s.until(run.id, (r) => waiting("check")(r) && s.starts().length === 2);
   assert.ok(!s.starts()[1].args.includes("--resume"), "a new session");
+  // a clean copy in a folder that sorts first does not hide a change to the real one
+  held = await s.until(run.id, waiting("check"));
+  const projects = path.join(s.store.dir, "config", run.id, "projects"), name = held.steps[0].sessionId + ".jsonl";
+  fs.mkdirSync(path.join(projects, "!a"));
+  fs.copyFileSync(path.join(projects, "stand-in", name), path.join(projects, "!a", name));
+  fs.appendFileSync(path.join(projects, "stand-in", name), " ");
+  s.runner.sendBack(run.id, held.wait.ask);
+  await s.until(run.id, (r) => waiting("check")(r) && s.starts().length === 3);
+  assert.ok(!s.starts()[2].args.includes("--resume"), "a new session");
 });
 
 const repoIn = (dir) => {
@@ -315,7 +325,65 @@ test("Remove worktree sees a rewritten file and a file added to a new folder, an
   assert.notEqual(second.sig, first.sig);
   fs.writeFileSync(path.join(where.tree, "new dir", "two"), "2");
   assert.notEqual((await WORKTREE.changes(where.tree)).sig, second.sig);
+  // a second worktree of the person's that is not there right now (an unplugged drive) is not forgotten
+  const away = path.join(root, "away");
+  git("worktree", "add", "-q", "-b", "away", away); drop(away);
   drop(where.tree);
   await WORKTREE.removeWorktree(where.repo, where.tree);
+  const list = git("worktree", "list", "--porcelain");
+  assert.ok(list.includes("refs/heads/away") && !list.includes("byx-flow/"), list);
+  await WORKTREE.removeWorktree(where.repo, where.tree);      // already forgotten: nothing to do
+});
+
+test("a post-checkout hook that fails leaves no worktree or branch behind", { skip: process.platform === "win32" && "a shell hook" }, async (t) => {
+  const root = tmp(t), repo = path.join(root, "repo");
+  fs.mkdirSync(repo); const git = repoIn(repo);
+  fs.writeFileSync(path.join(repo, ".git", "hooks", "post-checkout"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  await assert.rejects(WORKTREE.createWorktree(repo, path.join(root, "wt"), "r-hook000001"), /Could not make the worktree/);
+  assert.equal(git("branch", "--list", "byx-flow/*"), "");
   assert.equal(git("worktree", "list").trim().split("\n").length, 1);
+});
+
+test("a core.fsmonitor program that git starts while a worktree is looked at finds no key", { skip: process.platform === "win32" && "a shell script" }, async (t) => {
+  const s = setup(t, { env: { SOME_VAR: KEY } }), git = repoIn(s.project), seen = path.join(s.root, "seen.txt");
+  const monitor = path.join(s.root, "monitor.sh");
+  fs.writeFileSync(monitor, "#!/bin/sh\nenv > '" + seen + "'\n", { mode: 0o755 });
+  git("config", "core.fsmonitor", monitor);
+  await WORKTREE.changes(s.project, s.runner.gitEnv());
+  const env = fs.readFileSync(seen, "utf8");
+  assert.ok(env.includes("PATH=") && !env.includes(KEY));
+});
+
+/** Windows' two clean-up tools, stood in for, so the order of things can be looked at on any system. */
+function fakeWindows(t, list) {
+  const calls = [], ended = [], platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const note = (file, args) => calls.push([/taskkill/i.test(file) ? "taskkill" : "list", args]);
+  t.mock.method(cp, "execFile", (file, args, options, done) => { note(file, args); const at = Date.now(); setTimeout(() => done(null, /taskkill/i.test(file) ? "" : list(at)), 60); });
+  t.mock.method(cp, "spawnSync", (file, args) => { note(file, args); return { stdout: /taskkill/i.test(file) ? "" : list(Date.now()) }; });
+  t.mock.method(process, "kill", (pid) => { ended.push(pid); });
+  Object.defineProperty(process, "platform", { value: "win32" });
+  const restore = () => { Object.defineProperty(process, "platform", platform); t.mock.restoreAll(); };
+  t.after(restore);
+  return { calls, ended, restore };
+}
+
+test("Windows: stopping a live step counts its exit from when taskkill returned, not from when the list arrived", async (t) => {
+  // 40 ms after the listing began, a stranger took the number and started a child (502); 501 is the step's own
+  const since = Date.now() - 5000;
+  const w = fakeWindows(t, (at) => "501 900001 " + (since + 100) + "\n502 900001 " + (at + 55) + "\n");
+  PROCS.killAll(900001, { since, alive: true });
+  await sleep(300);
+  w.restore();
+  assert.deepEqual(w.calls.map((c) => c[0]), ["taskkill", "list"]);
+  assert.deepEqual(w.ended, [501]);
+});
+
+test("Windows: quitting ends every run with one taskkill and one listing", (t) => {
+  const since = Date.now() - 5000;
+  const w = fakeWindows(t, () => "501 900001 " + (since + 100) + "\n601 900002 " + (since + 100) + "\n");
+  PROCS.together(() => { for (const pid of [900001, 900002]) PROCS.killAll(pid, { since, quitting: true, alive: true }); });
+  w.restore();
+  assert.deepEqual(w.calls.map((c) => c[0]), ["taskkill", "list"]);
+  assert.deepEqual(w.calls[0][1], ["/PID", "900001", "/PID", "900002", "/T", "/F"]);
+  assert.deepEqual(w.ended, [501, 601]);
 });

@@ -2,7 +2,7 @@
 
 ## Decision
 
-Byx has Workflows: ordered steps (AI step, your approval, check), started by hand, run with the official `claude -p`. They use a workflow API key or a public custom provider, never a plan login. The rule is one function (`v2/flows/accounts-rule.js`) with no setting to turn it off. No settings file is read and no hook runs; the project's CLAUDE.md is passed in. The key is kept from a step's commands by Claude Code's environment scrub, which forces its permission mode to "default", so each of Byx's modes is given its meaning with explicit allowed and disallowed tools. Code calls them "flows"; the page says "Workflows".
+Byx has Workflows: ordered steps (AI step, your approval, check), started by hand, run with the official `claude -p`. They use a workflow API key or a public custom provider, never a plan login. The rule is one function (`v2/flows/accounts-rule.js`) with no setting to turn it off. No settings file is read and no hook runs; the project's CLAUDE.md is passed in. The key is in no environment or command line: Claude Code gets it through an `apiKeyHelper` that Byx answers once per step. Claude Code's environment scrub is not used, because on Linux it starts a sandbox that leaves empty files in the project and makes files such as `package.json` read-only to the step. A step always runs in Claude Code's "default" permission mode, and each of Byx's modes is given its meaning with explicit allowed and disallowed tools. Code calls them "flows"; the page says "Workflows".
 
 ## Why
 

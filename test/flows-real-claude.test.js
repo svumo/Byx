@@ -1,7 +1,6 @@
 // The adapter and the runner against the real claude program and a local stand-in Messages server: hostile settings, planted hooks, the project's CLAUDE.md,
 // each permission mode, a permission question, a command that must not see the key, resume and the money figures. No real key and no request to Anthropic.
-// Skipped, saying so, when claude is not installed. On Linux without a working bubblewrap, claude starts with a pass-through stand-in (test/fixtures/fake-bwrap.js):
-// the permission behaviour is the real one, but nothing is isolated, so the test of what a step's command can see says NOT CHECKED there.
+// Skipped, saying so, when claude is not installed.
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path"), os = require("os"), crypto = require("crypto"), cp = require("child_process");
@@ -18,17 +17,6 @@ const { waitFor, sleep } = require("./helpers/server");
 const bin = process.env.BYX_CLAUDE_BIN || findClaude(process.env);
 const skip = bin ? false : "SKIPPED: claude is not installed here, so nothing below was checked against the real program";
 
-let shim = null, real = false;
-test.before(async () => {
-  if (skip) return;
-  real = await STEP.canScrub(process.env);
-  if (real) return;
-  shim = fs.mkdtempSync(path.join(os.tmpdir(), "byx-bwrap-"));
-  fs.copyFileSync(path.join(__dirname, "fixtures", "fake-bwrap.js"), path.join(shim, "bwrap"));
-  fs.chmodSync(path.join(shim, "bwrap"), 0o755);
-});
-test.after(() => { if (shim) fs.rmSync(shim, { recursive: true, force: true }); });
-
 function sandbox(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "byx-step-")));      // the temp folder is a link on macOS
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -36,7 +24,6 @@ function sandbox(t) {
   for (const d of [cwd, home, config]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(cwd, "CLAUDE.md"), "Project rule MARKER-8731: always answer in one line.\n");
   const env = { ...process.env, BYX_CLAUDE_BIN: bin, HOME: home, USERPROFILE: home };
-  if (shim) env.PATH = shim + path.delimiter + env.PATH;
   return { root, cwd, home, config, env };
 }
 async function server(t, reply) { const s = await messagesServer(reply); t.after(() => s.close()); return s; }
@@ -46,18 +33,18 @@ const calls = (...uses) => (body) => {
   return done < uses.length ? { type: "tool_use", id: "toolu_" + (done + 1), name: uses[done][0], input: uses[done][1] } : { type: "text", text: "done" };
 };
 
-async function step(box, url, { tree = null, prompt = "go", mode = "default", resume = false, sessionId = crypto.randomUUID(), gate = null, budgetUsd = 50 } = {}) {
+async function step(box, url, { prompt = "go", mode = "default", resume = false, sessionId = crypto.randomUUID(), gate = null, budgetUsd = 50 } = {}) {
   STEP.cleanConfig(box.config, resume ? sessionId : null);
-  const env = STEP.stepEnv({ base: box.env, configDir: box.config, apiKey: KEY, baseUrl: url });
-  const events = [];
-  const proc = STEP.startStep({ bin, cwd: box.cwd, tree, env, args: STEP.stepArgs({ sessionId, resume, mode, budgetUsd, mcpConfig: gate && gate.mcpConfig, rulesFile: STEP.projectRules(box.cwd, box.config) }), prompt, onEvent: (e) => events.push(e) });
+  const env = STEP.stepEnv({ base: box.env, configDir: box.config, baseUrl: url });
+  const events = [], own = gate ? null : openGate(() => {}, KEY), keys = gate || own;
+  const proc = STEP.startStep({ bin, cwd: box.cwd, env, args: STEP.stepArgs({ sessionId, resume, mode, budgetUsd, mcpConfig: gate && gate.mcpConfig, keyHelper: keys.keyHelper, rulesFile: STEP.projectRules(box.cwd, box.config) }), prompt, onEvent: (e) => events.push(e) });
   const timer = setTimeout(() => proc.stop(), 90000);
-  const end = await proc.done; clearTimeout(timer);
-  return { ...end, events, sessionId, init: events.find((e) => e.type === "system" && e.subtype === "init") };
+  const end = await proc.done; clearTimeout(timer); if (own) own.close();
+  return { ...end, events, sessionId, keyGiven: keys.keyGiven(), init: events.find((e) => e.type === "system" && e.subtype === "init") };
 }
 function gateFor(t, answer) {
   const asked = [];
-  const gate = openGate((ask) => { asked.push(ask); setTimeout(() => ask.answer(answer(ask)), 300); });
+  const gate = openGate((ask) => { asked.push(ask); setTimeout(() => ask.answer(answer(ask)), 300); }, KEY);
   t.after(() => gate.close());
   return Object.assign(gate, { asked });
 }
@@ -76,34 +63,13 @@ test("hostile project settings and settings planted in the config folder do noth
   assert.equal(first.code, 0, first.stderr + JSON.stringify(first.result));
   assert.ok(!fs.existsSync(mark), "no hook ran");
   assert.ok(!fs.existsSync(path.join(box.cwd, "approved.txt")), "nothing approved the command by itself");
-  // this is a folder of the person's, not a worktree: what Claude Code left (Linux) is named, not removed
-  if (process.platform === "linux") assert.ok(first.left.includes(".env") && first.left.every((n) => fs.statSync(path.join(box.cwd, n)).size === 0), String(first.left));
-  else assert.deepEqual(first.left, []);
   assert.equal(gate.asked.length, 1, "the person was asked");
   assert.ok(!fs.existsSync(path.join(box.config, "settings.json")), "the config folder was emptied");
   assert.equal(good.messages()[0].headers["x-api-key"], KEY);
   assert.ok(good.messages()[0].raw.includes("MARKER-8731"), "CLAUDE.md reached the model");
-  const second = await step(box, good.url, { resume: true, sessionId: first.sessionId, gate });
+  const second = await step(box, good.url, { resume: true, sessionId: first.sessionId, gate: gateFor(t, () => false) });
   assert.equal(second.code, 0, "the same session resumes after the folder is emptied: " + second.stderr);
   assert.deepEqual(bad.got.map((x) => x.url), [], "the hostile server received nothing");
-});
-
-test("in a worktree Byx made, the stand-ins stay out of git while the step runs and go after it; files the step wrote stay", { skip: skip || (process.platform !== "linux" && "stand-ins are made on Linux only") }, async (t) => {
-  const box = sandbox(t), main = path.join(box.root, "main");
-  const git = (cwd, ...a) => cp.execFileSync("git", ["-c", "user.name=t", "-c", "user.email=you@example.com", ...a], { cwd, encoding: "utf8", stdio: "pipe" });
-  fs.mkdirSync(main); git(main, "init", "-q"); git(main, "commit", "-qm", "one", "--allow-empty");
-  const exclude = () => fs.readFileSync(path.join(main, ".git", "info", "exclude"), "utf8"), before = exclude();
-  fs.rmSync(box.cwd, { recursive: true }); git(main, "worktree", "add", "-q", "-b", "x", box.cwd);
-  fs.mkdirSync(path.join(box.home, ".config", "git"), { recursive: true }); fs.writeFileSync(path.join(box.home, ".config", "git", "ignore"), "theirs.log\n");
-  delete box.env.XDG_CONFIG_HOME;
-  const api = await server(t, calls(["Write", { file_path: path.join(box.cwd, ".env.local"), content: "" }], ["Bash", { command: "echo x > theirs.log; git status --porcelain -uall > ../status.txt", description: "x" }]));
-  const end = await step(box, api.url, { tree: box.cwd, mode: "bypassPermissions", gate: gateFor(t, () => true) });
-  assert.equal(end.code, 0, end.stderr);
-  const during = fs.readFileSync(path.join(box.root, "status.txt"), "utf8");
-  for (const name of [".env\n", "yarn.lock", "package.json", "theirs.log"]) assert.ok(!during.includes(name), name + " in " + during);
-  assert.ok(!fs.existsSync(path.join(box.cwd, ".env")) && !fs.existsSync(path.join(box.cwd, "yarn.lock")), "removed after the step");
-  assert.ok(fs.existsSync(path.join(box.cwd, ".env.local")), "the step wrote this one");
-  assert.equal(exclude(), before, "nothing is written into the repository");
 });
 
 const WRITE = (box) => ["Write", { file_path: path.join(box.cwd, "made.txt"), content: "x" }];
@@ -118,7 +84,6 @@ test("Ask me: every change and command reaches the person, and Allow runs it", {
   assert.deepEqual(gate.asked.map((a) => [a.tool, a.use]), [["Write", "toolu_1"], ["Bash", "toolu_2"]]);
   assert.ok(made(box, "made.txt") && made(box, "ran.txt"));
   const seen = fs.readFileSync(path.join(box.cwd, "env-seen.txt"), "utf8");
-  if (!real) return t.diagnostic("NOT CHECKED: no working bubblewrap here, so whether a step's command sees the key was not tried");
   assert.ok(!seen.includes(KEY), "the key is not in the command's environment");
 });
 
@@ -148,6 +113,56 @@ test("Plan only: the write tools and Bash are not there, whatever is allowed", {
   assert.ok(!made(box, "made.txt") && !made(box, "ran.txt"));
   const tools = end.init.tools;
   for (const name of [...STEP.WRITERS, "CronCreate"]) assert.ok(!tools.includes(name), name);
+});
+
+test("the key reaches the server, no command finds it or gets it again, and git add -A works with a new package.json", { skip }, async (t) => {
+  const box = sandbox(t), gate = gateFor(t, () => true);
+  const git = (...a) => cp.execFileSync("git", ["-c", "user.name=t", "-c", "user.email=you@example.com", ...a], { cwd: box.cwd, encoding: "utf8", stdio: "pipe" });
+  git("init", "-q");
+  const look = process.platform === "linux" ? "for p in /proc/[0-9]*; do cat $p/environ $p/cmdline 2>/dev/null; done > ../procs.txt 2>/dev/null; " : "";
+  const command = "env > env-seen.txt; " + look + gate.keyHelper + " > ../again.txt 2>&1; echo '{}' > package.json; git add -A; git -c user.name=t -c user.email=you@example.com commit -qm two";
+  const api = await server(t, calls(["Bash", { command, description: "x" }]));
+  const end = await step(box, api.url, { mode: "bypassPermissions", gate });
+  assert.equal(end.code, 0, end.stderr);
+  const sent = api.messages()[0].headers;
+  assert.equal(sent["x-api-key"], KEY); assert.equal(sent.authorization, "Bearer " + KEY);
+  assert.ok(!fs.readFileSync(path.join(box.cwd, "env-seen.txt"), "utf8").includes(KEY), "not in the command's environment");
+  if (look) assert.ok(!fs.readFileSync(path.join(box.root, "procs.txt"), "utf8").includes(KEY), "not in any process's environment or arguments");
+  assert.equal(fs.readFileSync(path.join(box.root, "again.txt"), "utf8"), "", "a second call gives nothing");
+  assert.ok(git("show", "--name-only", "--format=", "HEAD").includes("package.json"));
+  assert.equal(git("status", "--porcelain"), "", "nothing was left in the folder");
+});
+
+/** A made-up plan login where Claude Code would look for one. */
+function plantLogin(box) {
+  const login = JSON.stringify({ claudeAiOauth: { accessToken: ["sk", "ant", "oat01"].join("-") + "-planted-login", refreshToken: "planted-refresh", expiresAt: Date.now() + 9e8, scopes: ["user:inference", "user:profile"], subscriptionType: "max" } });
+  for (const d of [box.config, path.join(box.home, ".claude")]) { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, ".credentials.json"), login); }
+}
+const sentLogin = (got) => got.some((r) => JSON.stringify(r.headers).includes("planted-login"));
+
+test("a failing key helper: the planted plan login is not used", { skip }, async (t) => {
+  const box = sandbox(t), api = await server(t);
+  plantLogin(box);
+  const gate = gateFor(t, () => false);
+  gate.keyHelper = JSON.stringify(process.execPath) + " -e process.exit(1)";
+  // planted after the folder is emptied, as something running beside the step could
+  const clean = STEP.cleanConfig; STEP.cleanConfig = (...a) => { clean(...a); plantLogin(box); }; t.after(() => { STEP.cleanConfig = clean; });
+  const end = await step(box, api.url, { gate });
+  assert.equal(end.keyGiven, false);
+  // claude may still send a request, with no key in it; Byx stops such a step at its first answer (keyGiven, runner.js)
+  assert.equal(sentLogin(api.got), false);
+});
+
+test("a rejected key: the planted plan login is not used, and the failure is named", { skip }, async (t) => {
+  const got = [];
+  const deny = require("http").createServer((q, r) => { got.push({ headers: q.headers }); r.writeHead(401, { "content-type": "application/json" }); r.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } })); });
+  await new Promise((r) => deny.listen(0, "127.0.0.1", r)); t.after(() => { deny.closeAllConnections(); deny.close(); });
+  const box = sandbox(t);
+  const clean = STEP.cleanConfig; STEP.cleanConfig = (...a) => { clean(...a); plantLogin(box); }; t.after(() => { STEP.cleanConfig = clean; });
+  const end = await step(box, "http://127.0.0.1:" + deny.address().port);
+  assert.ok(got.length > 0);
+  assert.equal(sentLogin(got), false);
+  assert.ok(end.events.some((e) => e.error === "authentication_failed"), JSON.stringify(end.events).slice(0, 2000));
 });
 
 test("through the runner: the figures are claude's own, over a resume too, and the limit is checked against them", { skip }, async (t) => {

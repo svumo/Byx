@@ -157,8 +157,6 @@ Some things the scripts pin so that the runs can be compared:
 
 ## Workflows
 
-- **Linux** needs a working bubblewrap (`bwrap` on PATH): Claude Code uses it to keep the API key away from a step's commands and refuses to start without it, so Byx runs a small `bwrap` command before a run starts and says so if it fails. Windows and macOS need nothing extra.
-- **Empty files on Linux:** because of that bubblewrap, Claude Code makes empty stand-ins (`.env` and its variants, `.npmrc`, `.yarnrc`, `.gitmodules`, `package.json`, lock files) in the folder a step runs in and leaves them there. In a worktree Byx made, the step's git is told to ignore the ones that were not there before (through `GIT_CONFIG_PARAMETERS` and a file in the run's own folder; nothing in your repository is written), and Byx removes the ones still empty that the step's file tools did not write. So a new file with one of those names that a step wants committed needs `git add -f`, and an empty one made any other way during a step is removed. Folders are left alone. In your own folder nothing is removed; the run page names what was left, and in an ordinary repository Claude Code itself adds those names to `.git/info/exclude`. Windows and macOS have none of this.
 - **macOS logins in the Keychain:** that a Check's empty tool folders keep a Keychain login from being picked up has not been tested on a Mac.
 - **What a Check or step leaves running** is ended with it: by process group on Linux and macOS, by walking the process tree on Windows. A program that detaches itself on purpose can escape.
 - **Checks** run in `cmd.exe` on Windows and `/bin/sh` on Linux and macOS.

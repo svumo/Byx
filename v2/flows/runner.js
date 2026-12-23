@@ -29,16 +29,25 @@ const LATE = "that question is no longer open";
 const CHECK_DROPS = ["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"];
 const CHECK_HOMES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "GH_CONFIG_DIR"];
 
+const KEY_REFUSED = "The API key was not accepted. Check the key in Settings > Workflows.";
+const NO_KEY = "Claude Code did not ask Byx for the API key, so the step was stopped. Update Claude Code, then try again.";
+
 /** One plain sentence for a key or provider that will not work, or "" when the failure is something else. */
 function keyProblem(text) {
   const t = String(text || "");
   if (/credit balance|insufficient.{0,20}(credit|balance|quota|funds)|billing|\b402\b/i.test(t)) return "The API key has no credit left. Add credit, then start the run again.";
-  if (/invalid.{0,10}(x-)?api.?key|authentication_error|invalid bearer|\b401\b|\b403\b|permission_error|not logged in|please run \/login/i.test(t)) return "The API key was not accepted. Check the key in Settings > Workflows.";
+  if (/invalid.{0,10}(x-)?api.?key|authentication_error|authentication_failed|apiKeyHelper|invalid bearer|\b401\b|\b403\b|permission_error|not logged in|please run \/login/i.test(t)) return KEY_REFUSED;
   return "";
 }
 
-/** The local pipe (Windows) or socket the permission script of one step talks to, with its one-time secret in an owner-only file. */
-function openGate(onAsk) {
+const KEY_HELPER = path.join(__dirname, "key-helper.js");
+// one word of the command line claude hands to the system's shell to run the helper
+const shellWord = (s) => (process.platform === "win32" ? JSON.stringify(s) : "'" + s.replace(/'/g, "'\\''") + "'");
+
+/** The local pipe (Windows) or socket the permission script and the key helper of one step talk to, with its one-time secret in an owner-only file. The key
+ *  is handed out once. */
+function openGate(onAsk, key = "") {
+  let given = false;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-f-"));
   const secret = crypto.randomBytes(24).toString("hex");
   const address = process.platform === "win32" ? "\\\\.\\pipe\\byx-flow-" + crypto.randomBytes(12).toString("hex") : path.join(dir, "s");
@@ -53,6 +62,7 @@ function openGate(onAsk) {
       let m; try { m = JSON.parse(buf.slice(0, at)); } catch { return sock.destroy(); }
       if (m.secret !== secret) return sock.destroy();
       asked = true;
+      if (m.key === true) { const out = given ? "" : key; given = true; return sock.end(out); }
       onAsk({ tool: String(m.tool || "").slice(0, 100), input: m.input, use: String(m.use || "").slice(0, 100), answer: (allow) => sock.end(JSON.stringify({ allow: allow === true })) });
     });
   });
@@ -61,7 +71,8 @@ function openGate(onAsk) {
   const secretFile = path.join(dir, "gate.json"), mcpConfig = path.join(dir, "mcp.json");
   writeSecretFile(secretFile, JSON.stringify({ address, secret }));
   writeSecretFile(mcpConfig, JSON.stringify({ mcpServers: { byx: { command: process.execPath, args: [MCP, secretFile] } } }));
-  return { mcpConfig, close() { for (const s of socks) s.destroy(); try { server.close(); } catch { /* closed */ } fs.rmSync(dir, { recursive: true, force: true }); } };
+  const keyHelper = [process.execPath, KEY_HELPER, secretFile].map(shellWord).join(" ");
+  return { mcpConfig, keyHelper, keyGiven: () => given, close() { for (const s of socks) s.destroy(); try { server.close(); } catch { /* closed */ } fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 function createRunner({ store, keys, accounts, lookup, allowBypass = () => false, enabled = () => true, worktreeRoot, env = process.env, onChange = () => {}, notify = () => {}, log = () => {} }) {
@@ -88,6 +99,9 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
     }
     return out;
   }
+
+  /** What every git call of a run gets: a program git starts (a hook, core.fsmonitor) finds no key. */
+  const gitEnv = () => dropKeys(scrubEnv(env), secrets());
 
   /** Another run that is working, or waiting to, in the same folder without a worktree of its own. */
   const sameFolder = (cwd, id) => { const real = (p) => { try { return fs.realpathSync.native(p); } catch { return p; } }; const at = real(cwd); return store.runs.list().some((r) => r.id !== id && !r.branch && (r.state === "running" || r.state === "waiting") && real(r.cwd) === at); };
@@ -195,20 +209,21 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
     STEP.cleanConfig(configDir, resume ? sessionId : null);
     lockDownDir(configDir);
 
-    let limitHit = false, modeProblem = "", proc = null;
+    let limitHit = false, problem = "", proc = null;
+    const end1 = (why) => { problem = problem || why; proc.stop(); };      // the first thing that is wrong ends the process
     const refused = new Set();
     entry.refused = refused;
     const gate = openGate((ask) => {
       if (live.get(id) !== entry) return ask.answer(false);
-      if (step.mode === "bypassPermissions") return ask.answer(true);      // the scrub makes claude ask anyway; Bypass means yes
+      if (step.mode === "bypassPermissions") return ask.answer(true);      // claude runs in its default mode and asks; Bypass means yes
       if (step.mode === "plan" && STEP.WRITERS.includes(ask.tool)) { refused.add(ask.use); return ask.answer(false); }
       entry.asks.push(ask);
       if (entry.asks.length === 1) showAsk(id, entry);
-    });
+    }, rule.key);
     try {
-      const own = rule.kind === "key" ? { apiKey: rule.key } : { authToken: rule.key, baseUrl: rule.row.terminal.baseUrl, models: rule.row.terminal.models };
+      const own = rule.kind === "key" ? {} : { baseUrl: rule.row.terminal.baseUrl, models: rule.row.terminal.models };
       const stepEnv = STEP.stepEnv({ base: env, configDir, secrets: secrets(), ...own });
-      const args = STEP.stepArgs({ sessionId, resume, mode: step.mode, model: step.model, budgetUsd: rule.kind === "key" ? left : null, mcpConfig: gate.mcpConfig, rulesFile: STEP.projectRules(run.cwd, configDir) });
+      const args = STEP.stepArgs({ sessionId, resume, mode: step.mode, model: step.model, budgetUsd: rule.kind === "key" ? left : null, mcpConfig: gate.mcpConfig, keyHelper: gate.keyHelper, rulesFile: STEP.projectRules(run.cwd, configDir) });
       if (!priced) run.unpriced = true;
       save(run);
       const before = { usd: run.spentUsd, tokens: run.spentTokens }, extra = now.extra || { usd: 0, tokens: 0 }, open = new Map();
@@ -223,9 +238,13 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
         if (live.get(id) !== entry || !ev) return;
         const r = load(id), s = r.steps[r.at];
         if (ev.type === "system" && ev.subtype === "init") {
-          if (ev.permissionMode && ev.permissionMode !== "default" && ev.permissionMode !== step.mode) { modeProblem = "Claude Code started this step with other permissions than the ones chosen, so Byx stopped it."; proc.stop(); return; }
+          if (ev.permissionMode && ev.permissionMode !== "default") return end1("Claude Code started this step with other permissions than the ones chosen, so Byx stopped it.");
           s.begun = true; s.feedback = ""; save(r); return;
         }
+        // Claude Code asks again after a rejected key, and the helper has nothing left to give
+        if (ev.error === "authentication_failed") return end1(gate.keyGiven() ? KEY_REFUSED : NO_KEY);
+        // an answer from a model without Byx's key having been asked for would be on some other sign-in
+        if (!gate.keyGiven() && (ev.type === "assistant" || ev.type === "stream_event")) return end1(NO_KEY);
         let said = "";
         if (ev.type === "stream_event" && ev.event) {
           const e = ev.event, parent = ev.parent_tool_use_id || "";
@@ -241,7 +260,7 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
         save(r);
         if (over && !limitHit) { limitHit = true; proc.stop(); }
       };
-      proc = STEP.startStep({ bin: ready.bin, cwd: run.cwd, tree: run.branch ? run.tree : null, env: stepEnv, args, prompt, onEvent });
+      proc = STEP.startStep({ bin: ready.bin, cwd: run.cwd, env: stepEnv, args, prompt, onEvent });
       entry.stop = (how) => proc.stop(how);
       if (proc.pid) running(id, proc.pid, proc.since);
       const end = await proc.done;
@@ -250,18 +269,18 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
       run = load(id); const s = run.steps[run.at];
       run.proc = null;
       s.transcript = STEP.transcriptHash(configDir, sessionId);
-      if (end.left.length) run.leftEmpty = [...new Set([...(run.leftEmpty || []), ...end.left])];
       const result = end.result || {};
       const final = settle({ kind: rule.kind, price, meter, result: end.result, base: s.base, extra });
       if (priced) run.spentUsd = before.usd + final.usd; else run.spentTokens = before.tokens + final.tokens;
       if (final.base) { s.base = final.base; s.extra = null; } else s.extra = { usd: extra.usd + final.usd, tokens: extra.tokens + final.tokens };
-      if (modeProblem) return fail(run, s, modeProblem);
+      if (problem) return fail(run, s, problem);
       if (limitHit || result.subtype === "error_max_budget_usd") { s.status = "waiting"; setWaiting(run, { kind: "limit", unit: priced ? "usd" : "tokens" }, "The run reached its limit"); return; }
       if (end.code !== 0 || result.is_error || !end.result) {
         const text = [result.result, (result.errors || []).join(" "), end.stderr].filter(Boolean).join(" ");
         if (resume && /No conversation found/i.test(text)) { s.begun = false; return advance(run); }      // claude kept no such session: nothing was spent
-        return fail(run, s, keyProblem(text) || "The step stopped with an error: " + (clip(text.trim(), 300) || "exit " + end.code));
+        return fail(run, s, (!gate.keyGiven() && NO_KEY) || keyProblem(text) || "The step stopped with an error: " + (clip(text.trim(), 300) || "exit " + end.code));
       }
+      if (!gate.keyGiven()) return fail(run, s, NO_KEY);
       s.output = clip(result.result, 30000);
       // a tool the step was refused without the person (or the plan-only rule) saying so: the work may be incomplete, so it is not called done
       const unseen = [...new Set((result.permission_denials || []).filter((d) => !refused.has(d.tool_use_id)).map((d) => String(d.tool_name)))];
@@ -288,6 +307,7 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
 
   return {
     bypassProblem,
+    gitEnv,
     /** The only way a run comes to be. */
     async start({ defId, task, project }) {
       const def = store.defs.get(defId); if (!def) throw bad("no such workflow");
@@ -308,8 +328,8 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
         if (!def.worktree && sameFolder(dir)) throw bad(BUSY_FOLDER);
         const id = newId("r");
         // the repository's own hooks run when a worktree is made: no key for them
-        const where = def.worktree ? await WORKTREE.createWorktree(dir, worktreeRoot, id, dropKeys(scrubEnv(env), secrets())) : { cwd: dir };
-        try { still(); } catch (e) { if (where.branch) await WORKTREE.discardWorktree(where); throw e; }
+        const where = def.worktree ? await WORKTREE.createWorktree(dir, worktreeRoot, id, gitEnv()) : { cwd: dir };
+        try { still(); } catch (e) { if (where.branch) await WORKTREE.discardWorktree(where, gitEnv()); throw e; }
         if (!where.branch && sameFolder(where.cwd)) throw bad(BUSY_FOLDER);
         const run = { id, defId: def.id, name: def.name, task: String(task || "").slice(0, 20000), project: dir, ...where, at: 0, state: "running", wait: null, error: "", limitUsd: def.limitUsd, limitTokens: def.limitTokens, addUsd: def.limitUsd, addTokens: def.limitTokens, spentUsd: 0, spentTokens: 0, unpriced: false, createdAt: Date.now(), steps: def.steps.map((s) => ({ ...s, status: "pending", output: "", log: "" })) };
         save(run);
@@ -363,7 +383,7 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
     /** Byx is quitting or access was cut: every process ends now; those runs show Continue. A start in progress does not go on. */
     stopAll({ quitting = true } = {}) {
       halts++;
-      for (const id of [...live.keys()]) { halt(id, quitting); const r = store.runs.get(id); if (r) interrupt(r); }
+      PROCS.together(() => { for (const id of [...live.keys()]) { halt(id, quitting); const r = store.runs.get(id); if (r) interrupt(r); } });
     },
     /** At start: a run that was working is interrupted (nothing spends until the person presses Continue); one waiting on the person keeps waiting. A process
      *  left over from a Byx that was killed is ended first, only when both its number and its start time are the saved ones. */

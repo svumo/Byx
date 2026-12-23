@@ -3,7 +3,7 @@
 //   GET  /api/v2/flows                the switch, workflows, runs, keys (set or unset only), which accounts may be used
 //   GET  /api/v2/flows/run?id=<id>    one run
 //   POST /api/v2/flows { op, ... }    every change (needPost: a Read only device can watch and nothing else)
-// The modules: store.js, template.js, runner.js, keys.js, accounts-rule.js, claude-step.js, permission-mcp.js, ask-view.js, check-command.js, env.js, mask.js,
+// The modules: store.js, template.js, runner.js, keys.js, accounts-rule.js, claude-step.js, key-helper.js, permission-mcp.js, ask-view.js, check-command.js, env.js, mask.js,
 // procs.js, plan-token.js, worktree.js, cost.js.
 const fs = require("fs"), path = require("path");
 const { createRoutes, readBody } = require("../../server/http-kit");
@@ -66,7 +66,7 @@ function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null
       const r = worktreeOf(b.id);
       // looked at again on the confirming press: what changed since the person read the list is not thrown away
       if ((await lookAt(r)).sig !== b.sig) throw bad("The folder changed since you looked. Look again.");
-      try { await WORKTREE.removeWorktree(r.repo, r.tree || r.cwd); } catch (e) { throw bad("could not remove the worktree: " + String(e.stderr || e.message).trim().slice(0, 200)); }
+      try { await WORKTREE.removeWorktree(r.repo, r.tree || r.cwd, runner.gitEnv()); } catch (e) { throw bad("could not remove the worktree: " + String(e.stderr || e.message).trim().slice(0, 200)); }
       r.removed = true; if (r.state === "interrupted") { r.state = "stopped"; r.wait = null; } store.runs.put(r); audit(who, "Workflow worktree removed");
     },
     deleteRun(b, who) {
@@ -93,7 +93,7 @@ function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null
     if (runner.busy(r.id) || r.state === "running" || r.state === "waiting") throw bad("stop the run first");
     return r;
   }
-  async function lookAt(r) { if (!fs.existsSync(r.tree || r.cwd)) return { changes: [], more: 0, sig: "gone", gone: true }; try { return await WORKTREE.changes(r.tree || r.cwd); } catch (e) { throw bad("could not look at the worktree, so nothing was removed: " + String(e.stderr || e.message).trim().slice(0, 200)); } }
+  async function lookAt(r) { if (!fs.existsSync(r.tree || r.cwd)) return { changes: [], more: 0, sig: "gone", gone: true }; try { return await WORKTREE.changes(r.tree || r.cwd, runner.gitEnv()); } catch (e) { throw bad("could not look at the worktree, so nothing was removed: " + String(e.stderr || e.message).trim().slice(0, 200)); } }
 
   const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => {
     const known = e && ["bad_request", "bad_json", "too_large"].includes(e.code);
