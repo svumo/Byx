@@ -16,7 +16,7 @@ function createChatStarter({ terms, creatable, defaultAccount = () => "", log = 
     const t = terms.create({ cwd, name, model, permissionMode, account: acct, source });
     const first = typeof message === "string" ? message.slice(0, MESSAGE_MAX) : "";
     if (first.trim()) {                                           // trust dialog etc. are handled by waitReady
-      const type = () => terms.waitReady(t).then(() => terms.submit(t.id, first)).catch((e) => { if (!e || e.code !== "busy") throw e; return new Promise((r) => setTimeout(r, 500)).then(type); });      // busy: a question opened first; it waits for the answer
+      const type = () => terms.waitReady(t).then(() => terms.submit(t.id, first, { mid: "first" })).catch((e) => { if (!e || (e.code !== "busy" && e.code !== "unseen")) throw e; return new Promise((r) => setTimeout(r, 500)).then(type); });      // busy: a question opened first; it waits for the answer
       type().catch((e) => log("terminal " + t.id + ": first message not sent: " + String((e && e.message) || e).slice(0, 200)));
     }
     return t;

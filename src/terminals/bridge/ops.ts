@@ -60,7 +60,7 @@ export function createOps(d: OpsDeps) {
         }
         // Claude Code puts a prompt that was stopped before it answered back into the input box: submit() clears it when the box holds just that (input.ts noteRestored).
         if (OPS.modelIsFlag(t.account) && terms.takeInterrupted(t.id)) { terms.write(t.id, "\x15"); await sleep(150); }
-        await terms.submit(t.id, out.full);
+        await terms.submit(t.id, out.full, { mid: typeof m.mid === "string" ? m.mid.slice(0, 80) : "" });
       });
     } catch (e) { out.failed(); if (e && (e as Any).code === "busy") throw (e as Any).hold ? held(String((e as Error).message)) : bad(String((e as Error).message), "busy"); throw e; }      // held back (input.ts): the page keeps the message and sends it again
     out.sent();

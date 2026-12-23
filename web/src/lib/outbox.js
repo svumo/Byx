@@ -56,7 +56,7 @@ export function createOutbox({ call, terms, errText = plain, onFail = () => {}, 
 
   /** Put one queued message (begin() was called for it) into its terminal. force: "Send now": the server presses Escape once if the tool is working, waits for it to stop, then sends (opSend in v2/terminal-bridge.js). */
   async function deliver(/** @type {string} */ id, /** @type {any} */ it, force = false) {
-    const m = { type: "v2_term_send", id, text: it.text, images: it.images, ...(it.files && it.files.length ? { files: it.files } : {}), ...(force ? { force: true } : {}) };
+    const m = { type: "v2_term_send", id, mid: it.mid, text: it.text, images: it.images, ...(it.files && it.files.length ? { files: it.files } : {}), ...(force ? { force: true } : {}) };
     let r = null; try { r = await call(m, force ? 20000 : undefined); } catch { /* no answer: said below */ }       // a forced send waits for the turn to stop first
     if (r && r.type === "v2_term_ack" && r.ok !== false) { queue.done(id, it.qid); tell(id, { type: "sent" }); }
     else if (r && r.type === "v2_term_error" && r.code === "busy") { queue.defer(id, it.qid, r.hold ? errText(r) : ""); tell(id, { type: "busy", why: force ? errText(r) : "" }); }       // a restart / a question has the terminal: keep it, try again shortly

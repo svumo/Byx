@@ -550,7 +550,7 @@ test("start() polls on its own and stop() lets go of the terminals", async () =>
 const { sim, Q, RIGHT } = require("./helpers/formsim");
 const screenRows = (name) => fs.readFileSync(path.join(FX, "screens", name), "utf8").split("\n");
 const askLine = (questions, id = "toolu_q1") => ({ type: "assistant", uuid: "u-" + id, timestamp: new Date().toISOString(), message: { id: "msg_" + id, role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "tool_use", id, name: "AskUserQuestion", input: { questions } }] } });
-const sumOf = (r) => r.bridge.summaries().find((s) => s.id === "t1");
+const sumOf = (r) => r.bridge.summaries().find((s) => s.id === "t1"), sum2 = (r) => r.bridge.summaries().find((s) => s.id === "t2") || {};
 
 test("a question form is found on the screen with no hook: two reads confirm it, the flag follows it, a send is refused, and it ends when the screen shows no dialog", async () => {
   const s = sim([Q.colour]); let rows = s.rows; const r = rig({ screen: () => rows(), formHoldMs: 0 });
@@ -785,11 +785,18 @@ test("a review page the person reached in the Terminal tab is NOT submitted for 
 });
 
 test("a send that a dialog held back is answered as busy, so the page keeps it queued; a new chat's first message is typed again", async () => {
-  const r = rig(), submit = r.terms.submit; let open = true;
-  r.terms.submit = async (id, text) => { if (open) throw Object.assign(new Error("claude has a question open on its screen"), { code: "busy" }); return submit(id, text); };
-  const [e] = await r.ask({ type: "v2_term_send", id: "t1", text: "hello" }, "v2_term_error"); assert.equal(e.code, "busy"); assert.match(e.error, /question open/);
+  const r = rig(), submit = r.terms.submit, mids = [], note = () => (sum2(r).firstNote || null); let open = true;
+  r.terms.submit = async (id, text, o) => { mids.push(o && o.mid); if (open) throw Object.assign(new Error("claude has a question open on its screen"), { code: "busy" }); return submit(id, text); };
+  const [e] = await r.ask({ type: "v2_term_send", id: "t1", mid: "m1", text: "hello" }, "v2_term_error"); assert.equal(e.code, "busy"); assert.match(e.error, /question open/); assert.deepEqual(mids, ["m1"]);
   await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created"); assert.deepEqual(r.calls.submit, []);
-  open = false; assert.ok(await until(() => r.calls.submit.length === 1, 3000)); assert.deepEqual(r.calls.submit, [["t2", "start here"]]);
+  assert.ok(await until(() => note(), 3000)); assert.match(note().note, /^Your first message waits\. claude has a question open/);      // the page says why
+  open = false; assert.ok(await until(() => r.calls.submit.length === 1, 3000)); assert.deepEqual(r.calls.submit, [["t2", "start here"]]); assert.equal(new Set(mids.slice(1)).size, 1); assert.ok(mids[1]); await until(() => !note(), 1000); assert.equal(note(), null);
+});
+test("a new chat's first message that cannot be sent is kept on the page with the reason", async () => {
+  const r = rig(); r.terms.submit = async () => { throw Object.assign(new Error("it may already have been sent"), { code: "unsure" }); };
+  await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created");
+  assert.ok(await until(() => sum2(r).firstNote, 3000)); const s = sum2(r); assert.deepEqual(s.firstNote, { note: "Your first message was not sent. it may already have been sent", text: "start here" });
+  const D = await import("../web/src/lib/termData.js"), b = D.termBanners(s).find((x) => x.key === "first"); assert.ok(b && /was not sent/.test(b.title) && b.text === "start here");
 });
 test("unsent text in the input box: a send is refused in plain words before a picture is saved or the turn is stopped; /model is not typed; a queued model waits for the box", async () => {
   const WHY = "There is unsent text in the input box in the Terminal tab: send it or delete it there.", r = rig(); let why = WHY; r.terms.blocked = () => why;

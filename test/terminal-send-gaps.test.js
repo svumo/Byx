@@ -17,12 +17,12 @@ function fakeTui({ swallow = 0, pasteMs = 150, spin = false } = {}) {
   const spawned = [];
   return { spawned, spawn() {
     const h = { written: [], times: [], dataCb: null, exitCb: null, box: "", enters: 0, n: 0, onSubmit: null, shownAt: 0, screen: null, onPaste: null, approved: 0, inDialog: [], hint: "", vis: 0 };
-    h.draw = () => { if (!h.dataCb) return; h.n++; const box = h.box ? h.box.replace(/\n/g, "\r\n  ") : h.hint || ""; h.dataCb(h.screen != null ? "\x1b[2J\x1b[H" + h.screen : "\x1b[2J\x1b[H\u25cf Working " + h.n + "\r\n\r\n" + RULE + "\r\n\u276f " + box + "\r\n" + RULE + "\r\n  ? for shortcuts"); };
+    h.draw = () => { if (!h.dataCb) return; h.n++; const bang = h.box[0] === "!", box = h.box ? h.box.slice(bang ? 1 : 0).replace(/\n/g, "\r\n  ") : h.hint || ""; h.dataCb(h.screen != null ? "\x1b[2J\x1b[H" + h.screen : "\x1b[2J\x1b[H\u25cf Working " + h.n + "\r\n\r\n" + RULE + "\r\n" + (bang ? "!" : "\u276f") + " " + box + "\r\n" + RULE + "\r\n  ? for shortcuts"); };
     h.p = { pid: 7000 + spawned.length, onData: (cb) => { h.dataCb = cb; }, onExit: (cb) => { h.exitCb = cb; }, resize() {}, kill() { clearInterval(h.iv); if (h.exitCb) h.exitCb({ exitCode: 0 }); },
       write: (d) => { h.written.push(d); h.times.push(Date.now());
         if (d.startsWith("\x1b[200~")) setTimeout(() => { h.box += d.slice(6, -6); h.shownAt = Date.now(); if (h.onPaste) h.onPaste(); h.draw(); }, pasteMs);
         else if (d === "\r" && h.dialog) h.approved++;      // Enter answers the highlighted "Yes"
-        else if (d === "\x15") { if (h.screen == null) { h.box = h.vis ? h.box.slice(0, Math.max(0, Math.ceil(h.box.length / h.vis) - 1) * h.vis) : h.box.split("\n").slice(0, -1).join("\n"); h.draw(); } }      // (vis: the box's width, a long line goes a row at a time)
+        else if (d === "\x15") { if (h.screen == null) { h.box = h.box[0] === "!" ? (h.box.length > 1 ? "!" : "") : h.vis ? h.box.slice(0, Math.max(0, Math.ceil(h.box.length / h.vis) - 1) * h.vis) : h.box.split("\n").slice(0, -1).join("\n"); h.draw(); } }      // (vis: the box's width, a long line goes a row at a time)
         else if (d === "\r") { h.enters++; if (h.enters <= swallow || !h.box) return; const p = h.box; h.box = ""; h.draw(); if (h.onSubmit) h.onSubmit(p); }
         else if (!d.startsWith("\x1b")) { if (h.dialog) h.inDialog.push(d); else { h.box += d; h.draw(); } }      // keystrokes
       } };
@@ -272,7 +272,7 @@ const DIALOG_ROWS = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", 
 const openDialog = (h) => { h.dialog = true; h.screen = DIALOG_ROWS; h.draw(); }, closeDialog = (h) => { h.dialog = false; h.screen = null; h.draw(); };
 const ready = async (S) => { S.h.draw(); S.ev({ hook_event_name: "SessionStart" }); await sleep(200); };
 const MSG = "please run the tests\nand tell me what failed";
-const send = (S, x = MSG) => S.m.submit(S.term.id, x).then(() => "ok", (e) => e.code || e.message);
+const send = (S, x = MSG, mid = "m:" + x) => S.m.submit(S.term.id, x, { mid }).then(() => "ok", (e) => e.code || e.message);
 const held = async (S, x = MSG) => { S.h.onPaste = () => openDialog(S.h); assert.equal(await send(S, x), "busy"); S.h.onPaste = null; };      // a dialog opened before Enter: the text stays in the box
 const sentTexts = (S) => { const got = [], was = S.h.onSubmit; S.h.onSubmit = (p) => { got.push(p); was(p); }; return got; };
 
@@ -294,15 +294,31 @@ test("a dialog known only from the hook (not drawn yet) holds the Enter back too
 });
 test("the text left in the box is sent by the person in the terminal: the queued copy does not go a second time", async (t) => {
   const S = setup(t), got = sentTexts(S); await ready(S);
-  S.h.onPaste = () => openDialog(S.h); await assert.rejects(S.m.submit(S.term.id, MSG), (e) => e.code === "busy");
-  S.h.onPaste = null; closeDialog(S.h); S.h.p.write("\r"); await sleep(100); assert.deepEqual(got, [MSG]);
-  await S.m.submit(S.term.id, MSG); assert.deepEqual(got, [MSG]);
-  await S.m.submit(S.term.id, MSG); assert.deepEqual(got, [MSG, MSG], "the same words written again later are a new message");
+  await held(S); closeDialog(S.h); S.h.p.write("\r"); await sleep(100); assert.deepEqual(got, [MSG]);
+  assert.equal(await send(S), "ok"); assert.deepEqual(got, [MSG]);
+});
+test("the same words written again are a new message: typed, also when the person sent the held-back one themselves", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S); S.h.onPaste = () => openDialog(S.h); assert.equal(await send(S, "continue", "one"), "busy"); S.h.onPaste = null; closeDialog(S.h); S.h.p.write("\r"); await sleep(100); S.ev({ hook_event_name: "Stop" }); await sleep(60);
+  assert.equal(await send(S, "continue", "two"), "ok"); assert.deepEqual(got, ["continue", "continue"], "the new one"); assert.equal(await send(S, "continue", "one"), "ok"); assert.deepEqual(got, ["continue", "continue"], "the held-back one: not again");
+  assert.equal(await send(S, "continue", "one"), "ok"); assert.equal(got.length, 3, "that is looked up once");
+});
+test("a sender that names no message: a held-back text the person sent themselves is an error once, never a silent success", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S); S.h.onPaste = () => openDialog(S.h); assert.equal(await send(S, "continue", ""), "busy"); S.h.onPaste = null; closeDialog(S.h); S.h.p.write("\r"); await sleep(100);
+  assert.equal(await send(S, "continue", ""), "unsure"); assert.deepEqual(got, ["continue"]); assert.equal(await send(S, "continue", ""), "ok"); assert.deepEqual(got, ["continue", "continue"]);
+});
+test("text that was in the box and is gone with no word of where it went: that message is an error, others go", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S); await held(S); closeDialog(S.h); await sleep(60); S.h.box = ""; S.h.draw(); await sleep(60); S.term.left.seen = true;
+  assert.equal(await send(S, "another"), "busy"); await sleep(3100); assert.equal(await send(S, "another"), "ok"); assert.equal(await send(S), "unsure"); assert.deepEqual(got, ["another"]); assert.equal(await send(S), "ok");
+});
+test("a shell command: Claude Code draws ! in place of its marker (as captured); it goes in, and one left there is cleared", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S); assert.equal(await send(S, "!ls -la"), "ok"); assert.deepEqual(got, ["!ls -la"]); S.ev({ hook_event_name: "Stop" }); await sleep(60);
+  await held(S, "!pwd"); closeDialog(S.h); await sleep(60); assert.equal(await send(S, "hello"), "ok"); assert.deepEqual(got, ["!ls -la", "hello"]);
+  S.m.write(S.term.id, "!", { person: true }); await sleep(60); assert.equal(await send(S, "typed over"), "busy", "an open shell line is not an empty box"); assert.equal(got.length, 2);
 });
 test("the same, for a message with a picture: the queued copy names the picture's file anew and is still the same message", async (t) => {
   const S = setup(t), got = sentTexts(S), withPic = (n) => "[image: /x/term-images/t1-176000000000" + n + "-abcde" + n + ".png]\nwhat is this"; await ready(S);
-  S.h.onPaste = () => openDialog(S.h); await assert.rejects(S.m.submit(S.term.id, withPic(1)), (e) => e.code === "busy");
-  S.h.onPaste = null; closeDialog(S.h); S.h.p.write("\r"); await sleep(100); await S.m.submit(S.term.id, withPic(2)); assert.deepEqual(got, [withPic(1)]);
+  S.h.onPaste = () => openDialog(S.h); assert.equal(await send(S, withPic(1), "pic"), "busy");
+  S.h.onPaste = null; closeDialog(S.h); S.h.p.write("\r"); await sleep(100); assert.equal(await send(S, withPic(2), "pic"), "ok"); assert.deepEqual(got, [withPic(1)]);
 });
 test("another prompt of the person's that only contains the held-back words is not taken for it: the message is still sent", async (t) => {
   const S = setup(t), got = sentTexts(S); await ready(S);
@@ -352,9 +368,10 @@ test("the dialog is gone and the input box is not drawn yet: nothing is typed or
   S.h.dialog = false; S.h.screen = "\u25cf Working"; S.h.draw(); await sleep(80); const n = S.h.written.length, p = send(S); await sleep(400); assert.equal(S.h.written.length, n);
   closeDialog(S.h); assert.equal(await p, "ok"); assert.deepEqual(got, [MSG]);
 });
-test("a box that stays out of sight: busy, nothing typed", async (t) => {
-  const S = setup(t); await ready(S); S.h.screen = "\u25cf Working"; S.h.draw(); await sleep(60);
-  assert.equal(await send(S), "busy"); assert.deepEqual(S.h.written, []);
+test("a box that stays out of sight: busy, nothing typed; after a while an error, not forever", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 7000 }); await ready(S); S.h.screen = "\u25cf Working"; S.h.draw(); await sleep(60);
+  assert.equal(await send(S), "busy"); assert.equal(await send(S), "unseen"); assert.deepEqual(S.h.written, []);
+  S.h.screen = null; S.h.draw(); await sleep(60); assert.equal(await send(S), "ok");
 });
 test("a paste that arrives only after the dialog has gone is not typed a second time beside itself", async (t) => {
   const S = setup(t, { pasteMs: 900 }), got = sentTexts(S); await ready(S); setTimeout(() => openDialog(S.h), 50);
@@ -411,7 +428,30 @@ test("Codex: its startup banner is not an input box, so a dialog under it is see
 });
 test("Codex: text left there that the person deletes lets the next message go", async (t) => {
   const S = await codex(t); S.h.onPaste = () => { S.h.dialog = true; }; assert.equal(await send(S, "fix the header"), "busy"); S.h.onPaste = null; S.h.dialog = false; S.h.box = ""; S.m.write(S.term.id, "\x1b[3~", { person: true }); S.h.draw(); await sleep(60);
-  assert.equal(await send(S, "another"), "ok");
+  for (let i = 0; i < 40 && (await send(S, "another")) !== "ok"; i++) await sleep(200);
+  assert.ok(S.h.written.some((w) => w.includes("another")));
+});
+// The person sends the left text themselves; Codex's session file (its real reader) says a turn began, and then what was asked.
+for (const [name, asked, want, times] of [["its text is in the session file", "fix the header", "ok", 1], ["another text is", "something else", "ok", 2], ["no text is", null, "unsure", 1]]) test("Codex: a left text sent by hand, " + name, async (t) => {
+  const S = await codex(t), lines = [], L = (type, payload) => lines.push(JSON.stringify({ timestamp: new Date().toISOString(), type, payload })), got = [];
+  S.term.cdx.tail = { read: () => ({ lines: lines.splice(0) }) }; S.term.cdx.tr = require("../server/codex-events").createTranslator();
+  const user = (text) => L("response_item", { type: "message", role: "user", content: [{ type: "input_text", text }] });
+  S.h.onSubmit = (p) => { got.push(p); L("event_msg", { type: "task_started", turn_id: "x" }); user("<environment_context>x</environment_context>"); if (asked) user(got.length > 1 ? p : asked); };
+  S.h.onPaste = () => { S.h.dialog = true; }; assert.equal(await send(S, "fix the header"), "busy"); S.h.onPaste = null; S.h.dialog = false; S.h.draw(); await sleep(60); S.h.p.write("\r"); await sleep(100);
+  S.h.above = ["\u203a fix the header"]; S.h.draw(); await sleep(60);
+  let r = "busy"; for (let i = 0; i < 40 && r === "busy"; i++) { r = await send(S, "fix the header"); if (r === "busy") await sleep(200); }
+  assert.equal(r, want); assert.equal(got.length, times);
+});
+test("Copilot: a long left text sent by hand is known by its whole text", async (t) => {
+  const S = await codex(t, "copilot"), lines = [], long = "word ".repeat(900) + "end"; S.term.cop = { loginChk: -1, tail: { read: () => ({ lines: lines.splice(0) }) }, tr: require("../server/copilot-events").createTranslator() };
+  S.h.onSubmit = (p) => lines.push(JSON.stringify({ type: "user.message", timestamp: new Date().toISOString(), data: { content: p, messageId: "m" } }));
+  S.h.onPaste = () => { S.h.dialog = true; }; assert.equal(await send(S, long), "busy"); S.h.onPaste = null; S.h.dialog = false; S.h.draw(); await sleep(60); S.h.p.write("\r"); await sleep(150); const n = S.h.written.length;
+  assert.equal(await send(S, long), "ok"); assert.equal(S.h.written.length, n);
+});
+test("Codex: a paste the dialog swallowed is not waited for forever, also when the chat shows the same words", async (t) => {
+  const S = await codex(t); S.h.above = ["\u203a fix the header"]; setTimeout(() => { S.h.dialog = true; S.h.draw(); }, 20); S.h.onPaste = () => { S.h.box = ""; };
+  assert.equal(await send(S, "fix the header"), "busy"); await sleep(300); S.h.onPaste = null; S.h.dialog = false; S.h.draw(); await sleep(60);
+  let r = "busy"; for (let i = 0; i < 40 && r === "busy"; i++) { r = await send(S, "fix the header"); if (r === "busy") await sleep(200); } assert.equal(r, "ok"); assert.equal(await send(S, "another"), "ok");
 });
 test("Codex and Copilot: a numbered message is not taken for a dialog, in the input box or above it", async (t) => {
   for (const a of ["codex", "copilot"]) { const S = await codex(t, a), x = "1. Rename the button\n2. Remove the hint 'Esc to cancel'"; assert.equal(await send(S, x), "ok", a); S.h.above = ["\u203a " + x.split("\n").join("\r\n  ")]; S.h.draw(); await sleep(60); assert.equal(await send(S, x), "ok", a); }

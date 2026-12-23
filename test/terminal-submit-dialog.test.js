@@ -20,7 +20,7 @@ function setup(t, screen) {
 test("a message sent while a startup dialog is open (no SessionStart yet) is held back: nothing is typed and Enter is never pressed", async (t) => {
   const S = setup(t), term = S.m.create({ cwd: S.cwd, name: "x", account: "" }), h = S.pty.spawned[0];
   h.dataCb(" Do you trust the files in this folder?\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n Enter to confirm · Esc to cancel");
-  await assert.rejects(S.m.submit(term.id, "please build the thing"), (e) => e.code === "busy" && /Terminal tab/.test(e.message));
+  await assert.rejects(S.m.submit(term.id, "please build the thing"), (e) => (e.code === "busy" || e.code === "unseen") && /Terminal tab/.test(e.message));      // (unseen: the short paste wait of this rig is also how long a box may stay unreadable)
   assert.deepEqual(h.written, [], "nothing typed into the dialog");
 });
 

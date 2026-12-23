@@ -17,6 +17,9 @@ export const MAX_QUEUED = 10;
 const READY = ["idle", "failed"];
 export const canTakeMessage = (status) => READY.includes(status);
 
+/** A message's own id. It stays the same when the message is sent again, so the server knows it from another one with the same words. */
+export const newMid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+
 export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
   const Q = new Map();
   const S = new Map();                                    // id -> { at, saw }: the last send, kept even when the queue is empty again (the next message must still wait)
@@ -26,11 +29,11 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
     /** -> { ok: true, item } or { ok: false, error }. images: the composer's [{ data, mimeType }]; files: the ids of its uploaded files (lib/fileAttach.js).
      *  note: why the server handed it back, in its words for the person.
      *  first: it was written before the ones that wait (the server handed it back), so it goes ahead of them. */
-    add(id, { text = "", images = [], files = [], first = false, note = "" } = {}) {
+    add(id, { text = "", images = [], files = [], first = false, note = "", mid = newMid() } = {}) {
       text = String(text || "").trim(); images = Array.isArray(images) ? images : []; files = Array.isArray(files) ? files.filter((f) => typeof f === "string" && f) : [];
       if (!text && !images.length && !files.length) return { ok: false, error: "nothing to queue" };
       const x = q(id); if (x.items.length >= MAX_QUEUED) { drop(id); return { ok: false, error: "The queue is full (" + MAX_QUEUED + " messages). Cancel one first." }; }
-      const item = { qid: id + "#" + ++x.seq + "-" + now().toString(36), text, images, files, at: now(), sending: false, error: "", note };
+      const item = { qid: id + "#" + ++x.seq + "-" + now().toString(36), text, images, files, at: now(), sending: false, error: "", note, mid };
       if (first) x.items.splice(x.items[0] && x.items[0].sending ? 1 : 0, 0, item); else x.items.push(item);
       return { ok: true, item };
     },

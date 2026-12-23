@@ -52,10 +52,12 @@ export interface Term {
   promptId: string | null; lastPrompt: string; lastText: string; lastError: string | null; needsLogin: boolean; needsChk: number; needsChkAt?: number;
   perm?: PermBroker | null; permReq?: PermReq | null; /** when the turn last moved on (Stop, a new prompt, ...): a held request older than this is over (status.ts) */ permMarkAt?: number; interruptedAt?: number; changing?: boolean; lastInputAt?: number;
   /** input.ts. left: text Byx typed whose Enter was held back, whitespace removed (raw: as the screen shows it; lines: its line breaks; seen: it was in the input box; emptyAt: since when the box is empty
-   *  again; prompted: another prompt went in since; restored: a prompt that Esc put back there; cut: Byx has begun to clear it). lastTyped: the last prompt that went in, the same way. sentByHand: left texts the
-   *  person sent themselves, so the queued copy does not go again. */
-  left?: { text: string; raw: string; lines: number; head: string; seen: boolean; at: number; emptyAt?: number; prompted?: boolean; restored?: boolean; cut?: boolean } | null;
-  lastTyped?: { text: string; raw: string; lines: number; head: string }; sentByHand?: { text: string; at: number }[];
+   *  again; prompted: another prompt went in since; restored: a prompt that Esc put back there; cut: Byx has begun to clear it; mid: the message's id, null for a command). lastTyped: the last prompt that went in, the same way.
+   *  settled: held-back messages that are no longer in the box (sure: they went in), looked up when the same message is tried again. unseenAt: since when the input box cannot be read. */
+  left?: { mid?: string | null; text: string; raw: string; lines: number; head: string; seen: boolean; at: number; emptyAt?: number; prompted?: boolean; restored?: boolean; cut?: boolean } | null;
+  lastTyped?: { text: string; raw: string; lines: number; head: string }; settled?: { mid: string; text: string; sure: boolean; at: number }[]; unseenAt?: number;
+  /** bridge/create.ts: why the first message of a new chat has not gone in yet, or was not sent (then with its text), for the page */
+  firstNote?: { note: string; text?: string } | null;
   // ---- the cap and idle closing (capacity.ts): prompts being typed now, who has it open, and why it was last closed by Byx
   typing?: number; waitingReady?: number; viewers?: number; viewedAt?: number; closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
   /** re-attached after a restart, but started by a Byx from before the live browser's key file: the browser works again once the chat is restarted (B13) */

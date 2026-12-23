@@ -28,13 +28,13 @@ function findBox(rows) {
   }
   if (a < 0 || b - a < 2) return null;
   const inner = rows.slice(a + 1, b).map((r) => String(r || "").replace(/^\s*[│┃]/, "").replace(/[│┃]\s*$/, ""));
-  return /^\s*[❯>]/.test(inner[0] || "") ? { inner, end: b } : null;
+  return /^\s*[❯>!]/.test(inner[0] || "") ? { inner, end: b } : null;      // ("!": a shell command, Claude Code draws it in place of the ❯)
 }
 // The rows of the input box without its frame. typed: the same screen without its dim words (v2/screen.js typedLines); the box's rows are then taken from that one, without the marker.
 function boxRows(rows, typed) {
   const b = findBox(rows); if (!b || !typed) return b ? b.inner : null;
   const from = b.end - b.inner.length;
-  return b.inner.map((r, i) => { const raw = String(rows[from + i] || ""), cut = raw.indexOf(r), mark = i ? 0 : (/^\s*[❯>]/.exec(r) || [""])[0].length; return String(typed[from + i] || "").slice(cut + mark, cut + r.length); });
+  return b.inner.map((r, i) => { const raw = String(rows[from + i] || ""), cut = raw.indexOf(r), mark = i ? 0 : (/^\s*[❯>!]/.exec(r) || [""])[0].length; return String(typed[from + i] || "").slice(cut + mark, cut + r.length); });
 }
 // the agent a box shows as its placeholder (an empty box only), else null
 function placeholderOf(inner) {

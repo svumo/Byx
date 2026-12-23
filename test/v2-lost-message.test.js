@@ -103,6 +103,11 @@ test("unsent text in the Terminal box: the message waits in the queue with the r
   assert.deepEqual(s.queued(), [FIRST]); assert.equal(hint(), WHY + " This message is sent by itself after that."); await pump(); assert.equal(hint(), WHY + " This message is sent by itself after that.", "still, after another try");
   ok = true; await pump(); assert.deepEqual(s.queued(), []); assert.deepEqual(s.texts(), [FIRST, FIRST, FIRST]);
 });
+test("a message keeps its id when it is sent again after busy; the same words written again have another", async (t) => {
+  let ok = false; const s = await chat(t, { reply: () => (ok ? { type: "v2_term_ack", ok: true } : { type: "v2_term_error", code: "busy", error: "busy" }) });
+  s.type("continue"); await s.enter(); await s.ack(); ok = true; s.now += 5000; s.box.pump(); await tick(); await s.ack(); assert.deepEqual(s.queued(), []);
+  s.type("continue"); await s.enter(); await s.ack(); const m = s.sent.map((x) => x.mid); assert.equal(m.length, 3); assert.ok(m[0] && m[0] === m[1], JSON.stringify(m)); assert.notEqual(m[2], m[0]);
+});
 test("a stored draft of another chat loses only the sent text", async (t) => {
   const s = await chat(t); s.type(FIRST); await s.enter(); s.append("\n" + NEXT); s.show("t2"); await s.ack(); s.show("t1"); assert.equal(s.text(), NEXT);
 });
