@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const ACC = require("../server/accounts");
 const { createAccountStore, markInstalled } = require("../v2/account-store");
-const { startServer } = require("./helpers/server");
+const { startServer, wsCollect, waitFor } = require("./helpers/server");
 
 const J = { "content-type": "application/json", "x-byx": "1", "sec-fetch-site": "same-origin" };
 
@@ -116,7 +116,8 @@ test("HTTP: add, rename and remove from the console's own routes; a new chat can
   const add = await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Work" }));
   assert.equal(add.status, 200, JSON.stringify(add.json)); assert.equal(add.json.account.id, "work"); assert.ok(fs.statSync(path.join(s.home, ".claude-work")).isDirectory());
   assert.deepEqual((await s.req("GET", "/api/v2/accounts")).json.accounts.map((a) => a.id), ["default", "work", "copilot", "codex"], "the console's account list has it without a restart");
-  assert.deepEqual(Object.keys((await s.req("GET", "/api/v2/accounts")).json.accounts[1]).sort(), ["color", "default", "id", "kind", "label"], "that list still has no folder");
+  assert.deepEqual(Object.keys((await s.req("GET", "/api/v2/accounts")).json.accounts[1]).sort(), ["color", "default", "id", "kind", "label", "signedIn"], "that list still has no folder");
+  assert.equal((await s.req("GET", "/api/v2/accounts")).json.accounts[1].signedIn, false, "a new Claude account is listed, marked as not signed in");
   const term = await s.req("POST", "/api/terminals/new", J, JSON.stringify({ project: "~", account: "work", name: "t" }));
   assert.notEqual(term.json && term.json.error, "unknown account", "the server accepts a chat on the new account");
   assert.equal((await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "rename", id: "work", label: "Day job" }))).json.account.label, "Day job");
@@ -128,6 +129,20 @@ test("HTTP: add, rename and remove from the console's own routes; a new chat can
   assert.equal(JSON.parse(fs.readFileSync(path.join(s.home, "data", "accounts.json"), "utf8")).accounts.length, 2);
   assert.equal((await s.req("POST", "/api/v2/logins", { "content-type": "application/json" }, JSON.stringify({ op: "add", kind: "claude", label: "No csrf" }))).status, 403, "no CSRF header, no write");
   assert.match(await fs.promises.readFile(path.join(s.home, "data", "audit.log"), "utf8").catch(() => ""), /Added the Claude account Work|^$/);
+});
+
+test("HTTP: every open page is told when the account table changes, and gets a fresh chat list", async (t) => {
+  const s = await startServer(t, { prefix: "byx-as-", env: () => ({ BYX_CLAUDE_BIN: process.execPath }) });
+  const a = await wsCollect(s.port), b = await wsCollect(s.port); t.after(() => { a.ws.close(); b.ws.close(); });
+  const told = (c) => c.got.filter((m) => m.type === "v2_accounts_changed").length, lists = (c) => c.got.filter((m) => m.type === "v2_term_list");
+  assert.equal(told(a), 0);
+  assert.equal((await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Work" }))).status, 200);
+  assert.ok(await waitFor(() => told(a) === 1 && told(b) === 1 && lists(a).length && lists(b).length), "both pages hear it");
+  assert.deepEqual(a.got.find((m) => m.type === "v2_accounts_changed"), { type: "v2_accounts_changed" }, "no account data in the message: the page reads the list itself");
+  assert.ok(lists(b).pop().accounts.some((x) => x.name === "work"), "the chat list names the new account");
+  await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "rename", id: "work", label: "Day job" }));
+  await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "remove", id: "work" }));
+  assert.ok(await waitFor(() => told(a) === 3), "a rename and a removal too");
 });
 
 // ---- several logins of one tool: the folders already there, which login each holds, and two profiles on one login
@@ -183,6 +198,12 @@ test("list: each account's login (email, organisation, signed in or not), and th
   assert.equal(by.codex.signedIn, false, "no auth.json in the temp home"); assert.ok(!("key" in by[a.id]), "the key that matches logins stays on the server");
   assert.equal(ACC.publicList().find((x) => x.id === a.id).who, "same@example.com", "the account list the console loads carries the email for the chips and menus");
   assert.ok(!("who" in ACC.publicList().find((x) => x.id === c.id)), "and nothing when it is not known");
+  const was = process.env.HOME, wasWin = process.env.USERPROFILE; process.env.HOME = process.env.USERPROFILE = home;      // publicList looks in the person's home folder
+  t.after(() => { for (const [k, v] of [["HOME", was], ["USERPROFILE", wasWin]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  const pub = Object.fromEntries(ACC.publicList().map((x) => [x.id, x]));
+  assert.equal(pub[c.id].signedIn, false, "a Claude account whose folder holds no login says so, and is still listed");
+  assert.ok(!("signedIn" in pub[a.id]) && !("signedIn" in pub.default), "a signed-in one is told by its email");
+  assert.ok(!("signedIn" in pub.codex) && !("signedIn" in pub.copilot), "only Claude accounts are marked");
 });
 
 // New chat's CLI list said "Sign in" for a signed-in Codex: its account never has a `who`, so the account list has to carry the yes that Settings > Accounts already shows.
@@ -197,7 +218,7 @@ test("the account list says signed in for a Codex login (auth.json is there, nev
   t.after(() => { for (const [k, v] of [["HOME", was], ["USERPROFILE", wasWin]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
   assert.equal(pub(cx.id).signedIn, true); assert.equal(pub(cx.id).who, undefined);
   oauthFile(path.join(home, ".claude-" + cl.id), "you@example.com", "y1");
-  assert.ok(!("signedIn" in pub(cl.id)), "an ordinary Claude login is told by its email, as before");
+  assert.equal(pub(cl.id).signedIn, undefined, "an ordinary Claude login is told by its email, as before");
   assert.ok(!JSON.stringify(ACC.publicList()).includes(secret));
 });
 

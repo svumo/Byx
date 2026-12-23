@@ -15,7 +15,7 @@ import { createComposer } from "./composer.js";
 import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { startableAccounts, accountColor, accountOrDefault, baseName, projectOf } from "../lib/group.js";
-import { modelKind } from "../lib/accounts.js";
+import { modelKind, accountHint } from "../lib/accounts.js";
 import { LOCAL_ID, whereOptions, machineOf, startRefusal, switchingAvailable } from "../lib/machines.js";
 import { listFor, askList, onLists, loadChoice, saveChoice } from "../lib/modelList.js";
 import { openModelMenu } from "./modelMenu.js";
@@ -166,7 +166,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       modelChip({ label: [modelLabel(), " ", icon("chevron", 12)], onClick: (at) => openModelMenu(at, { link: localLink, account, fallback: modelsFor(kind()), current: modelId(), onPick: (v) => { saveChoice(ls, account, v); redraw(); } }), title: "Model" }),
       accounts.length > 1
         ? chip({ label: [account, " ", icon("chevron", 12)], dot: accountColor(account), title: "The login for this chat (a Claude, GitHub Copilot or OpenAI Codex account). It stays fixed for the whole chat.",
-          onClick: (e) => menu(e.currentTarget, accounts.map((a) => ({ label: a.id, dot: a.color, selected: account === a.id, value: a.id, hint: a.who || "" })), (it) => { pref = it.value; ls.set("byx.v2.accountPref", pref); account = pick(); redraw(); }) })
+          onClick: (e) => menu(e.currentTarget, accounts.map((a) => ({ label: a.id, dot: a.color, selected: account === a.id, value: a.id, hint: accountHint(a) })), (it) => { pref = it.value; ls.set("byx.v2.accountPref", pref); account = pick(); redraw(); }) })
         : null);
   }
 

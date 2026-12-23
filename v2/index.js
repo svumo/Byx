@@ -49,7 +49,11 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const credentialNote = credentials ? (names) => CRED.chatNote(credentials.list(), names) : null;
   const modelLists = LISTS.configure({ file: path.join(dataDir, "model-lists.json"), dataDir, home, providers: customProviders, log, onUpdate: (list) => bcast({ type: "v2_models", ...list }) });
   // a provider added or edited in Settings changes its list at once: open pages are sent it (they ask only once per connection)
-  const offAccounts = ACC.subscribe((next) => { for (const r of next.rows) if (r.kind === "api") bcast({ type: "v2_models", ...modelLists.peek(r.id) }); });
+  // The account table changed (added, renamed or removed in Settings > Accounts, a provider saved) or an account signed in: every open page reads its accounts again, and
+  // gets the same v2_term_list it gets when it asks (a linked Byx Desktop takes that Server's accounts from it), as v2/bypass.js does for its switch.
+  const accountsChanged = () => { bcast({ type: "v2_accounts_changed" }); try { if (bridge) bridge.handleWs({ type: "v2_term_list" }, { reply: bcast }); } catch (e) { log("accounts: could not send the chat list: " + e.message); } };
+  const offAccounts = ACC.subscribe((next) => { for (const r of next.rows) if (r.kind === "api") bcast({ type: "v2_models", ...modelLists.peek(r.id) }); accountsChanged(); });
+  if (terminals && typeof terminals.setSignedIn === "function") terminals.setSignedIn(accountsChanged);
   // "v2_models" (read) and "v2_models_refresh" (changes what is saved: needs write access, src/protocol.ts) answer in one shape; only for accounts a chat may be started on.
   function handleModels(m, reply) {
     if (m.type !== "v2_models" && m.type !== "v2_models_refresh") return false;

@@ -25,6 +25,7 @@ const clean = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => r && typ
     const out = { id: r.id, kind, label: typeof r.label === "string" && r.label ? r.label.slice(0, 40) : r.id, color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : FALLBACK_COLOR, default: !!r.default };
     if (kind !== "api" && typeof r.who === "string" && r.who) out.who = r.who.slice(0, 200);      // the email (or user name) the login is signed in as, to tell two accounts of one tool apart
     if (kind !== "api" && r.signedIn === true) out.signedIn = true;      // a Codex or routed Claude login that is signed in: it has no email to say so
+    if (kind === "claude" && r.signedIn === false && !out.who) out.signedIn = false;      // a Claude folder with no login in it: New chat says "Not signed in" (an older Server never sends it)
     if ((kind === "copilot" || kind === "codex") && r.installed === false) out.installed = false;      // its CLI is not on the engine's machine (v2/account-store.js markInstalled): New chat leaves it out
     // a Claude folder whose own settings.json sends Claude Code to another endpoint (accounts.js route: Z.ai's GLM, say): its provider's name and the model names it lists
     if (kind === "claude" && r.route && typeof r.route === "object") out.route = { provider: String(r.route.provider || "Custom endpoint").slice(0, 80), models: (Array.isArray(r.route.models) ? r.route.models : []).filter((m) => typeof m === "string" && m).slice(0, 50) };
@@ -41,6 +42,8 @@ export function setAccounts(rows) { list = clean(rows); }
 /** [{ id, kind, label, color, default, who?, signedIn? }] in the server's order. */
 /** The email (or user name) an account is signed in as, "" when not known. */
 export const accountWho = (id) => (list.find((a) => a.id === id) || {}).who || "";
+/** The small text under an account in a menu: who it is signed in as, or that it is not signed in. */
+export const accountHint = (a) => (a && a.who) || (a && a.signedIn === false ? "Not signed in" : "");
 export const accountList = () => list;
 export const accountIds = () => list.map((a) => a.id);
 /** The accounts New chat may offer: every one but a Copilot or Codex account whose CLI is not installed on the engine's machine (Settings › Accounts shows those as

@@ -10,6 +10,7 @@ import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
 import { putList, forgetAsked } from "./lib/modelList.js";
+import { loadAccounts } from "./lib/accounts.js";
 import { createTabsSync } from "./lib/tabsSync.js";
 import { loadAttach, loadTerminals } from "./lib/data.js";
 import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder, newChatHash } from "./lib/group.js";
@@ -120,6 +121,8 @@ export function start(root) {
       }
       if (m.type === "v2_denied") putList("", m);      // a refused Refresh of a model list
       if (m.type === "v2_models") { putList("", m); return; }      // this computer's model lists: the pickers and chips listen (lib/modelList.js)
+      // the account table changed, here or on another page, or an account signed in: read it again (that also asks for each model list once more) and redraw what lists accounts
+      if (m.type === "v2_accounts_changed") loadAccounts().catch(() => {}).then(() => store.set({ accountsAt: Date.now() }));
       if (m.type === "v2_link_requests") { if (Array.isArray(m.pending)) store.set({ linkRequests: m.pending }); return; }      // a Byx Desktop asked to link, or a request was answered (v2/security.js)
       if (m.type === "v2_sync_out") { if (syncPrefs) syncPrefs.apply(m.servers); return; }      // the engine's Sync state for each Linked Server
       if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.fresh.composer.hasContent() && !views.term.composer.hasContent() && !views.mux.hasContent() && !queuedAny()) location.reload(); } return; }
