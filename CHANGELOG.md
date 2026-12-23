@@ -20,6 +20,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 - iPhone: opening the keyboard no longer pushes the chat off the top of the screen or leaves a gap above the keyboard, and a long message scrolls inside the box after about four lines while the keyboard is open.
+- On a phone the hint in the message box is always one line.
 - A permission card in the chat no longer disappears after switching to the Terminal tab, resizing or reloading while the terminal is still asking.
 - Answering from the chat works wherever the terminal's highlight is and never types into the terminal's text fields (it could corrupt a "don't ask again" rule). An answer that cannot be confirmed says so instead of showing as answered.
 - A note sent with Deny reaches Claude as your own message.

@@ -294,7 +294,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     header.draw(s); bannerView.draw(s); chips.draw(s); needs.draw(s); drawLog(st, s);
     composer.setRunning(s.status === "running");        // a message sent now is queued (follow-up) and goes in when the turn is over
     if (planFb && !planFbOn(s.status === "needs_you" ? s : null)) planFb = null;      // answered in the Terminal tab, or Claude moved on: back to the buttons
-    composer.setPlaceholder(readOnly() ? readOnly() : s.status === "needs_you" && planFb ? "Tell " + who(s) + " what to change" : s.status === "needs_you" ? "Answer the question above first" : s.status === "stopped" ? "Resume the terminal to message it" : s.status === "running" ? (narrow.matches || compact ? "Follow up (sent when done)" : who(s) + " is working. Type a follow-up: it is sent when " + who(s) + " finishes") : "Message " + who(s));
+    composer.setPlaceholder(readOnly() ? readOnly() : s.status === "needs_you" && planFb ? (narrow.matches ? "What should change?" : "Tell " + who(s) + " what to change") : s.status === "needs_you" ? (narrow.matches ? "Answer above first" : "Answer the question above first") : s.status === "stopped" ? (narrow.matches ? "Resume to message" : "Resume the terminal to message it") : s.status === "running" ? (narrow.matches ? "Queue a follow-up" : compact ? "Follow up (sent when done)" : who(s) + " is working. Type a follow-up: it is sent when " + who(s) + " finishes") : "Message " + who(s));
     box().pump(); followUps.draw(); drawNotes();
   }
 

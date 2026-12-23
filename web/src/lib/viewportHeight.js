@@ -9,22 +9,23 @@
 const KEYBOARD = 120;      // px: less than any on-screen keyboard, more than a browser's own bars
 const AGAIN = [60, 250, 600];      // ms after a field gets or loses the focus: iOS moves the page during the keyboard's animation, and its last move may come without an event
 
-/** Start following the visual viewport; returns stop(), which removes the properties and every listener. */
-export function startViewportHeight(win, root) {
+/** Start following the visual viewport; onKeyboard() runs when .kb-open comes or goes; returns stop(), which removes the properties and every listener. */
+export function startViewportHeight(win, root, onKeyboard = () => {}) {
   const mq = win.matchMedia ? win.matchMedia("(max-width: 899px)") : null;
   const vv = win.visualViewport;
   if (!mq || !vv) return () => {};
-  let on = false, timers = [];
+  let on = false, timers = [], kb = false;
+  const keyboard = (v) => { if (v === kb) return; kb = v; root.classList.toggle("kb-open", v); onKeyboard(); };
   const top = () => Math.max(0, Math.round(vv.pageTop != null ? vv.pageTop : (win.scrollY || 0) + (vv.offsetTop || 0)));
   const set = () => {
     if (Math.abs((vv.scale || 1) - 1) > 0.02) return;
     root.style.setProperty("--vvh", Math.round(vv.height) + "px");
-    root.classList.toggle("kb-open", (win.innerHeight || 0) - vv.height > KEYBOARD);
+    keyboard((win.innerHeight || 0) - vv.height > KEYBOARD);
     if (top() > 0 && win.scrollTo) win.scrollTo(0, 0);
     root.style.setProperty("--vvt", top() + "px");
   };
   const later = () => { for (const t of timers) win.clearTimeout(t); timers = AGAIN.map((ms) => win.setTimeout(set, ms)); };
-  const clear = () => { root.style.removeProperty("--vvh"); root.style.removeProperty("--vvt"); root.classList.remove("kb-open"); };
+  const clear = () => { root.style.removeProperty("--vvh"); root.style.removeProperty("--vvt"); keyboard(false); };
   const follow = (add) => {
     const f = add ? "addEventListener" : "removeEventListener";
     vv[f]("resize", set); vv[f]("scroll", set);

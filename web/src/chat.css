@@ -467,6 +467,7 @@ pre code { background: none; padding: 0; }
   .tchat .composer .cdrop { grid-column: 1 / -1; }
   .tchat .composer .cbar > .iconbtn { order: 1; width: 44px; height: 44px; }
   .tchat .composer .ta { order: 2; padding: 10px 4px; }
+  .tchat .composer .ta::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }      /* the hint is one line: a wrapped one makes the empty box two lines tall */
   .tchat .composer .sendbtn { order: 3; margin-left: 0; }
   .tchat .composer .chips { order: 4; grid-column: 1 / -1; flex-wrap: nowrap; overflow-x: auto; gap: 6px; scrollbar-width: none; padding: 0 2px; }
   .tchat .composer .chips::-webkit-scrollbar { display: none; }
