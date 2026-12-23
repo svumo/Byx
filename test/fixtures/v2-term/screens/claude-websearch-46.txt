@@ -1,0 +1,15 @@
+──────────────────────────────────────────────
+ Tool use
+ │ Claude wants to search the web for:
+ │ node.js release schedule
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Web Search("node.js release schedule")
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ This tool: Web Search
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool
+      in this project
+   3. No
+
+ tab to amend · esc to cancel

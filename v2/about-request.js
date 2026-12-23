@@ -14,7 +14,8 @@
 //   Read, LS                   Read(<the whole path>)
 //   WebFetch                   the rows "url: ..." and "prompt: ..."
 //   Skill                      the title Use skill "name"?
-//   WebSearch, Agent           the query or description as the only text, when it is the only argument; else as below
+//   WebSearch                  Web Search("<the query>"), nothing else asked for but the standard mode; or as Agent
+//   Agent                      the description as the only text, when it is the only argument; else as below
 //   Glob, Grep, an MCP tool,   its name (an MCP tool: its server too) with every argument next to its key, as name(key: value, ...) or in rows "key: value"
 //     any other tool
 //   NotebookEdit               never: its dialog is not known
@@ -218,6 +219,8 @@ function proven(req, at, width) {
   if (name === "skill") return only("skill") && title === 'Use skill "' + given.skill + '"?';
   const keys = Object.keys(given), alone = name === "websearch" ? "query" : name === "agent" || name === "task" ? "description" : "";
   if (alone && only(alone) && plainName(title) === name && is(str(given[alone]))) return true;
+  // Claude Code 2.1 draws a search as Web Search("the query"). It does not show the mode, so only the default one is proven.
+  if (name === "websearch" && only("query", "mode") && (given.mode == null || given.mode === "standard") && /^tool use$/i.test(title) && [JSON.stringify(str(given.query)), '"' + str(given.query) + '"'].some((q) => is("Web Search(" + q + ")"))) return true;
   // every argument next to its key. A path, and an address, may be written in more than one way
   const searches = name === "glob" || name === "grep", tool = mcp ? mcp[2] : req.tool, full = plainName(mcp ? mcp[1] + mcp[2] : tool);
   let ways = [given];

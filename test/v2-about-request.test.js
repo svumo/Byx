@@ -181,3 +181,12 @@ test("the card: the edit's own three answers; a Skill held while a command is on
   const e = card(WIDE, { rid: "aaaaaa", at: 5, canAlways: true, cwd: "/home/you/app", ...EDIT }); assert.equal(e.screen, true); assert.equal(e.options.length, 3); assert.match(e.options[1].label, /switch to accept edits/);
   const s = card(BASH, { rid: "aaaaaa", at: 5, tool: "Skill", label: "", input: { skill: "greet" } }); assert.equal(s.screen, undefined); assert.equal(s.tool, "Skill"); assert.deepEqual(s.options.map((o) => o.label), ["Yes", "No", "Answer in the terminal instead"]);
 });
+
+test("a captured web search at 46 columns: the query proves it, another query or a wider search does not", () => {
+  const { matchRequest } = require("../v2/about-request"), rows = screen("claude-websearch-46");
+  const m = (input) => matchRequest({ tool: "WebSearch", input, cwd: "/work" }, rows);
+  assert.equal(m({ query: "node.js release schedule", mode: "standard" }), "yes");
+  assert.equal(m({ query: "node.js release schedule" }), "yes");
+  for (const input of [{ query: "node.js release", mode: "standard" }, { query: "node.js release schedule 2027" }, { query: "node.js release schedule", mode: "extended" }, { query: "node.js release schedule", allowed_domains: ["example.com"] }]) assert.notEqual(m(input), "yes", JSON.stringify(input));
+  assert.equal(matchRequest({ tool: "WebSearch", input: { query: "node.js release schedule" } }, rows.map((r) => r.replace('schedule")', 'schedule") && more'))), "maybe");
+});
