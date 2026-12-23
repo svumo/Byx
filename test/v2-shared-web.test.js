@@ -64,13 +64,18 @@ test("Project memory: one line per account in counts, the merge and off results 
   assert.deepEqual(words({ store: true, shared: 1, own: 3, other: 0, missing: 0 }), ["Shared (1 project)", "3 projects have their own notes, kept"]);
   assert.deepEqual(words({ store: true, shared: 0, own: 1, other: 2, missing: 1 }), ["1 project has its own notes, kept", "2 projects with your own link, kept", "1 project not linked yet"]);
   assert.deepEqual(words({ store: true, shared: 0, own: 0, other: 0, missing: 0 }), ["Linked when a chat starts in a project"]);
+  assert.deepEqual(words({ store: true, shared: 1, own: 0, files: 1, other: 0, missing: 0 }), ["Shared (1 project)", "1 project has other files, kept"]);
+  assert.deepEqual(words({ store: true, shared: 0, own: 1, files: 2, other: 0, missing: 0 }), ["1 project has its own notes, kept", "2 projects have other files, kept"]);
+  assert.equal(mergeable({ store: true, own: 0, files: 3 }), false, "other files are nothing to merge");
+  assert.equal(mergeLine({ merged: 0, both: 0, problems: [{ error: "the memory folder of myapp holds a folder, so none of its notes were moved" }] }), "Merged 0 notes. 1 could not be merged: the memory folder of myapp holds a folder, so none of its notes were moved.");
+  assert.equal(memoryOffLine({ memoryRemoved: 3, problems: [{ item: "memory", error: "the memory link of myapp could not be removed: Byx is not allowed to write there" }, { item: "skills", error: "x" }] }), "Removed 3 links. The notes stay in your memory store. 1 could not be removed: the memory link of myapp could not be removed: Byx is not allowed to write there.");
   assert.deepEqual(memoryWords(undefined), []);
   assert.equal(mergeable({ store: true, own: 1 }), true); assert.equal(mergeable({ store: true, own: 0 }), false); assert.equal(mergeable({ store: false, own: 1 }), false); assert.equal(mergeable(undefined), false);
   assert.equal(mergeLine({ merged: 5, both: 1, problems: [] }), "Merged 5 notes. 1 kept under both names.");
   assert.equal(mergeLine({ merged: 1, both: 0, problems: [] }), "Merged 1 note.");
   assert.match(mergeLine({ merged: 0, both: 0, problems: [{ error: "left where it is" }] }), /^Merged 0 notes\. 1 could not be merged: left where it is\.$/);
   assert.equal(memoryOffLine({ memoryRemoved: 12 }), "Removed 12 links. The notes stay in your memory store."); assert.equal(memoryOffLine({ memoryRemoved: 1 }), "Removed 1 link. The notes stay in your memory store.");
-  for (const t of [item.hint, ...words({ store: true, shared: 2, own: 2, other: 2, missing: 2 }), mergeLine({ merged: 2, both: 2 }), memoryOffLine({})]) assert.doesNotMatch(t, /\u2014/);
+  for (const t of [item.hint, ...words({ store: true, shared: 2, own: 2, files: 2, other: 2, missing: 2 }), mergeLine({ merged: 2, both: 2 }), memoryOffLine({})]) assert.doesNotMatch(t, /\u2014/);
 });
 
 test("Project memory in the card: counts per Claude account, and Merge into shared sends only the account id", async () => {

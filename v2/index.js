@@ -212,7 +212,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     const startOf = (account, who) => {
       if (!sharedSetup) return {};
       const shared = { enabled: !!sharedSetup.state().enabled, linked: 0, problems: [] };
-      try { const r = sharedSetup.recheck(who); shared.linked = (r.perAccount || {})[account.id] || 0; shared.problems = (r.problems || []).filter((p) => p.account === account.id).map((p) => String(p.error).slice(0, 200)); }
+      try { const r = sharedSetup.recheck(who); shared.linked = (r.perAccount || {})[account.id] || 0; shared.problems = [...new Set((r.problems || []).filter((p) => p.account === account.id).map((p) => String(p.error).slice(0, 200)))]; }      // shared-setup.js answers in fixed sentences (the file system's own words go to its log); each one once
       catch (e) { if (shared.enabled) shared.problems.push("the shared setup could not be linked"); /* the account is added either way */ }
       return { shared };
     };
@@ -229,6 +229,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   }
   // Share my setup between accounts (v2/shared-setup.js). The body never carries a path: the server builds every one from the account table and fixed names.
   if (sharedSetup) {
+    const SHARED_CODES = ["bad", "off", "missing", "exists", "failed"];
     api.get("/api/v2/shared", (req, res) => sendJson(res, 200, { ok: true, ...sharedSetup.view() }));
     api.post("/api/v2/shared", async (req, res) => {
       const m = await readJson(req, 40000) || {}, who = loginOf(req);
@@ -239,7 +240,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
         if (m.op === "import") return sendJson(res, 200, { ok: true, ...sharedSetup.importInstructions(String(m.account || ""), { overwrite: m.overwrite === true }, who) });
         if (m.op === "merge") return sendJson(res, 200, { ok: true, ...(await sharedSetup.merge(String(m.account || ""), who)) });      // Project memory: one account's own notes into the memory store
         return sendJson(res, 400, { ok: false, error: "bad op: must be set, recheck, instructions, import or merge" });
-      } catch (e) { return sendJson(res, e && e.code === "exists" ? 409 : e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not change the shared setup", code: e && e.code }); }
+      } catch (e) { return sendJson(res, e && e.code === "exists" ? 409 : e && e.code === "missing" ? 404 : 400, { ok: false, error: e && SHARED_CODES.includes(e.code) ? e.message : "could not change the shared setup", code: e && SHARED_CODES.includes(e.code) ? e.code : undefined }); }      // only shared-setup.js's own refusals are passed on: a file system error's text has paths in it
     });
   }
   api.get("/api/v2/earlier-chats", async (req, res) => sendJson(res, 200, { ok: true, chats: earlierHistory ? await earlierHistory.list() : [] }));

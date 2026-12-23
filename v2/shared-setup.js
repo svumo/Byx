@@ -13,8 +13,11 @@
 //     <login folder>/projects/<slug>/memory, so a second account knows nothing the first one learned. With this item on, that folder is a link to <memory store>/<slug>
 //     (the Memory page's store, v2/claude-memory.js) in every Claude account. For this the NAMES in <login folder>/projects and in each memory folder are listed; a note's
 //     content is read only by "Merge into shared", to compare and merge it. A memory folder with notes of its own is kept until you press that button, which moves the
-//     notes into the store without losing one. An empty one is removed (rmdir, which cannot remove a folder with anything in it) and linked. Links are made when a chat
-//     starts (for its project) and on a recheck (for projects that have notes somewhere). Turning it off removes the links; the notes stay in the store.
+//     notes into the store without losing one, or moves none when the folder also holds something that is not a note. An empty one is removed (rmdir, which cannot
+//     remove a folder with anything in it) and linked. Links are made when a chat starts (for its project) and on a recheck (for projects that have notes somewhere).
+//     Every link Byx makes is written down (shared-setup.json, memoryLinks: account id -> project names). Turning it off removes exactly those, also when the store
+//     cannot be reached, and never a link you made yourself; the notes stay in the store.
+// What a change answers with (problems: [{ account, item, error }]) is fixed sentences: never a path, never the file system's own error text (that goes to the log).
 // No path ever comes from a request: every path is built here from the account table and the names below.
 const fs = require("fs"), path = require("path");
 const PLAT = require("../src/platform/index.ts");
@@ -39,6 +42,11 @@ const DEFAULTS = { enabled: false, items: { instructions: true, skills: true, co
 const bad = (m, code = "bad") => Object.assign(new Error(m), { code });
 const same = (a, b) => PLAT.pathKey(String(a)) === PLAT.pathKey(String(b));
 const exists = (p) => { try { fs.statSync(p); return true; } catch { return false; } };
+// Why the file system refused, as words for the page: by the error's code, never its text (which carries full paths).
+const whyOf = (e) => { const c = e && e.code; return c === "EEXIST" ? "something is already there" : c === "EACCES" || c === "EPERM" ? "Byx is not allowed to write there" : c === "ENOENT" ? "a folder it needs is missing" : "that did not work"; };
+const listOf = (a) => (a.length > 1 ? a.slice(0, -1).join(", ") + " and " + a[a.length - 1] : a[0] || "");
+// One answer says a thing once: the same sentence for the same account and item is kept a single time.
+const once = (res) => { const seen = new Set(); res.problems = (res.problems || []).filter((p) => { const k = p.account + "\n" + p.item + "\n" + p.error; if (seen.has(k)) return false; seen.add(k); return true; }); return res; };
 
 // The folder Claude Code names a project after: the main checkout of the git repo `cwd` is in (a linked worktree's .git file names it), else `cwd` itself. Files only, no git run.
 function projectRoot(cwd) {
@@ -54,9 +62,15 @@ function projectRoot(cwd) {
 function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile = () => "", memoryDir = "", memoryGit = true, tmpDir = require("os").tmpdir(), env = process.env, dataDir = "", audit = () => {}, log = () => {}, onChange = () => {} } = {}) {
   const sharedDir = () => dir || env.BYX_SHARED || (isDesktop(env) ? PLAT.defaultDirs(env).own.shared : path.join(home || require("os").homedir(), ".byx", "shared"));
   let state = { ...DEFAULTS, items: { ...DEFAULTS.items } };
-  const load = () => { try { const j = JSON.parse(fs.readFileSync(file, "utf8")); state = { enabled: !!j.enabled, items: { ...DEFAULTS.items, ...Object.fromEntries(Object.keys(DEFAULTS.items).filter((k) => typeof (j.items || {})[k] === "boolean").map((k) => [k, j.items[k]])) } }; } catch { /* first run */ } };
-  const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(state, null, 1)); };
+  let made = {};      // Project memory: the links Byx made, account id -> [project slug]. Only these are removed when the item is turned off.
+  const load = () => { try {
+    const j = JSON.parse(fs.readFileSync(file, "utf8")); state = { enabled: !!j.enabled, items: { ...DEFAULTS.items, ...Object.fromEntries(Object.keys(DEFAULTS.items).filter((k) => typeof (j.items || {})[k] === "boolean").map((k) => [k, j.items[k]])) } };
+    made = {}; for (const [id, list] of Object.entries(j.memoryLinks && typeof j.memoryLinks === "object" ? j.memoryLinks : {})) if (Array.isArray(list)) made[id] = [...new Set(list.filter((s) => typeof s === "string" && MEM.HUB.test(s)))];
+  } catch { /* first run */ } };
+  const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify({ ...state, memoryLinks: made }, null, 1)); };
   load();
+  // A sentence for the page, and the file system's own words for the log only.
+  const sentence = (what, e) => { log("shared setup: " + what + ": " + String((e && e.message) || e).slice(0, 300)); return what + ": " + whyOf(e); };
 
   const rowsOf = () => accounts().filter((a) => a && KINDS.includes(a.kind) && a.folder);       // providers added in Settings (kind api) have nothing to share
   const src = (item) => path.join(sharedDir(), ITEMS[item].source);
@@ -126,7 +140,7 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
   function view() {
     const v = baseView(); if (!memOn()) return v;
     const counts = memCounts();
-    return { ...v, memory: { available: memReady(), dir: store ? store.root : "" }, accounts: v.accounts.map((a) => (a.kind === "claude" ? { ...a, memory: counts[a.id] || { store: memReady(), shared: 0, own: 0, other: 0, missing: 0 } } : a)) };
+    return { ...v, memory: { available: memReady(), dir: store ? store.root : "" }, accounts: v.accounts.map((a) => (a.kind === "claude" ? { ...a, memory: counts[a.id] || { store: memReady(), shared: 0, own: 0, files: 0, other: 0, missing: 0 } } : a)) };
   }
 
   // ---- Project memory (Claude accounts): <folder>/projects/<slug>/memory -> <memory store>/<slug>
@@ -136,8 +150,10 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
   const claudeRows = () => rowsOf().filter((a) => a.kind === "claude");
   const hubOf = (slug) => path.join(store.root, slug);
   const memDest = (a, slug) => path.join(a.folder, "projects", slug, "memory");
-  const namesIn = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
-  const hasNotes = (d) => namesIn(d).some((n) => /\.md$/i.test(n));
+  // What a memory folder holds, by names and kinds only: "notes" (a note the store can take, MEMORY.md included), "files" (something, but no such note) or "" (nothing).
+  const holds = (d) => { let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return ""; } return es.some((e) => e.isFile() && MEM.FILE.test(e.name)) ? "notes" : es.length ? "files" : ""; };
+  const hasNotes = (d) => holds(d) === "notes";
+  const nameOf = (slug) => { try { return store.titleOf(slug) || "a project"; } catch { return "a project"; } };      // the project as the Memory page names it: a name, not a path
   const realDir = (d) => { try { return fs.lstatSync(d).isDirectory(); } catch { return false; } };
   const there = (d) => { try { fs.lstatSync(d); return true; } catch { return false; } };
   const slugsOf = (a) => { try { return fs.readdirSync(path.join(a.folder, "projects"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; } };
@@ -147,19 +163,19 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
     const rows = [], noted = new Set(), ready = memReady();
     for (const a of claudeRows()) for (const slug of slugsOf(a)) {
       const dest = memDest(a, slug), ok = MEM.HUB.test(slug), st = !ok ? "bad" : ready ? stateOf(hubOf(slug), dest) : there(dest) ? "own" : "no-source";
-      const full = st === "own" && namesIn(dest).length > 0;      // a real folder with something in it: kept
-      if (st === "own" && hasNotes(dest)) noted.add(slug);
-      rows.push({ a, slug, dest, st, full });
+      const has = st === "own" ? holds(dest) : "";      // a real folder with notes in it is kept until Merge; one with only other files is kept, and is nothing to merge
+      if (has === "notes") noted.add(slug);
+      rows.push({ a, slug, dest, st, has });
     }
     if (ready) for (const slug of new Set(rows.filter((r) => r.st !== "bad").map((r) => r.slug))) if (!noted.has(slug) && hasNotes(hubOf(slug))) noted.add(slug);
     return { rows, noted };
   }
   function memCounts() {
     const out = {}, { rows, noted } = memScan(), ready = memReady();
-    for (const a of claudeRows()) out[a.id] = { store: ready, shared: 0, own: 0, other: 0, missing: 0 };
+    for (const a of claudeRows()) out[a.id] = { store: ready, shared: 0, own: 0, files: 0, other: 0, missing: 0 };
     for (const r of rows) {
       const c = out[r.a.id];
-      if (r.st === "shared") c.shared++; else if (r.st === "own" && r.full) c.own++; else if (r.st === "linked-other" || r.st === "broken") c.other++;
+      if (r.st === "shared") c.shared++; else if (r.has === "notes") c.own++; else if (r.has === "files") c.files++; else if (r.st === "linked-other" || r.st === "broken") c.other++;
       else if (ready && noted.has(r.slug) && r.st !== "bad") c.missing++;
     }
     return out;
@@ -170,29 +186,46 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
     if (st === "shared") return "shared";
     if (st === "own") { if (!realDir(dest)) return "kept"; try { fs.rmdirSync(dest); } catch { return "kept"; } }      // rmdir removes an empty folder only
     else if (st !== "missing" && st !== "no-source") return "kept";
-    let hub; try { hub = store.ensureHub(slug); fs.mkdirSync(path.dirname(dest), { recursive: true }); } catch (e) { return { error: String((e && e.message) || e).slice(0, 160) }; }
-    const err = link(hub, dest, true); if (err) return { error: err };
+    const what = "the memory of " + nameOf(slug) + " could not be linked";
+    let hub; try { hub = store.ensureHub(slug); fs.mkdirSync(path.dirname(dest), { recursive: true }); } catch (e) { return { error: sentence(what, e) }; }
+    const err = link(hub, dest, true, what); if (err) return { error: err };
+    if (!(made[a.id] || []).includes(slug)) { (made[a.id] = made[a.id] || []).push(slug); try { save(); } catch (e) { log("shared setup: a memory link was not written down: " + ((e && e.message) || e)); } }
     audit({ event: "shared_link", who, account: a.id, item: "memory", name: slug });
     return "linked";
   }
+  // The notes chats wrote through the links get their history: one commit in the store's own git, not waited for (store.commitWritten; `idle` is its promise).
+  let pending = Promise.resolve(0);
+  const commitNotes = (slugs) => { if (slugs.length) pending = store.commitWritten(slugs).catch((e) => { log("shared setup: the notes written by chats were not committed: " + ((e && e.message) || e)); return 0; }); };
   const BAD_SLUG = "a project's folder name is not one the memory store can hold, so its memory was skipped";
   function applyMemory(who, res) {
     if (!memOn() || !memReady()) return;
-    const { rows, noted } = memScan();
+    const { rows, noted } = memScan(), linked = new Set();
     for (const r of rows) {
       if (r.st === "bad") { if (there(r.dest)) res.problems.push({ account: r.a.id, item: "memory", error: BAD_SLUG }); continue; }
-      if (!noted.has(r.slug) || r.st === "shared") continue;      // no note anywhere: no hub is made for it
+      if (r.st === "shared") { linked.add(r.slug); continue; }
+      if (!noted.has(r.slug)) continue;      // no note anywhere: no hub is made for it
       const x = linkMem(r.a, r.slug, who);
-      if (x === "linked") { res.linked++; res.perAccount[r.a.id] = (res.perAccount[r.a.id] || 0) + 1; } else if (x === "kept") res.kept++; else if (x && x.error) res.problems.push({ account: r.a.id, item: "memory", error: x.error });
+      if (x === "linked") { linked.add(r.slug); res.linked++; res.perAccount[r.a.id] = (res.perAccount[r.a.id] || 0) + 1; } else if (x === "kept") res.kept++; else if (x && x.error) res.problems.push({ account: r.a.id, item: "memory", error: x.error });
     }
+    commitNotes([...linked]);
   }
-  /** Remove the memory links that point into the store. Real folders, links of your own and the store's notes are left. */
-  function unlinkMemory(who = "") {
-    let removed = 0; if (!memReady()) return removed;
-    for (const a of claudeRows()) for (const slug of slugsOf(a)) {
-      const dest = memDest(a, slug); if (!MEM.HUB.test(slug) || stateOf(hubOf(slug), dest) !== "shared") continue;
-      try { try { fs.unlinkSync(dest); } catch { fs.rmdirSync(dest); } removed++; audit({ event: "shared_unlink", who, account: a.id, item: "memory", name: slug }); } catch (e) { log("shared setup: could not unlink a memory folder of " + a.id + ": " + e.message); }
+  /** Remove the memory links Byx made (the ones written down), and only while they still are that link: the link's own text is compared with the hub's path, so it
+   *  works when the store is renamed or not mounted. A real folder, a link changed since, and a link you made yourself are left. One that cannot be removed stays written down and is reported. */
+  function unlinkMemory(who, res) {
+    let removed = 0; if (!store) return removed;
+    const rows = claudeRows();
+    for (const id of Object.keys(made)) {
+      const a = rows.find((x) => x.id === id);
+      made[id] = !a ? [] : made[id].filter((slug) => {
+        const dest = memDest(a, slug); let text;
+        try { text = fs.readlinkSync(dest); } catch { return false; }      // gone, or a real folder now: no longer the link Byx made
+        if (!same(path.resolve(path.dirname(dest), text), hubOf(slug))) return false;
+        try { try { fs.unlinkSync(dest); } catch { fs.rmdirSync(dest); } removed++; audit({ event: "shared_unlink", who, account: a.id, item: "memory", name: slug }); return false; }
+        catch (e) { res.problems.push({ account: a.id, item: "memory", error: sentence("the memory link of " + nameOf(slug) + " could not be removed", e) }); return true; }
+      });
+      if (!made[id].length) delete made[id];
     }
+    try { save(); } catch (e) { log("shared setup: the list of memory links was not saved: " + ((e && e.message) || e)); }
     return removed;
   }
   /** At a chat's start: link the memory folder of the chat's project in the chat's account (the project folder and the hub are made when missing). Never throws. */
@@ -216,34 +249,35 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
     for (const slug of slugsOf(a)) {
       const dest = memDest(a, slug);
       if (!MEM.HUB.test(slug)) { if (there(dest)) res.problems.push({ account: a.id, item: "memory", error: BAD_SLUG }); continue; }
-      if (stateOf(hubOf(slug), dest) !== "own" || !realDir(dest) || !namesIn(dest).length) continue;
+      if (stateOf(hubOf(slug), dest) !== "own" || !realDir(dest) || !hasNotes(dest)) continue;      // only other files: kept, nothing to merge, and no hub is made for it
       try {
         const r = await store.adopt(slug, dest, a.id, { who });
         res.merged += r.moved + r.dropped + r.renamed; res.both += r.renamed;
-        if (!r.removed) { res.kept++; res.problems.push({ account: a.id, item: "memory", error: "a memory folder holds something that is not a note, so it was left where it is" }); continue; }
-      } catch (e) { res.problems.push({ account: a.id, item: "memory", error: String((e && e.message) || e).slice(0, 160) }); continue; }
+        if (r.blocked.length) { res.kept++; res.problems.push({ account: a.id, item: "memory", error: "the memory folder of " + nameOf(slug) + " holds " + listOf(r.blocked) + ", so none of its notes were moved" }); continue; }
+        if (!r.removed) { res.kept++; res.problems.push({ account: a.id, item: "memory", error: "some notes of " + nameOf(slug) + " could not be moved, so they are still in the account's own folder" }); continue; }
+      } catch (e) { res.problems.push({ account: a.id, item: "memory", error: sentence("the notes of " + nameOf(slug) + " could not be merged", e) }); continue; }
       const x = linkMem(a, slug, who);
       if (x === "linked") res.linked++; else if (x && x.error) res.problems.push({ account: a.id, item: "memory", error: x.error });
     }
     audit({ event: "shared_merge", who, account: a.id, item: "memory", notes: res.merged, kind: "memory", what: "Merged " + res.merged + " memory notes of the account " + a.id + " into the memory store", res: "ok" });
-    onChange(); return { ...res, view: view() };
+    onChange(); return { ...once(res), view: view() };
   }
 
   // ---- links
   // A folder gets a junction on Windows (no privilege needed) or a symbolic link. A file gets a symbolic link; where Windows refuses those (Developer Mode off) a hard link on the same drive,
   // which is the same file under two names. Nothing is ever copied: a copy would drift apart, and a hidden copy is worse than saying it did not work.
-  function link(s, dest, isDir) {
+  function link(s, dest, isDir, what = "a link could not be made") {
     try { fs.symlinkSync(s, dest, isDir ? PLAT.dirLinkType : "file"); return null; }
     catch (e) {
       if (!isDir && (e.code === "EPERM" || e.code === "EACCES" || e.code === "UNKNOWN")) { try { fs.linkSync(s, dest); return null; } catch (e2) { if (e2.code === "EXDEV") return "this account is on another drive, so a file cannot be shared with it (turn on Windows Developer Mode and tick again)"; } }
-      return e.code === "EPERM" || e.code === "EACCES" ? "Windows did not allow a link here (turn on Developer Mode, or run Byx as administrator once)" : String(e.message || e).slice(0, 160);
+      return (e.code === "EPERM" || e.code === "EACCES") && process.platform === "win32" ? "Windows did not allow a link here (turn on Developer Mode, or run Byx as administrator once)" : sentence(what, e);
     }
   }
   /** Link every enabled item that is missing, in every account. -> { linked, kept, problems: [{ account, item, error }] } */
   function apply(who = "") {
     const res = { linked: 0, kept: 0, problems: [], perAccount: {} };
     if (!state.enabled) return res;
-    try { fs.mkdirSync(sharedDir(), { recursive: true }); } catch (e) { throw bad("could not make the shared folder: " + e.message, "failed"); }
+    try { fs.mkdirSync(sharedDir(), { recursive: true }); } catch (e) { throw bad(sentence("could not make the shared folder", e), "failed"); }
     for (const a of rowsOf()) for (const [item, def] of Object.entries(ITEMS)) {
       if (def.flags || !def.names[a.kind] || !state.items[item]) continue;
       const dest = path.join(a.folder, def.names[a.kind]), st = stateOf(src(item), dest);
@@ -254,7 +288,7 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
       } else if (st === "own" || st === "linked-other" || st === "broken") res.kept++;
     }
     applyMemory(who, res);
-    return res;
+    return once(res);
   }
   /** Remove only the links that point into the shared folder. Real files and links of your own are left. */
   function unlinkAll(who = "") {
@@ -271,14 +305,16 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
   // ---- changes (every one answers with the new view and what it did)
   function set(m, who = "") {
     const wasOn = state.enabled, memWas = memOn();
+    // Project memory is part of shared setup: it cannot be switched on while that is off (the flag would be saved, and turning shared setup on later would start linking unasked).
+    if (m.items && typeof m.items === "object" && m.items.memory === true && !(typeof m.enabled === "boolean" ? m.enabled : state.enabled)) throw bad("Turn on shared setup first.", "off");
     if (typeof m.enabled === "boolean") state.enabled = m.enabled;
     if (m.items && typeof m.items === "object") for (const k of Object.keys(DEFAULTS.items)) if (typeof m.items[k] === "boolean") state.items[k] = m.items[k];
     save(); audit({ event: "shared_set", who, enabled: state.enabled });
     let result = { linked: 0, kept: 0, problems: [], removed: 0 };
     if (state.enabled) result = { ...result, ...apply(who) }; else if (wasOn) result.removed = unlinkAll(who);
     // Project memory switched off (by itself or with the whole setup): its links go, the notes stay in the store.
-    if (memWas && !memOn()) { result.memoryRemoved = unlinkMemory(who); result.removed += result.memoryRemoved; }
-    onChange(); return { ...result, view: view() };
+    if (memWas && !memOn()) { result.memoryRemoved = unlinkMemory(who, result); result.removed += result.memoryRemoved; }
+    onChange(); return { ...once(result), view: view() };
   }
   const recheck = (who = "") => { const r = apply(who); return { ...r, removed: 0, view: view() }; };
   function saveInstructions(text, who = "") {
@@ -297,7 +333,7 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
     return saveInstructions(text.slice(0, MAX_TEXT), who);
   }
 
-  return { view, set, recheck, saveInstructions, importInstructions, mcpFlags, linkMemory, merge, state: () => ({ ...state, items: { ...state.items } }), dir: sharedDir, ITEMS };
+  return { view, set, recheck, saveInstructions, importInstructions, mcpFlags, linkMemory, merge, idle: () => pending, state: () => ({ ...state, items: { ...state.items } }), dir: sharedDir, ITEMS };
 }
 
 module.exports = { createSharedSetup, ITEMS, projectRoot };

@@ -48,7 +48,7 @@ export function mcpTools(s) {
 export const importable = (v) => (v && v.enabled && !v.sources.instructions ? (v.accounts || []).filter((a) => a.rows.some((r) => r.item === "instructions" && r.state === "own")) : []);
 export const itemName = (k) => (ITEMS.find((i) => i.key === k) || { label: k }).label;
 
-// ---- Project memory (Claude accounts): one line per account, in counts. m: { store, shared, own, other, missing } from the server.
+// ---- Project memory (Claude accounts): one line per account, in counts. m: { store, shared, own, files, other, missing } from the server.
 const projects = (n) => n + (n === 1 ? " project" : " projects");
 /** The lines for one account: [[text, tone], ...]. */
 export function memoryWords(m) {
@@ -57,6 +57,7 @@ export function memoryWords(m) {
   const out = [];
   if (m.shared) out.push(["Shared (" + projects(m.shared) + ")", "ok"]);
   if (m.own) out.push([m.own === 1 ? "1 project has its own notes, kept" : m.own + " projects have their own notes, kept", "idle"]);
+  if (m.files) out.push([m.files === 1 ? "1 project has other files, kept" : m.files + " projects have other files, kept", "idle"]);      // a memory folder with no notes in it, only something else: nothing to merge
   if (m.other) out.push([projects(m.other) + " with your own link, kept", "idle"]);
   if (m.missing) out.push([projects(m.missing) + " not linked yet", "idle"]);
   return out.length ? out : [["Linked when a chat starts in a project", "idle"]];
@@ -71,5 +72,8 @@ export function mergeLine(r) {
   if (r && r.problems && r.problems.length) t += " " + r.problems.length + " could not be merged: " + r.problems[0].error + ".";
   return t;
 }
-/** What switching Project memory off did. */
-export const memoryOffLine = (r) => { const n = (r && r.memoryRemoved) || 0; return "Removed " + n + (n === 1 ? " link" : " links") + ". The notes stay in your memory store."; };
+/** What switching Project memory off did. A link Byx made and could not remove is said, with why. */
+export const memoryOffLine = (r) => {
+  const n = (r && r.memoryRemoved) || 0, bad = ((r && r.problems) || []).filter((p) => p.item === "memory");
+  return "Removed " + n + (n === 1 ? " link" : " links") + ". The notes stay in your memory store." + (bad.length ? " " + bad.length + " could not be removed: " + bad[0].error + "." : "");
+};
