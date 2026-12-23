@@ -7,7 +7,7 @@ const EDIT = new Set(["edit", "multiedit", "notebookedit", "str_replace", "str_r
 const WRITE = new Set(["write", "create", "write_file"]);
 const READ = new Set(["read", "view", "read_file"]);
 const WEB = new Set(["webfetch", "web_fetch", "fetch"]);
-const AGENT = new Set(["Task", "Agent", "task"]);
+const WRAPS = new Set(["Task", "Agent", "task", "REPL"]);      // calls that run other tools: what they hold is not what a prompt asks about
 const SERVERS = { github: "GitHub" };
 
 const plain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
@@ -23,6 +23,7 @@ function unfinished(items) {
 /** -> { tool, input, cut } | { tool, raw } | null */
 function source(needs, items) {
   const running = unfinished(items);
+  if (needs.via !== "hook" && plain(needs.input)) return { tool: str(needs.tool), input: needs.input, cut: needs.inputCut === true };      // the request the server still knows
   if (needs.via === "hook") {
     const tool = str(needs.tool);
     if (plain(needs.input)) return { tool, input: needs.input, cut: needs.inputCut === true };
@@ -32,8 +33,16 @@ function source(needs, items) {
     if (same.length === 1 && plain(same[0].input)) return { tool, input: same[0].input, cut: !!same[0].truncated };
     return { tool, raw: str(needs.preview) };
   }
-  const only = running.length === 1 ? running[0] : null;
-  return only && !AGENT.has(only.name) ? { tool: str(only.name), input: only.input, cut: !!only.truncated } : null;
+  const dialog = str(needs.dialog), only = running.length === 1 && !WRAPS.has(running[0].name) ? running[0] : null;
+  if (only && (!dialog || named(only.input, dialog))) return { tool: str(only.name), input: only.input, cut: !!only.truncated };
+  return dialog ? { tool: "", raw: dialog, asked: true } : null;      // nothing certain from the chat: the terminal's own words
+}
+
+// whether the dialog names what the call is about (the command, the file or the address); a call with none of those is taken as it is
+function named(input, dialog) {
+  const squash = (s) => String(s).replace(/[\s│┃|]+/g, ""), i = plain(input) ? input : {};
+  const what = commandText(i.command ?? i.cmd).split("\n")[0] || str(i.file_path || i.path).split(/[\\/]/).pop() || str(i.url).replace(/^\w+:\/\//, "").split("/")[0];
+  return !what || squash(dialog).includes(squash(what).slice(0, 200));
 }
 
 // ["bash", "-lc", "ls"] shows "ls"; any other list is its words, quoted where they hold a space
@@ -81,7 +90,8 @@ function diffBody(kind, input) {
 }
 
 /** The title, the icon and the body for one tool call. */
-function action({ tool, input, raw }, cwd) {
+function action({ tool, input, raw, asked }, cwd) {
+  if (asked) return { title: "", icon: "act-other", body: { type: "text", text: raw } };
   const name = tool.toLowerCase(), text = raw ? { type: "text", text: raw } : null;
   const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
   const out = (title, icon, body) => ({ title, icon, body: raw != null ? text : body });
@@ -126,7 +136,7 @@ export function permView({ needs, items = [], who = "Claude", cwd = "" }) {
   const src = source(needs, items);
   const a = src ? action(src, str(needs.cwd) || cwd) : { title: "", icon: "act-other", body: null };
   const title = a.title || str(needs.question).trim() || str(needs.message).trim() || who + " needs your permission";
-  return { title, icon: a.icon, body: a.body, cut: !!src && (src.raw != null ? !!src.raw : src.cut), held: needs.via === "hook", screen: needs.screen === true, sig: str(needs.sig), note: str(needs.note), ...answers(needs) };
+  return { title, icon: a.icon, body: a.body, cut: !!src && !src.asked && (src.raw != null ? !!src.raw : src.cut), held: needs.via === "hook", screen: needs.screen === true, sig: str(needs.sig), note: str(needs.note), ...answers(needs) };
 }
 
 /** The one line the card folds into after an accepted answer. */

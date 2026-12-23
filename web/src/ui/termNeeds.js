@@ -86,7 +86,7 @@ export function createTermNeeds(v, { needsHost, composer }) {
     const pickDigit = async (n, note, fold, seen) => {
       const id = v.id();
       stalls.delete(at); answering.set(at, n); if (fold) sending = id; redraw();
-      const r = await v.call(answerMessage(id, n, note, seen));
+      const r = await v.call(answerMessage(id, n, note, seen), "", 30000);      // the server presses it on the terminal's menu and waits for the prompt to close
       if (sending === id) sending = "";
       if (!r) { failed(v.lastErr() || "the answer was not sent"); return false; }
       armStall();
@@ -95,7 +95,7 @@ export function createTermNeeds(v, { needsHost, composer }) {
         setTimeout(() => { line.expired = true; if (done === line) redraw(); }, DONE_MS);
         redraw();
       }
-      return true;
+      return r;
     };
     return { redraw, failed, armStall, pickDigit };
   }
@@ -104,17 +104,22 @@ export function createTermNeeds(v, { needsHost, composer }) {
     const at = keyOf(s.needs), id = v.id(), who = v.who(s), sent = answering.get(at), why = nv.stalled || stalls.get(at) || "";
     const pv = permView({ needs: s.needs, items: v.doc().items, who, cwd: s.cwd || "" });
     const { redraw, failed, pickDigit } = answerer(s, at);
-    const fold = (b, note) => ({ at: s.needs.at, key: at, text: doneLine(b.outcome, pv.held && (!pv.screen || !!note), who), denied: b.outcome === "denied" });      // an answer typed into the dialog ends as it does in the terminal; only the hook's denial carries on
+    const fold = (b, note) => ({ at: s.needs.at, key: at, text: doneLine(b.outcome, (pv.held && !pv.screen) || !!note, who), denied: b.outcome === "denied" });      // a denial typed into the dialog stops Claude, as in the terminal; the hook's denial or a note carries on
     const seen = (b) => (pv.screen ? { label: b.raw, sig: pv.sig } : pv.held ? { label: b.raw } : {});
-    // Deny with a note. A held prompt takes the note with the denial. On a screen prompt the denial ends it (Claude Code returns to its normal input), so the note goes in as the next
-    // message: it is queued first and sent by the queue once Claude is idle; if the denial itself fails it is taken back out.
+    // Deny with a note. The server denies first and then types the note as the person's own message (a note that rides with a denial is not taken for theirs). The text stays in
+    // the box unless the server says it went in.
     const onNote = async (text) => {
       if (answering.has(at)) return;
       const b = pv.buttons.find((x) => x.n === pv.denyN);
-      if (pv.held) { if (await pickDigit(b.n, text, fold(b, text), seen(b))) v.dropDraft(id, text); return; }
-      const q = v.queue.add(id, { text, images: [] }); if (!q.ok) return v.flash("err", q.error);
-      v.drawQueue();
-      if (await pickDigit(b.n, "", fold(b), seen(b))) v.dropDraft(id, text); else { v.queue.cancel(id, q.item.qid); v.drawQueue(); }
+      if (!pv.held && !s.needs.notes) {      // an older linked server types no note after a screen denial: it goes into the queue, and comes out again if the denial fails
+        const q = v.queue.add(id, { text, images: [] }); if (!q.ok) return v.flash("err", q.error);
+        v.drawQueue();
+        if (await pickDigit(b.n, "", fold(b), seen(b))) v.dropDraft(id, text); else { v.queue.cancel(id, q.item.qid); v.drawQueue(); }
+        return;
+      }
+      const r = await pickDigit(b.n, text, fold(b, text), seen(b));
+      if (!r) return;
+      if (r.undelivered) v.flash("err", "Denied, but your note was not sent (" + r.undelivered + "). It is still in the box."); else v.dropDraft(id, text);
     };
     composer.setReply(pv.denyN == null || v.readOnly() ? null : { key: id + ":" + at, who, busy: !!sent, onSend: onNote });      // before the signature check: every draw keeps it current
     const sig = JSON.stringify(["perm", id, at, who, pv, why, sent || 0]);

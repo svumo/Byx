@@ -9,6 +9,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 - A permission card in the chat no longer disappears after switching to the Terminal tab, resizing or reloading while the terminal is still asking.
+- Answering from the chat works wherever the terminal's highlight is and never types into the terminal's text fields (it could corrupt a "don't ask again" rule). An answer that cannot be confirmed says so instead of showing as answered.
+- A note sent with Deny reaches Claude as your own message.
+- A chat stopped with Esc in the Terminal tab no longer stays on "Thinking..." with queued messages held.
 
 ## [2.3.2] - 2026-12-22
 

@@ -409,7 +409,7 @@ export function askView(step) {
 }
 
 export const trustMessage = (id, answer) => ({ type: "v2_term_answer", id, choice: "trust", answer: answer === "yes" ? "yes" : "no" });      // the folder-trust question's two buttons: "Trust" is yes, "No, exit" is no
-export const answerMessage = (id, n, note, seen) => ({ type: "v2_term_answer", id, choice: "option", n, ...(note ? { note } : {}), ...seen });      // note: a denial's reason, passed to Claude with it (only a prompt held by the hook takes one). seen: the answer's words and the dialog's signature, checked against the screen first
+export const answerMessage = (id, n, note, seen) => ({ type: "v2_term_answer", id, choice: "option", n, ...(note ? { note } : {}), ...seen });      // note: a denial's reason, typed by the server as the person's next message once the prompt has closed (a plan's: into its feedback field). seen: the answer's words and the dialog's signature, checked against the screen first
 /** The whole question form in one answer. page: true when only the screen's current page was shown (the server then answers that page alone). */
 export const formMessage = (id, answers, page) => ({ type: "v2_term_answer", id, choice: "form", answers, page: !!page });
 

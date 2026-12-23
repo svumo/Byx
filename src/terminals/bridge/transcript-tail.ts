@@ -30,6 +30,15 @@ export function movedOnAt(items: readonly any[], since: number, tool = "", look 
   return 0;
 }
 
+/** When the newest main-thread message is Claude Code's "[Request interrupted by user" line, its time; else 0. Esc and a "No" in the terminal fire no Stop hook. */
+export function interruptedAt(items: readonly any[]): number {
+  for (let i = (items || []).length - 1; i >= 0; i--) {
+    const it = items[i]; if (!it || it.sidechain || it.type !== "message" || !Array.isArray(it.blocks)) continue;
+    return it.role === "user" && it.blocks.some((b: any) => b && b.type === "text" && /^\[Request interrupted by user/.test(String(b.text || ""))) ? Number(it.at) || 0 : 0;
+  }
+  return 0;
+}
+
 /** The reader for the terminal's CLI, with the watcher's picture saver (bridge/images.ts saveToolImage) when it has one. */
 export const readerFor = (w: { cli: string | null; cop: boolean; image?: ImageSaver | null }): Normalizer => (w.cli === "codex" ? codex : w.cop ? copilot : claude).createNormalizer({ image: w.image || null });
 

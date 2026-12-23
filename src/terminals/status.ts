@@ -114,6 +114,12 @@ export function createStatus(d: StatusDeps) {
     if (!p && t.needsInput && !t.needsInput.hook && !/^screen_/.test(String(t.needsInput.type)) && (Number(t.needsInput.at) || 0) < at) { t.needsInput = null; state(t); return true; }
     return false;
   }
+  /** The transcript says the person interrupted the turn that is still marked running: it is over. */
+  function settleInterrupted(id: unknown, at: number): boolean {
+    const t = get(id); if (!t || t.status !== "busy" || !(at > (t.turnStart || 0))) return false;
+    t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; state(t);
+    return true;
+  }
   /** Answer the held permission request: via "allow" | "always" | "deny" | "defer". false when nothing is held. */
   function answerPermission(id: unknown, { via, message }: { via?: string; message?: string } = {}): boolean {
     const t = get(id); if (!t || !t.perm || !t.permReq) return false;
@@ -145,5 +151,5 @@ export function createStatus(d: StatusDeps) {
   }
   function interrupt(id: unknown, opts: { person?: boolean; settleMs?: number; onSettled?: () => void } = {}): boolean { const t = get(id); if (!t || !t.p) return false; pressEsc(t, opts); return true; }
 
-  return { onEvent, syncPid, permPoll, answerPermission, permRequest, settleNeeds, flagNeeds, clearNeeds, setChanging, takeInterrupted, interrupt };
+  return { onEvent, syncPid, permPoll, answerPermission, permRequest, settleNeeds, settleInterrupted, flagNeeds, clearNeeds, setChanging, takeInterrupted, interrupt };
 }

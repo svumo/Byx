@@ -163,9 +163,27 @@ test("an old draft is never sent by an accidental Enter: it takes an edit or the
   const n = await card(t, held()); n.type("typed for the first"); n.set(held({ at: 9 })); mini.key(n.box, "Enter"); await tick(); assert.deepEqual(n.sent, [], "a new question guards the text again");
 });
 
-test("a screen prompt queues the note and takes it back if the denial fails; the text stays", async (t) => {
-  const s = await card(t, screen(), { call: () => null }); s.type("no thanks"); s.send.click(); await tick();
-  assert.deepEqual(s.queued, ["no thanks"]); assert.deepEqual(s.cancelled, ["q1"]); assert.equal(s.composer.getText(), "no thanks");
+test("a note is sent with the denial in one request; the box keeps the text unless the server says it went in", async (t) => {
+  const old = await card(t, screen(), { call: () => null }); old.type("no thanks"); old.send.click(); await tick();
+  assert.deepEqual(old.queued, ["no thanks"]); assert.deepEqual(old.cancelled, ["q1"]); assert.equal(old.composer.getText(), "no thanks", "an older server: the note is queued and taken back");
+  const failed = await card(t, screen({ notes: true }), { call: () => null }); failed.type("no thanks"); failed.send.click(); await tick();
+  assert.equal(failed.sent[0].note, "no thanks"); assert.deepEqual(failed.queued, []); assert.equal(failed.composer.getText(), "no thanks");
+  const kept = await card(t, held(), { call: () => ({ type: "v2_term_ack", undelivered: "the terminal was not ready for the note" }) }); kept.type("no thanks"); kept.send.click(); await tick();
+  assert.equal(kept.composer.getText(), "no thanks");
+  const went = await card(t, screen({ notes: true })); went.type("no thanks"); went.send.click(); await tick(); went.set(null);
+  assert.equal(went.composer.getText(), ""); assert.equal(went.text(), "Denied. Claude is carrying on.");
+});
+
+test("a screen prompt never takes its command from a call that runs other tools: the request the server knows, else the dialog's own words", async () => {
+  const { permView } = await imp("lib/permView.js");
+  const at = (needs, ...blocks) => permView({ needs, items: [msg(...blocks)] });
+  const repl = call("REPL", { code: "await tools.Bash({command: 'ls'})" }), dialog = "Bash command\nls";
+  const own = at(screen({ tool: "Bash", input: { command: "ls" } }), repl);
+  assert.equal(own.title, "Run this command?"); assert.equal(own.body.command, "ls");
+  for (const blocks of [[repl], [call("Bash", { command: "rm -r build" })]]) {
+    const v = at(screen({ dialog }), ...blocks); assert.equal(v.title, "Do you want to proceed?"); assert.equal(v.body.text, dialog); assert.equal(v.cut, false);
+  }
+  assert.equal(at(screen({ dialog }), call("Bash", { command: "ls" })).title, "Run this command?");
 });
 
 test("only text goes with a denial: attaching and commands are off; a prompt with no Deny keeps the normal composer", async (t) => {

@@ -96,18 +96,27 @@ export function createOps(d: OpsDeps) {
       throw e;
     } finally { s.busy = false; }       // always: a failed or stalled answer must never leave the form "being filled in"
   }
-  async function planFeedbackOp(t: Any, w: Any, n: number, note: string) {
-    const s = w.scr; if (s.busy) throw bad("this plan is already being answered", "busy");
+  // Every answer of a numbered menu goes through v2/press.js: arrows and Enter, checked on the screen at each step. A digit is never sent: on a highlighted text field it
+  // would be typed into the field. When the screen does not confirm it, nothing more is sent and the card says so and offers the Terminal tab.
+  async function pressOn(t: Any, w: Any, held: Any, n: number, sig: string, o: { enter?: boolean } = {}) {
+    const r = await sn.press(w, t, held, n, sig, o);
+    if (r === "ok") return;
+    if (r === "busy") throw bad("this prompt is already being answered", "busy");
+    setImmediate(() => update(w));
+    if (r === "changed") throw bad("the question on the screen changed; look again", "no_prompt");
+    const why = r === "unconfirmed" ? "the answer did not go through; answer it in the Terminal tab" : "the highlight could not be moved to that answer, so it was not pressed; answer it in the Terminal tab";
+    sn.stalled(w, t, why); throw bad(why, "no_prompt");
+  }
+  // Deny with a note: the denial first, then the note as the person's own message once the prompt has closed (a note sent along with the denial is not taken for theirs).
+  async function noteAfter(t: Any, w: Any, note: string): Promise<{ undelivered?: string }> {
+    if (!(await sn.inputReady(w, t))) return { undelivered: "the terminal was not ready for the note" };
+    try { await opSend({ id: t.id, text: note }); return {}; } catch (e) { return { undelivered: String((e as Error).message || e).slice(0, 200) }; }
+  }
+  async function planFeedbackOp(t: Any, w: Any, n: number, sig: string, note: string) {
     const io = sn.ioFor(t), text = note.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 2000);
-    s.busy = true; s.stall = null;
-    try {
-      io.write(String(n));
-      const t0 = now(); let ok = false;
-      for (;;) { const rows = io.rows(), d = rows ? sn.page(t) : null; if (d && d.kind === "plan" && d.cursor === n) { ok = true; break; } if (now() - t0 > (formOpts.timeoutMs != null ? formOpts.timeoutMs : 5000)) break; await sleep(formOpts.pollMs != null ? formOpts.pollMs : 40); }
-      if (!ok) { const why = "the feedback field did not open; finish it in the Terminal tab"; sn.stalled(w, t, why); setImmediate(() => update(w)); throw bad(why, "no_prompt"); }
-      io.write(text); await sleep(formOpts.typeMs != null ? formOpts.typeMs : 120); io.write("\r");
-      sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n, note: true };
-    } finally { s.busy = false; }
+    await pressOn(t, w, null, n, sig, { enter: false });      // the highlight on that line is its text field
+    io.write(text); await sleep(formOpts.typeMs != null ? formOpts.typeMs : 120); io.write("\r");
+    sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n, note: true };
   }
   // The folder-trust dialog, answered from the card's two buttons (a person's click is the only thing that gets here; BYX_AUTO_TRUST is the other writer of these keys, agents/claude.ts).
   // Everything is checked again at click time, before any key: the session has not started, the bridge has confirmed THIS prompt as the trust dialog, and the dialog is on the screen
@@ -134,36 +143,42 @@ export function createOps(d: OpsDeps) {
     if (choice === "form") return answerFormOp(t, w, m);
     if (choice === "trust") return answerTrustOp(t, w, m);
     const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
-    const note = typeof m.note === "string" ? m.note.slice(0, 2000) : undefined;
-    // An answer read off the screen (the card carries its signature) is checked first: the same prompt and the same words, else nothing is sent and the card is drawn again.
+    const note = typeof m.note === "string" ? m.note.slice(0, 2000) : "";
     const changed = () => { setImmediate(() => update(w)); return bad("the question on the screen changed; look again", "no_prompt"); };
-    if (choice === "option" && typeof m.sig === "string") {
-      const p = sn.prompt(w, t, held), opt = p && p.sig === m.sig ? (p.options as Any[]).find((o) => o.n === (m.n | 0) && RAW_SAME(o.label, m.label)) : null;
-      if (!opt) throw changed();
-      if (held && opt.choice === "deny" && note && note.trim()) {      // only the hook can carry a note with the denial
-        if (!terms.answerPermission(t.id, { via: "deny", message: note })) throw bad("that prompt is no longer waiting", "no_prompt");
-      } else {
-        terms.write(t.id, w.cop && opt.choice === "deny" ? "\x1b" : String(opt.n), { keepNeeds: true });
-        if (held) terms.answerPermission(t.id, { via: "defer" });      // answered in the dialog itself: the hook is released
-      }
-      sn.answered(w, t); terms.clearNeeds(t.id); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
-    }
-    if (held) {                                                         // held by the PermissionRequest hook: the answer goes back through the hook, not the keyboard
+    const done = async (n: number, denied: boolean) => {
+      sn.answered(w, t); terms.clearNeeds(t.id);
+      const sent = denied && note.trim() ? await noteAfter(t, w, note) : {};
+      setImmediate(() => update(w)); return { op: "answer", n, ...sent };
+    };
+    // An answer read off the screen (the card carries its signature) is checked first: the same prompt and the same words, else nothing is sent and the card is drawn again.
+    const signed = choice === "option" && typeof m.sig === "string";
+    if (held && !signed) {                                              // held by the PermissionRequest hook, its dialog not read yet: the answer goes back through the hook
       const opts = PERM.optionsOf(held) as Any[], opt = choice === "option" ? opts.find((o) => o.n === (m.n | 0)) : opts.find((o) => o.choice === choice);
       // A number alone could be meant for the dialog's list (an older page, without the signature): the words must be the hook's own list's too
       if (choice === "option" && m.label !== (opt && opt.label) && sn.prompt(w, t, held)) throw changed();
       if (!opt) throw bad(choice === "option" ? "that option is not offered" : "this prompt does not offer " + choice, "not_offered");
-      if (!terms.answerPermission(t.id, { via: opt.via, message: note })) throw bad("that prompt is no longer waiting", "no_prompt");
-      sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
+      if (!terms.answerPermission(t.id, { via: opt.via })) throw bad("that prompt is no longer waiting", "no_prompt");
+      return done(opt.n, opt.via === "deny");
     }
-    const dialog = sn.dialogOf(w, t);
-    if (!dialog) throw bad("the question is not on the screen (answer it in the terminal)", "no_prompt");
-    const opt = pickOption(dialog, choice, m.n | 0); if (!opt) throw bad(choice === "option" ? "that option is not on the screen" : "this prompt does not offer " + choice, "not_offered");
-    // A plan approval's "Tell Claude what to change" line opens Claude's feedback field: the digit puts the cursor in it, the text is typed, Enter sends it (the way the question form types a free-text answer).
-    const feedback = choice === "option" && typeof m.note === "string" && m.note.trim() && /^tell \w+ what to change/i.test(opt.label) && (sn.page(t) || {}).kind === "plan";
-    if (feedback) return planFeedbackOp(t, w, opt.n, String(m.note));
-    // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
-    terms.write(t.id, w.cop && opt.choice === "deny" ? "\x1b" : String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
+    const p = sn.prompt(w, t, held);
+    let opt: Any = null, sig = "";
+    if (signed) {
+      opt = p && p.sig === m.sig ? (p.options as Any[]).find((o) => o.n === (m.n | 0) && RAW_SAME(o.label, m.label)) : null;
+      if (!opt) throw changed();
+      sig = m.sig;
+    } else {
+      const dialog = sn.dialogOf(w, t), page = sn.page(t);
+      if (!dialog || !page) throw bad("the question is not on the screen (answer it in the terminal)", "no_prompt");
+      opt = pickOption(dialog, choice, m.n | 0); if (!opt) throw bad(choice === "option" ? "that option is not on the screen" : "this prompt does not offer " + choice, "not_offered");
+      sig = sn.sigOfScreen(t);
+    }
+    // A plan approval's "Tell Claude what to change" line is a feedback field: the highlight goes onto it, the text is typed, Enter sends it.
+    if (choice === "option" && note.trim() && /^tell \w+ what to change/i.test(opt.label) && (sn.page(t) || {}).kind === "plan") return planFeedbackOp(t, w, opt.n, sig, note);
+    // Copilot: on a "No, and tell Copilot..." row Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
+    if (w.cop && opt.choice === "deny") terms.write(t.id, "\x1b", { keepNeeds: true });
+    else await pressOn(t, w, held, opt.n, sig);
+    if (held) terms.answerPermission(t.id, { via: "defer" });      // answered in the dialog itself: the hook is released
+    return done(opt.n, opt.choice === "deny");
   }
   // A stopped chat that was set to Auto starts in Auto: one footer read after its first ready, and the same "not available" note as a new chat when Claude Code is not in it (the mode
   // ack at the time of the change could only say "it will start in Auto"). A chat that was already running is not started again, so nothing is read.

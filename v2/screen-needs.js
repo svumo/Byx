@@ -20,6 +20,7 @@ const DIALOG = require("./dialog");
 const { surveyForm, submitReview, FormError } = require("./form-answer");
 const { classify, parseDialog } = require("./raw-dialog");
 const PERM = require("../server/terminal-perm");
+const { pressAnswer } = require("./press");
 const { startupPrompt } = require("./startup-prompt");
 const { isHomeFolder } = require("./files");
 
@@ -257,7 +258,45 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     if (!d || d.kind !== "permission" || (held ? !DIALOG.livePermission(rows, d) || !DIALOG.aboutRequest(held, rows) : !isPermission(w, t, d, rows))) return null;
     return { options: optionsOn(d), sig: sigOf(held, d, rows), question: d.question, unsafe: !!d.unsafe };
   }
+  const sigOfScreen = (t) => { const rows = terms.screenLines(t.id), d = rows && DIALOG.parseScreen(rows); return d ? sigOf(null, d, rows) : ""; };
   const screenFields = (p) => ({ options: p.options, choices: choicesOf(p.options), screen: true, sig: p.sig, ...(p.unsafe ? { terminalOnly: true, note: TERMINAL_ONLY } : {}) });
+
+  /** Press answer n of the menu the person saw (sig), by arrows and Enter (v2/press.js). held: the request it must still be about. -> pressAnswer's result. */
+  async function press(w, t, held, n, sig, { enter = true } = {}) {
+    const s = w.scr, io = ioFor(t);
+    if (s.busy) return "busy";
+    let start = null;
+    const look = () => {
+      const rows = io.rows(), d = rows ? DIALOG.parseScreen(rows) : null;
+      if (!d || d.unsafe || (held && !(DIALOG.livePermission(rows, d) && DIALOG.aboutRequest(held, rows)))) return null;
+      if (!start) start = { kind: d.kind, text: DIALOG.promptText(rows) };
+      return { sig: sigOf(held, d, rows), cursor: d.cursor };
+    };
+    let gone = 0;
+    const ended = () => {
+      const rows = io.rows(); if (!rows) return false;
+      if (held) { const now = terms.permRequest(t.id); if (now && now.rid !== held.rid) return true; }      // the next request is already held: this one is over
+      const d = DIALOG.parseScreen(rows);
+      if (d) return d.cursor != null && (d.kind !== start.kind || DIALOG.promptText(rows) !== start.text);      // the next dialog
+      if (DIALOG.movedOn(rows)) return true;
+      if (!w.cli && !w.cop) return false;
+      gone = rows.some((l) => l.trim()) ? gone + 1 : 0;      // Codex and Copilot draw other input boxes: the menu gone for a few reads is the proof
+      return gone >= 5;
+    };
+    s.busy = true; s.stall = null;
+    try { return await pressAnswer({ look, ended, write: io.write, sleep }, { n, sig, enter }, { ...formOpts, now }); }
+    finally { s.busy = false; }
+  }
+  /** After a press: wait until a message can be typed. Claude Code: its input box, empty (text of the person's in it must not be glued to a note). */
+  async function inputReady(w, t) {
+    const limit = formOpts.timeoutMs != null ? formOpts.timeoutMs : 5000;
+    for (const t0 = now(); ;) {
+      const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null;
+      if (rows && (w.cli || w.cop ? !DIALOG.parseScreen(rows) : DIALOG.inputEmpty(rows))) return true;
+      if (now() - t0 > limit) return false;
+      await sleep(formOpts.pollMs != null ? formOpts.pollMs : 40);
+    }
+  }
 
   function surveyDialog(w, t) {
     const s = w.scr; s.busy = true;
@@ -330,10 +369,11 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     const hookKind = /elicit|question/i.test(String(t.needsInput.type)) ? "question" : "permission";
     const base = { message: String(t.needsInput.message || ""), at: t.needsInput.at };
     const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;      // whatever flagged it, a held request is what the answer will go to, so it is what the card must show
+    if (held) w.scr.lastHeld = held;      // handed back with its dialog still up: the card goes on describing it
     if (held) {      // the PermissionRequest hook is holding it for the chat. Claude Code draws its own dialog beside the hook: its answers are the card's, the tool's input comes from the hook
       const p = prompt(w, t, held);
       const safe = () => { const options = PERM.optionsOf(held).map((o) => ({ n: o.n, label: o.label, choice: o.choice })); return { options, choices: choicesOf(options) }; };      // until the dialog is read
-      return { ...base, kind: "permission", via: "hook", question: base.message, ...(p ? screenFields(p) : safe()), tool: held.tool, preview: held.preview,
+      return { ...base, kind: "permission", via: "hook", notes: true, question: base.message, ...(p ? screenFields(p) : safe()), tool: held.tool, preview: held.preview,
         ...(held.input ? { input: held.input } : {}), ...(held.inputCut ? { inputCut: true } : {}), ...(held.cwd ? { cwd: held.cwd } : {}) };
     }
     if (w.scr.has && w.scr.st && String(t.needsInput.type) === "screen_startup") {      // Claude Code is stopped at its own question before the chat started: say so, in words, and point at the Terminal tab
@@ -351,7 +391,11 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
       if (d && d.kind === "review") return { ...base, kind: "review", question: d.question, options: d.options.map((o) => ({ n: o.n, label: o.label, choice: /^submit/i.test(o.label) ? "allow_once" : /^cancel/i.test(o.label) ? "deny" : null })), choices: [], review: { answers: d.answers, warning: d.warning } };
       if (d && d.kind === "permission") {
         const p = prompt(w, t);
-        if (p) return { ...base, kind: "permission", question: p.question, ...screenFields(p) };
+        if (p) {
+          const rows = terms.screenLines(t.id), was = w.scr.lastHeld, about = was && DIALOG.aboutRequest(was, rows), dialog = DIALOG.promptLines(rows);
+          return { ...base, kind: "permission", notes: true, question: p.question, ...screenFields(p), ...(dialog ? { dialog } : {}),
+            ...(about ? { tool: was.tool, ...(was.input ? { input: was.input } : {}), ...(was.inputCut ? { inputCut: true } : {}), ...(was.cwd ? { cwd: was.cwd } : {}) } : {}) };
+        }
       } else if (d && d.kind === "plan") {
         const options = d.options.map((o) => ({ n: o.n, label: o.label, choice: classify(o.label) }));
         const out = { ...base, kind: d.kind, question: d.question, options, choices: choicesOf(options) };
@@ -392,7 +436,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
       .finally(() => { s.busy = false; s.cand = ""; s.seen = 0; try { onChange(w); } catch { /* nothing to tell */ } });
   }
 
-  return { newState, scan, needsOf, page, prompt, dialogOf, questionsOf, ioFor, answered, arm, stalled };
+  return { newState, scan, needsOf, page, prompt, press, inputReady, sigOfScreen, dialogOf, questionsOf, ioFor, answered, arm, stalled };
 }
 
 module.exports = { createScreenNeeds, planOfCode, planIO, openingOfCode, openingOf, sameOpening };

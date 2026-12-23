@@ -50,9 +50,9 @@ test("two prompts in a row: the second is a new prompt with its own time", async
 });
 
 function bridge({ rows, held = null, type = "permission_prompt", cli }) {
-  const state = { rows, held };
+  const state = { rows, held, keys: [] };
   const term = { id: "t1", p: { pid: 1 }, needsInput: type ? { type, message: "Claude needs your permission", at: 5 } : null };
-  const terms = { screenLines: () => state.rows, permRequest: () => state.held, flagNeeds: (id, f) => { if (term.needsInput) return false; term.needsInput = f; return true; }, clearNeeds: (id, o) => { if (!term.needsInput || (o && o.screenOnly && !/^screen_/.test(term.needsInput.type))) return false; term.needsInput = null; return true; }, write: () => true };
+  const terms = { screenLines: () => state.rows, permRequest: () => state.held, flagNeeds: (id, f) => { if (term.needsInput) return false; term.needsInput = f; return true; }, clearNeeds: (id, o) => { if (!term.needsInput || (o && o.screenOnly && !/^screen_/.test(term.needsInput.type))) return false; term.needsInput = null; return true; }, write: (id, k) => { state.keys.push(k); if (k === "\r") state.rows = RUNNING; return true; } };
   let clock = 1000; const sn = createScreenNeeds({ terms, now: () => (clock += 10), formHoldMs: 0, sleep: async () => {} });
   const w = { id: "t1", cli, scr: sn.newState(), norm: null };
   const read = (next) => { if (next) state.rows = next; sn.scan(w, term); sn.scan(w, term); return sn.needsOf(w, term); };
@@ -95,7 +95,7 @@ test("menus that cannot be drawn safely offer no buttons", () => {
 
 async function ops(b) {
   const { createOps } = await import("../src/terminals/bridge/ops.ts");
-  const keys = [], answered = [];
+  const keys = b.state.keys, answered = [];
   const terms = { clearNeeds() {}, write: (id, k) => keys.push(k), permRequest: () => b.state.held, answerPermission: (id, a) => { answered.push(a); b.state.held = null; return true; } };
   const o = createOps({ terms, sn: b.sn, restarts: { busy: () => false }, bad: (m, code) => Object.assign(new Error(m), { code }), need: () => ({ t: b.term, w: b.w }), update() {}, images: {}, files: {} });
   return { keys, answered, press: (m) => o.opAnswer({ id: "t1", choice: "option", ...m }) };
@@ -107,13 +107,10 @@ test("a press is checked against the screen first: same prompt and same words, o
   await assert.rejects(o.press({ n: 3 }), /changed/, "an older page, without the words: its number must not mean the hook's own list");
   b.state.rows = FIVE; await assert.rejects(o.press({ n: 1, label: "Yes", sig: n.sig }), /changed/);
   assert.deepEqual(o.keys, []); assert.deepEqual(o.answered, []);
-  b.state.rows = NARROW; await o.press({ n: 2, label: n.options[1].label, sig: n.sig });
-  assert.deepEqual(o.keys, ["2"]); assert.deepEqual(o.answered, [{ via: "defer" }], "the hook is released");
+  b.state.rows = NARROW; await o.press({ n: 1, label: "Yes", sig: n.sig });
+  assert.deepEqual(o.keys, ["\r"], "the highlight is on it already: Enter, never a digit"); assert.deepEqual(o.answered, [{ via: "defer" }], "the hook is released");
 });
-test("No with a note goes through the hook; the safe answers still do before the dialog is read", async () => {
-  const b = bridge({ rows: FOUR, held: REQ }), n = b.read(), o = await ops(b);
-  await o.press({ n: 4, label: "No", sig: n.sig, note: "use pnpm" });
-  assert.deepEqual(o.keys, []); assert.deepEqual(o.answered, [{ via: "deny", message: "use pnpm" }]);
+test("the safe answers still go through the hook before the dialog is read", async () => {
   const s = bridge({ rows: BLANK, held: REQ }); s.read(); const p = await ops(s);
-  await p.press({ n: 1, label: "Yes" }); assert.deepEqual(p.answered, [{ via: "allow", message: undefined }]); assert.deepEqual(p.keys, []);
+  await p.press({ n: 1, label: "Yes" }); assert.deepEqual(p.answered, [{ via: "allow" }]); assert.deepEqual(p.keys, []);
 });

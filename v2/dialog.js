@@ -225,6 +225,20 @@ function promptText(rows) {
   let top = 0; for (let i = at - 1; i >= top; i--) if (SOLID.test(L[i])) { top = i + 1; break; }
   return squash(L.slice(top, at).join("\n"));
 }
+/** Claude Code's input box is on the screen with nothing typed in it (the dim hint of an empty box counts as nothing): a message can go in as it is. */
+function inputEmpty(rows) {
+  const L = rowsText(rows);
+  return !parseScreen(L) && L.some((l, i) => i > 0 && SOLID.test(L[i - 1]) && SOLID.test(L[i + 1] || "") && /^[❯>](?:\s*$|\s+Try ")/.test(l));
+}
+/** The dialog's own words above its question (the tool, the command), without its rules and blank lines: what the card shows when it has nothing better. */
+function promptLines(rows) {
+  const L = rowsText(rows);
+  let at = -1; for (let i = L.length - 1; i >= 0; i--) { const m = OPT.exec(L[i].replace(/^\s*[│┃]/, "")); if (m && m[2] === "1") { at = i; break; } }
+  let top = -1; for (let i = at - 1; i >= 0; i--) if (SOLID.test(L[i])) { top = i; break; }
+  if (top < 0) return "";      // no rule above: where the dialog starts is not known
+  const lines = L.slice(top + 1, at).map((l) => l.replace(/^\s*[│┃]\s?|\s*[│┃]\s*$/g, "").trim()).filter((l) => l && !/^[╌╭╮╰╯─━\s]+$/.test(l));
+  return lines.slice(0, -1).join("\n").slice(0, 2000);      // the last line is the question itself
+}
 /** Whether the dialog on these rows is about this held request. Only the dialog itself counts (the chat above it may name the same command), and all that identifies the
  *  request must be in it: the command's first lines, or the file and its first changed line, or the address, or the tool. In doubt: no. */
 function aboutRequest(req, rows) {
@@ -238,4 +252,4 @@ function aboutRequest(req, rows) {
   return wanted.every((w) => text.includes(w));
 }
 
-module.exports = { parseScreen, tabsOf, livePermission, movedOn, promptText, aboutRequest, squash };
+module.exports = { parseScreen, tabsOf, livePermission, movedOn, inputEmpty, promptText, promptLines, aboutRequest, squash };
