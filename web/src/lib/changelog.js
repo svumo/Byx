@@ -6,6 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
+  { date: "2026-12-23", kind: "new", text: "Version 2.5.0: adding an account works first time. One sign-in per account, its model list right after sign-in, and the account on every page and linked Desktop at once. New in Shared setup: Project memory, so every Claude account knows the same things about each project." },
   { date: "2026-12-23", kind: "new", text: "Version 2.4.0: chats show each edit, read, search and tool on its own row, the model picker keeps itself up to date, and permission questions offer the terminal's own answers. On iPhone the chat stays on screen above the keyboard, and queued messages are safer: they never answer a question by themselves." },
   { date: "2026-12-22", kind: "new", text: "Version 2.3.2: phone chat tabs, a new Details panel, and redone Fleet, Library and Memory pages (all from 2.3.0). Queued messages are sent while you are in another chat, and a chat still working on a goal or loop is no longer closed as idle." },
   { date: "2026-12-22", kind: "new", text: "Version 2.3.1: phone chat tabs, a new Details panel, and redone Fleet, Library and Memory pages (all from 2.3.0). A chat still working on a goal or loop is no longer closed as idle, and a linked server's pages come first in the sidebar with their own icons." },

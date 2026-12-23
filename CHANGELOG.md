@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-23
+
 ### Added
 - Settings > Shared setup: "Project memory" for Claude accounts. What Claude has learned about each project is the same on every Claude account, kept in your memory store (the Memory page's folder). Each project's memory folder in an account becomes a link to the store when a chat starts there, and on "Check again" for projects that already have notes. It is off until you turn it on, also where shared setup is already on. While it is on, Byx lists the names in each Claude account's `projects` folder.
 - "Merge into shared" per account moves that account's own project notes into the memory store. It moves all of a project's notes or none, and names the project and what is in the way. A note with the same name and the same text is dropped, one that differs is kept under both names (`<name>-<account>.md`), and the lines of `MEMORY.md` are joined without duplicates. A memory folder that still holds notes is never replaced by a link. Turning the item off removes only the links Byx made.
@@ -23,6 +25,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Codex shows its full model list right after sign-in.
 - Starting a chat does not read a model list again that has just failed to read.
 - A half-typed rename in Settings > Accounts is kept when the account list changes on another page.
+- Settings > Accounts and New chat no longer show a Claude folder that uses its own API key, key helper, Bedrock or Vertex as not signed in. It says "Uses its own key or cloud sign-in".
+- Shared setup error messages no longer show folder paths.
 - Other tabs, the phone and a linked Byx Desktop follow an account that was added, renamed, removed or signed in, without a reconnect.
 - The Sign in buttons in Settings > Accounts work again after 20 seconds when the server's answer was lost.
 - The first-time setup card no longer says that Claude Code will ask you to sign in when the account is already signed in.
