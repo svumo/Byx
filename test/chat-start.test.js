@@ -31,6 +31,15 @@ test("an unknown account is refused with a code, and nothing is created", () => 
   assert.equal(calls.create.length, 0);
 });
 
+test("a first message that was held back (busy, or no input box) is tried again, and a long turn in between does not use up its time", async () => {
+  for (const code of ["busy", "unseen"]) {
+    const opts = [], sent = []; let n = 0;
+    const terms = { create: () => ({ id: "t1" }), waitReady: async (t, o) => { opts.push((o && o.timeoutMs) || 0); }, submit: async (id, text) => { if (++n === 1) throw Object.assign(new Error("held"), { code }); sent.push(text); } };
+    createChatStarter({ terms, creatable: ["default"], defaultAccount: () => "default" }).start({ cwd: "x", message: "hello" });
+    assert.ok(await until(() => sent.length === 1, 3000), code); assert.deepEqual(sent, ["hello"]); assert.equal(opts[0], 0); assert.ok(opts[1] > 3600e3);
+  }
+});
+
 test("no first message (or only spaces): the terminal starts and nothing is typed", async () => {
   const { CHAT, calls } = rig(); CHAT.start({ cwd: "x" }); CHAT.start({ cwd: "x", message: "  \n " }); CHAT.start({ cwd: "x", message: 42 });
   await new Promise((r) => setTimeout(r, 30)); assert.equal(calls.create.length, 3); assert.equal(calls.ready.length, 0); assert.equal(calls.submit.length, 0);

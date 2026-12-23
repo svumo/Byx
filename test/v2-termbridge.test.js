@@ -805,7 +805,7 @@ test("a first message that was held back outlasts a long turn the person runs me
   r.terms.waitReady = (t, o) => { opts.push((o && o.timeoutMs) || 0); return ready(t, o); };
   r.terms.submit = async () => { if (++n === 1) throw Object.assign(new Error("close what is open there, then try again"), { code: "unseen" }); };
   await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created");
-  assert.ok(await until(() => sum2(r).firstNote, 3000)); assert.match(sum2(r).firstNote.note, /sent by itself/); assert.doesNotMatch(sum2(r).firstNote.note, /try again/);
+  assert.ok(await until(() => sum2(r).firstNote, 3000)); assert.match(sum2(r).firstNote.note, /sent by itself/); assert.doesNotMatch(sum2(r).firstNote.note, /try again/); assert.equal(sum2(r).firstNote.text, "start here", "with its text, so a prompt of the person's own does not clear the note");
   assert.ok(await until(() => n === 2, 3000)); assert.equal(opts[0], 0, "a start has its usual limit"); assert.ok(opts[1] > 3600e3, "a waiting message does not");
 });
 test("a new chat that is removed while its first message waits: no error is thrown past the log", async () => {

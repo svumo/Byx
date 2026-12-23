@@ -173,6 +173,9 @@ test("tmux: Stop leaves no process behind (the agent, its child and the session)
   const T2 = s.open();
   await until(() => T2.orphans().length === 1, 5000, "the orphan");
   assert.equal(T2.orphans()[0].name, "byx-" + b.id);
+  // a new chat never takes the orphan over: it gets an id of its own and an agent of its own
+  const orphanPid = T2.orphans()[0].pid, c = T2.create({ cwd: s.dir, name: "c" }); await started(T2, c.id);
+  assert.notEqual(c.id, b.id); assert.notEqual(T2._T.get(c.id).pid, orphanPid); assert.equal(s.agents().length, 2); assert.equal(T2.orphans().length, 1); T2.kill(c.id);
   assert.equal(T2.stopOrphan("byx-" + b.id), true);
   await until(() => s.agents().length === 0 && s.kids().length === 0 && s.sessions().length === 0, 10000, "the orphan to end");
 });
