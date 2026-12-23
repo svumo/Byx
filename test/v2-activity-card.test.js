@@ -70,6 +70,20 @@ test("history: a failed row of a chat that is opened again stays closed (red, wi
   assert.equal(row("read") && log.el.querySelectorAll(".tact")[1].querySelector('[data-key="read"]').open, true, "a new failure on screen opens its own row"); assert.notEqual(run.open, true, "the old one stays as it was");
 });
 
+test("a new failure opens a row that already had an older one; without a new one it stays as the person left it", async (t) => {
+  const { log, row } = await setup(t);
+  const bad = (id) => use(id, "Bash", { command: "npm test " + id }, { status: "error", result: { text: "boom", isError: true } }), ok = (id) => use(id, "Bash", { command: "ls" });
+  const show = (...steps) => log.sync([entry(...steps)], null, { live: true });
+  show(ok("0")); show(ok("0"), bad("1")); const run = row("run"); assert.equal(run.open, true);
+  toggle(run, false); show(ok("0"), bad("1"), ok("2")); assert.equal(run.open, false, "closed for the failure it had");
+  show(ok("0"), bad("1"), ok("2"), bad("3")); assert.equal(run.open, true, "a new failure"); assert.equal(run.querySelectorAll(".tstep").length, 4);
+  toggle(run, false); show(ok("0"), bad("1"), ok("2"), bad("3"), ok("4")); assert.equal(run.open, false, "closed again for both");
+  // history: closed for the failures it was drawn with, open for the next one
+  log.reset(); show(bad("1"), ok("2")); const again = row("run"); assert.notEqual(again.open, true);
+  show(bad("1"), ok("2"), ok("3")); assert.notEqual(again.open, true);
+  show(bad("1"), ok("2"), ok("3"), bad("4")); assert.equal(again.open, true);
+});
+
 test("an opened Searched row shows on each search the number of results its output states", async (t) => {
   const { log, row } = await setup(t);
   const grep = (id, pattern, text) => use(id, "Grep", { pattern }, { result: { text, isError: false } });

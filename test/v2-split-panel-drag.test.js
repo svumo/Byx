@@ -75,6 +75,10 @@ test("a panel window lives with its chat: closes when the chat goes or hides tha
 
 function setup(t, prefs = null) {
   const restore = dom.install();
+  // the views' own timers (a chat view ticks while it is open) end with the test: on a slow machine one fired after the DOM was gone and failed the file
+  const real = { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval }, timers = [];
+  for (const k of ["setTimeout", "setInterval"]) globalThis[k] = (...a) => { const h = real[k](...a); timers.push(h); return h; };
+  t.after(() => { Object.assign(globalThis, real); for (const h of timers) clearTimeout(h); });
   const store = {}, prev = { localStorage: globalThis.localStorage, addEventListener: globalThis.addEventListener, removeEventListener: globalThis.removeEventListener, requestAnimationFrame: globalThis.requestAnimationFrame, getComputedStyle: globalThis.getComputedStyle, CSS: globalThis.CSS, window: globalThis.window, matchMedia: globalThis.matchMedia };
   globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
   globalThis.addEventListener = () => {}; globalThis.removeEventListener = () => {}; globalThis.requestAnimationFrame = () => 0; globalThis.getComputedStyle = () => ({});

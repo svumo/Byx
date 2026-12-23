@@ -104,7 +104,24 @@ test("outboxes: a Server that is unlinked loses its outbox: its queue is dropped
     { from: "3 Servers", title: "6 queued messages were not sent", text: "They were dropped: Server switching was turned off (home, lab, nas)." });
   assert.match(outboxGoneNotice([{ name: "home", dropped: 2 }, { name: "lab", dropped: 1 }], true).text, /these Servers are no longer linked: home, lab\.$/);
   const src = require("fs").readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
-  assert.match(src, /outboxes\.keepOnly\(\(mid\) => st\.switching && !!machineOf\(list, mid\)\)/); assert.match(src, /const note = outboxGoneNotice\(gone, st\.switching\); if \(note\) toasts\.notice\(\{ key: "queue-gone", \.\.\.note \}\)/, "one notice, one key");
+  assert.match(src, /outboxes\.keepOnly\(\(mid\) => st\.switching && serverLinked\(machineOf\(list, mid\)\)\)/); assert.match(src, /const note = outboxGoneNotice\(gone, st\.switching\); if \(note\) toasts\.notice\(\{ key: "queue-gone", \.\.\.note \}\)/, "one notice, one key");
+});
+
+test("outboxes: a Server that revoked this device is still listed, but its queue is dropped and said; one that is only offline keeps its queue", async () => {
+  // the app's own subscriber, run on machine lists as lib/machines.js gives them
+  const { createOutbox, createOutboxes, outboxGoneNotice } = await imp("lib/outbox.js"), { machineOf, normalizeMachines } = await imp("lib/machines.js"), { serverLinked } = await imp("lib/features.js");
+  const src = require("fs").readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8").replace(/\r\n/g, "\n");
+  const code = /\n {2}let boxTerms = null[\s\S]*?\n {2}\}\);\n/.exec(src); assert.ok(code, "the subscriber in app.js");
+  const outboxes = createOutboxes(() => createOutbox({ terms: () => null, call: async () => ({ type: "v2_term_ack" }), setTimer: () => 1, clearTimer: () => {} })), notices = []; let run = null;
+  new Function("store", "outbox", "outboxes", "machineOf", "serverLinked", "outboxGoneNotice", "toasts", code[0])({ subscribe: (f) => { run = f; } }, { pump() {} }, outboxes, machineOf, serverLinked, outboxGoneNotice, { notice: (n) => notices.push(n) });
+  const show = (home, lab) => run({ switching: true, machinesLoaded: true, v2terms: null, machines: normalizeMachines([{ id: "home", name: "Home", status: home }, { id: "lab", name: "Lab", status: lab }]) });
+  show("connected", "connected");
+  outboxes.for("home").queue.add("t1", { text: "a" }); outboxes.for("home").queue.add("t1", { text: "b" }); outboxes.for("lab").queue.add("t1", { text: "c" });
+  show("offline", "reconnecting"); assert.equal(outboxes.all().length, 2, "not connected: kept"); assert.deepEqual(notices, []);
+  show("revoked", "offline");
+  assert.deepEqual(outboxes.all().map((b) => b.queue.size("t1")), [1], "only the other Server's queue is left");
+  assert.deepEqual(notices, [{ key: "queue-gone", from: "Home", title: "2 queued messages were not sent", text: "They were dropped: this Server is no longer linked." }]);
+  show("revoked", "offline"); assert.equal(notices.length, 1, "said once");
 });
 
 // ---- through the real chat view (ui/termView.js) in mini-dom
@@ -177,6 +194,10 @@ test("chat view + outbox: while the server says the chat waits for an answer not
   assert.deepEqual(s.sent, [], "not sent, and not tried over and over");
   const hint = () => s.view.el.querySelector(".tqueue-t").textContent;
   assert.equal(hint(), "Sent once the open question is answered. Check the Terminal tab."); assert.doesNotMatch(hint(), /finishes/);
+  const now = () => s.view.el.querySelector(".tqueue-n").disabled;
+  assert.equal(now(), true, "Send now is off while the message must wait");
+  s.list = [term("t1", "running"), s.list[1]]; s.show("t1");
+  assert.match(hint(), /finishes/); assert.equal(now(), false, "the question is over and Claude works: Send now is back");
   s.list = [term("t1", "idle"), s.list[1]]; s.show("t1"); await s.tick();
   assert.deepEqual(s.sent, [["t1", "go on"]], "the server's question is over: sent");
   // a card that is still open: the usual words
