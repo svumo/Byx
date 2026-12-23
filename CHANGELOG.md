@@ -4,6 +4,20 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- New chat and the quick window mark a Claude account that is not signed in with "Not signed in". The account stays in the list.
+- Sign in on an account whose sign-in terminal is still running opens that terminal. "Sign in again" on an ended sign-in chat runs the sign-in again in the same chat.
+- An ended sign-in chat on an account that is signed in says so and offers Start chat. It no longer starts the tool by itself when opened.
+- Protocol level 13: `v2_accounts_changed`, and `signedIn: false` on a Claude account of the account list.
+
+### Fixed
+- A new account shows its own model list after sign-in. It stayed on the built-in list for 10 minutes or until a reload.
+- Other tabs, the phone and a linked Byx Desktop follow an account that was added, renamed, removed or signed in, without a reconnect.
+- The Sign in buttons in Settings > Accounts work again after 20 seconds when the server's answer was lost.
+- The first-time setup card no longer says that Claude Code will ask you to sign in when the account is already signed in.
+- A sign-in that ended without a login, or was stopped, leaves a line in the log.
+- A model list that cannot be read because the account is not signed in yet is no longer logged as a failure.
+
 ## [2.4.0] - 2026-12-23
 
 ### Added
