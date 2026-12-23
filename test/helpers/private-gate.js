@@ -35,33 +35,36 @@ const TRACES = Object.freeze({
   usage: [/\b(5 ?h|7 ?d) (usage|limit)\b/i, /usage meter/i],
 });
 
-/** This computer's own Workflows (public, API keys only) say their name: their nav entries, their Settings section and their page are no trace of a private feature. */
+/** This computer's own Workflows (public, API keys only) say their name: their nav entries, their Settings section and their page are no trace of a private
+ *  feature for that one word. Everything else in them is read like any other screen (tasks, move, usage). */
 const isLocalFlows = (el) => el.getAttribute("data-sec") === "flows" || el.getAttribute("data-dest") === "flows" || /(^|\s)(flw-set|flows)(\s|$)/.test(el.getAttribute("class") || "");
-const isHidden = (el) => el.hidden || el.getAttribute("aria-hidden") === "true" || (el.style && el.style.display === "none") || isLocalFlows(el);
+const isHidden = (el) => el.hidden || el.getAttribute("aria-hidden") === "true" || (el.style && el.style.display === "none");
+const OWN_NAME = /\bworkflows?\b/gi;
 
 /** The text a person sees: text nodes outside hidden / aria-hidden parts, joined with spaces. */
 function visibleText(el) {
   const out = [];
-  (function go(n) {
-    if (n.nodeType === 3) { const t = n.data.trim(); if (t) out.push(t); return; }
+  (function go(n, own) {
+    if (n.nodeType === 3) { const t = (own ? n.data.replace(OWN_NAME, "") : n.data).trim(); if (t) out.push(t); return; }
     if (n.nodeType !== 1 || isHidden(n)) return;
-    for (const c of n.childNodes) go(c);
-  })(el);
+    for (const c of n.childNodes) go(c, own || isLocalFlows(n));
+  })(el, false);
   return out.join(" ");
 }
 /** Accessible labels and tooltips (aria-label, title, placeholder) of the shown parts: a screen reader or a hover gives them away too. */
 function labels(el) {
   const out = [];
-  (function go(n) {
+  (function go(n, own) {
     if (n.nodeType !== 1 || isHidden(n)) return;
-    for (const a of ["aria-label", "title", "placeholder"]) { const v = n.getAttribute(a); if (v) out.push(v); }
-    for (const c of n.childNodes) go(c);
-  })(el);
+    const mine = own || isLocalFlows(n);
+    for (const a of ["aria-label", "title", "placeholder"]) { const v = n.getAttribute(a); if (v) out.push(mine ? v.replace(OWN_NAME, "") : v); }
+    for (const c of n.childNodes) go(c, mine);
+  })(el, false);
   return out;
 }
 /** Nav entries: links, tabs, menu items and buttons, each as its label (aria-label, else its text). */
 function navEntries(el) {
-  return el.querySelectorAll("a, button, [role=tab], [role=menuitem], [role=link]").filter((n) => !isHidden(n))
+  return el.querySelectorAll("a, button, [role=tab], [role=menuitem], [role=link]").filter((n) => !isHidden(n) && !isLocalFlows(n))
     .map((n) => (n.getAttribute("aria-label") || visibleText(n)).trim()).filter(Boolean);
 }
 /** Which private features leave a trace in these strings. */

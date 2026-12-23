@@ -92,12 +92,17 @@ function cleanConfig(dir, sessionId = null) {
 
 // With the scrub on, Claude Code makes empty stand-ins for these in the folder it runs in and can leave them there. The ones a step newly left, still empty, go.
 const STAND_INS = [".env", ".env.development", ".env.development.local", ".env.local", ".env.production", ".env.production.local", ".env.test", ".env.test.local", ".gitmodules", ".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", "package-lock.json", "package.json", "pnpm-lock.yaml", "yarn.lock", "node_modules", ".claude"];
+/** Remove a folder that holds nothing but empty folders (node_modules/.bin, .claude/agents): anything with a file in it stays. */
+function emptyOut(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) emptyOut(path.join(dir, e.name));
+  try { fs.rmdirSync(dir); } catch { /* something is in it */ }
+}
 function standIns(cwd) {
   const before = new Set(STAND_INS.filter((n) => { try { fs.lstatSync(path.join(cwd, n)); return true; } catch { return false; } }));
   return () => {
     for (const name of STAND_INS.filter((n) => !before.has(n))) {
       const p = path.join(cwd, name);
-      try { const st = fs.lstatSync(p); if (st.isFile() && st.size === 0) fs.rmSync(p); else if (st.isDirectory()) fs.rmdirSync(p); } catch { /* not there, or a folder with something in it */ }
+      try { const st = fs.lstatSync(p); if (st.isFile() && st.size === 0) fs.rmSync(p); else if (st.isDirectory()) emptyOut(p); } catch { /* not there, or a folder with something in it */ }
     }
   };
 }

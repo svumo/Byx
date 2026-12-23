@@ -76,6 +76,7 @@ test("hostile project settings and settings planted in the config folder do noth
   assert.equal(first.code, 0, first.stderr + JSON.stringify(first.result));
   assert.ok(!fs.existsSync(mark), "no hook ran");
   assert.ok(!fs.existsSync(path.join(box.cwd, "approved.txt")), "nothing approved the command by itself");
+  assert.deepEqual(["package.json", ".env", "node_modules"].filter((n) => fs.existsSync(path.join(box.cwd, n))), [], "no empty stand-ins are left in the project");
   assert.equal(gate.asked.length, 1, "the person was asked");
   assert.ok(!fs.existsSync(path.join(box.config, "settings.json")), "the config folder was emptied");
   assert.equal(good.messages()[0].headers["x-api-key"], KEY);

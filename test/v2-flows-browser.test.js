@@ -4,6 +4,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), os = require("os"), cp = require("child_process"), http = require("http"), net = require("net");
+require("./helpers/chrome-dir");      // any Chrome the server starts uses the tests' folder, never the person's
 const { flowServer, KEY } = require("./helpers/flows");
 const { ID } = require("./helpers/server");
 const { findBrowser } = require("../v2/livebrowser");

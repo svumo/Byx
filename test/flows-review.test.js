@@ -189,3 +189,35 @@ test("Remove worktree: a status that fails is an error, ignored files are named,
   assert.notEqual(more.sig, seen.sig);
   await assert.rejects(WORKTREE.changes(path.join(root, "nowhere")));
 });
+
+test("a saved provider that holds a plan token stays in the list, marked, and gives its key to nothing", (t) => {
+  const { createCustomProviders } = require("../v2/custom-providers");
+  const file = path.join(tmp(t), "custom-providers.json");
+  const plan = ["sk", "ant", "oat01"].join("-") + "-abcdefgh12345678";
+  fs.writeFileSync(file, JSON.stringify({ providers: [{ id: "planp", label: "P", baseUrl: "https://api.example.com/", key: plan, models: { sonnet: "m" } }] }));
+  let rows = []; const logged = [];
+  const providers = createCustomProviders({ file, accounts: { setExtra: (r) => { rows = r; }, isTaken: () => false, get: () => null, ids: () => [] }, log: (m) => logged.push(m) });
+  providers.load();
+  assert.match(providers.list()[0].notUsable, /plan token/);
+  assert.equal(rows[0].terminal.getKey(), null);
+  assert.match(logged.join(), /not usable/);
+  assert.match(require("../v2/flows/accounts-rule").checkNow("planp", { keys: {}, accounts: { get: () => rows[0] } }).why, /plan token/);
+});
+
+test("through the server: a worktree that changed since it was looked at is not removed, and a finished run can be deleted with its folder", async (t) => {
+  const { flowServer } = require("./helpers/flows");
+  const s = await flowServer(t), key = await s.key();
+  const git = (...a) => cp.execFileSync("git", ["-c", "user.name=t", "-c", "user.email=you@example.com", ...a], { cwd: s.project, stdio: "pipe" });
+  git("init", "-q"); fs.writeFileSync(path.join(s.project, "a.txt"), "a\n"); git("add", "."); git("commit", "-qm", "one");
+  const def = await s.def([ai("key:" + key)]);
+  const id = (await s.flows({ op: "start", defId: def.id })).json.run.id;
+  const run = await s.until(id, (r) => r.state === "done");
+  assert.match((await s.flows({ op: "deleteRun", id })).json.error, /worktree first/);
+  const seen = (await s.flows({ op: "worktreeChanges", id })).json;
+  fs.writeFileSync(path.join(run.cwd, "late.txt"), "x");
+  assert.match((await s.flows({ op: "removeWorktree", id, sig: seen.sig })).json.error, /changed since you looked/);
+  const again = (await s.flows({ op: "worktreeChanges", id })).json;
+  assert.equal((await s.flows({ op: "removeWorktree", id, sig: again.sig })).json.ok, true);
+  assert.equal((await s.flows({ op: "deleteRun", id })).json.ok, true);
+  assert.ok(!fs.existsSync(path.join(s.data, "flows", "config", id)) && !fs.existsSync(path.join(s.data, "flows", "runs", id + ".json")));
+});
