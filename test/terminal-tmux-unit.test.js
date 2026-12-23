@@ -60,6 +60,16 @@ test("the fallback line: why, what to install on each system, and that terminals
   assert.doesNotMatch(fallbackText("tmux 3.1 is older than 3.2", "/opt/homebrew/bin/tmux", "darwin"), /brew install/, "found but too old: no install hint");
 });
 
+test("lockMatches: the same process (pid and start time) is this terminal's own, also when its conversation changed since; another start time is not", { skip: process.platform !== "linux" && "reads /proc" }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-lock-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tx = TX.createTmux({ bin: "/nonexistent/tmux", dataDir: dir, socket: "byx-lock-test", env: {}, log: () => {}, platform: "linux" });
+  const pid = process.pid, stat = fs.readFileSync("/proc/" + pid + "/stat", "utf8"), start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+  const p = { name: "byx-t1", pid }, l = { session: "byx-t1", sid: "old", pid, procStart: start, at: 1 };
+  assert.ok(tx.lockMatches(p, l, "old")); assert.ok(tx.lockMatches(p, l, "new"), "after /clear");
+  assert.ok(!tx.lockMatches(p, { ...l, procStart: "1" }, "old"), "a reused pid"); assert.ok(!tx.lockMatches(p, { ...l, pid: pid + 1 }, "old")); assert.ok(!tx.lockMatches(p, null, "old"));
+  assert.ok(!tx.lockMatches(p, { ...l, procStart: "" }, "new"), "no start time to compare: the conversation decides"); assert.ok(tx.lockMatches(p, { ...l, procStart: "" }, "old"));
+});
+
 test("the tmux config: no status bar, no prefix, no bindings, remain-on-exit off, a history limit; nothing that runs a command", () => {
   for (const l of ["set -g status off", "set -g prefix None", "unbind-key -a", "set -g remain-on-exit off", "set -g escape-time 0", "set -g window-size latest"]) assert.ok(TX.CONF.split("\n").includes(l), l);
   assert.match(TX.CONF, /history-limit \d+/);

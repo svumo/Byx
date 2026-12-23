@@ -800,6 +800,14 @@ test("a send that a dialog held back is answered as busy, so the page keeps it q
   assert.ok(await until(() => note(), 3000)); assert.match(note().note, /^Your first message waits\. claude has a question open/);      // the page says why
   open = false; assert.ok(await until(() => r.calls.submit.length === 1, 3000)); assert.deepEqual(r.calls.submit, [["t2", "start here"]]); assert.equal(new Set(mids.slice(1)).size, 1); assert.ok(mids[1]); await until(() => !note(), 1000); assert.equal(note(), null);
 });
+test("a first message that was held back outlasts a long turn the person runs meanwhile; when the input box is not found, the note says it goes by itself", async () => {
+  const r = rig(), opts = [], ready = r.terms.waitReady; let n = 0;
+  r.terms.waitReady = (t, o) => { opts.push((o && o.timeoutMs) || 0); return ready(t, o); };
+  r.terms.submit = async () => { if (++n === 1) throw Object.assign(new Error("close what is open there, then try again"), { code: "unseen" }); };
+  await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created");
+  assert.ok(await until(() => sum2(r).firstNote, 3000)); assert.match(sum2(r).firstNote.note, /sent by itself/); assert.doesNotMatch(sum2(r).firstNote.note, /try again/); assert.equal(sum2(r).firstNote.text, "start here", "with its text, so a prompt of the person's own does not clear the note");
+  assert.ok(await until(() => n === 2, 3000)); assert.equal(opts[0], 0, "a start has its usual limit"); assert.ok(opts[1] > 3600e3, "a waiting message does not");
+});
 test("a new chat that is removed while its first message waits: no error is thrown past the log", async () => {
   const r = rig(), errs = [], on = (e) => errs.push(e); process.on("unhandledRejection", on); let n = 0;
   try {

@@ -13,7 +13,8 @@ export interface SessionStore {
   persist(): void;
   /** read terminals.json: every row comes back stopped */
   load(): void;
-  nextId(): string;
+  /** taken: an id with no row that may not be used all the same (a tmux session of that name still runs). */
+  nextId(taken?: (id: string) => boolean): string;
   /** a fresh record from a row (persisted fields, the rest at their starting values) */
   blank(r: Partial<Term> & { id: string }): Term;
   get(id: unknown): Term | null;
@@ -55,7 +56,7 @@ export function createSessionStore(o: { dataDir: string; stateFile: string; log:
       T.set(r.id, t);
     }
   }
-  const nextId = (): string => { let n = 1; for (const k of T.keys()) n = Math.max(n, +k.slice(1) + 1); return "t" + n; };
+  const nextId = (taken: (id: string) => boolean = () => false): string => { let n = 1; for (const k of T.keys()) n = Math.max(n, +k.slice(1) + 1); while (taken("t" + n)) n++; return "t" + n; };
   const get = (id: unknown): Term | null => T.get(String(id)) || null;
   return { T, persist, load, nextId, blank, get };
 }

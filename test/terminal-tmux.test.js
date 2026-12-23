@@ -63,6 +63,9 @@ test("tmux: two terminals survive a restart of Byx (killed outright) and are re-
   child.kill("SIGKILL"); await new Promise((r) => child.on("exit", r));
   assert.ok(alive(first.a[1]) && alive(first.b[1]), "both agents outlived the Byx that started them");
   assert.deepEqual(s.sessions().sort(), ["byx-" + first.a[0], "byx-" + first.b[0]].sort());
+  // b's conversation changed while it ran (/clear gives a running Claude Code a new id): its lock still names the one it was started with
+  const lockFile = path.join(s.dir, "terminals", first.b[0] + ".tmux.lock"), lock = JSON.parse(fs.readFileSync(lockFile, "utf8"));
+  fs.writeFileSync(lockFile, JSON.stringify({ ...lock, sid: "00000000-0000-4000-8000-000000000000" }));
   const before = s.agents().sort((x, y) => x - y);
   assert.equal(before.length, 2, "two agents run"); assert.equal(s.kids().length, 2, "with one child each");
 
@@ -170,6 +173,9 @@ test("tmux: Stop leaves no process behind (the agent, its child and the session)
   const T2 = s.open();
   await until(() => T2.orphans().length === 1, 5000, "the orphan");
   assert.equal(T2.orphans()[0].name, "byx-" + b.id);
+  // a new chat never takes the orphan over: it gets an id of its own and an agent of its own
+  const orphanPid = T2.orphans()[0].pid, c = T2.create({ cwd: s.dir, name: "c" }); await started(T2, c.id);
+  assert.notEqual(c.id, b.id); assert.notEqual(T2._T.get(c.id).pid, orphanPid); assert.equal(s.agents().length, 2); assert.equal(T2.orphans().length, 1); T2.kill(c.id);
   assert.equal(T2.stopOrphan("byx-" + b.id), true);
   await until(() => s.agents().length === 0 && s.kids().length === 0 && s.sessions().length === 0, 10000, "the orphan to end");
 });

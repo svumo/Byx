@@ -342,7 +342,7 @@ export function createTerminals(o: TerminalsOpts) {
     finally { if (fd >= 0) try { fs.closeSync(fd); } catch { /* closed */ } }
   }
 
-  function launch(t: Term, { resume, made }: { resume: boolean; made?: boolean }) {      // made: just created here (a take-over), so its model was asked for now
+  function launch(t: Term, { resume, made }: { resume: boolean; made?: boolean }) {      // made: just created here, so its model was asked for now and no running session can be its own
     const ag = agentOf(t);
     const a = available(t.account); if (!a.ok) throw fail(a.error!, { noRetry: true });
     if (t.p) throw fail("terminal is already running");
@@ -350,7 +350,7 @@ export function createTerminals(o: TerminalsOpts) {
     // tmux: a session of this terminal that is still running is picked up, never started a second time; one that is not this terminal's own (its lock does not match) is refused.
     if (tmux && tmux.alive("byx-" + t.id)) {
       const p = tmux.pane("byx-" + t.id);
-      if (p && tmux.lockMatches(p, tmux.readLock(t.id), ag.kind === "codex" ? null : t.sid)) { reattach(t, p); return; }
+      if (p && !made && tmux.lockMatches(p, tmux.readLock(t.id), ag.kind === "codex" ? null : t.sid)) { reattach(t, p); return; }
       throw fail("a tmux session byx-" + t.id + " is still running and is not this terminal's own; stop it in Fleet first", { code: "running_tmux", noRetry: true });
     }
     // Every way of starting or resuming a conversation ends here (the Fleet and chat buttons, a take-over, a restart in another mode), so this is the one place
@@ -413,8 +413,8 @@ export function createTerminals(o: TerminalsOpts) {
     const turns = t.turns, last = t.lastActiveAt; pollEvents(t); t.turns = turns; t.lastActiveAt = last;      // (the replayed Stop lines are turns already counted)
     ensureTimer(); persist(); log("terminal " + t.id + " re-attached to its tmux session (pid " + p.pid + ")");
   }
-  // At start: every tmux session of ours is matched with terminals.json. A live one with a matching lock is re-attached; one without (no row, another conversation,
-  // a reused pid) is an orphan, listed in Fleet with Stop. A row whose session is gone stays stopped and can be resumed.
+  // At start: every tmux session of ours is matched with terminals.json. A live one with a matching lock is re-attached; one without (no row, a reused pid, or another
+  // conversation where no start time can be read) is an orphan, listed in Fleet with Stop. A row whose session is gone stays stopped and can be resumed.
   function adopt() {
     if (!tmux) return;
     for (const p of tmux.list()) {
@@ -448,7 +448,7 @@ export function createTerminals(o: TerminalsOpts) {
     const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (a take-over of one running outside Byx)
     // the one model check, against the account's own list. A Claude alias on a Copilot or Codex chat is left out at launch, so it is not refused here.
     if (model && c.login !== true && !resumeSid && !(CLAUDE_ONLY_MODEL.test(model) && ["copilot", "codex"].includes(OPS.kindOf(account)))) { const r = OPS.checkModel(model, account); if (!r.ok) throw fail((r as { error: string }).error, { noRetry: true }); }
-    const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account, allowedTools: tools, disallowedTools: denied, addDirs, source: c.login === true ? "login" : "ui" });
+    const t = blank({ id: store.nextId((id) => !!tmux && tmux.alive("byx-" + id)), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account, allowedTools: tools, disallowedTools: denied, addDirs, source: c.login === true ? "login" : "ui" });
     T.set(t.id, t);
     if (c.credHint && typeof c.credHint === "object") credHints.set(t.id, c.credHint as { project?: string | null; attach?: unknown[] });      // the project and own ticks of a new chat, before they are saved (Library > Credentials)
     try { launch(t, { resume: !!resumeSid, made: true }); } catch (e) { T.delete(t.id); credHints.delete(t.id); throw e; }

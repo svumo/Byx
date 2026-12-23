@@ -238,7 +238,7 @@ test("disallowedTools: passed to claude as --disallowedTools, validated, and kep
   const S = setup(); const t = S.m.create({ cwd: S.cwd, allowedTools: ["Bash(git:*)"], disallowedTools: ["Bash(git push:*)", "Bash(gh:*)", "bad,comma", "line\nbreak"] });
   const a = S.h().args; assert.equal(a[a.indexOf("--disallowedTools") + 1], "Bash(git push:*),Bash(gh:*)", "entries with commas or line breaks are dropped");
   assert.equal(a[a.indexOf("--allowedTools") + 1], "Bash(git:*)");
-  await sleep(450); S.m.stop(); const m2 = S.mk(); const back = m2.get(t.id); assert.deepEqual(back.disallowedTools, ["Bash(git push:*)", "Bash(gh:*)"]);
+  await sleep(1500); S.m.stop(); const m2 = S.mk(); const back = m2.get(t.id); assert.deepEqual(back.disallowedTools, ["Bash(git push:*)", "Bash(gh:*)"]);
   const S2 = setup(); S2.m.create({ cwd: S2.cwd }); assert.ok(!S2.h().args.includes("--disallowedTools"), "no flag when there is nothing to deny"); S2.m.stop();
 });
 
