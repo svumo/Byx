@@ -323,3 +323,102 @@ test("HTTP POST /create: makes the store folder and a git repo (write guard, aud
   const file = path.join(base, "a-file"); fs.writeFileSync(file, "x");
   const bad = await rig(t, { dir: file }).call("POST", "/api/v2/claude-memory/create", {}); assert.equal(bad.code, 409); assert.match(bad.body.error, /not a folder/); assert.equal(fs.readFileSync(file, "utf8"), "x");
 });
+
+// ---- adopt: an account's own memory folder merged into a hub (shared setup's "Merge into shared", v2/shared-setup.js)
+test("adopt: an identical note is dropped, a differing one is kept under both names, index lines are unioned, and it is one commit", async (t) => {
+  const dir = seed(t), s = store(dir), from = fs.mkdtempSync(path.join(os.tmpdir(), "cmem-from-")); t.after(() => fs.rmSync(from, { recursive: true, force: true }));
+  const src = path.join(from, "memory"); fs.mkdirSync(src);
+  fs.writeFileSync(path.join(src, "usage-guard.md"), note("Usage guard", "how the guard works", "alpha"));           // the same bytes as the hub's
+  fs.writeFileSync(path.join(src, "ship-flow.md"), note("Ship flow", "another way to ship", "gamma"));               // the same name, other bytes
+  fs.writeFileSync(path.join(src, "fresh.md"), note("Fresh", "only this account knew"));
+  fs.writeFileSync(path.join(src, "MEMORY.md"), "- [Usage guard](usage-guard.md) - how the guard works\r\n- [Fresh](fresh.md) - only this account knew\n\n- [Fresh](fresh.md) - only this account knew\n");
+  const before = g(dir, "rev-list", "--count", "HEAD");
+  const r = await s.adopt(HUB, src, "work 2", { who: "me" });
+  assert.deepEqual(r, { moved: 1, dropped: 1, renamed: 1, left: 0, index: 2, removed: true, committed: true, blocked: [] });
+  assert.equal(fs.existsSync(src), false, "the emptied folder is gone");
+  const hub = path.join(dir, HUB);
+  assert.deepEqual(fs.readdirSync(hub).sort(), ["MEMORY.md", "fresh.md", "ship-flow-work-2.md", "ship-flow.md", "usage-guard.md"]);
+  assert.match(fs.readFileSync(path.join(hub, "ship-flow.md"), "utf8"), /beta needle/, "the hub's own note is not replaced");
+  assert.match(fs.readFileSync(path.join(hub, "ship-flow-work-2.md"), "utf8"), /gamma/);
+  assert.deepEqual(fs.readFileSync(path.join(hub, "MEMORY.md"), "utf8").split("\n"), ["- [Usage guard](usage-guard.md) - how the guard works", "- [Ship flow](ship-flow.md) - how to ship",
+    "- [Fresh](fresh.md) - only this account knew", "- [Ship flow](ship-flow-work-2.md) - another way to ship", ""]);
+  assert.equal(+g(dir, "rev-list", "--count", "HEAD"), +before + 1); assert.equal(g(dir, "status", "--porcelain", "--", HUB), "");
+  assert.match(g(dir, "log", "-1", "--pretty=%s"), /^memory: merge 2 notes into .* from work-2 by me$/);
+});
+
+test("adopt: a folder that holds anything but notes is left whole, with nothing moved; a second differing copy gets its own name; a new hub is made; bad input is refused", async (t) => {
+  const dir = seed(t, { git: false }), s = store(dir, { git: false }), from = fs.mkdtempSync(path.join(os.tmpdir(), "cmem-from-")); t.after(() => fs.rmSync(from, { recursive: true, force: true }));
+  const src = path.join(from, "memory"); fs.mkdirSync(src); fs.mkdirSync(path.join(src, "sub"));
+  fs.writeFileSync(path.join(src, "a.md"), "one\n"); fs.writeFileSync(path.join(src, "MEMORY.md"), "- [A](a.md)\n"); fs.writeFileSync(path.join(src, "notes.txt"), "not a note"); fs.writeFileSync(path.join(src, "sub", "deep.md"), "deep\n"); fs.writeFileSync(path.join(src, "my note.md"), "x\n");
+  const r = await s.adopt("new-hub", src, "b");
+  assert.deepEqual(r, { moved: 0, dropped: 0, renamed: 0, left: 2, index: 0, removed: false, committed: false, blocked: ["a note with a name the memory store cannot hold", "a file that is not a note", "a folder"] });
+  assert.deepEqual(fs.readdirSync(src).sort(), ["MEMORY.md", "a.md", "my note.md", "notes.txt", "sub"], "nothing was moved: the folder is as it was"); assert.equal(fs.readFileSync(path.join(src, "a.md"), "utf8"), "one\n");
+  assert.equal(fs.existsSync(path.join(dir, "new-hub")), false, "and no hub was made for it");
+  for (const n of ["sub", "notes.txt", "my note.md", "MEMORY.md"]) fs.rmSync(path.join(src, n), { recursive: true });
+  const ok = await s.adopt("new-hub", src, "b"); assert.deepEqual([ok.moved, ok.left, ok.removed, ok.blocked.length], [1, 0, true, 0]); assert.equal(fs.existsSync(src), false);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "new-hub")), ["a.md"], "no index is invented for a folder that had none");
+  const empty = path.join(from, "empty"); fs.mkdirSync(empty); assert.equal((await s.adopt("never-made", empty, "b")).removed, true); assert.equal(fs.existsSync(path.join(dir, "never-made")), false, "an empty folder makes no hub");
+  for (const text of ["two\n", "three\n", "two\n"]) { const d = path.join(from, "m" + Math.random().toString(36).slice(2)); fs.mkdirSync(d); fs.writeFileSync(path.join(d, "a.md"), text); await s.adopt("new-hub", d, "b"); assert.equal(fs.existsSync(d), false); }
+  assert.deepEqual(fs.readdirSync(path.join(dir, "new-hub")).sort(), ["MEMORY.md", "a-b-2.md", "a-b.md", "a.md"]);
+  assert.deepEqual(["a.md", "a-b.md", "a-b-2.md"].map((f) => fs.readFileSync(path.join(dir, "new-hub", f), "utf8")), ["one\n", "two\n", "three\n"]);
+  fs.mkdirSync(src); fs.writeFileSync(path.join(src, "z.md"), "z\n");
+  await assert.rejects(s.adopt("../x", src, "b"), /bad hub/);
+  await assert.rejects(s.adopt(HUB, path.join(dir, "named-hub"), "b"), /in the store already/);
+  await assert.rejects(s.adopt(HUB, path.join(from, "nope"), "b"), /no such folder/);
+  assert.equal(fs.existsSync(path.join(dir, "named-hub", "one.md")), true);
+  const none = store(path.join(from, "no-store"), { git: false }); await assert.rejects(none.adopt(HUB, src, "b"), /no memory store/); assert.equal(fs.existsSync(path.join(from, "no-store")), false);
+});
+
+test("adopt: the MEMORY.md line of a note kept under a second name points at that name, and the hub's own line is not doubled", async (t) => {
+  const dir = seed(t), s = store(dir), from = fs.mkdtempSync(path.join(os.tmpdir(), "cmem-from-")); t.after(() => fs.rmSync(from, { recursive: true, force: true }));
+  const src = path.join(from, "memory"); fs.mkdirSync(src);
+  fs.writeFileSync(path.join(src, "ship-flow.md"), note("Ship flow", "another way to ship", "gamma"));
+  fs.writeFileSync(path.join(src, "MEMORY.md"), "- [Ship it my way](ship-flow.md) - another way to ship\n");
+  const r = await s.adopt(HUB, src, "b"); assert.deepEqual([r.renamed, r.index, r.removed], [1, 1, true]);
+  assert.deepEqual(fs.readFileSync(path.join(dir, HUB, "MEMORY.md"), "utf8").split("\n"), ["- [Usage guard](usage-guard.md) - how the guard works", "- [Ship flow](ship-flow.md) - how to ship", "- [Ship it my way](ship-flow-b.md) - another way to ship", ""]);
+  assert.match(g(dir, "log", "-1", "--pretty=%s"), /^memory: merge 1 note into .* from b$/, "one note, said as one");
+});
+
+test("adopt commits only into the store's own git: a store without one, inside a folder that is a repo, gets no commit there", async (t) => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "cmem-parent-")); t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  g(parent, "init", "-q", "-b", "main"); g(parent, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "the person's own repo");
+  const dir = path.join(parent, "byx-memory"), src = path.join(parent, "elsewhere", "memory"); fs.mkdirSync(dir); fs.mkdirSync(src, { recursive: true }); fs.writeFileSync(path.join(src, "a.md"), "one\n");
+  const r = await store(dir).adopt(HUB, src, "b");
+  assert.deepEqual([r.moved, r.removed, r.committed], [1, true, false]); assert.equal(fs.readFileSync(path.join(dir, HUB, "a.md"), "utf8"), "one\n");
+  assert.equal(g(parent, "rev-list", "--count", "HEAD"), "1", "nothing was committed into the folder above"); assert.equal(g(parent, "log", "-1", "--pretty=%s"), "the person's own repo");
+});
+
+test("the write queue of a store is keyed as the platform spells a folder, so two spellings of one folder share it", () => {
+  const PLAT = require("../src/platform/index.ts"), dir = path.join(os.tmpdir(), "Cmem-Spelling");
+  assert.equal(store(dir).queueKey, PLAT.pathKey(path.resolve(dir)));
+  const fold = (p) => p.toLowerCase();      // what pathKey does on Windows and macOS
+  assert.equal(store(dir, { pathKey: fold }).queueKey, store(dir.toUpperCase(), { pathKey: fold }).queueKey);
+});
+
+test("two store objects on one folder share one write queue", async (t) => {
+  const dir = seed(t), a = store(dir), b = store(dir);
+  const out = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => (i % 2 ? a : b).save(HUB, "n" + i + ".md", note("N" + i, "d"))));
+  assert.ok(out.every((r) => r.committed), "no git index.lock collision"); assert.equal(g(dir, "status", "--porcelain"), "");
+});
+
+test("commitWritten: a note deleted outside Byx is committed too, and a hub with a merge conflict is skipped and said once, not on every call", async (t) => {
+  const dir = seed(t), logs = [], s = store(dir, { log: (l) => logs.push(l) }), G = (...a) => g(dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a);
+  // a chat deleted one note and a person edited another by hand
+  fs.unlinkSync(path.join(dir, HUB, "ship-flow.md")); fs.appendFileSync(path.join(dir, HUB, "usage-guard.md"), "by hand\n");
+  assert.equal(await s.commitWritten([HUB]), 2);
+  assert.equal(g(dir, "log", "-1", "--pretty=%s"), "memory: notes changed outside Byx");
+  assert.deepEqual(g(dir, "show", "--name-status", "--pretty=", "HEAD").split("\n").sort(), ["D\t" + HUB + "/ship-flow.md", "M\t" + HUB + "/usage-guard.md"]);
+  assert.equal(g(dir, "status", "--porcelain"), "", "nothing stays dirty");
+  // a merge conflict in one hub (a stash put back onto a changed note): that hub is left, the other is committed
+  const one = path.join(dir, "named-hub", "one.md");
+  fs.writeFileSync(one, "mine\n"); G("stash", "-q"); fs.writeFileSync(one, "theirs\n"); G("commit", "-q", "-am", "theirs");
+  try { G("stash", "pop"); } catch { /* the conflict is the point */ }
+  assert.match(g(dir, "status", "--porcelain"), /^UU named-hub\/one\.md/m);
+  fs.writeFileSync(path.join(dir, "named-hub", "two.md"), "new in the conflicted hub\n"); fs.writeFileSync(path.join(dir, HUB, "new.md"), "new\n");
+  const count = () => g(dir, "rev-list", "--count", "HEAD"), before = count();
+  assert.equal(await s.commitWritten([HUB, "named-hub"]), 1); assert.equal(Number(count()), Number(before) + 1);
+  assert.deepEqual(g(dir, "show", "--name-only", "--pretty=", "HEAD").split("\n"), [HUB + "/new.md"]);
+  assert.equal(await s.commitWritten([HUB, "named-hub"]), 0); assert.equal(await store(dir, { log: (l) => logs.push(l) }).commitWritten(["named-hub"]), 0);
+  assert.equal(Number(count()), Number(before) + 1);
+  assert.deepEqual(logs, ["claude-memory: named-hub has a merge conflict, so its notes changed outside Byx are not committed until it is settled"], "one line for the hub, and no failed commit");
+});

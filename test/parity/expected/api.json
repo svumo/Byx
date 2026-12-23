@@ -111,7 +111,8 @@
      "default": "boolean",
      "id": "string",
      "kind": "string",
-     "label": "string"
+     "label": "string",
+     "signedIn": "boolean"
     }
    ],
    "ok": "boolean"
@@ -228,6 +229,7 @@
     "commands": "boolean",
     "instructions": "boolean",
     "mcp": "boolean",
+    "memory": "boolean",
     "skills": "boolean"
    },
    "mcp": {

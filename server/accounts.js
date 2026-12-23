@@ -198,12 +198,13 @@ function route(id, home = PLAT_HOME(), env = process.env) {
 }
 
 /** What the web client may see: no folders, no keys. who: the email (Claude) or user name (Copilot) the login is signed in as, when the tool's own settings file says it.
- *  signedIn: true on a login that has no `who` to say it by, a Codex one or a routed Claude folder: the same yes Settings > Accounts gets (identity above); else left out.
+ *  signedIn: true on a login that has no `who` to say it by, a Codex one or a routed Claude folder: the same yes Settings > Accounts gets (identity above); false on a Claude
+ *  account whose folder holds no login and no other way in of its own (an API key, a key helper, Bedrock or Vertex in its settings.json); else left out.
  *  route: a Claude account whose folder is routed to another endpoint (route above), with the model names its settings list, so the model chip offers those. */
 const publicList = () => all().map((r) => {
   if (r.kind === "api") return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: false, modelList: r.modelList, models: r.models };
-  let who = "", via = null, yes = false; try { const me = identity(r.id); who = me.who; via = route(r.id); yes = me.signedIn === true && (r.kind === "codex" || !!via); } catch { /* not known */ }
-  return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: !!r.default, ...(who ? { who } : {}), ...(yes ? { signedIn: true } : {}), ...(via ? { route: { provider: via.provider, models: via.models } } : {}) };
+  let who = "", via = null, yes = false, no = false; try { const me = identity(r.id); who = me.who; via = route(r.id); yes = me.signedIn === true && (r.kind === "codex" || !!via); no = me.signedIn === false && r.kind === "claude" && !via && !DETECT.ownAccessOf(terminalDir(r.id, PLAT_HOME(), process.env), { home: PLAT_HOME() }); } catch { /* not known */ }
+  return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: !!r.default, ...(who ? { who } : {}), ...(yes ? { signedIn: true } : no ? { signedIn: false } : {}), ...(via ? { route: { provider: via.provider, models: via.models } } : {}) };
 });
 
 /** "work or play" for validation messages. */

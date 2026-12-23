@@ -8,14 +8,18 @@ import { button, armedButton, segmented, card, item, acct } from "../components.
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
-import { TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, routeText, adoptBody, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
+import { signInWait, deferWhile, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, notSignedIn, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/logins";
 
 /** ws, bus: the console's socket and event bus (to open the sign-in chat). nav(hash): go to a screen. onChanged(): the account table was reloaded. */
 export function createLogins({ ws = null, bus = null, nav = (hash) => { location.hash = hash; }, onChanged = () => {} } = {}) {
-  let data = null, form = null, note = "", noteBad = false, busy = false, loadedAt = 0, fresh = null, rid = 0, waiting = null, renaming = null;
+  let data = null, form = null, note = "", noteBad = false, busy = false, loadedAt = 0, fresh = null, renaming = null;
+  // one sign-in is waited for at a time; an answer that never comes (a dropped connection) gives the buttons back after 20 s
+  const wait = signInWait({ onTimeout: () => say("No answer from the server. Try again.", true) });
   const names = new Map();      // a found folder -> the name typed for it before Add
+  // a reload asked for by another page's change waits while a rename box or the add form is open (it would be rebuilt mid-typing), and runs when they close
+  const reload = deferWhile(() => !!renaming || !!form || busy, () => { loadedAt = 0; load(true); });
   const el = h("div", { class: "grp lg" });
 
   async function load(force) {
@@ -33,12 +37,12 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   async function add() {
     const issue = addIssue(form, data.accounts); if (issue) { say(issue, true); return; }
     busy = true; say("Adding…"); const r = await postJson(URL_, addBody(form)); busy = false;
-    if (await after(r)) { fresh = r.account; form = null; note = ""; draw(); } 
+    if (await after(r)) { fresh = { ...r.account, shared: r.shared }; form = null; note = ""; draw(); } 
   }
   // A folder found on this computer becomes an account as it is (nothing in it is touched); the list is read again so it leaves "Found".
   async function adopt(f) {
     busy = true; say("Adding " + f.name + "…"); const r = await postJson(URL_, adoptBody(f, names.get(f.folder))); busy = false;
-    if (await after(r)) { names.delete(f.folder); loadedAt = 0; await load(true); say("Added " + ((r.account && r.account.label) || f.label) + ". " + (r.account && r.account.signedIn ? identityText(r.account) + "." : "Sign in to use it.")); }
+    if (await after(r)) { names.delete(f.folder); loadedAt = 0; await load(true); say("Added " + ((r.account && r.account.label) || f.label) + ". " + (r.account && (r.account.signedIn || r.account.ownAccess) ? identityText(r.account) + "." : "Sign in to use it.")); }
   }
   async function rename(a, text) {
     const label = String(text || "").trim(); renaming = null;
@@ -53,13 +57,14 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   // Open a sign-in terminal for the account (the tool's own sign-in command in its folder), at its Terminal tab.
   function signIn(a) {
     if (!ws || !bus) { say("Not connected to the server. Try again in a moment.", true); return; }
-    waiting = { id: a.id, rid: "signin-" + (++rid) + "-" + Date.now() };
+    const rid = wait.begin(a.id);
     say("Starting the sign-in for " + a.label + "…");
-    if (!ws.send(signInMessage({ id: a.id, kind: modelKind(a.id) || a.kind, label: a.label, rid: waiting.rid }))) { waiting = null; say("Not connected to the server. Try again in a moment.", true); }
+    if (!ws.send(signInMessage({ id: a.id, kind: modelKind(a.id) || a.kind, label: a.label, rid }))) { wait.cancel(); say("Not connected to the server. Try again in a moment.", true); }
   }
   if (bus) {
-    bus.on("v2_term_created", (m) => { if (!waiting || !m || m.rid !== waiting.rid) return; const id = m.terminal && m.terminal.id; waiting = null; loadedAt = 0; if (id) { note = ""; nav(signInHash(id)); } else say("The server did not say which terminal it opened.", true); });
-    bus.on("v2_term_error", (m) => { if (!waiting || !m || m.rid !== waiting.rid) return; waiting = null; say(m.error || "Could not start the sign-in.", true); });
+    bus.on("v2_term_created", (m) => { if (!m || !wait.take(m.rid)) return; const id = m.terminal && m.terminal.id; loadedAt = 0; if (id) { note = ""; nav(signInHash(id)); } else say("The server did not say which terminal it opened.", true); });
+    bus.on("v2_term_error", (m) => { if (!m || !wait.take(m.rid)) return; say(m.error || "Could not start the sign-in.", true); });
+    bus.on("v2_accounts_changed", () => { loadedAt = 0; if (el.isConnected) reload.ask(); });      // an account signed in, or the table changed on another page: Sign in / Sign in again follow
   }
 
   const field = (label, input, hint) => h("label", { class: "prov-f" }, h("span", null, label), input, hint ? h("small", null, hint) : null);
@@ -90,8 +95,9 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     return h("div", { class: "acc-card lg-next", role: "status" },
       h("div", { class: "acc-h" }, badge(a), h("b", null, a.label + " is added. One more step: sign in."), h("span", { class: "grow" }), button("Not now", { variant: "ghost", onClick: () => { fresh = null; draw(); } })),
       h("p", { class: "set-p" }, ...byxText((a.signedIn ? "This folder is already signed in. " : "Byx made an empty folder for this " + toolName(a.kind) + " login (" + (a.folder || "its own folder") + "). ") + "Sign in once, in the tool itself, as the account you want for " + a.label + ", and the login stays in that folder. Byx never sees it.")),
+      startsWithText(a.shared) ? h("p", { class: "set-p" }, startsWithText(a.shared)) : null,
       h("ol", { class: "lg-steps" }, ...signInSteps(a.kind, a.label).map((s) => h("li", null, s))),
-      h("div", { class: "prov-btns" }, button("Sign in now", { variant: "primary", onClick: () => signIn(a), disabled: !!waiting })));
+      h("div", { class: "prov-btns" }, button("Sign in now", { variant: "primary", onClick: () => signIn(a), disabled: wait.busy() })));
   }
 
   // One row per account (concept: the account chip, the tool and its login folder in mono, Sign in again); Rename and Remove for the ones added here.
@@ -102,12 +108,12 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     const who = identityText(a), same = sameAsText(a), via = routeText(a);
     return h("div", { class: "li lg-row" + (same ? " lg-row--same" : "") },
       h("div", { class: "li-t" }, name, h("small", null, (via ? via.tool : a.kind === "claude" || !a.kind ? "Claude Code" : toolName(a.kind)) + " · ", h("span", { class: "mono" }, a.folder || "the tool's own folder"), a.source && SOURCE[a.source] ? " · " + SOURCE[a.source] : ""),
-        who ? h("small", { class: "lg-who" + (a.signedIn === false ? " lg-who--off" : "") }, who) : null,
+        who ? h("small", { class: "lg-who" + (notSignedIn(a) ? " lg-who--off" : "") }, who) : null,
         via && via.models ? h("small", { class: "lg-who" }, via.models) : null,
         same ? h("small", { class: "lg-same", role: "status" }, same) : null,
         a.installed === false ? h("small", { class: "lg-who lg-who--off" }, toolName(a.kind) + " is not installed on this computer: install it (its row below), then sign in.") : null),
       h("div", { class: "lg-acts" },
-        via ? null : a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: a.signedIn === false || same ? "primary" : undefined, onClick: () => signIn(a), disabled: !!waiting, title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
+        via ? null : a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: notSignedIn(a) || same ? "primary" : undefined, onClick: () => signIn(a), disabled: wait.busy(), title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
         a.removable ? (edit ? button("Save name", { variant: "primary", onClick: (e) => rename(a, e.currentTarget.closest(".lg-row").querySelector("input").value) }) : button("Rename", { variant: "ghost", onClick: () => { renaming = a.id; draw(); } })) : null,
         a.removable ? armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => remove(a) }) : null));
   }
@@ -146,7 +152,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     const who = identityText(f), via = routeText(f), same = !via && f.sameAs && f.sameAs.length ? "Same login as " + f.sameAs.map((x) => x.label || x.id).join(" and ") + ": adding it gives you that account twice." : "";
     return h("div", { class: "li lg-row" },
       h("div", { class: "li-t" }, nm, h("small", null, (via ? via.tool : toolName(f.kind)) + " · ", h("span", { class: "mono" }, f.folder)),
-        who ? h("small", { class: "lg-who" + (f.signedIn === false ? " lg-who--off" : "") }, who) : null,
+        who ? h("small", { class: "lg-who" + (notSignedIn(f) ? " lg-who--off" : "") }, who) : null,
         via && via.models ? h("small", { class: "lg-who" }, via.models) : null,
         same ? h("small", { class: "lg-same", role: "status" }, same) : null),
       h("div", { class: "lg-acts" }, button("Add", { variant: "primary", onClick: () => adopt(f), disabled: busy, title: "Adds this folder as an account, as it is: nothing in it is changed" })));
@@ -171,7 +177,8 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
       el.append(h("div", { class: "prov-btns" }, button("Add an account", { icon: "plus", variant: "primary", onClick: () => openForm("claude") })));
       if (note) el.append(h("div", { class: "prov-note" + (noteBad ? " prov-note--bad" : ""), role: "status" }, note));
     }
+    reload.closed();
   }
   draw();
-  return { el, update() { load(false); } };
+  return { el, update() { if (!renaming && !form) load(false); } };
 }

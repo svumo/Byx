@@ -92,7 +92,7 @@ function rig(rows, over = {}) {
     write: () => true,
   };
   let clock = 1000; const now = () => clock;
-  const sn = createScreenNeeds({ terms, now });
+  const sn = createScreenNeeds({ terms, now, signedInOf: (x) => x.account === "work" });
   const w = { scr: sn.newState(), norm: null };
   return { t, w, sn, set: (r) => { screen = r; }, tick: (ms = 600) => { clock += ms; t.lastOutAt = over.lastOutAt != null ? over.lastOutAt : clock; sn.scan(w, t); } };
 }
@@ -170,6 +170,16 @@ test("the setup and sign-in cards are Claude Code's own screens and keep its wor
       assert.equal(mine.message, claude.message, cli);
     }
   }
+});
+
+test("the setup card on an account that is already signed in does not say a sign-in follows", () => {
+  const off = startupPrompt(THEME), on = startupPrompt(THEME, { signedIn: true });
+  assert.match(off.message, /then asks you to sign in/);
+  assert.equal(on.id, "setup"); assert.equal(on.title, off.title);
+  assert.equal(on.message, "Open the Terminal tab and pick a text style there. This chat carries on once you have.");
+  const card = (account) => { const r = rig(THEME, { account }); r.tick(); r.tick(); return r.sn.needsOf(r.w, r.t); };
+  assert.equal(card("work").prompt, "setup"); assert.equal(card("work").message, on.message, "through the screen reader: the account holds a login");
+  assert.equal(card("default").message, off.message);
 });
 
 test("a chat stuck on first-run setup gets the setup card, then the login card once a text style is picked", () => {

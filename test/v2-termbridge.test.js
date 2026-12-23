@@ -59,7 +59,7 @@ function rig(over = {}) {
     noteMode: (id, m) => { const t = T.get(id); if (!t || !t.p || t.permissionMode === m) return false; calls.note.push([id, m]); t.permissionMode = m; return true; },      // terminals.js's no-restart record of the mode Claude Code is really in
     create: (c) => { calls.create.push(c); if (over.createThrows) throw over.createThrows; const t = mk("t" + (T.size + 1), { cwd: c.cwd, account: c.account, name: c.name || "n", transcript: null, turns: 0, sid: "new-sid", allowedTools: c.allowedTools, disallowedTools: c.disallowedTools }); T.set(t.id, t); return t; },
     setAccount: (id, a) => { T.get(id).account = a; return true; },
-    resume: (id, opts) => { calls.resume.push([id, T.get(id).account]); calls.resumeOpts.push(opts || null); if (over.resumeThrows) throw over.resumeThrows; const t = T.get(id); t.p = over.resumeExits && calls.resume.length === 1 ? null : { pid: 43 }; if (!t.p) t.exitCode = 1; t.sessionStarted = false; return t; },
+    resume: (id, opts) => { calls.resume.push([id, T.get(id).account]); calls.resumeOpts.push(opts || null); if (over.resumeThrows) throw over.resumeThrows; if (over.resumeOther) return over.resumeOther; const t = T.get(id); t.p = over.resumeExits && calls.resume.length === 1 ? null : { pid: 43 }; if (!t.p) t.exitCode = 1; t.sessionStarted = false; return t; },
     kill: (id) => { calls.kill.push(id); const t = T.get(id); if (over.killStays) return true; t.p = null; t.killed = true; return true; },       // killStays: the process ignores the kill
     remove: (id) => { calls.remove.push(id); for (const s of (T.get(id) || { subs: [] }).subs) { try { s({ type: "gone" }); } catch {} } return T.delete(id); },
     copyTranscript: (id, to) => { calls.copy.push([id, to]); return over.copyFails ? { ok: false, error: "no transcript yet" } : { ok: true, file: "x", sid: SID }; },
@@ -372,6 +372,12 @@ test("create: images are saved before a worktree or a terminal exists; a failure
   assert.equal(e3.code, "failed"); assert.match(e3.error, /could not save the attachments: disk full/);
   assert.deepEqual(r3.calls.remove, ["t2"], "removed, so no ghost terminal"); assert.equal(r3.T.has("t2"), false); assert.deepEqual(imgs(r3), []);
   assert.ok(gits.some((g) => /^worktree remove --force .*wt-b$/.test(g))); assert.ok(gits.includes("branch -D byx/wt-b")); assert.equal(r3.calls.submit.length, 0);
+});
+
+test("resume of an ended sign-in while the account's other sign-in runs is refused in a sentence, not acked as resumed", async () => {
+  const r = rig({ resumeOther: { id: "t9", source: "login", account: "spare", p: { pid: 77 } } }); r.t1.p = null; r.t1.exitCode = 0; r.t1.source = "login"; r.sync();
+  const [e] = await r.ask({ type: "v2_term_resume", id: "t1", rid: 5 }, "v2_term_error");
+  assert.equal(e.error, "A sign-in for this account is already running."); assert.equal(e.code, "busy"); assert.equal(e.id, "t1"); assert.equal(r.t1.p, null, "nothing was started");
 });
 
 test("resume and stop pass through and report the status", async () => {

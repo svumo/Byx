@@ -8,7 +8,7 @@ import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { segmented, picker, ptag, placeBox, trapTab, focusables } from "../components.js";
 import { startableAccounts, accountOrDefault, baseName, projectOf } from "../lib/group.js";
-import { modelKind } from "../lib/accounts.js";
+import { modelKind, accountHint } from "../lib/accounts.js";
 import { listFor, askList, onLists, loadChoice, saveChoice } from "../lib/modelList.js";
 import { openModelMenu } from "./modelMenu.js";
 import { modelsFor, modelLabel, modelStorageKey, termModel, newChatMessage, folderIssue, createStartTracker, contextChips } from "../lib/newChatModels.js";
@@ -106,7 +106,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const fPick = picker({ label: "Project", value: folder, onChange: (v) => { folder = v; },
       options: [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))] });
     const accts = startableAccounts();      // a Copilot or Codex account whose CLI is not installed is not offered
-    const acctOpts = () => (accts.length ? accts : [{ id: account, color: "" }]).map((a) => ({ value: a.id, label: a.id, dot: a.color || null, hint: a.who || "" }));
+    const acctOpts = () => (accts.length ? accts : [{ id: account, color: "" }]).map((a) => ({ value: a.id, label: a.id, dot: a.color || null, hint: accountHint(a) }));
     const aPick = picker({ label: "Account", value: account, disabled: accts.length < 2, options: acctOpts(),
       onChange: (v) => {      // another account can be another kind (Copilot, Codex, a provider): its own models and modes
         const c = remoteC(); if (c) { remoteSave(c.origin, { account: v }); applyWhere(); return; }      // a Server's account: every one of them is a Claude login, so the model list stays; its modes can differ (Auto)

@@ -272,3 +272,61 @@ test("the page asks for its lists again once its account table was read again (a
     W.askList(link, "default"); W.askList({ ...link, origin: "https://s" }, "default"); assert.equal(sent.length, 3, "this computer's only");
   } finally { W.forgetLists(); A.setAccounts([]); }
 });
+
+// An account added in Settings is asked for its list before it is signed in. That failure belongs to the empty folder: once the folder holds a login the list is read at once.
+function signInCase() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-ml-"));
+  const st = { key: "", signedIn: false, runs: 0, fail: true, clock: 1000000, lines: [] };
+  const accounts = { get: (id) => ({ id, kind: "copilot" }), defaultId: () => "work", route: () => null, terminalDir: () => dir, configDir: () => dir, identity: () => ({ signedIn: st.signedIn, who: "", key: st.key }) };
+  const lists = L.createModelLists({ dataDir: dir, home: dir, accounts, now: () => st.clock, find: () => "/x/copilot", version: async () => "1.0.0", log: (s) => st.lines.push(s),
+    run: async () => { st.runs++; if (st.fail) throw new Error("not signed in"); return HELP; } });
+  return { st, lists };
+}
+
+test("a read that failed before the sign-in does not hold back the read after it", async () => {
+  const { st, lists } = signInCase();
+  assert.equal(lists.get("work").source, "builtin"); await lists.settled(); assert.equal(st.runs, 1);
+  lists.get("work"); await lists.settled(); assert.equal(st.runs, 1, "the same empty folder: not tried again for 10 minutes");
+  st.signedIn = true; st.key = "login-1"; st.fail = false;
+  assert.equal(lists.get("work").source, "builtin", "the answer at once is still the built-in list"); await lists.settled();
+  assert.equal(st.runs, 2, "the login changed: read now"); assert.equal(lists.peek("work").source, "tool");
+});
+
+test("a failed read of a signed-in account still waits 10 minutes, and a new login ends the wait", async () => {
+  const { st, lists } = signInCase(); st.signedIn = true; st.key = "login-1";
+  lists.get("work"); await lists.settled(); lists.get("work"); await lists.settled(); assert.equal(st.runs, 1);
+  st.clock += 11 * 60 * 1000; lists.get("work"); await lists.settled(); assert.equal(st.runs, 2, "after 10 minutes");
+  st.key = "login-2"; lists.get("work"); await lists.settled(); assert.equal(st.runs, 3, "another login in the folder");
+});
+
+test("a list that cannot be read is logged for a signed-in account only", async () => {
+  const { st, lists } = signInCase();
+  assert.equal((await lists.refresh("work")).failed, true); assert.deepEqual(st.lines, [], "not signed in yet: nothing to report");
+  st.signedIn = true; st.key = "login-1";
+  await lists.refresh("work"); assert.deepEqual(st.lines, ["model lists: could not read the copilot list of work"]);
+});
+
+test("a chat start reads a list that is not there yet, without asking the tool for its version, and not again while a failed read is held back", async () => {
+  let runs = 0, versions = 0, ok = false;
+  const r = rig({ version: async () => { versions++; return "1.0.0"; }, run: async () => { runs++; if (!ok) throw new Error("offline"); return HELP; } });
+  assert.equal(r.lists.start("copilot"), true); await r.lists.settled();
+  assert.equal(runs, 1); assert.equal(versions, 0, "no second CLI run for a version at a chat start");
+  for (let i = 0; i < 5; i++) { assert.equal(r.lists.start("copilot"), false, "held back after the failure"); await r.lists.settled(); }
+  assert.equal(runs, 1, "five more chat starts read nothing"); assert.equal(r.logs.filter((l) => /could not read/.test(l)).length, 1, "and log nothing more");
+  r.clock.t += 11 * 60 * 1000; ok = true;
+  assert.equal(r.lists.start("copilot"), true, "tried again after the hold-back"); await r.lists.settled();
+  assert.equal(runs, 2); assert.equal(r.lists.peek("copilot").source, "tool");
+  assert.equal(r.lists.start("copilot"), false, "a list that is there is left alone"); await r.lists.settled(); assert.equal(runs, 2);
+});
+
+test("a chat start on a bundled Codex list asks for the full one again, once the hold-back is over", async () => {
+  const out = JSON.stringify({ models: [{ slug: "gpt-6", display_name: "GPT-6", visibility: "list", priority: 1 }] });
+  let online = false, full = 0;
+  const r = rig({ run: async (o) => { if (o.args.includes("--bundled")) return out; full++; if (!online) throw new Error("offline"); return out; } });
+  await r.lists.refresh("codex", null);
+  assert.equal(r.lists.peek("codex").bundled, true); assert.equal(full, 1);
+  assert.equal(r.lists.start("codex"), false, "just read: held back"); await r.lists.settled(); assert.equal(full, 1);
+  r.clock.t += 11 * 60 * 1000; online = true;
+  assert.equal(r.lists.start("codex"), true); await r.lists.settled();
+  assert.equal(full, 2); assert.equal(r.lists.peek("codex").bundled, undefined, "the full list now");
+});

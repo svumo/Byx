@@ -21,7 +21,7 @@ const { imagesDirOf, moveStrayImages } = require("../src/terminals/imagesDir.ts"
 const { createFiles, protectedDirs } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
-const { createClaudeMemory } = require("./claude-memory");
+const { createClaudeMemory, memoryDirOf } = require("./claude-memory");
 const { markInstalled } = require("./account-store");      // GET /api/v2/accounts: a Copilot or Codex account whose CLI is not on this machine is marked, so New chat leaves it out      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
 const { createBypass } = require("./bypass");                                // Byx Desktop's "Allow Bypass perms" switch
 const { createSynced } = require("./synced");                                // Fleet > Synced from devices: the read-only records paired Byx Desktops sent (sync-store.js)
@@ -49,7 +49,11 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const credentialNote = credentials ? (names) => CRED.chatNote(credentials.list(), names) : null;
   const modelLists = LISTS.configure({ file: path.join(dataDir, "model-lists.json"), dataDir, home, providers: customProviders, log, onUpdate: (list) => bcast({ type: "v2_models", ...list }) });
   // a provider added or edited in Settings changes its list at once: open pages are sent it (they ask only once per connection)
-  const offAccounts = ACC.subscribe((next) => { for (const r of next.rows) if (r.kind === "api") bcast({ type: "v2_models", ...modelLists.peek(r.id) }); });
+  // The account table changed (added, renamed or removed in Settings > Accounts, a provider saved) or an account signed in: every open page reads its accounts again, and
+  // gets the same v2_term_list it gets when it asks (a linked Byx Desktop takes that Server's accounts from it), as v2/bypass.js does for its switch.
+  const accountsChanged = () => { bcast({ type: "v2_accounts_changed" }); try { if (bridge) bridge.handleWs({ type: "v2_term_list" }, { reply: bcast }); } catch (e) { log("accounts: could not send the chat list: " + e.message); } };
+  const offAccounts = ACC.subscribe((next) => { for (const r of next.rows) if (r.kind === "api") bcast({ type: "v2_models", ...modelLists.peek(r.id) }); accountsChanged(); });
+  if (terminals && typeof terminals.setSignedIn === "function") terminals.setSignedIn(accountsChanged);
   // "v2_models" (read) and "v2_models_refresh" (changes what is saved: needs write access, src/protocol.ts) answer in one shape; only for accounts a chat may be started on.
   function handleModels(m, reply) {
     if (m.type !== "v2_models" && m.type !== "v2_models_refresh") return false;
@@ -98,7 +102,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const bypassView = createBypass({ bypass, allowed: () => !!terminals && terminals.allowBypass === true, sendJson, needPost, readJson, loginOf, bridge: () => bridge, bcast });
 
   // ---- Claude memory (v2/claude-memory.js): browse and edit the memory store. BYX_MEMORY overrides the folder (default ~/byx-memory, outside the app's own folder).
-  const claudeMemory = createClaudeMemory({ dir: memoryDir || process.env.BYX_MEMORY || path.join(home, "byx-memory"), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
+  const claudeMemory = createClaudeMemory({ dir: memoryDir || memoryDirOf(home), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
   // ---- MCP servers (mcp.js): read-only list from one JSON file. BYX_MCP overrides it (default ~/.byx/mcp.json). Claude Code's own ~/.claude.json is never read.
   const mcpPath = () => mcpFile || process.env.BYX_MCP || (isDesktop(process.env) ? PLAT_DIRS().own.mcp : path.join(home, ".byx", "mcp.json"));
 
@@ -204,11 +208,19 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   // Logins of Claude Code, Copilot and Codex (v2/account-store.js): the folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential.
   if (accountStore) {
     api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools(), os: engineOs }));
+    // What a new account starts with: shared setup on or off, how many items were linked into this account's folder, and what could not be (sentences, no paths).
+    const startOf = (account, who) => {
+      if (!sharedSetup) return {};
+      const shared = { enabled: !!sharedSetup.state().enabled, linked: 0, problems: [] };
+      try { const r = sharedSetup.recheck(who); shared.linked = (r.perAccount || {})[account.id] || 0; shared.problems = [...new Set((r.problems || []).filter((p) => p.account === account.id).map((p) => String(p.error).slice(0, 200)))]; }      // shared-setup.js answers in fixed sentences (the file system's own words go to its log); each one once
+      catch (e) { if (shared.enabled) shared.problems.push("the shared setup could not be linked"); /* the account is added either way */ }
+      return { shared };
+    };
     api.post("/api/v2/logins", async (req, res) => {
       const m = await readJson(req, 8192) || {}, who = loginOf(req);
       try {
-        if (m.op === "add") { const account = accountStore.add(m, who); if (sharedSetup) { try { sharedSetup.recheck(who); } catch { /* the account is added either way */ } } return sendJson(res, 200, { ok: true, account, accounts: accountStore.list() }); }
-        if (m.op === "adopt") { const account = accountStore.adopt(m, who); if (sharedSetup) { try { sharedSetup.recheck(who); } catch { /* the account is added either way */ } } return sendJson(res, 200, { ok: true, account, accounts: accountStore.list(), found: accountStore.found() }); }
+        if (m.op === "add") { const account = accountStore.add(m, who); return sendJson(res, 200, { ok: true, account, ...startOf(account, who), accounts: accountStore.list() }); }
+        if (m.op === "adopt") { const account = accountStore.adopt(m, who); return sendJson(res, 200, { ok: true, account, ...startOf(account, who), accounts: accountStore.list(), found: accountStore.found() }); }
         if (m.op === "rename") { const account = accountStore.rename(m.id, m.label, who); return sendJson(res, 200, { ok: true, account, accounts: accountStore.list() }); }
         if (m.op === "remove") return sendJson(res, 200, { ok: true, ...accountStore.remove(m.id, who), accounts: accountStore.list() });
         return sendJson(res, 400, { ok: false, error: "bad op: must be add, adopt, rename or remove" });
@@ -217,6 +229,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   }
   // Share my setup between accounts (v2/shared-setup.js). The body never carries a path: the server builds every one from the account table and fixed names.
   if (sharedSetup) {
+    const SHARED_CODES = ["bad", "off", "missing", "exists", "failed"];
     api.get("/api/v2/shared", (req, res) => sendJson(res, 200, { ok: true, ...sharedSetup.view() }));
     api.post("/api/v2/shared", async (req, res) => {
       const m = await readJson(req, 40000) || {}, who = loginOf(req);
@@ -225,8 +238,9 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
         if (m.op === "recheck") return sendJson(res, 200, { ok: true, ...sharedSetup.recheck(who) });
         if (m.op === "instructions") return sendJson(res, 200, { ok: true, ...sharedSetup.saveInstructions(m.text, who) });
         if (m.op === "import") return sendJson(res, 200, { ok: true, ...sharedSetup.importInstructions(String(m.account || ""), { overwrite: m.overwrite === true }, who) });
-        return sendJson(res, 400, { ok: false, error: "bad op: must be set, recheck, instructions or import" });
-      } catch (e) { return sendJson(res, e && e.code === "exists" ? 409 : e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not change the shared setup", code: e && e.code }); }
+        if (m.op === "merge") return sendJson(res, 200, { ok: true, ...(await sharedSetup.merge(String(m.account || ""), who)) });      // Project memory: one account's own notes into the memory store
+        return sendJson(res, 400, { ok: false, error: "bad op: must be set, recheck, instructions, import or merge" });
+      } catch (e) { return sendJson(res, e && e.code === "exists" ? 409 : e && e.code === "missing" ? 404 : 400, { ok: false, error: e && SHARED_CODES.includes(e.code) ? e.message : "could not change the shared setup", code: e && SHARED_CODES.includes(e.code) ? e.code : undefined }); }      // only shared-setup.js's own refusals are passed on: a file system error's text has paths in it
     });
   }
   api.get("/api/v2/earlier-chats", async (req, res) => sendJson(res, 200, { ok: true, chats: earlierHistory ? await earlierHistory.list() : [] }));

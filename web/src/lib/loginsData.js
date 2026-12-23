@@ -52,11 +52,15 @@ export function signInBanner(label, kind) {
     text: "This terminal runs " + signInCommand(kind) + " in " + who + "'s own folder. If you have more than one " + toolName(kind) + " login, choose the one for " + who + " in the browser, not one another profile already uses. The login itself stays in that folder and never passes through this app." };
 }
 
-/** Which login an account holds, in words (Settings › Accounts rows, the found folders). a: { kind, signedIn, who, org, route }. */
+/** A Claude folder that needs no Claude login: its own settings bring a key, a key helper, Bedrock or Vertex (ownAccess on the row, GET /api/v2/logins). */
+export const OWN_ACCESS = "Uses its own key or cloud sign-in";
+/** Whether a row is to be shown as not signed in: the folder holds no login and brings no way in of its own. */
+export const notSignedIn = (a) => !!a && a.signedIn === false && !a.ownAccess;
+/** Which login an account holds, in words (Settings › Accounts rows, the found folders). a: { kind, signedIn, who, org, route, ownAccess }. */
 export function identityText(a) {
   if (!a) return "";
   if (a.route) return a.route.keySet ? "API key set in this folder" : "No API key in this folder's settings";      // a routed folder (routeText): a key, never a login, and never the key itself
-  if (a.signedIn === false) return "Not signed in yet";
+  if (a.signedIn === false) return a.ownAccess ? OWN_ACCESS : "Not signed in yet";
   if (a.who) return "Signed in as " + a.who + (a.org ? " (" + a.org + ")" : "");
   if (a.signedIn === true) return a.kind === "codex" ? "Signed in (Codex does not say to whom without opening its token file, so it is not shown)" : "Signed in";
   return "";
@@ -83,7 +87,7 @@ export function sameAsText(a) {
 /**
  * The banner over a sign-in terminal once it has ended, from the account's row in GET /api/v2/logins (null while it is being read).
  * { key, kind, title, text, action } like lib/termData.js termBanners (kind "e" error, "need", "i" done, "n" waiting); action "signin" offers Sign in again (only when the
- * folder really holds no login, or the same login as another account), "start" Start chat, "recheck" Check again.
+ * folder really holds no login, or the same login as another account), "start" Start chat (a button: the page never starts the CLI by itself), "recheck" Check again.
  * failed: the list could not be read or has no row for the account: not known, so it is checked again, never a reason to sign in again.
  */
 export function signInResult(row, label, { failed = false, retrying = false } = {}) {
@@ -94,8 +98,11 @@ export function signInResult(row, label, { failed = false, retrying = false } = 
   const others = (Array.isArray(row.sameAs) ? row.sameAs : []).map((x) => x && (x.label || x.id)).filter(Boolean);
   if (others.length) return { key: "signin", kind: "e", title: "This is the same login as " + others.join(" and ") + ".",
     text: (row.who ? "Both are signed in as " + row.who + ", so they" : "They") + " share one account and its limits. Sign in again and pick a different account for " + who + ".", action: "signin" };
+  // no Claude login, and none needed: said as it is, not as a sign-in that failed (Sign in again stays, as a plain button)
+  if (row.signedIn === false && row.ownAccess) return { key: "signin", kind: "i", title: who + " uses its own key or cloud sign-in.", text: "It needs no Claude sign-in: pick it in New chat.", action: "signin" };
   if (row.signedIn === false) return { key: "signin", kind: "need", title: who + " is not signed in.", text: "The sign-in ended before it finished. Sign in again to try once more.", action: "signin" };
-  // a clean login: the engine turns this chat into a normal chat on the account (src/terminals/index.ts convertLogin; the page asks it with Resume); Start chat if it has not
+  // a clean login: the engine turns this chat into a normal chat on the account when the sign-in ends (src/terminals/index.ts convertLogin). One it did not (signed in later, or
+  // somewhere else) says so and offers Start chat
   return { ...signInReady(who, row.who), action: "start" };
 }
 
@@ -144,4 +151,45 @@ export function signInMessage({ id, kind, label, rid }) {
   return { type: "v2_term_create", signIn: true, account: id, model: termModel(kind, ""), permissionMode: "default", name: ("Sign in: " + String(label || id)).slice(0, 40), project: "~", rid };
 }
 /** Where that chat opens: its Terminal tab. */
+/** "Sign in again" on a chat: an ended sign-in chat runs its sign-in again in the same chat (Resume: src/terminals/index.ts resume), so no second one is made. null: open the
+ *  account's sign-in terminal (signInMessage; the engine opens the one that still runs when there is one). */
+export const signInAgain = (s) => (s && s.source === "login" && !s.live && s.id ? { type: "v2_term_resume", id: s.id } : null);
+/** The id of the account's sign-in chat that is still running, from the chat list (state.v2terms), or "": Sign in again on another chat of the account opens that one. */
+export function liveSignIn(terms, account) {
+  const t = (Array.isArray(terms) ? terms : []).find((x) => x && x.source === "login" && x.live && (x.account || "") === (account || ""));
+  return t && t.id ? String(t.id) : "";
+}
+/** Whether a chat's banner says which login its account holds (an ended sign-in chat, or a chat that began as a sign-in): it is read again when the accounts change. */
+export const followsAccounts = (s) => !!s && ((s.source === "login" && !s.live) || !!s.signedInAt);
+/**
+ * A reload that waits while something is being typed: ask() runs `run` now, or once `open()` is false again (closed() is called on every redraw). One reload for any number
+ * of asks. Settings > Accounts uses it so a change on another page does not rebuild a rename box or the add form under the person's hands.
+ */
+export function deferWhile(open, run) {
+  let waiting = false;
+  return {
+    ask() { if (open()) { waiting = true; return false; } waiting = false; run(); return true; },
+    closed() { if (!waiting || open()) return false; waiting = false; run(); return true; },
+    waiting: () => waiting,
+  };
+}
+export const SIGNIN_WAIT_MS = 20000;
+/** The one sign-in a page waits for: begin(id) -> its rid; take(rid) -> the account id when it is the answer waited for, else ""; no answer in ms: onTimeout(id), and Sign in can be pressed again. */
+export function signInWait({ ms = SIGNIN_WAIT_MS, onTimeout = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now } = {}) {
+  let cur = null, n = 0;
+  const end = () => { if (cur) clearTimer(cur.timer); cur = null; };
+  return {
+    begin(id) { end(); const rid = "signin-" + (++n) + "-" + now(); cur = { id, rid, timer: setTimer(() => { if (cur && cur.rid === rid) { cur = null; onTimeout(id); } }, ms) }; return rid; },
+    take(rid) { if (!cur || cur.rid !== rid) return ""; const id = cur.id; end(); return id; },
+    cancel: end, busy: () => !!cur,
+  };
+}
 export const signInHash = (terminalId) => "#/sessions/" + encodeURIComponent(terminalId) + "?tab=term";
+
+/** One line for a just-added account's card: what it starts with. shared: { enabled, linked, problems } from the add answer (v2/index.js); nothing from an older server. */
+export function startsWithText(shared) {
+  if (!shared) return "";
+  if (!shared.enabled) return "This account starts empty: no instructions, skills or MCP servers yet. To give every account the same ones, turn on Share my setup between accounts in Settings, under Shared setup.";
+  if (shared.problems && shared.problems.length) return "Shared setup is on, but something could not be linked into this account: " + shared.problems[0] + ".";
+  return "Shared setup is on" + (shared.linked ? ": " + shared.linked + (shared.linked === 1 ? " item was" : " items were") + " linked into this account" : ", and nothing needed linking into this account yet") + ". What every account shares is in Settings, under Shared setup.";
+}

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const ACC = require("../server/accounts");
 const { createAccountStore, markInstalled } = require("../v2/account-store");
-const { startServer } = require("./helpers/server");
+const { startServer, wsCollect, waitFor } = require("./helpers/server");
 
 const J = { "content-type": "application/json", "x-byx": "1", "sec-fetch-site": "same-origin" };
 
@@ -116,7 +116,8 @@ test("HTTP: add, rename and remove from the console's own routes; a new chat can
   const add = await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Work" }));
   assert.equal(add.status, 200, JSON.stringify(add.json)); assert.equal(add.json.account.id, "work"); assert.ok(fs.statSync(path.join(s.home, ".claude-work")).isDirectory());
   assert.deepEqual((await s.req("GET", "/api/v2/accounts")).json.accounts.map((a) => a.id), ["default", "work", "copilot", "codex"], "the console's account list has it without a restart");
-  assert.deepEqual(Object.keys((await s.req("GET", "/api/v2/accounts")).json.accounts[1]).sort(), ["color", "default", "id", "kind", "label"], "that list still has no folder");
+  assert.deepEqual(Object.keys((await s.req("GET", "/api/v2/accounts")).json.accounts[1]).sort(), ["color", "default", "id", "kind", "label", "signedIn"], "that list still has no folder");
+  assert.equal((await s.req("GET", "/api/v2/accounts")).json.accounts[1].signedIn, false, "a new Claude account is listed, marked as not signed in");
   const term = await s.req("POST", "/api/terminals/new", J, JSON.stringify({ project: "~", account: "work", name: "t" }));
   assert.notEqual(term.json && term.json.error, "unknown account", "the server accepts a chat on the new account");
   assert.equal((await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "rename", id: "work", label: "Day job" }))).json.account.label, "Day job");
@@ -130,6 +131,50 @@ test("HTTP: add, rename and remove from the console's own routes; a new chat can
   assert.match(await fs.promises.readFile(path.join(s.home, "data", "audit.log"), "utf8").catch(() => ""), /Added the Claude account Work|^$/);
 });
 
+test("HTTP: every open page is told when the account table changes, and gets a fresh chat list", async (t) => {
+  const s = await startServer(t, { prefix: "byx-as-", env: () => ({ BYX_CLAUDE_BIN: process.execPath }) });
+  const a = await wsCollect(s.port), b = await wsCollect(s.port); t.after(() => { a.ws.close(); b.ws.close(); });
+  const told = (c) => c.got.filter((m) => m.type === "v2_accounts_changed").length, lists = (c) => c.got.filter((m) => m.type === "v2_term_list");
+  assert.equal(told(a), 0);
+  assert.equal((await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Work" }))).status, 200);
+  assert.ok(await waitFor(() => told(a) === 1 && told(b) === 1 && lists(a).length && lists(b).length), "both pages hear it");
+  assert.deepEqual(a.got.find((m) => m.type === "v2_accounts_changed"), { type: "v2_accounts_changed" }, "no account data in the message: the page reads the list itself");
+  assert.ok(lists(b).pop().accounts.some((x) => x.name === "work"), "the chat list names the new account");
+  await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "rename", id: "work", label: "Day job" }));
+  await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "remove", id: "work" }));
+  assert.ok(await waitFor(() => told(a) === 3), "a rename and a removal too");
+});
+
+test("HTTP: adding an account says what it starts with (shared setup off, then on); Merge into shared takes an account id only", async (t) => {
+  const s = await startServer(t, { prefix: "byx-as-", env: (home) => ({ BYX_CLAUDE_BIN: process.execPath, BYX_SHARED: path.join(home, "shared") }), setup(home) { fs.mkdirSync(path.join(home, "shared", "skills", "demo"), { recursive: true }); fs.writeFileSync(path.join(home, "shared", "instructions.md"), "be brief\n"); } });
+  const off = await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Work" }));
+  assert.deepEqual(off.json.shared, { enabled: false, linked: 0, problems: [] });
+  const early = await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "set", items: { memory: true } })); assert.equal(early.status, 400); assert.equal(early.json.error, "Turn on shared setup first."); assert.equal(early.json.code, "off");
+  assert.equal((await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "set", enabled: true }))).json.view.items.memory, false, "Project memory stays off when shared setup is turned on");
+  const on = await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Second" }));
+  assert.equal(on.json.shared.enabled, true); assert.deepEqual(on.json.shared.problems, []);
+  if (fs.existsSync(path.join(s.home, ".claude-second", "skills"))) assert.equal(on.json.shared.linked, 2, "its instructions and skills, and no other account's links");
+  assert.equal(fs.existsSync(path.join(s.home, ".claude-second", "projects")), false);
+  const off2 = await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "merge", account: "second" })); assert.equal(off2.status, 400); assert.match(off2.json.error, /Project memory is off/);
+  assert.equal((await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "set", items: { memory: true } }))).json.view.accounts.find((a) => a.id === "second").memory.store, false, "no memory store yet");
+  const none = await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "merge", account: "second" })); assert.equal(none.status, 404); assert.match(none.json.error, /Memory page/);
+  assert.equal((await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "merge", account: "../../etc", folder: "/etc" }))).status, 400);
+  assert.equal(fs.existsSync(path.join(s.home, "byx-memory")), false, "the store is not made from here");
+});
+
+test("list and found: a Claude folder with its own key, key helper, Bedrock or Vertex carries ownAccess: true, and never the key or the helper", (t) => {
+  const { store, home } = mk(t), OWN_KEY = "sk-" + "ant-" + "own-key-0123456789", HELPER = "/opt/keys/print-key.sh";
+  const dir = (name, settings) => { const d = path.join(home, name); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, ".claude.json"), "{}"); if (settings) fs.writeFileSync(path.join(d, "settings.json"), JSON.stringify(settings)); return d; };
+  dir(".claude-key", { env: { ANTHROPIC_API_KEY: OWN_KEY } }); dir(".claude-helper", { apiKeyHelper: HELPER }); dir(".claude-bedrock", { env: { CLAUDE_CODE_USE_BEDROCK: "1" } }); dir(".claude-plain", {}); dir(".claude-none");
+  const found = Object.fromEntries(store.found().map((f) => [f.label, f]));
+  for (const k of ["key", "helper", "bedrock"]) { assert.equal(found[k].ownAccess, true, k); assert.equal(found[k].signedIn, false, k); }
+  assert.ok(!("ownAccess" in found.plain) && !("ownAccess" in found.none), "left out where there is none");
+  const key = store.adopt({ kind: "claude", folder: path.join(home, ".claude-key"), label: "Key" }), plain = store.adopt({ kind: "claude", folder: path.join(home, ".claude-plain"), label: "Plain" });
+  const by = Object.fromEntries(store.list().map((x) => [x.id, x]));
+  assert.equal(by[key.id].ownAccess, true); assert.equal(by[key.id].signedIn, false); assert.ok(!("ownAccess" in by[plain.id]));
+  assert.ok(!("ownAccess" in by.codex) && !("ownAccess" in by.copilot) && !("ownAccess" in by.default), "only a Claude folder that has it");
+  const all = JSON.stringify([store.list(), store.found()]); assert.ok(!all.includes(OWN_KEY) && !all.includes(HELPER) && !all.includes("print-key"), "only yes: no key and no helper text");
+});
 // ---- several logins of one tool: the folders already there, which login each holds, and two profiles on one login
 const oauthFile = (dir, email, acc) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ primaryApiKey: "sk-ant-secret-x", oauthAccount: { accountUuid: acc, emailAddress: email, organizationUuid: "org-" + acc, organizationName: "Org " + acc } })); };
 
@@ -183,6 +228,12 @@ test("list: each account's login (email, organisation, signed in or not), and th
   assert.equal(by.codex.signedIn, false, "no auth.json in the temp home"); assert.ok(!("key" in by[a.id]), "the key that matches logins stays on the server");
   assert.equal(ACC.publicList().find((x) => x.id === a.id).who, "same@example.com", "the account list the console loads carries the email for the chips and menus");
   assert.ok(!("who" in ACC.publicList().find((x) => x.id === c.id)), "and nothing when it is not known");
+  const was = process.env.HOME, wasWin = process.env.USERPROFILE; process.env.HOME = process.env.USERPROFILE = home;      // publicList looks in the person's home folder
+  t.after(() => { for (const [k, v] of [["HOME", was], ["USERPROFILE", wasWin]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  const pub = Object.fromEntries(ACC.publicList().map((x) => [x.id, x]));
+  assert.equal(pub[c.id].signedIn, false, "a Claude account whose folder holds no login says so, and is still listed");
+  assert.ok(!("signedIn" in pub[a.id]) && !("signedIn" in pub.default), "a signed-in one is told by its email");
+  assert.ok(!("signedIn" in pub.codex) && !("signedIn" in pub.copilot), "only Claude accounts are marked");
 });
 
 // New chat's CLI list said "Sign in" for a signed-in Codex: its account never has a `who`, so the account list has to carry the yes that Settings > Accounts already shows.
@@ -197,7 +248,7 @@ test("the account list says signed in for a Codex login (auth.json is there, nev
   t.after(() => { for (const [k, v] of [["HOME", was], ["USERPROFILE", wasWin]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
   assert.equal(pub(cx.id).signedIn, true); assert.equal(pub(cx.id).who, undefined);
   oauthFile(path.join(home, ".claude-" + cl.id), "you@example.com", "y1");
-  assert.ok(!("signedIn" in pub(cl.id)), "an ordinary Claude login is told by its email, as before");
+  assert.equal(pub(cl.id).signedIn, undefined, "an ordinary Claude login is told by its email, as before");
   assert.ok(!JSON.stringify(ACC.publicList()).includes(secret));
 });
 

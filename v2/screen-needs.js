@@ -235,7 +235,7 @@ function questionsOf(w) {
   return out.every((q) => q.question && q.options.length >= 2) ? out : null;
 }
 
-function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 1500, sleep = sleepReal, log = () => {}, onChange = () => {}, configDirOf = () => null }) {      // configDirOf(t): the Claude config folder of the terminal's account (its plans folder is read for a plan approval)
+function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 1500, sleep = sleepReal, log = () => {}, onChange = () => {}, configDirOf = () => null, signedInOf = () => false }) {      // signedInOf(t): the terminal's account already holds a login (the setup card's words)      // configDirOf(t): the Claude config folder of the terminal's account (its plans folder is read for a plan approval)
   const rowsOf = (t) => (t.p && typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null);
   // keys go to the PTY exactly as a person's would, but keep terminals.js's needs flag: the form is still open until the last key
   const ioFor = (t) => ({ rows: () => terms.screenLines(t.id), sleep, write: (k) => terms.write(t.id, k, { keepNeeds: true }) });
@@ -333,7 +333,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     // whose first message is still waiting to be typed (terminals.js waitReady: t.waitingReady), when the question comes after the session started (the Code Mode question).
     // Two reads in a row confirm it and two misses end it, like the dialogs below. Byx never answers these by itself: the card tells the person to use the Terminal tab, except the trust question, which has two buttons that answer it on a click (bridge/ops.ts).
     const starting = !!rows && ((t.status === "starting" && !t.sessionStarted) || !!t.waitingReady);
-    const sp0 = starting ? startupPrompt(rows, { quietMs: now() - (t.lastOutAt || now()), started: !!t.sessionStarted, cli: w.cli }) : null;
+    const sp0 = starting ? startupPrompt(rows, { quietMs: now() - (t.lastOutAt || now()), started: !!t.sessionStarted, cli: w.cli, signedIn: signedInOf(t) === true }) : null;
     const sp = sp0 && (!t.sessionStarted || sp0.id === "menu" || sp0.id === "waiting") ? sp0 : null;      // after SessionStart only a live menu or prompt, not words left on the screen
     if (sp) { if (s.stCand === sp.id) s.stSeen++; else { s.stCand = sp.id; s.stSeen = 1; } s.stMiss = 0; if (s.stSeen >= 2) { if (!s.st || s.st.id !== sp.id) s.stAt = now(); s.st = sp; } else if (s.st) s.st = sp; }
     else { s.stCand = ""; s.stSeen = 0; if (s.st && (++s.stMiss >= 2 || !starting)) { s.st = null; s.stMiss = 0; } }

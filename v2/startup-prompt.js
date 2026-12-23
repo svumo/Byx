@@ -4,7 +4,8 @@
 // chat just sat on "starting". This reads the screen rows of a terminal that has not started its session yet and says what it is stuck on, in words
 // for the person. Byx never answers these for them: trusting a folder in particular is theirs to decide (the chat card's two buttons answer it only on a click).
 //
-//   startupPrompt(rows, { quietMs, started, cli }) -> { id, title, message, screen: [row, ...] } | null
+//   startupPrompt(rows, { quietMs, started, cli, signedIn }) -> { id, title, message, screen: [row, ...] } | null
+//   (signedIn: the account's folder already holds a login, a chat that began as a sign-in say: the setup card then does not say a sign-in follows)
 //   (cli: "claude" (the default), "copilot" or "codex": the CLI the card names. The setup and sign-in cards are Claude Code's own screens and keep its name)
 //   (started: the session has started, so the first-run setup and sign-in screens are not looked for: words like "Select login method" on the screen
 //   then are Claude's own output, a diff or this file, and must not hide a live menu below them)
@@ -38,7 +39,7 @@ function excerpt(rows, n = 8) {
 // How a card names the CLI that is running; the trust sentence keeps the short "Claude".
 const NAMES = { claude: "Claude Code", copilot: "Copilot", codex: "Codex" };
 
-const kindsFor = (name) => ({
+const kindsFor = (name, signedIn = false) => ({
   trust: {
     title: name + " is asking whether you trust this folder",
     // The card's Trust / No, exit buttons were checked against Claude Code's dialog only; the other CLIs are pointed at the Terminal tab.
@@ -50,7 +51,8 @@ const kindsFor = (name) => ({
   // with no footer, so neither the menu nor the waiting rule below sees it. The sign-in screen comes right after it.
   setup: {
     title: "Claude Code needs its first-time setup",
-    message: "Open the Terminal tab and pick a text style there. Claude Code then asks you to sign in; finish that in the Terminal tab too and this chat carries on.",
+    message: signedIn ? "Open the Terminal tab and pick a text style there. This chat carries on once you have."
+      : "Open the Terminal tab and pick a text style there. Claude Code then asks you to sign in; finish that in the Terminal tab too and this chat carries on.",
   },
   // Claude Code's own sign-in screens during first-run setup ("Select login method", then the sign-in link and "Paste code here").
   login: {
@@ -72,11 +74,11 @@ const kindsFor = (name) => ({
 });
 const KINDS = kindsFor(NAMES.claude);
 
-function startupPrompt(rows, { quietMs = 0, started = false, cli = "claude" } = {}) {
+function startupPrompt(rows, { quietMs = 0, started = false, cli = "claude", signedIn = false } = {}) {
   if (!Array.isArray(rows) || !rows.length) return null;
   const flat = squash(rows);
   if (!flat) return null;
-  const kinds = kindsFor(NAMES[cli] || NAMES.claude);      // a Claude chat's watcher says cli: null
+  const kinds = kindsFor(NAMES[cli] || NAMES.claude, signedIn === true);      // a Claude chat's watcher says cli: null
   const hit = (id) => ({ id, ...kinds[id], screen: excerpt(rows) });
   // The folder-trust dialog ("Do you trust the files in this folder?" / "Is this a project you created or one you trust?"). Spaces are cursor moves, so compared without them.
   if (/doyoutrustthe|trustthefilesin|trustthisfolder|projectyoucreatedoroneyoutrust|quicksafetycheck/.test(flat)) return hit("trust");

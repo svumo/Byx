@@ -70,7 +70,7 @@ test("tmux: two terminals survive a restart of Byx (killed outright) and are re-
   assert.equal(before.length, 2, "two agents run"); assert.equal(s.kids().length, 2, "with one child each");
 
   // the next Byx: re-attaches both, with the same pids and conversations, and a working screen
-  const T = s.open();
+  const reads = [], T = s.open({ refreshModels: (a) => reads.push(a) });
   for (const k of ["a", "b"]) {
     const [id, pid, sid] = first[k], r = await until(() => T._T.get(id).p && T._T.get(id), 15000, id + " re-attached");
     assert.equal(r.pid, pid, id + ": the same agent pid"); assert.equal(r.sid, sid, id + ": the same conversation");
@@ -79,6 +79,8 @@ test("tmux: two terminals survive a restart of Byx (killed outright) and are re-
   }
   assert.deepEqual(s.agents().sort((x, y) => x - y), before, "no third agent was started, and none restarted");
   assert.equal(s.kids().length, 2);
+  // the session starts read again from the events files are old news, not a chat start: no account's model list is read for them
+  assert.deepEqual(reads, [], "a re-attach reads no model list");
   // typing still reaches the agent through the new client
   await T.typeLine(first.a[0], "hello there");
   await until(() => /you said: hello there/.test(T._T.get(first.a[0]).buf), 10000, "the echo");

@@ -70,7 +70,8 @@ test("Codex and Copilot logins: built in on their own folders; more of them can 
   assert.equal(ACC.kindOf("cx2"), "codex"); assert.equal(ACC.isCodex("cx2"), true); assert.equal(ACC.label("cx2"), "Codex two"); assert.equal(ACC.label("cp2"), "cp2");
   assert.equal(ACC.terminalDir("cx2", HOME, {}), path.resolve(path.join(HOME, "cx2"))); assert.equal(ACC.terminalDir("cp2", HOME, {}), path.resolve(path.join(HOME, "cp2")));
   assert.deepEqual(ACC.parseFile(JSON.stringify({ accounts: [{ id: "c3", kind: "codex", label: "C3", configDir: "/c3" }, { id: "nodir", kind: "codex" }, { id: "k", kind: "gemini", configDir: "/k" }] })), [{ id: "c3", kind: "codex", label: "C3", dir: "/c3" }]);
-  for (const r of ACC.publicList()) assert.deepEqual(Object.keys(r).sort(), ["color", "default", "id", "kind", "label"]);
+  for (const r of ACC.publicList()) assert.deepEqual(Object.keys(r).sort(), ["color", "default", "id", "kind", "label", ...(r.kind === "claude" ? ["signedIn"] : [])]);      // signedIn: false, a Claude folder with no login in it (the temp home)
+  for (const r of ACC.publicList()) if (r.kind === "claude") assert.equal(r.signedIn, false, r.id);
   assert.equal(JSON.stringify(ACC.publicList()).includes("cx2\\"), false, "no folder leaks");
   ACC.setExtra([{ id: "cx2", kind: "api", terminal: {} }]); assert.equal(ACC.get("cx2").kind, "codex", "a provider cannot take a listed id"); ACC.setExtra([]);
   assert.equal(ACC.isTaken("codex"), true);
@@ -93,7 +94,8 @@ test("config folders: 'default' leaves claude on its own folder; a listed accoun
 
 test("publicList: id, kind, label, colour and default only (nothing about folders); sentence words a list for validation messages", (t) => {
   withTable(t, "work:Work:" + path.join(HOME, "w"));
-  for (const r of ACC.publicList()) assert.deepEqual(Object.keys(r).sort(), ["color", "default", "id", "kind", "label"]);
+  for (const r of ACC.publicList()) assert.deepEqual(Object.keys(r).sort(), ["color", "default", "id", "kind", "label", ...(r.kind === "claude" ? ["signedIn"] : [])]);      // signedIn: false, a Claude folder with no login in it (the temp home)
+  for (const r of ACC.publicList()) if (r.kind === "claude") assert.equal(r.signedIn, false, r.id);
   assert.equal(JSON.stringify(ACC.publicList()).includes(HOME.replace(/\\/g, "\\\\")), false, "no folder text leaks");
   assert.deepEqual(ACC.publicList().map((r) => r.id), ["default", "work", "copilot", "codex"]);
   assert.equal(ACC.sentence(["a"]), "a"); assert.equal(ACC.sentence(["a", "b"]), "a or b"); assert.equal(ACC.sentence(["a", "b", "c"]), "a, b or c"); assert.equal(ACC.sentence([]), "");
@@ -176,7 +178,7 @@ test("web boot: 401, 5xx, bad JSON and an empty answer all fall back; the retry 
 test("web boot: with no saved list the built-in one is the server's default row; broken or unavailable storage is survived", async () => {
   const W = await webAccounts();
   ACC.configure("");
-  assert.deepEqual(W.BUILTIN, ACC.publicList().filter((r) => r.kind === "claude"), "the built-in copy has not drifted from accounts.js");
+  assert.deepEqual(W.BUILTIN, ACC.publicList().filter((r) => r.kind === "claude").map(({ signedIn, ...r }) => r), "the built-in copy has not drifted from accounts.js");
   for (const id of ["default", "copilot", "work", "x1", "Zed_9"]) assert.equal(W.colorFor(id), ACC.colorFor(id), "the server and the web client hash the same way: " + id);
   const down = async () => { throw new Error("down"); };
   for (const storage of [memStore("{not json"), memStore("[]"), memStore(JSON.stringify([{ nope: 1 }])), { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } }, null]) {
@@ -185,4 +187,15 @@ test("web boot: with no saved list the built-in one is the server's default row;
   }
   const w = await W.loadAccounts({ fetchFn: async (u, o) => okFetch(LIST, [])(u, o), storage: { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } } });
   assert.equal(w.source, "server", "a storage that throws on write does not fail the load");
+});
+
+test("publicList: a Claude folder that works without a Claude login (a key helper, a key, Bedrock in its settings.json) is not sent as not signed in, and its key never leaves", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "acc-own-")), secret = ["never", "sent", "anywhere"].join("-");
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); require("../src/accounts/detect.ts")._forget(); });
+  const dir = (name, settings) => { const d = path.join(root, name); fs.mkdirSync(d, { recursive: true }); if (settings) fs.writeFileSync(path.join(d, "settings.json"), JSON.stringify(settings)); return d; };
+  withTable(t, ["helper:Helper:" + dir("helper", { apiKeyHelper: secret }), "key:Key:" + dir("key", { env: { ANTHROPIC_API_KEY: secret } }), "bed:Bedrock:" + dir("bed", { env: { CLAUDE_CODE_USE_BEDROCK: "1" } }), "bare:Bare:" + dir("bare", { model: "opus" }), "none:None:" + dir("none")].join(","));
+  const rows = Object.fromEntries(ACC.publicList().map((r) => [r.id, r]));
+  for (const id of ["helper", "key", "bed"]) assert.equal("signedIn" in rows[id], false, id + ": not marked as not signed in");
+  assert.equal(rows.bare.signedIn, false); assert.equal(rows.none.signedIn, false, "a folder with no way in still says so");
+  assert.equal(JSON.stringify(ACC.publicList()).includes(secret), false);
 });
