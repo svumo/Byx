@@ -48,7 +48,7 @@ const DENY_EXACT = new Set([
   "appdata", "application data", "local settings", "user data", "chrome-profiles", "chrome-profile", ".mozilla", "brave-browser", "bravesoftware",
   "login data", "login data-journal", "cookies", "cookies-journal", "cookies.sqlite", "web data", "local state", "key4.db", "key3.db", "logins.json", "ntuser.dat",
   "keychains",
-  ".byx", "audit.jsonl", "audit.jsonl.tmp", "push-vapid.json", "push-subs.json", "custom-providers.json", "session-accounts.json", "passkeys.json", "byx-totp", ".byx-totp", "auth.json",
+  ".byx", "audit.jsonl", "audit.jsonl.tmp", "push-vapid.json", "push-subs.json", "custom-providers.json", "flow-keys.json", "session-accounts.json", "passkeys.json", "byx-totp", ".byx-totp", "auth.json",
 ]);
 const DENY_RE = [
   /^\.env(\..*)?$/, /\.(pem|key|pfx|p12|p8|ppk|keystore|jks|kdbx?|gpg|asc|pgp|tfstate|tfvars|keychain|keychain-db)$/, /^id_(rsa|dsa|ecdsa|ed25519)/, /_(rsa|dsa|ecdsa|ed25519)(\.|$)/, /^credentials/, /^\.byx-/, /^\.claude/, /^secrets?(\.|$)/, /\.secrets?$/,

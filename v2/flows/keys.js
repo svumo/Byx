@@ -1,0 +1,78 @@
+"use strict";
+// Claude API keys for Workflows only, kept in <data>/flow-keys.json (owner-only, written atomically) or as a Library > Credentials reference read at each use.
+// They never enter the account table, so a normal chat cannot pick one, and no answer carries a value: only id, label and set or unset.
+// This is the one file of Byx that names api.anthropic.com. The only call is Test (Anthropic's model list), and it runs only when the person presses it.
+const fs = require("fs");
+const { writeSecretFile } = require("../../server/secure-file");
+const MASK = require("../../server/credential-mask");
+const NET = require("../../server/netguard");
+const CRED = require("../../server/credentials");
+const { pinnedFetch } = require("../custom-providers");
+const { newId } = require("./store");
+const { isPlanToken, PLAN_TOKEN } = require("./plan-token");
+
+const HOST = "api.anthropic.com";
+const KEY = /^[\x21-\x7e]{8,400}$/;
+const bad = (m) => Object.assign(new Error(m), { code: "bad_request" });
+
+function createKeys({ file, credentials = null, resolve = CRED.resolveOne, fetchFn = pinnedFetch, lookup = undefined, env = process.env, log = () => {} }) {
+  const rows = () => {
+    try { const j = JSON.parse(fs.readFileSync(file, "utf8")); return Array.isArray(j.keys) ? j.keys : []; }
+    catch (e) { if (e.code !== "ENOENT") log("flows: could not read the key file"); return []; }
+  };
+  const save = (list) => writeSecretFile(file, JSON.stringify({ keys: list }, null, 1));
+  const view = (r) => ({ id: r.id, label: r.label, set: !!(r.key || r.credential), source: r.credential ? "credential" : "pasted", ...(r.credential ? { credential: r.credential } : {}) });
+
+  /** The value of one key, read now and masked from now on. -> { ok, key } or { ok: false, why } (why never holds a value). */
+  function value(id) {
+    const r = rows().find((x) => x.id === id);
+    if (!r) return { ok: false, why: "That workflow key is not there any more." };
+    let key = r.key || "";
+    if (r.credential) {
+      const entry = credentials && credentials.get(r.credential);
+      if (!entry) return { ok: false, why: "The credential " + r.credential + " is not in the Library." };
+      const got = resolve(entry, { env });
+      if (!got.ok) return { ok: false, why: "The credential " + r.credential + " could not be read: " + got.why + "." };
+      key = got.value.trim();
+    }
+    if (isPlanToken(key)) return { ok: false, why: PLAN_TOKEN };
+    if (!KEY.test(key)) return { ok: false, why: "That value does not look like an API key." };
+    MASK.add("flow-key-" + r.id, key);
+    return { ok: true, key };
+  }
+
+  return {
+    list: () => rows().map(view),
+    has: (id) => rows().some((x) => x.id === id),
+    value,
+    add({ label, key, credential }) {
+      const list = rows(); if (list.length >= 10) throw bad("that is as many keys as Byx keeps (10)");
+      const row = { id: newId("k"), label: String(label || "").trim().slice(0, 40) || "API key" };
+      if (credential) {
+        if (!credentials || !credentials.get(String(credential))) throw bad("no credential with that name in the Library");
+        row.credential = String(credential);
+      } else {
+        const v = String(key || "").trim();
+        if (isPlanToken(v)) throw bad(PLAN_TOKEN);
+        if (!KEY.test(v)) throw bad("paste an API key");
+        MASK.add("flow-key-" + row.id, v);
+        row.key = v;
+      }
+      save([...list, row]);
+      return view(row);
+    },
+    remove(id) { const list = rows(), next = list.filter((x) => x.id !== id); if (next.length === list.length) throw bad("no such key"); save(next); },
+    /** Ask Anthropic's model list with the key. It shows the key is accepted, not that there is credit left. Never throws. */
+    async test(id) {
+      const v = value(id); if (!v.ok) return { ok: false, error: v.why };
+      try {
+        const net = await NET.inspectHost(HOST, { lookup }); if (net.reason) return { ok: false, error: "Could not reach Anthropic: " + net.reason + "." };
+        const r = await fetchFn("https://" + HOST + "/v1/models", { headers: { Accept: "application/json", "User-Agent": "byx-console", "x-api-key": v.key, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(12000), pin: net.addresses });
+        if (r.status === 401 || r.status === 403) return { ok: false, error: "Anthropic did not accept that key." };
+        return r.ok ? { ok: true } : { ok: false, error: "Anthropic answered " + r.status + "." };
+      } catch { return { ok: false, error: "Could not reach Anthropic." }; }
+    },
+  };
+}
+
+module.exports = { createKeys };

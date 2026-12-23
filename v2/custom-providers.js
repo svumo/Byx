@@ -8,6 +8,7 @@
 // error. Services that only speak the OpenAI protocol cannot be used directly (Claude Code cannot talk to them). There is deliberately no preset for a proxy on this machine.
 // A provider never sees another account's login: it is its own account, and a chat started on it stays on it.
 const fs = require("fs"), path = require("path"), https = require("https"), http = require("http");
+const { isPlanToken, PLAN_TOKEN } = require("./flows/plan-token");
 const ACC = require("../server/accounts");
 const { writeSecretFile } = require("../server/secure-file");
 const NET = require("../server/netguard");      // SG-10: the same forbidden-address list the live browser uses (SG-7)
@@ -67,6 +68,7 @@ function clean(input, old, lenient = false, accounts = ACC) {      // lenient (T
     if ([baseUrl, modelsUrl].filter(Boolean).some((u) => !was.has(hostOf(u)))) throw bad("the address changed to another host: paste the key again, so a saved key is only ever sent where you typed it");
   }
   const key = sent || (old && old.key) || "";
+  if (isPlanToken(key)) throw bad(PLAN_TOKEN);
   if (!KEY.test(key)) throw bad(sent ? "that key has characters or a length a key does not" : "paste the provider's API key");
   return { id, label, preset, baseUrl, modelsUrl, models, modelList: list, color: old ? old.color : null, key };
 }
