@@ -9,7 +9,7 @@ const { expect } = require("./differences");
 
 const textOf = (items) => JSON.stringify(items || []);
 
-test("parity: start, send, permission card (allow for the session, then deny), Stop, Resume, Stop all", { timeout: 170000 }, async (t) => {
+test("parity: start, send, permission card (allow, then deny), Stop, Resume, Stop all", { timeout: 170000 }, async (t) => {
   const s = await P.boot(t, { prefix: "byx-par-life-" });
   const c = await P.console(s); t.after(() => c.close());
 
@@ -47,13 +47,14 @@ test("parity: start, send, permission card (allow for the session, then deny), S
   await c.next((m) => m.id === id && ((m.type === "v2_term_items" && textOf(m.upserts).includes("you said: hello parity")) || (m.type === "v2_term_snapshot" && textOf(m.items).includes("you said: hello parity"))), 15000, "the answer as a transcript item", from);
   await P.termWhere(s, id, (x) => x.status === "idle" && x.turns >= 1, 10000, "idle after the turn");
 
-  // a permission card, held by the PermissionRequest hook: Yes / Yes for this session / No
-  for (const [choice, said] of [["allow_task", "permission: allow (session)"], ["deny", "permission: deny"]]) {
+  // a permission card, held by the PermissionRequest hook. This agent draws no dialog, so there is no "for this session" (v2/screen-needs.js hookList), and asking for it is refused
+  for (const [choice, said] of [["allow_once", "permission: allow"], ["deny", "permission: deny"]]) {
     const at = c.got.length;
     assert.equal((await c.ask({ type: "v2_term_send", id, text: "perm" }, "v2_term_ack")).type, "v2_term_ack");
     const st = await c.next((m) => m.type === "v2_term_state" && m.id === id && m.status === "needs_you", 20000, "the permission card", at);
-    assert.equal(st.needs.kind, "permission"); assert.deepEqual(st.needs.choices, ["allow_once", "allow_task", "deny"]);
+    assert.equal(st.needs.kind, "permission"); assert.deepEqual(st.needs.choices, ["allow_once", "deny"]);
     assert.match(String(st.needs.question || st.needs.message), /npm test/);
+    assert.equal((await c.ask({ type: "v2_term_answer", id, choice: "allow_task" }, "v2_term_ack")).code, "not_offered");
     const ans = await c.ask({ type: "v2_term_answer", id, choice }, "v2_term_ack");
     assert.equal(ans.type, "v2_term_ack", JSON.stringify(ans)); assert.equal(ans.op, "answer");
     await P.until(() => tw.out.includes(said), 15000, "the agent to get '" + said + "'");
