@@ -400,3 +400,25 @@ test("two store objects on one folder share one write queue", async (t) => {
   const out = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => (i % 2 ? a : b).save(HUB, "n" + i + ".md", note("N" + i, "d"))));
   assert.ok(out.every((r) => r.committed), "no git index.lock collision"); assert.equal(g(dir, "status", "--porcelain"), "");
 });
+
+test("commitWritten: a note deleted outside Byx is committed too, and a hub with a merge conflict is skipped and said once, not on every call", async (t) => {
+  const dir = seed(t), logs = [], s = store(dir, { log: (l) => logs.push(l) }), G = (...a) => g(dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a);
+  // a chat deleted one note and a person edited another by hand
+  fs.unlinkSync(path.join(dir, HUB, "ship-flow.md")); fs.appendFileSync(path.join(dir, HUB, "usage-guard.md"), "by hand\n");
+  assert.equal(await s.commitWritten([HUB]), 2);
+  assert.equal(g(dir, "log", "-1", "--pretty=%s"), "memory: notes changed outside Byx");
+  assert.deepEqual(g(dir, "show", "--name-status", "--pretty=", "HEAD").split("\n").sort(), ["D\t" + HUB + "/ship-flow.md", "M\t" + HUB + "/usage-guard.md"]);
+  assert.equal(g(dir, "status", "--porcelain"), "", "nothing stays dirty");
+  // a merge conflict in one hub (a stash put back onto a changed note): that hub is left, the other is committed
+  const one = path.join(dir, "named-hub", "one.md");
+  fs.writeFileSync(one, "mine\n"); G("stash", "-q"); fs.writeFileSync(one, "theirs\n"); G("commit", "-q", "-am", "theirs");
+  try { G("stash", "pop"); } catch { /* the conflict is the point */ }
+  assert.match(g(dir, "status", "--porcelain"), /^UU named-hub\/one\.md/m);
+  fs.writeFileSync(path.join(dir, "named-hub", "two.md"), "new in the conflicted hub\n"); fs.writeFileSync(path.join(dir, HUB, "new.md"), "new\n");
+  const count = () => g(dir, "rev-list", "--count", "HEAD"), before = count();
+  assert.equal(await s.commitWritten([HUB, "named-hub"]), 1); assert.equal(Number(count()), Number(before) + 1);
+  assert.deepEqual(g(dir, "show", "--name-only", "--pretty=", "HEAD").split("\n"), [HUB + "/new.md"]);
+  assert.equal(await s.commitWritten([HUB, "named-hub"]), 0); assert.equal(await store(dir, { log: (l) => logs.push(l) }).commitWritten(["named-hub"]), 0);
+  assert.equal(Number(count()), Number(before) + 1);
+  assert.deepEqual(logs, ["claude-memory: named-hub has a merge conflict, so its notes changed outside Byx are not committed until it is settled"], "one line for the hub, and no failed commit");
+});

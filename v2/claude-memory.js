@@ -84,6 +84,8 @@ function frontMatter(text) {
 const indexLine = (file, text) => { const f = frontMatter(text), base = file.replace(/\.md$/, ""); return "- [" + (f.name || base) + "](" + file + ")" + (f.description ? " - " + f.description : ""); };
 const dropIndexLines = (text, file) => String(text).split("\n").filter((l) => !l.includes("](" + file + ")")).join("\n");
 
+const UNMERGED = /^(DD|AU|UD|UA|DU|AA|UU)$/;      // git status: a path with a merge conflict
+const SAID = new Set();                           // commitWritten: what was logged once in this process (store folder + hub)
 function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.now, pathKey = PLAT.pathKey }) {
   const root = path.resolve(dir), queueKey = pathKey(root);
   const gitBase = ["-C", root, "-c", "user.name=claude-memory", "-c", "user.email=claude-memory@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
@@ -302,19 +304,26 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
     if (paths.length && stat(path.join(root, ".git"))) r.committed = await commit(paths, "memory: merge " + n + (n === 1 ? " note" : " notes") + " into " + hub + " from " + tag + (who ? " by " + one(who, 60) : ""));
     return r;
   });
-  // Notes Claude wrote itself, through an account's memory folder that is a link to a hub: the new or changed notes of these hubs, in one commit. Only where the
-  // store is a git repo of its own, only .md notes directly inside those hubs, and at most 200 a time (the rest go with the next call). -> how many were committed
+  // Notes changed outside Byx: by a chat, through an account's memory folder that is a link to a hub, or by hand in the store. The new, changed and deleted notes
+  // of these hubs, in one commit. Only where the store is a git repo of its own, only .md notes directly inside those hubs, and at most 200 a time (the rest go with
+  // the next call). A hub with a merge conflict in it (an unmerged path) is left for the person to settle, and so is the whole store while a merge is under way
+  // (git commits no part of one): said in the log once, not on every call. -> how many were committed
   const commitWritten = (hubIds) => locked(async () => {
     if (!git || !stat(path.join(root, ".git"))) return 0;
-    const want = new Set((hubIds || []).filter((h) => HUB.test(String(h)))), s = await runGit(["status", "--porcelain", "-z", "-uall"]), paths = [];
+    const want = new Set((hubIds || []).filter((h) => HUB.test(String(h)))), s = await runGit(["status", "--porcelain", "-z", "-uall"]), paths = [], stuck = new Set();
     if (!s.ok || !want.size) return 0;
     const parts = s.out.split("\0");
     for (let i = 0; i < parts.length; i++) {
       const xy = parts[i].slice(0, 2), p = parts[i].slice(3), cut = p.indexOf("/");
       if (/[RC]/.test(xy)) { i++; continue; }                                             // a staged rename carries a second path: not ours to commit
-      if (!xy.includes("D") && cut > 0 && want.has(p.slice(0, cut)) && FILE.test(p.slice(cut + 1))) paths.push(p);
+      if (UNMERGED.test(xy)) { stuck.add(cut > 0 ? p.slice(0, cut) : ""); continue; }
+      if (cut > 0 && want.has(p.slice(0, cut)) && FILE.test(p.slice(cut + 1))) paths.push(p);
     }
-    return paths.length && (await commit(paths.slice(0, 200), "memory: notes written by chats")) ? Math.min(paths.length, 200) : 0;
+    const sayOnce = (key, text) => { if (SAID.has(queueKey + "\n" + key)) return; SAID.add(queueKey + "\n" + key); log(text); };
+    if (stuck.size && stat(path.join(root, ".git", "MERGE_HEAD"))) { sayOnce("", "claude-memory: the memory store is in the middle of a merge, so notes changed outside Byx are not committed until it is finished"); return 0; }
+    for (const h of stuck) if (want.has(h)) sayOnce(h, "claude-memory: " + h + " has a merge conflict, so its notes changed outside Byx are not committed until it is settled");
+    const mine = paths.filter((p) => !stuck.has(p.slice(0, p.indexOf("/")))).slice(0, 200);
+    return mine.length && (await commit(mine, "memory: notes changed outside Byx")) ? mine.length : 0;
   });
 
   return { available, hubs, notes, read, search, head, save, remove, history, at, restore, create, ensureHub, adopt, commitWritten, root, titleOf, queueKey };

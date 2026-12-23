@@ -295,7 +295,7 @@ test("turning Project memory off removes only the links it made; the notes stay 
     r.s.set(memOnSet);
     assert.equal(r.s.view().accounts[1].memory.shared, 2, "a link of your own to the store counts as shared while it is on");
     const saved = () => JSON.parse(fs.readFileSync(path.join(r.root, "data", "shared-setup.json"), "utf8")).memoryLinks;
-    assert.deepEqual(saved(), { a: [SLUG], b: [SLUG] }, "the links Byx made are written down, and only those");
+    assert.deepEqual(saved(), { a: { [SLUG]: path.join(r.mem, SLUG) }, b: { [SLUG]: path.join(r.mem, SLUG) } }, "the links Byx made are written down with their text, and only those");
     const out = r.s.set({ items: { memory: false } });
     assert.equal(out.memoryRemoved, 2); assert.equal(out.removed, 2); assert.deepEqual(out.problems, []);
     assert.equal(fs.existsSync(memOf(r, 0)), false); assert.equal(fs.existsSync(memOf(r, 1)), false);
@@ -369,6 +369,64 @@ test("a memory folder with no notes, only other files, is not counted as own not
   } finally { r.rm(); }
 });
 
+test("a written-down memory link is never forgotten while it is on disk: the store moved, an account gone, a link changed since, and a list from an older Byx", { skip: !canLink && "this PC does not allow links" }, () => {
+  const file = (r) => path.join(r.root, "data", "shared-setup.json"), saved = (r) => JSON.parse(fs.readFileSync(file(r), "utf8")).memoryLinks;
+  // the store moved (BYX_MEMORY points elsewhere after a restart): the link is still the one Byx wrote, and is removed
+  let r = rig(); try {
+    hubNote(r); project(r, 0); r.s.set(memOnSet); assert.ok(isLinkTo(memOf(r, 0), path.join(r.mem, SLUG)));
+    const moved = rig({ file: file(r), dir: r.shared, accounts: () => r.accounts, memoryDir: path.join(r.root, "mem2") }); try {
+      fs.mkdirSync(path.join(r.root, "mem2"));
+      const out = moved.s.set({ items: { memory: false } });
+      assert.equal(out.memoryRemoved, 1); assert.deepEqual(out.problems, []); assert.throws(() => fs.lstatSync(memOf(r, 0))); assert.deepEqual(saved(r), {});
+    } finally { moved.rm(); }
+  } finally { r.rm(); }
+  // a list from an older Byx (slugs only) while the store is elsewhere: not removed, said, and still written down; pointing back removes it
+  r = rig(); try {
+    hubNote(r); project(r, 0); r.s.set(memOnSet);
+    const j = JSON.parse(fs.readFileSync(file(r), "utf8")); j.memoryLinks = { a: [SLUG] }; fs.writeFileSync(file(r), JSON.stringify(j));
+    const moved = rig({ file: file(r), dir: r.shared, accounts: () => r.accounts, memoryDir: path.join(r.root, "mem2") }); try {
+      fs.mkdirSync(path.join(r.root, "mem2"));
+      const out = moved.s.set({ items: { memory: false } });
+      assert.equal(out.memoryRemoved, 0);
+      assert.deepEqual(out.problems, [{ account: "a", item: "memory", error: "the memory link of myapp could not be removed: it points somewhere else now" }]);
+      assert.ok(fs.lstatSync(memOf(r, 0)).isSymbolicLink(), "still on disk"); assert.deepEqual(Object.keys(saved(r).a), [SLUG], "and still written down");
+    } finally { moved.rm(); }
+    j.memoryLinks = { a: [SLUG] }; fs.writeFileSync(file(r), JSON.stringify(j));
+    const back = r.again(); back.set({ items: { memory: true } });
+    assert.deepEqual(saved(r), { a: { [SLUG]: path.join(r.mem, SLUG) } }, "turning it on finds the link it wrote down and keeps it written down");
+    assert.equal(back.set({ items: { memory: false } }).memoryRemoved, 1); assert.throws(() => fs.lstatSync(memOf(r, 0))); assert.deepEqual(saved(r), {});
+  } finally { r.rm(); }
+  // the account is not in the table at that moment, and a link pointed somewhere else since: both kept, both said, without a path
+  r = rig(); try {
+    hubNote(r); project(r, 0); project(r, 1); r.s.set(memOnSet);
+    const other = path.join(r.root, "elsewhere"); fs.mkdirSync(other); fs.unlinkSync(memOf(r, 1)); fs.symlinkSync(other, memOf(r, 1), LINK);
+    const gone = r.accounts.splice(0, 1)[0];
+    const out = r.s.set({ items: { memory: false } });
+    assert.equal(out.memoryRemoved, 0);
+    assert.deepEqual(out.problems.map((p) => p.account + ": " + p.error).sort(), ["a: the memory link of myapp could not be removed: its account is not in Byx now", "b: the memory link of myapp could not be removed: it points somewhere else now"]);
+    assert.ok(!JSON.stringify(out.problems).includes(r.root), "no path in the answer");
+    assert.deepEqual(Object.keys(saved(r)).sort(), ["a", "b"], "both are still written down");
+    r.accounts.unshift(gone); fs.unlinkSync(memOf(r, 1));      // the account is back, and the changed link was taken away by hand
+    r.s.set({ items: { memory: true } }); const off = r.s.set({ items: { memory: false } });
+    assert.equal(off.memoryRemoved, 2); assert.deepEqual(off.problems, []); assert.deepEqual(saved(r), {});
+  } finally { r.rm(); }
+});
+
+test("turning shared setup off turns Project memory off with it, and a saved file that says off with memory on is read as off", { skip: !canLink && "this PC does not allow links" }, () => {
+  const r = rig(); try {
+    hubNote(r); project(r, 0);
+    r.s.set(memOnSet); assert.ok(isLinkTo(memOf(r, 0), path.join(r.mem, SLUG)));
+    const off = r.s.set({ enabled: false });
+    assert.equal(off.memoryRemoved, 1, "the answer still says the links that went"); assert.equal(off.view.items.memory, false); assert.equal(r.s.state().items.memory, false);
+    const on = r.s.set({ enabled: true });
+    assert.equal(on.view.items.memory, false); assert.equal(fs.existsSync(memOf(r, 0)), false, "turning shared setup on again links no memory");
+    r.s.set({ enabled: false });
+    const file = path.join(r.root, "data", "shared-setup.json"), j = JSON.parse(fs.readFileSync(file, "utf8")); j.enabled = false; j.items.memory = true; fs.writeFileSync(file, JSON.stringify(j));      // what an older Byx saved
+    const old = r.again(); assert.equal(old.state().items.memory, false);
+    old.set({ enabled: true }); assert.equal(fs.existsSync(memOf(r, 0)), false); assert.equal(old.state().items.memory, false);
+  } finally { r.rm(); }
+});
+
 test("Project memory cannot be switched on while shared setup is off: refused in a sentence, and nothing is saved", { skip: !canLink && "this PC does not allow links" }, () => {
   const r = rig(); try {
     hubNote(r); project(r, 0);
@@ -410,7 +468,7 @@ test("a recheck commits the notes chats wrote through the links, in one commit, 
     fs.writeFileSync(path.join(memOf(r, 0), "learned.md"), "a chat wrote this\n"); fs.appendFileSync(path.join(memOf(r, 0), "one.md"), "and added this\n"); fs.writeFileSync(path.join(memOf(r, 0), "scratch.txt"), "x");
     fs.writeFileSync(path.join(r.mem, "-p-unlinked", "other.md"), "not through a link\n");
     r.s.recheck(); await r.s.idle();
-    assert.equal(g(r.mem, "rev-list", "--count", "HEAD"), "2"); assert.equal(g(r.mem, "log", "-1", "--pretty=%s"), "memory: notes written by chats");
+    assert.equal(g(r.mem, "rev-list", "--count", "HEAD"), "2"); assert.equal(g(r.mem, "log", "-1", "--pretty=%s"), "memory: notes changed outside Byx");
     assert.deepEqual(g(r.mem, "show", "--name-only", "--pretty=", "HEAD").split("\n").sort(), [SLUG + "/learned.md", SLUG + "/one.md"]);
     assert.deepEqual(g(r.mem, "status", "--porcelain", "-uall").split("\n").sort(), ["?? " + SLUG + "/scratch.txt", "?? -p-unlinked/other.md"].sort());
     r.s.recheck(); await r.s.idle(); assert.equal(g(r.mem, "rev-list", "--count", "HEAD"), "2");

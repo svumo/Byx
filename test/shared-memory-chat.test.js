@@ -41,5 +41,5 @@ test("starting a chat in a git worktree links the main repo's memory folder of t
   assert.deepEqual(seen[".claude-work"], { [slug]: hub }, "the main repo's project, not the worktree's, already a link when the CLI started");
   assert.deepEqual(seen[".claude"], {}, "the other account is not touched");
   assert.ok(fs.statSync(hub).isDirectory()); assert.deepEqual(fs.readdirSync(path.join(s.home, "byx-memory")), [slug]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(s.data, "shared-setup.json"), "utf8")).memoryLinks, { work: [slug] }, "and it is written down as a link Byx made");
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(s.data, "shared-setup.json"), "utf8")).memoryLinks.work), [slug], "and it is written down as a link Byx made");
 });
