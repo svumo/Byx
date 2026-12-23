@@ -159,6 +159,16 @@ test("Enter that does not end the prompt is reported, not shown as answered", as
   assert.deepEqual(b.s.hook, []);
   assert.ok(b.term.needsInput);
 });
+for (const held of [REQ, null]) test("an answer that did not go through is said on its own prompt, not on the one that takes its place" + (held ? " (held request)" : ""), async () => {
+  const b = fakeClaude({ at: 2, held, stuck: true }), needs = b.needs(), send = await ops(b);
+  await assert.rejects(send(press(4, needs)), /terminal/i);
+  assert.match(b.needs().stalled, /terminal/i, "said while its prompt is up");
+  b.s.after = ["─".repeat(60), " Bash command", "   make deploy", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"];      // B replaces A with no gap
+  if (held) b.s.held = { ...REQ, rid: "bbbbbb", input: { command: "make deploy" } };
+  b.sn.scan(b.w, b.term); assert.equal(b.sn.needsOf(b.w, b.term).stalled, undefined, "also on the first read");
+  const n = b.needs(); assert.equal(n.kind, "permission"); assert.equal(n.stalled, undefined); assert.doesNotMatch(n.message, /highlight/);
+  b.s.after = null; if (held) b.s.held = REQ; assert.equal(b.needs().stalled, undefined, "and it does not come back");
+});
 test("text the person typed into the rule in the terminal is what the button says, and an old press is refused", async () => {
   const b = fakeClaude({ at: 2, held: REQ }), old = b.needs(), send = await ops(b);
   b.s.rule = "node -e *";

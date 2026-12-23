@@ -45,6 +45,16 @@ test("feeding the file in arbitrary pieces (even inside a multi-byte character) 
   const more = n.push(u("x1", "next")); assert.equal(more.length, 1); assert.equal(more[0].blocks[0].text, "next");
 });
 
+test("the tags Claude Code puts around pasted text are not shown; the text is, and the same words typed by a person stay", () => {
+  const n = T.createNormalizer(), wrap = (id, s) => '<pasted_content id="' + id + '">\n' + s + '\n</pasted_content id="' + id + '">\n';
+  const shown = (s) => { n.reset(); const it = n.push(u("p1", s)); return it.length ? it[0].blocks.map((b) => b.text || b.type) : []; };
+  assert.deepEqual(shown("\n\n" + wrap("a1b2", "line one\n  line two")), ["line one\n  line two\n"]);
+  assert.deepEqual(shown("look at this\n\n" + wrap("a1b2", "one\ntwo") + "\nand " + "\n\n" + wrap("c3d4", "three")), ["look at this\n\none\ntwo\n\nand \n\nthree\n"]);
+  const typed = 'why does the bubble show </pasted_content id="a1b2"> and <pasted_content id="a1b2"> here?'; assert.deepEqual(shown(typed), [typed]);
+  for (const alone of ['</pasted_content id="a1b2">\nwhat is this', '<pasted_content id="a1b2">\nx\n</pasted_content id="ffff">']) assert.deepEqual(shown(alone), [alone], "not a pair: not a wrapper");
+  assert.deepEqual(shown(wrap("a1b2", 'a log:\n<pasted_content id="c3d4">\nx\n</pasted_content id="c3d4">')), ['a log:\n<pasted_content id="c3d4">\nx\n</pasted_content id="c3d4">\n'], "tags inside the pasted text are its own");
+  n.reset(); const pic = n.push(u("p2", "\n\n" + wrap("a1b2", "[image: /x/term-images/t1-5-abcdef.png]\nwhat is\nthis")))[0].blocks; assert.deepEqual(pic.map((b) => b.type), ["image", "text"]);
+});
 test("a line that is not finished waits; flush() takes a final complete line without a newline", () => {
   const n = T.createNormalizer(); const line = u("p1", "hello").trimEnd();
   assert.deepEqual(n.push(line.slice(0, 40)), []); assert.deepEqual(n.push(line.slice(40)), []);

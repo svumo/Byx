@@ -168,7 +168,7 @@ function createBridge(o) {
     const s = summaryOf(w, t), json = JSON.stringify(s);
     try { settleFinish(w, s); } catch (e) { log("terminal bridge: " + w.id + ": finish: " + e.message); }      // a held "Finished" (bridge/status.ts), checked on every update
     if (notes.owes(w.id)) {
-      try { notes.deliver(t, s.status, { send: (text) => serial(t.id, () => terms.submit(t.id, text)), onSent: () => { w.quiet = { turn: (t.turns || 0) + 1, until: now() + notes.QUIET_MS }; setImmediate(() => update(w)); } }); }
+      try { notes.deliver(t, s.status, { send: (text) => serial(t.id, () => terms.submit(t.id, text, { mid: "note:" + text, again: true })), onSent: () => { w.quiet = { turn: (t.turns || 0) + 1, until: now() + notes.QUIET_MS }; setImmediate(() => update(w)); } }); }
       catch (e) { log("terminal bridge: " + w.id + ": attachment note: " + e.message); }
     }
     if (json === w.last) return;

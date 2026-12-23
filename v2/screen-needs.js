@@ -253,6 +253,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
   }
   // What a press is checked against: the same request (or, with none held, the same words above the answers) and the same answers.
   const sigOf = (held, d, rows) => crypto.createHash("sha1").update(JSON.stringify([held ? held.rid : DIALOG.promptText(rows), d.options.map((o) => DIALOG.squash(o.label))])).digest("hex").slice(0, 16);
+  const idOf = (d, rows) => (d.kind === "plan" ? "plan" : d.kind === "permission" ? "perm:" + sigOf(null, d, rows) : "form");             // a form keeps one identity across its pages
   const optionsOn = (d) => (d.unsafe ? [] : d.options.map((o) => ({ n: o.n, label: o.label, choice: classify(o.label) })));
   const choicesOf = (options) => ["allow_once", "allow_task", "deny"].filter((c) => options.some((o) => o.choice === c));
   /** The permission dialog on the screen now with its answers and signature, or null. With a held request, only that request's own dialog. */
@@ -337,7 +338,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     if (sp) { if (s.stCand === sp.id) s.stSeen++; else { s.stCand = sp.id; s.stSeen = 1; } s.stMiss = 0; if (s.stSeen >= 2) { if (!s.st || s.st.id !== sp.id) s.stAt = now(); s.st = sp; } else if (s.st) s.st = sp; }
     else { s.stCand = ""; s.stSeen = 0; if (s.st && (++s.stMiss >= 2 || !starting)) { s.st = null; s.stMiss = 0; } }
     if (d && (SCREEN_KINDS.has(d.kind) || (d.kind === "permission" && !sp && isPermission(w, t, d, rows)))) {
-      const sig = d.kind === "plan" ? "plan" : d.kind === "permission" ? "perm:" + sigOf(null, d, rows) : "form";             // a form keeps one identity across its pages
+      const sig = idOf(d, rows);
       if (s.cand === sig) s.seen++; else { s.cand = sig; s.seen = 1; }
       s.miss = 0;
       if (s.seen >= 2) {
@@ -347,6 +348,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
         if (d.kind === "question" && fresh && !s.tried && d.tabs.length >= 2 && d.tabs.every((x) => !x.done) && !questionsOf(w)) { s.tried = true; surveyDialog(w, t); return; }
         if (fresh) { s.at = now(); s.sig = sig; if (d.kind === "question" && d.tabs.length < 2 && !s.form) s.form = [formQuestion(d)]; }
         s.d = d;
+        if (stallElsewhere(t, s.stall, d, rows)) { s.stall = null; s.stallSeen = false; if (t.needsInput && t.needsInput.type === "screen_stalled") terms.clearNeeds(t.id, { screenOnly: true }); }
         if (d.kind === "review" && s.auto && now() < s.auto) { autoSubmit(w, t); return; }
       } else if (s.d) s.d = d;
     } else {
@@ -391,7 +393,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
   function needsOf(w, t) {
     const n = needsFrom(w, t), key = listKey(t, n), s = w.scr;
     if (key !== s.told) { if (s.told) s.toldOld = now(); s.told = key; }
-    if (n && w.scr.stall) n.stalled = w.scr.stall.msg;
+    if (n && s.stall) { const rows = rowsOf(t), d = rows && DIALOG.parseScreen(rows); if (!stallElsewhere(t, s.stall, d, rows)) n.stalled = s.stall.msg; }
     return n;
   }
   function needsFrom(w, t) {
@@ -451,10 +453,18 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
 
   // Typing an answer into the form did not get through (the screen did not follow, the review page was refused ...). The need stays, now carrying the reason, so the chat shows
   // an error and the way out (the Terminal tab) instead of a card that waits for ever. It ends when the person or Claude moves on (terminals.js clears the flag on a key or a hook).
+  // It belongs to the prompt that was up when the answer was given (on: read before the keys went in, as the scan rests meanwhile; rid: its held request).
   function stalled(w, t, why) {
-    const s = w.scr; s.stall = { msg: str(why, 300) || "the answer did not go through", at: now() };
+    const s = w.scr; s.stall = { msg: str(why, 300) || "the answer did not go through", at: now(), on: s.d ? s.sig : s.st ? "startup" : "", rid: (s.lastHeld || {}).rid || "" };
     terms.flagNeeds(t.id, { type: "screen_stalled", message: s.stall.msg, at: s.stall.at });
     s.stallSeen = !!t.needsInput;
+  }
+  /** The dialog on the screen (d) is another prompt than the one the stall is about. With nothing readable, or nothing known about either, it is not said to be. */
+  function stallElsewhere(t, stall, d, rows) {
+    if (!stall) return false;
+    const held = heldOf(t);
+    if (stall.rid && held) return held.rid !== stall.rid;
+    return !!d && !!stall.on && idOf(d, rows) !== stall.on;
   }
   // A page of a form was answered from the chat: the review page that comes next is submitted by itself, once, when every question has an answer on it (no warning, nothing empty).
   const arm = (w) => { w.scr.auto = now() + AUTO_MS; };

@@ -108,7 +108,9 @@ export function createCreate(d: CreateDeps) {
     // The first message: what is attached in front, then the image paths, then the text (v2/attach-notes.js decides what goes in front and what the chat is recorded as told).
     const nc = notes.forNewChat(t, { project, text, files: [...files, ...fpaths] }), pre = nc.pre;
     const body = images.withImages(files, attached.withFiles(fpaths, text)), first = body && pre ? pre + "\n\n" + body : body;
-    if (first.trim()) serial(t.id, () => terms.waitReady(t).then(() => terms.submit(t.id, first))).catch((e) => { nc.failed(); log("terminal bridge: " + t.id + ": first message not sent: " + String((e && e.message) || e).slice(0, 200)); });
+    const say = (firstNote: Any) => { if (JSON.stringify(t.firstNote || null) !== JSON.stringify(firstNote)) { t.firstNote = firstNote; const w = d.watcherFor(t.id); if (w) d.update(w); } }, why = (e: Any) => String((e && e.message) || e).slice(0, 300);
+    const type = (): Promise<unknown> => terms.waitReady(t).then(() => terms.submit(t.id, first, { mid: "first" })).catch((e: Any) => { if (!e || (e.code !== "busy" && e.code !== "unseen")) throw e; say({ note: "Your first message waits. " + why(e) }); return new Promise((r) => setTimeout(r, 500)).then(type); });      // busy: a question opened first; it waits for the answer
+    if (first.trim()) serial(t.id, type).then(() => say(null)).catch((e) => { nc.failed(); say({ note: "Your first message was not sent. " + why(e), text }); log("terminal bridge: " + t.id + ": first message not sent: " + String((e && e.message) || e).slice(0, 200)); });
     const w = d.watcherFor(t.id); d.update(w);
     if (d.afterStart) { try { d.afterStart(t, w, String(mode)); } catch (e) { log("terminal bridge: " + t.id + ": mode read after start: " + String((e && (e as Error).message) || e).slice(0, 120)); } }
     return { type: "v2_term_created", terminal: JSON.parse(w.last), worktree: wt ? { branch: wt.branch, dir: wt.dir } : null };

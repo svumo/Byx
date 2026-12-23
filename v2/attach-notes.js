@@ -106,7 +106,8 @@ function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, 
     if (t.needsInput || t.changing || t.interruptedAt || blocked(t)) return;
     const tk = takeNote(t); if (!tk) return;
     send(msgOf(tk)).then(() => { s.fails = 0; delivered(t, tk); onSent(); },
-      (e) => { s.fails++; s.retryAt = now() + NOTE_RETRY_MS; log("terminal bridge: " + t.id + ": attachment note not sent: " + String((e && e.message) || e).slice(0, 160)); giveBack(t, tk); });
+      (e) => { s.retryAt = now() + NOTE_RETRY_MS; if (e && e.code === "busy") return giveBack(t, tk);      // a question or unsent text is in the way: it waits, that is no failure
+        s.fails++; log("terminal bridge: " + t.id + ": attachment note not sent: " + String((e && e.message) || e).slice(0, 160)); giveBack(t, tk); });
   }
 
   // A message the person typed. What the chat is owed goes in front of it (one paste, so the order is right): a change since it was last told as a note, or,

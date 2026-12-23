@@ -3,7 +3,9 @@
 import DIALOG from "../../v2/dialog.js";
 import SP from "../../v2/startup-prompt.js";
 import ST from "../../v2/screen-target.js";
+import MASK from "../../server/credential-mask.js";
 import { PASTED, cleanInput, fail, nows, sleep, stripAnsi } from "./text.ts";
+import { unwrapPasted } from "./transcript/claude.ts";
 import type { Agent } from "./agents/types.ts";
 import type { Core, Term } from "./types.ts";
 
@@ -41,50 +43,251 @@ const SWITCH_WAIT_MS = 3000, SWITCH_POLL_MS = 50, SWITCH_MAX_KEYS = 20;
 const HOLD_MAX_MS = 60 * 60000;      // waitReady: the longest a queued message waits for the person to answer a question on the screen
 const SIGNIN_LAG_MS = 3000;          // waitReady: how long at least the signed-out mark may outlast the first-run sign-in screen (it is read off the screen by a later poll)
 const SIGNIN_LAG_MAX_MS = 10000;     // waitReady: how long at most, while the screen has not been checked again since the first-run sign-in screen went
-// does the input box (inputBox) hold the pasted text: Claude Code's "[Pasted text #1 +n lines]" placeholder, or the start or the end of the text itself
+const LOOK_MS = 5000;                 // how long to look for Claude Code's input box before saying it cannot be seen (half a redraw is over in a moment)
+const KEY_LAG_MS = 1000;              // a key pressed this shortly before a paste may be drawn after it
+const GONE_MS = 3000;                // the box is empty again after Byx's text was in it: how long to wait for the hook that says it was sent (the hook runs after the box empties)
+const LATE_MS = 15000;               // the longest wait for something that may never come: a paste that was never seen (a dialog came first), or an input box that cannot be read
+const SETTLED_KEEP_MS = 60 * 60000;  // how long what became of a held-back message is remembered for that same message when it is tried again
+// does the input box hold the pasted text: Claude Code's "[Pasted text #1 +n lines]" placeholder, or the start or the end of the text itself
 const holds = (box: string | null, head: string, tail: string): boolean => !!box && (PASTED.test(box) || (!!head && box.includes(head)) || (!!tail && box.includes(tail)));
+// whitespace removed, and written one way: Claude Code joins a letter and its accent into one character, and the emulator may leave out joiners
+const plain = (s: string): string => nows(s).normalize("NFC").replace(/[\u200b-\u200d\ufe0e\ufe0f]/g, "");
+const same = (s: string): string => plain(s).replace(/-\d{10,15}-[0-9a-f]{6}(?=\.)/g, "");      // a picture is saved again when its message is sent again: its file's time and random part do not count
+const breaks = (s: string): number => (s.match(/\n/g) || []).length;      // (one at the end counts too, as in Claude Code's own number)
+// Claude Code turns the path of a picture that exists into "[Image #1]" when the path has a line to itself or stands among other paths, and puts those in front of the rest
+// (captured on 2.1.357: test/fixtures/v2-term/pastes.json). A path inside a sentence and the "[image: <path>]" lines of a picture sent from the chat stay as they are.
+const PICTURE = /\[Image#\d+\]/gi, PICTURE_PATH = /\.(?:png|jpe?g|gif|webp)['"]?$/i, PLACEHOLDER = /^\[Pastedtext#\d+(?:\+(\d+)lines?)?\]$/i;
+const count = (s: string): number => (s.match(PICTURE) || []).length;
+// Is this (whitespace removed) the typed text with some of its picture paths as "[Image #n]", every other word in place?
+function withPictures(shown: string, typed: string): boolean {
+  let left = count(shown) - count(nows(typed)); if (left < 0 || !count(shown)) return false;
+  let rest = same(shown.replace(PICTURE, "")); const m = PLACEHOLDER.exec(rest), parts = typed.split(/\n| (?=['"]?(?:[/~]|[A-Za-z]:\\))/).map((x) => same(x.replace(/\[Image #\d+\]/gi, "")));
+  if (m) { const n = breaks(typed), k = +(m[1] || 0); return parts.filter((x) => PICTURE_PATH.test(x)).length >= left && k <= n && k >= n - left - 2; }      // (the lines of the paths are not counted; two more: the empty ones the hook's text has)
+  for (const x of parts) { if (rest.startsWith(x)) rest = rest.slice(x.length); else if (PICTURE_PATH.test(x)) left--; else return false; }
+  return !rest && left === 0;
+}
+// A box that holds this text and nothing else: the text, or what Claude Code shows in its place: one placeholder for a paste of that many lines ("[Pasted text #1 +29 lines]" for
+// 30), "[Image #1]" for the path of a picture.
+function exactly(box: string | null, typed: string): boolean {
+  if (!box) return false;
+  const m = PLACEHOLDER.exec(box);
+  return m ? +(m[1] || 0) === breaks(typed) : same(box) === same(typed) || withPictures(box, typed);
+}
+const shownAs = (typed: string): string => plain(MASK.active() ? MASK.maskTerminal(typed) : typed);      // a loaded credential's value is not on the screen
+type Left = NonNullable<Term["left"]>;
+// (shown: what the box looked like with it; cut: Byx has begun to clear it, so the start of it is Byx's too)
+const isLeft = (box: string | null, l: Left): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === l.shown || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || (l.shown || "").startsWith(box))));
+// The same, for text that has just been typed into an empty box: a long one may be shown cut (its start or its end), but never as more than itself.
+function onlyTyped(box: string | null, typed: string): boolean {
+  const flat = same(typed), b = same(box || "");
+  return exactly(box, typed) || (!!box && box === shownAs(typed)) || (flat.length >= 24 && !!b && b.length <= flat.length && (b.startsWith(flat.slice(0, 12)) || b.endsWith(flat.slice(-12))));
+}
+// Is this prompt (a hook's or a session file's) the typed text? Also with words of the person's around it, when it is long enough to be known in there.
+function isPrompt(prompt: string, typed: string): boolean {
+  const p = same(prompt), words = same(typed); if (p === words || withPictures(plain(prompt), typed)) return true;
+  const rest = count(p) > count(words) ? same(typed.split("\n").filter((x) => !PICTURE_PATH.test(x.trim())).join("")) : words;
+  return rest.length >= 12 && p.replace(PICTURE, "").includes(rest.replace(PICTURE, ""));
+}
+// What became of a message that was held back, kept for that very message when it is tried again (clearToType). sure: it went in; else Byx cannot tell.
+function settle(t: Term, sure: boolean): void {
+  const l = t.left; t.left = null; if (!l || l.restored || l.mid === null) return;
+  t.settled = [...(t.settled || []).filter((x) => Date.now() - x.at < SETTLED_KEEP_MS), { mid: l.mid || "", text: l.text, sure, at: Date.now() }];
+}
+/** A prompt went in (status.ts, for every one of them). Was it the text Byx had left in the input box? Then the queued copy must not go again (clearToType).
+ *  Codex says that a turn began first and its text in the next record: until then the left text may be the one that went. */
+export function promptTaken(t: Term, prompt: unknown): void {
+  const l = t.left, text = unwrapPasted(String(prompt || "")).replace(/^\s*<pasted_content id="[^"]*">\n/, ""), p = same(text);
+  if (!p) { if (l) l.seen = true; return; }
+  t.lastTyped = { typed: text, text: p, raw: shownAs(text), head: nows(text).slice(0, 12) };
+  if (t.firstNote && t.firstNote.text && isPrompt(text, t.firstNote.text)) t.firstNote = null;      // (it went in after all)
+  if (!l) return;
+  if (!l.restored && isPrompt(text, l.typed)) settle(t, true);      // (the person may have written more around it: it still went)
+  else l.prompted = true;
+}
+
+// Codex and Copilot: is Byx's left text in their input line (the lowest "›" and the rows right under it; a long paste shows as "[Pasted ...]")? The chat above may hold the same words, the footer a part.
+function lineHolds(rows: readonly string[], l: Left): boolean {
+  const at = (re: RegExp) => rows.findLastIndex((r) => re.test(r)), i = at(/^\s*[│┃]?\s*[›❯](?:\s|$)/), from = i >= 0 ? i : at(/^\s*[│┃]?\s*>(?:\s|$)/);
+  const under = rows.slice(from + 1), end = under.findIndex((r) => !nows(r).replace(/[│┃╰╯─━]/g, ""));
+  const line = plain([from < 0 ? "" : rows[from]!, ...(end < 0 ? under : under.slice(0, end))].join("").replace(/^\s*[│┃]?\s*[›❯>]/, ""));
+  return /^\[Pasted/i.test(line) || (l.raw.length < 12 ? line === l.raw : line.includes(l.head));
+}
 
 export function createInput(d: InputDeps) {
   const { get, core } = d, log = core.log;
+  const isClaude = (t: Term): boolean => d.agentOf(t).kind === "claude";
+  // What is typed in Claude Code's input box, whitespace removed ("" when empty), or null when there is no box to read. Its grey words (a suggested prompt, "Press up to edit
+  // queued messages") are drawn dim and are not typed text: see typedLines() in v2/screen.js.
+  function boxOf(t: Term): string | null {
+    const rows = rowsOf(t); if (!rows) return null;
+    const text = inputBox(rows); if (!text) return text;
+    let typed: readonly string[] | null = null; try { typed = t.screen && t.screen.typedLines ? t.screen.typedLines() : null; } catch { /* read as plain text */ }
+    return plain(typed ? (text[0] === "!" ? "!" : "") + (ST.boxRows(rows as string[], typed as string[]) || []).join("\n") : text);      // ("!": the marker of a shell command)
+  }
+  // Is a dialog (a permission, a question, a plan) on the screen, so that Enter would answer it? typed: what Byx has just typed, which may look like a menu itself.
+  function dialogUp(t: Term, typed = ""): boolean {
+    const rows = rowsOf(t); if (!rows) return false;
+    if (isClaude(t)) {
+      const box = boxOf(t);
+      if (box !== null && ((typed && onlyTyped(box, typed)) || !/^[1-9]\./.test(box))) return false;      // ("❯ 1. Yes" between two rules is the dialog's own row)
+      return !!DIALOG.parseScreen(rows as string[]);
+    }
+    // Codex and Copilot: their input box is not read. A menu with their input line ("› ...") under it is only text in the chat.
+    const p = DIALOG.parseScreen(rows as string[]); if (!p) return false;
+    const mark = rows.findLastIndex((r) => /^\s*[│┃]?\s*[›❯>](?:\s|$)/.test(r)), option = rows.findLastIndex((r) => /^\s*[│┃]?\s*(?:[›❯>]\s*)?[1-9]\.\s/.test(r));
+    if (mark > option) return false;
+    const mine = nows(typed); return !(mine && p.options && p.options.every((o: { label: string }) => mine.includes(nows(o.label))));
+  }
+  const asks = (t: Term, typed = ""): boolean => !!t.needsInput || !!t.permReq || dialogUp(t, typed);
+  const busy = (msg: string) => Object.assign(fail(msg, { code: "busy" }), { hold: true });      // hold: the words are for the person, next to the message that waits (termQueue.js)
+  const QUESTION = "There is a question open in the Terminal tab: answer it first.";
+  const UNSEEN = "Byx cannot see the input box in the Terminal tab right now, so nothing was sent.";
+  const DRAFT = "There is unsent text in the input box in the Terminal tab: send it or delete it there.";
+  const WAITING = "Byx's own text is still in the input box in the Terminal tab: send it or delete it there.";
+  const NO_BOX = "Byx could not find the input box in the Terminal tab, so the message was not sent: close what is open there, then try again.";
+  const UNSURE = "This message may already have been sent from the Terminal tab: check the chat before you send it again.";
+  const giveUpMs = Math.min(LATE_MS, d.pasteWaitMs);
+  const LATE = "Byx is checking that the text it typed before does not still arrive in the Terminal tab.";
+
+  /** Why nothing may be typed into this terminal now, or "". Only looks. */
+  function whyNot(t: Term): string {
+    if (asks(t)) { t.unseenAt = 0; return QUESTION; }
+    const rows = rowsOf(t), l = t.left;
+    if (!rows) { settle(t, false); return ""; }      // no emulator: nothing can be read, only the flags above count
+    if (isClaude(t)) {
+      const box = boxOf(t);
+      if (box === null) { t.unseenAt ||= Date.now(); return UNSEEN; }
+      t.unseenAt = 0;
+      if (box) {
+        // A paste given up on that came after all: Byx's own text, whatever has gone since. It is cleared like text that Esc put back.
+        if (!l && t.late && isLeft(box, t.late)) { t.left = { ...t.late, seen: true, restored: true }; t.late = null; return ""; }
+        if (!l || !isLeft(box, l)) { if (l) l.emptyAt = 0; return DRAFT; }
+        l.seen = true; l.prompted = false; l.emptyAt = 0; return "";      // Byx's own: cleared before anything is typed (clearToType)
+      }
+    } else if (l && !l.prompted && lineHolds(rows, l)) { l.seen = true; l.emptyAt = 0; return WAITING; }
+    else if (!l && t.late && lineHolds(rows, t.late)) return WAITING;
+    // Byx's text is not in the input line. Another prompt took its place, or it never arrived: it may be typed again. It was there and nothing says where it went: Byx cannot tell.
+    if (!l || l.restored || l.prompted) { t.left = null; return ""; }
+    l.emptyAt ||= Date.now();
+    if (Date.now() - l.emptyAt < (l.seen ? GONE_MS : giveUpMs)) return LATE;
+    if (l.seen) settle(t, false); else { t.late = l; t.left = null; }
+    return "";
+  }
+  // The prompt that Esc stopped before it was answered is put back into Claude Code's input box: Byx may clear exactly that text, like its own.
+  function noteRestored(t: Term): void {
+    if (!t.interruptedAt || !isClaude(t)) return;
+    t.interruptedAt = 0; if (!t.left && t.lastTyped) t.left = { ...t.lastTyped, seen: true, at: Date.now(), restored: true };
+  }
+  /** Before anything is saved or stopped for a message (bridge/ops.ts): why it would be held back now, or "". */
+  function blocked(id: unknown): string { const t = get(id); if (!t || !t.p) return ""; d.pollEvents(t); const { interruptedAt, left } = t; noteRestored(t); const why = whyNot(t); if (interruptedAt) { t.interruptedAt = interruptedAt; t.left = left; } return why === UNSEEN ? "" : why; }      // (UNSEEN: the send itself looks for longer)
+
+  // Before typing: only into an input box that is empty for sure. Text Byx itself left there is cleared first; anything else in it is the person's and stays. Throws "busy"
+  // (nothing typed, the message stays queued) when that is not so. true: this very message was left in the box and the person has sent it since, so it must not go again.
+  // mid: the message's own id, the same each time it is tried ("": the caller has none, null: a command, which may go twice). The same words in another message are another message.
+  async function clearToType(t: Term, typed: string, mid: string | null): Promise<boolean> {
+    d.pollEvents(t); noteRestored(t);
+    const wentIn = (): boolean => {
+      const list = t.settled || [], i = mid === null ? -1 : list.findIndex((x) => (mid ? x.mid === mid : !x.mid && x.text === same(typed))); if (i < 0) return false;
+      const [x] = list.splice(i, 1); if (mid && x!.sure) return true;
+      throw fail(UNSURE, { code: "unsure" });      // (once: tried again after that, it is typed)
+    };
+    if (wentIn()) return true;
+    let why = whyNot(t);
+    for (const end = Date.now() + LOOK_MS; why === UNSEEN && t.p && Date.now() < end; why = whyNot(t)) { await sleep(50); d.pollEvents(t); }
+    if (why === UNSEEN && Date.now() - (t.unseenAt || 0) >= giveUpMs) { t.unseenAt = 0; throw fail(NO_BOX, { code: "unseen" }); }      // not forever: the person is told, and tries again
+    if (why) throw busy(why);
+    if (wentIn()) return true;
+    const l = t.left; if (!l || !isClaude(t) || !rowsOf(t)) return false;
+    // Ctrl+U takes a row or a line break each time. Pressed only while the box still holds the start of Byx's own text: one key, then a look.
+    for (let i = 0; i < 400 && t.p; i++) {
+      const box = boxOf(t);
+      if (box === "") { t.left = null; return false; }
+      if (asks(t)) throw busy(QUESTION);
+      if (box === null || !isLeft(box, l)) throw busy(box === null ? UNSEEN : DRAFT);
+      const was = rowsOf(t); if (!l.cut) l.shown = box; l.cut = true; t.p.write("\x15");
+      for (let k = 0; k < 10 && t.p && rowsOf(t) === was; k++) await sleep(30);
+      if (rowsOf(t) === was && i > 5) break;
+    }
+    throw busy(WAITING);
+  }
+  const leftOf = (typed: string, seen: boolean, mid: string | null): Left => ({ mid, typed, text: same(typed), raw: shownAs(typed), head: shownAs(typed).slice(0, 12), seen, at: Date.now() });
+  // Enter is not pressed. The caller gets "busy" and keeps the message; what was typed may still be in the input box or arrive there late, so it is remembered.
+  function holdBack(t: Term, typed: string, mid: string | null, seen: boolean, why: string, shown = ""): never {
+    t.left = { ...leftOf(typed, seen && isClaude(t), mid), shown };      // (Codex and Copilot: what was seen are words in the output, the chat may show them too; lineHolds looks once the question is gone)
+    log("terminal " + t.id + ": Enter not pressed, the message is handed back: " + why);
+    throw busy(why);
+  }
+  const gone = (t: Term) => fail(d.agentOf(t).label + " stopped before the message was sent", { code: "exited" });
+  // The last look before Enter: no question, and (Claude Code) an input box that holds what Byx typed and nothing else. The look and the Enter are in one tick. What is left: a
+  // dialog the program has opened and Byx has not been told of yet (its bytes or its hook event are still on their way here), and one that Byx cannot read as a dialog in Codex or Copilot.
+  async function enter(t: Term, typed: string, mid: string | null, seen: boolean, shown = ""): Promise<void> {
+    for (const end = Date.now() + LOOK_MS; ;) {
+      await sleep(5);      // the emulator parses what has already arrived
+      if (!t.p) throw gone(t);
+      d.pollEvents(t);
+      if (asks(t, typed)) holdBack(t, typed, mid, seen, QUESTION, shown);
+      if (!isClaude(t) || !rowsOf(t)) break;
+      const box = boxOf(t); if (onlyTyped(box, typed) || (shown && box === shown)) break;
+      if (Date.now() > end) holdBack(t, typed, mid, seen, box ? DRAFT : UNSEEN, shown);
+      await sleep(45);
+    }
+    t.p.write("\r");
+  }
   // Type a line into the TUI as keystrokes (not a paste), so a slash command such as /model is recognised as a command.
-  async function typeLine(id: unknown, text: unknown): Promise<void> { const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); t.needsInput = null; t.typing = (t.typing || 0) + 1; try { t.p.write(cleanInput(text).replace(/\n/g, " ")); await sleep(500); if (t.p) t.p.write("\r"); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); } }
+  async function typeLine(id: unknown, text: unknown): Promise<void> {
+    const t = get(id); if (!t || !t.p) throw fail("terminal is not running");
+    t.typing = (t.typing || 0) + 1;
+    try {
+      const line = cleanInput(text).replace(/\n/g, " ");
+      if (await clearToType(t, line, null)) return;
+      if (!t.p) throw gone(t);
+      t.p.write(line); await sleep(500); await enter(t, line, null, false);
+    } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
+  }
 
   // Type a prompt into the TUI like a person would: bracketed paste, then Enter once the TUI has taken the paste in.
   // Claude Code absorbs a paste asynchronously (a big one is shown as "[Pasted text #1 +61 lines]" a second or more later, much later on a busy host)
   // and an Enter that arrives meanwhile is swallowed, so a fixed delay (it used to be 450 ms) loses the prompt. A person presses Enter when they SEE the
   // paste, so do the same: wait until the placeholder (or the start/end of the text) is on screen and the output has gone quiet, then press Enter.
-  // pasteWaitMs caps the wait (then Enter goes anyway, never re-pressed). A paste that was seen is checked after Enter (confirmEnter). Returns true when the paste was seen.
-  async function sendPrompt(t: Term, text: unknown): Promise<boolean> {
+  // pasteWaitMs caps the wait. Claude Code: no Enter then (it is handed back as "busy"); Codex and Copilot, whose box is not read: Enter goes anyway, never re-pressed.
+  // A paste that was seen is checked after Enter (confirmEnter). Returns true when the paste was seen.
+  async function sendPrompt(t: Term, text: unknown, mid = ""): Promise<boolean> {
+    if (await clearToType(t, cleanInput(text), mid)) return true;
     // guarded: the keyboard was, or still is, on Claude Code's agent list, where Enter picks a row: it is pressed only once the paste shows on main's input line
-    const guarded = !!t.p && d.agentOf(t).kind === "claude" && await focusMain(t);
-    const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12);
-    t.p!.write("\x1b[200~" + clean + "\x1b[201~");
-    const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0;
+    const guarded = !!t.p && isClaude(t) && await focusMain(t);
+    if (!t.p) throw gone(t);
+    if (asks(t)) throw busy(QUESTION);
+    const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12), reads = isClaude(t) && !!rowsOf(t);
+    t.p.write("\x1b[200~" + clean + "\x1b[201~");
+    const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0, asked = 0, was = "", wasAt = 0;
+    // The box was empty before the paste. While the person has pressed no key in the Terminal tab since (or just before: it may not have been drawn yet), what is in it now is what Claude Code made of the paste, whatever it looks like.
+    const own = () => ((t.lastInputAt || 0) < started - KEY_LAG_MS ? was : "");
     while (t.p && Date.now() < end) {
       await sleep(50);
-      const fresh = nows(t.buf.slice(-Math.min((t.outTotal || 0) - mark + 400, t.buf.length)));
-      const onLine = () => holds(inputBox(rowsOf(t)), head, tail);
-      const shown = (t.outTotal || 0) > mark && (guarded
-        ? onLine() && ST.targetOfRows(rowsOf(t) as string[] | null) === "main"
-        : PASTED.test(fresh) || (head && fresh.includes(head)) || (tail && fresh.includes(tail)) || onLine());
+      asked = asks(t, clean) ? asked + 1 : 0; if (asked >= 2) holdBack(t, clean, mid, !!shownAt, QUESTION, own());      // the box is gone behind a dialog: the paste will not show
+      const fresh = nows(t.buf.slice(-Math.min((t.outTotal || 0) - mark + 400, t.buf.length))), box = reads ? boxOf(t) : null;
+      const onMain = !guarded || ST.targetOfRows(rowsOf(t) as string[] | null) === "main", shown = (t.outTotal || 0) > mark && (reads
+        ? onlyTyped(box, clean) && onMain
+        : PASTED.test(fresh) || (head && fresh.includes(head)) || (tail && fresh.includes(tail)));
       if (shown && !shownAt) shownAt = Date.now();
+      if (box && box !== was) { was = box; wasAt = Date.now(); }
+      // It does not look like the paste and has stopped changing: a form Byx does not know, or the person typed there at the same moment.
+      if (box && !shown && onMain && Date.now() - wasAt > settleMs + 1000) { if (!own()) holdBack(t, clean, mid, true, DRAFT); log("terminal " + t.id + ": the box shows the paste in a form of its own"); seen = true; break; }
       // shown and the output has gone quiet; or, on a busy Claude whose spinner never stops, shown and settled for a moment (it used to wait out the whole cap, then press blind)
       if (shown && (Date.now() - t.lastOutAt >= d.pasteQuietMs || Date.now() - shownAt >= settleMs)) { seen = true; break; }
     }
-    if (!seen && t.p && guarded) {
-      log("terminal " + t.id + ": paste not seen on main's input line after " + Math.round(d.pasteWaitMs / 1000) + " s and the keyboard was on the agent list: not pressing Enter");
-      throw fail("Claude Code's keyboard was on its agent list and the message did not show on main's input line, so Enter was not pressed: check the Terminal tab", { code: "not_ready" });
-    }
-    // Not seen, and the session has not even started: the screen is a startup dialog (Claude Code's folder trust, its first-run questions), where Enter answers the
-    // highlighted line, and on the trust dialog that is "No, exit". Leave it to the person (the Terminal tab) and say so; never press Enter blind there.
-    if (!seen && t.p && !t.sessionStarted) {
+    if (!t.p) throw gone(t);
+    // Not seen, and the session has not even started: the screen is a startup dialog of Codex or Copilot, where Enter answers the highlighted line. Leave it to the person.
+    if (!seen && !t.sessionStarted && !reads) {
       log("terminal " + t.id + ": paste not seen on screen after " + Math.round(d.pasteWaitMs / 1000) + " s and the session has not started (a dialog is open?): not pressing Enter");
+      t.left = leftOf(clean, false, mid);
       throw fail(d.agentOf(t).label + " is not at its prompt yet (a question or dialog is open on its screen: answer it in the Terminal tab), so the message was not sent", { code: "not_ready" });
     }
-    if (t.p) log("terminal " + t.id + (seen ? ": paste on screen after " + (Date.now() - started) + " ms, pressing Enter" : ": paste not seen on screen after " + Math.round(d.pasteWaitMs / 1000) + " s, pressing Enter anyway"));
+    if (!seen && reads) holdBack(t, clean, mid, false, UNSEEN);
+    log("terminal " + t.id + (seen ? ": paste on screen after " + (Date.now() - started) + " ms, pressing Enter" : ": paste not seen on screen after " + Math.round(d.pasteWaitMs / 1000) + " s, pressing Enter anyway"));
     const turn = t.turnStart;
-    if (t.p) t.p.write("\r");
-    if (t.p && seen) await confirmEnter(t, head, tail, turn);
+    await enter(t, clean, mid, seen, own());
+    if (t.p && seen) await confirmEnter(t, clean, head, tail, turn, own());
     return seen;
   }
   // Claude Code only: if the input line is aimed at a background agent, switch it back to main before anything is pasted, one key per screen: a key goes only when two
@@ -118,18 +321,17 @@ export function createInput(d: InputDeps) {
   // An Enter can be swallowed (Claude Code still taking the paste in, or redrawing a busy turn on a loaded host): the prompt then sits in the input box, unsent.
   // So look: a UserPromptSubmit, or an input box that no longer holds the text (two reads in a row), means it went. If after enterCheckMs the box still holds the
   // text and nothing else is on the screen (no question, no needs-you), press Enter once more, once. With no box to read (no emulator, another CLI), nothing is re-pressed.
-  async function confirmEnter(t: Term, head: string, tail: string, turn: number | undefined): Promise<void> {
+  async function confirmEnter(t: Term, typed: string, head: string, tail: string, turn: number | undefined, shown: string): Promise<void> {
     const end = Date.now() + d.enterCheckMs; let gone = 0, still = false;
     while (t.p && Date.now() < end) {
       await sleep(100);
       d.pollEvents(t);
       if (t.turnStart !== turn) return;                                   // UserPromptSubmit: Claude Code took it
-      const box = inputBox(rowsOf(t));
-      still = box != null && holds(box, head, tail);
+      const box = boxOf(t);
+      still = box != null && (holds(box, head, tail) || onlyTyped(box, typed) || (!!shown && box === shown));
       if (box != null && !still) { if (++gone >= 2) return; } else gone = 0;
     }
-    if (!t.p || !still || t.needsInput) return;
-    const rows = rowsOf(t); if (rows && DIALOG.parseScreen(rows)) return;      // a question took the screen meanwhile: Enter would answer it
+    if (!t.p || !still || asks(t, typed) || !(onlyTyped(boxOf(t), typed) || (shown && boxOf(t) === shown))) return;      // a question took the screen meanwhile (Enter would answer it), or the person is typing there
     log("terminal " + t.id + ": the prompt is still in the input box " + d.enterCheckMs + " ms after Enter (swallowed), pressing Enter once more");
     t.p.write("\r");
   }
@@ -145,6 +347,7 @@ export function createInput(d: InputDeps) {
   function heldBy(t: Term): string | null {
     if (t.needsInput) return String(t.needsInput.message || t.needsInput.type || "a question");
     const rows = rowsOf(t); if (!rows) return null;
+    if (t.sessionStarted && dialogUp(t)) return "a question on its screen";
     const sp = SP.startupPrompt(rows as string[], { quietMs: Date.now() - (t.lastOutAt || Date.now()), started: !!t.sessionStarted, cli: d.agentOf(t).kind });
     // once the session has started, only a live menu or prompt counts (a cursor on a numbered menu, or an interactive footer on a quiet screen), not words left on the screen
     return sp && (!t.sessionStarted || sp.id === "menu" || sp.id === "waiting") ? sp.title : null;
@@ -194,10 +397,17 @@ export function createInput(d: InputDeps) {
     }
   }
   // Type a message into a terminal and press Enter without waiting for the answer (the phone "send" box).
-  async function submit(id: unknown, text: unknown): Promise<void> {
+  // mid: the message's id, the same when it is tried again after "busy" (clearToType). One that went in is not typed again (the page's answer got lost and the person pressed Retry).
+  // again: this id may come back for another message (the attachment notes, which have none of their own).
+  async function submit(id: unknown, text: unknown, { mid = "", again = false }: { mid?: string; again?: boolean } = {}): Promise<void> {
     const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); if (!String(text).trim()) throw fail("empty message"); if (String(text).length > 100000) throw fail("message too large");
-    t.needsInput = null; t.typing = (t.typing || 0) + 1;      // (capacity.ts: a terminal being typed into is never closed to make room)
-    try { await sendPrompt(t, text); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
+    t.typing = (t.typing || 0) + 1;      // (capacity.ts: a terminal being typed into is never closed to make room)
+    try { if (mid && t.took && t.took.includes(mid)) return; await sendPrompt(t, text, mid); if (mid && !again) t.took = [...(t.took || []), mid].slice(-100); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
   }
-  return { typeLine, sendPrompt, waitReady, submit };
+  /** Is it already known what became of this message (it went in, or Byx cannot tell)? Then nothing is stopped for it ("Send now", bridge/ops.ts): the turn that runs may be its answer. */
+  function known(id: unknown, mid: string): boolean {
+    const t = get(id); if (!t || !mid) return false; if (t.p) d.pollEvents(t);
+    return !!(t.took && t.took.includes(mid)) || (t.settled || []).some((x) => x.mid === mid);
+  }
+  return { typeLine, sendPrompt, waitReady, submit, blocked, known };
 }

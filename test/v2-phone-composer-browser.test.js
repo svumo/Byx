@@ -80,6 +80,14 @@ test("the keyboard goes while the Terminal tab shows: back in Chat a long text h
   assert.equal((await ev(BOX)).h, full);
 }));
 
+test("New chat: the keyboard goes while another screen shows: back in New chat a long text has its full height", { skip: SKIP, timeout: 60000 }, () => page("t4", 393, 740, true, async (ev) => {
+  const at = (hash) => ev("location.hash = '" + hash + "'"), BOX2 = "(() => { const t = document.querySelector('.nc-comp .ta'); return t ? t.offsetHeight : -1; })()";
+  await at("#/new"); for (let i = 0; i < 50 && (await ev(BOX2)) <= 0; i++) await sleep(100);
+  await ev(TYPE.replace(".tchat .composer .ta", ".nc-comp .ta")); const full = await ev(BOX2); assert.ok(full > 150, "" + full); await ev(keyboard(300)); assert.equal(await ev(BOX2), 120);
+  await at("#/sessions/t4"); await sleep(400); await ev(keyboard(0)); await at("#/new"); await sleep(400);
+  assert.equal(await ev(BOX2), full);
+}));
+
 test("a sheet with fields stays above the keyboard and scrolls inside", { skip: SKIP, timeout: 60000 }, () => page("t4", 393, 740, true, async (ev, shot) => {
   await ev("(() => { const o = document.createElement('div'); o.className = 'ovl'; o.innerHTML = '<div class=\"sheet\" style=\"height:600px\"></div>'; document.body.append(o); })()");
   const at = () => ev("(() => { const o = document.querySelector('.ovl').getBoundingClientRect(), s = document.querySelector('.ovl .sheet').getBoundingClientRect(); return { top: o.top, bottom: o.bottom, sheet: s.bottom }; })()");

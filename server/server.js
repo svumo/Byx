@@ -253,7 +253,11 @@ function handleTerminalsApi(req, res, url) {
       if (p === "/api/terminals/resume") { TERMS.resume(id); return sendJson(res, 200, { ok: true, terminal: TERMS.info(TERMS.get(id)) }); }
       if (p === "/api/terminals/kill") { TERMS.kill(id); return sendJson(res, 200, { ok: true }); }
       if (p === "/api/terminals/remove") { TERMS.remove(id); return sendJson(res, 200, { ok: true }); }
-      if (p === "/api/terminals/send") { await TERMS.submit(id, String(m.text || "")); return sendJson(res, 200, { ok: true }); }
+      if (p === "/api/terminals/send") {
+        try { await TERMS.submit(id, String(m.text || "")); }
+        catch (e) { if (e.code !== "busy") throw e; return sendJson(res, 400, { ok: false, code: "busy", error: TERMS.blocked(id) || "The terminal cannot take a message right now. Nothing was sent: try again in a moment." }); }
+        return sendJson(res, 200, { ok: true });
+      }
       return sendJson(res, 404, { ok: false, error: "unknown action" });
     } catch (e) { return sendJson(res, 400, { ok: false, error: String(e.message || e).slice(0, 300) }); }
   }, (e) => replyError(res, e));
