@@ -26,7 +26,7 @@ async function card(t, needs, o = {}) {
   const composer = createComposer({ placeholder: "Message Claude", onSend: (x) => messages.push(x.text), onFlash: (k, x) => { flashed.push(x); kinds.push(k); }, slashTool: () => "claude" });
   composer.setText(o.draft || "");
   const box = composer.el.querySelector("textarea"), send = composer.el.querySelector(".sendbtn");
-  const v = { readOnly: () => "", dropDraft: (i, x) => { if (i === id && composer.getText().trim() === x) composer.setText(""); }, id: () => id, who: () => o.who || "Claude", summary: () => s, doc: () => ({ items }), setTab: (x) => tabs.push(x), flash() {}, lastErr: () => "no_prompt", drawQueue() {},
+  const v = { readOnly: () => "", dropDraft: (i, x) => { if (i === id) composer.dropText(x); }, id: () => id, who: () => o.who || "Claude", summary: () => s, doc: () => ({ items }), setTab: (x) => tabs.push(x), flash() {}, lastErr: () => "no_prompt", drawQueue() {},
     queue: { add: (i, m) => { queued.push(m.text); return { ok: true, item: { qid: "q1" } }; }, cancel: (i, q) => cancelled.push(q) },
     call: async (m) => { sent.push(m); return o.call ? o.call(m) : { type: "v2_term_ack" }; }, redraw: () => n.draw(s) };
   n = mod.createTermNeeds(v, { needsHost: host, composer }); n.draw(s);
@@ -155,13 +155,16 @@ test("with a Deny answer the composer is the only text field: empty does nothing
   assert.equal(c.composer.getText(), ""); assert.equal(c.send.getAttribute("aria-label"), "Send"); assert.ok(!c.send.classList.contains("send--deny"));
 });
 
-test("an old draft is never sent by an accidental Enter: it takes an edit or the button, and stays after Allow", async (t) => {
+test("an old draft is never sent by an accidental Enter: it takes a new text or the button, and stays after Allow", async (t) => {
   const c = await card(t, held(), { draft: "half a message" });
   mini.key(c.box, "Enter"); await tick(); assert.deepEqual(c.sent, []); assert.match(c.flashed[0], /before the question/);
   c.numbered()[0].click(); await tick(); c.set(null);
   assert.equal(c.composer.getText(), "half a message"); assert.equal(c.send.textContent, ""); assert.equal(c.send.disabled, false);
   mini.key(c.box, "Enter"); assert.deepEqual(c.messages, ["half a message"], "the composer is itself again");
-  const e = await card(t, held(), { draft: "old" }); e.type("old, edited"); mini.key(e.box, "Enter"); await tick(); assert.equal(e.sent[0].note, "old, edited");
+  const e = await card(t, held(), { draft: "old" }); for (const more of ["old,", "old, edited"]) { e.type(more); mini.key(e.box, "Enter"); await tick(); assert.deepEqual(e.sent, [], "still the text from before the question"); }
+  e.send.click(); await tick(); assert.equal(e.sent[0].note, "old, edited");
+  const f = await card(t, held(), { draft: "old" }); f.type("use pnpm"); mini.key(f.box, "Enter"); await tick(); assert.equal(f.sent[0].note, "use pnpm", "a new text is a note");
+  const g = await card(t, held(), { draft: "run the tests and then" }); g.composer.dropText("run the tests"); assert.equal(g.composer.getText(), "and then"); mini.key(g.box, "Enter"); await tick(); assert.deepEqual(g.sent, [], "what is left of it is guarded too");
   const b = await card(t, held(), { draft: "old" }); b.send.click(); await tick(); assert.equal(b.sent[0].note, "old");
   const n = await card(t, held()); n.type("typed for the first"); n.set(held({ at: 9 })); mini.key(n.box, "Enter"); await tick(); assert.deepEqual(n.sent, [], "a new question guards the text again");
 });

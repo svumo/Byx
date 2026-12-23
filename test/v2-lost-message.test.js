@@ -28,6 +28,8 @@ async function chat(t, { reply = () => ({ type: "v2_term_ack", ok: true }) } = {
   s.show = (id = s.route.id) => { s.route = { id }; s.view.update(st()); };
   s.status = (status, needs) => { s.list = [one("t1", status, needs), s.list[1]]; s.show(); };
   s.type = (text) => { ta.value = text; ta.dispatchEvent(dom.makeEvent("input")); };
+  s.append = (text) => s.type(ta.value + text);      // what a person does: the sent text is still in the box
+  s.ta = ta;
   s.enter = async () => { dom.key(ta, "Enter"); await tick(); };
   s.ack = async () => { while (s.waiting.length) { s.waiting.shift()(); await tick(); } };
   s.text = () => ta.value; s.queued = () => s.box.queue.list("t1").map((i) => i.text); s.texts = () => s.sent.map((m) => m.text);
@@ -54,6 +56,33 @@ for (const [name, steps] of [["the card before the send is answered", LATE], ["t
   }
 }
 
+for (const [name, steps] of [["the card before the send is answered", LATE], ["the card after it", SOON]]) {
+  for (let typed = 1; typed <= steps.length; typed++) for (let entered = typed; entered <= steps.length + 1; entered++) {
+    test("a follow-up added behind the sent text (" + name + "): typed after step " + typed + (entered > steps.length ? ", not entered" : ", entered after step " + entered), async (t) => {
+      const s = await chat(t);
+      for (let i = 1; i <= steps.length; i++) { await steps[i - 1](s); if (i === typed) s.append(" " + NEXT); if (i === entered) await s.enter(); }
+      await s.ack();
+      assert.deepEqual(s.texts(), [FIRST], "the first message goes once");
+      assert.equal([s.queued().includes(NEXT), s.text().trim() === NEXT].filter(Boolean).length, 1, JSON.stringify({ queued: s.queued(), box: s.text() }));
+      assert.ok(![...s.queued(), s.text()].some((x) => x.includes(FIRST)), JSON.stringify({ queued: s.queued(), box: s.text() }));
+    });
+  }
+}
+test("the answer to a send keeps the caret in place, and leaves a box whose sent part was edited", async (t) => {
+  const s = await chat(t); s.type(FIRST); await s.enter(); s.append("\nand then lint"); s.ta.focus();
+  s.ta.selectionStart = FIRST.length + 5; s.ta.selectionEnd = FIRST.length + 9; await s.ack();
+  assert.deepEqual([s.text(), s.ta.selectionStart, s.ta.selectionEnd], ["and then lint", 4, 8]);
+  for (const edited of ["run the unit tests", FIRST + "uite", "please " + FIRST]) { const e = await chat(t); e.type(FIRST); await e.enter(); e.type(edited); await e.ack(); assert.equal(e.text(), edited); }
+});
+test("a stored draft of another chat loses only the sent text", async (t) => {
+  const s = await chat(t); s.type(FIRST); await s.enter(); s.append("\n" + NEXT); s.show("t2"); await s.ack(); s.show("t1"); assert.equal(s.text(), NEXT);
+});
+test("a follow-up queued behind a send that then fails: the first is still in the box; behind a busy one: it is queued ahead", async (t) => {
+  const f = await chat(t, { reply: () => ({ type: "v2_term_error", code: "failed", error: "no" }) }); f.type(FIRST); await f.enter(); f.append(" " + NEXT); await f.enter();
+  assert.deepEqual([f.text(), f.queued()], [FIRST, [NEXT]]); await f.ack(); assert.equal(f.text(), FIRST);
+  const b = await chat(t, { reply: () => ({ type: "v2_term_error", code: "busy", error: "busy" }) }); b.type(FIRST); await b.enter(); b.append(" " + NEXT); await b.enter(); await b.ack();
+  assert.deepEqual(b.queued(), [FIRST, NEXT]); assert.equal(b.text(), "");
+});
 test("a queued follow-up waits for the send before it, then goes once", async (t) => {
   const s = await chat(t); s.type(FIRST); await s.enter(); s.type(NEXT); await s.enter();
   assert.deepEqual(s.queued(), [NEXT]); s.box.pump(); await tick(); assert.deepEqual(s.texts(), [FIRST], "the first is still on its way");

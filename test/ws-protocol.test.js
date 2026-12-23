@@ -59,7 +59,7 @@ test("the validator: an object with a string type, the fields a known type reads
   assert.equal(P.checkClient({ type: "v2_term_send" }, "ws").ok, true, "required fields are the handler's business (it answers as before)");
   assert.equal(P.checkClient({ type: "v2_term_create", model: null, rid: "r1" }, "ws").ok, true);
   assert.equal(P.checkClient({ type: "v2_term_answer", id: "t1", rid2: 1, choice: "allow" }, "ws").ok, true, "fields it does not know are left alone");
-  const bad = [[{ type: "v2_term_send", id: 5 }, "id"], [{ type: "v2_term_send", id: "t1", images: "x" }, "images"], [{ type: "v2_term_send", id: "t1", force: "yes" }, "force"], [{ type: "v2_term_open", id: "t1", limit: "9" }, "limit"],
+  const bad = [[{ type: "v2_term_send", id: 5 }, "id"], [{ type: "v2_term_send", id: "t1", images: "x" }, "images"], [{ type: "v2_term_send", id: "t1", force: "yes" }, "force"], [{ type: "v2_term_open", id: "t1", limit: "9" }, "limit"], [{ type: "v2_term_answer", id: "t1", choice: "option", n: 1, label: 5 }, "label"], [{ type: "v2_term_answer", id: "t1", choice: "option", n: 1, label: "Yes", sig: 5 }, "sig"],
     [{ type: "v2_term_list", rid: {} }, "rid"], [{ type: "v2_web_input", id: "t1", ev: [] }, "ev"], [{ type: "v2_web_view", id: "t1", width: "800" }, "width"]];
   for (const [m, f] of bad) { const c = P.checkClient(m, "ws"); assert.equal(c.why, "bad_field", JSON.stringify(m)); assert.equal(c.field, f); }
   assert.equal(P.checkClient({ type: "in", data: 5 }, "term-ws").why, "bad_field"); assert.equal(P.checkClient({ type: "resize", cols: 80, rows: 24 }, "term-ws").ok, true);
@@ -73,7 +73,7 @@ test("what the page sends passes the validator (the message builders of web/src)
   const imp = (f) => import(pathToFileURL(path.join(ROOT, "web", "src", "lib", f)).href);
   const [nc, tc, td, lg] = await Promise.all([imp("newChatModels.js"), imp("termControls.js"), imp("termData.js"), imp("loginsData.js")]);
   const msgs = [nc.newChatMessage({ text: "hi", account: "default", kind: "claude", project: "~", rid: 1 }), tc.carryOnMessage("t1", "work", 2), tc.modelMessage("t1", "opus"), tc.modeMessage("t1", "plan"),
-    td.answerMessage("t1", 2, "no"), td.formMessage("t1", [{ picks: [1] }], true)];
+    td.answerMessage("t1", 2, "no"), td.answerMessage("t1", 2, "", { label: "No", sig: "abc" }), td.formMessage("t1", [{ picks: [1] }], true)];
   msgs.push(lg.signInMessage({ id: "work", kind: "claude", label: "Work", rid: 3 }));
   for (const m of msgs) assert.equal(P.checkClient(m, "ws").ok, true, JSON.stringify(m));
 });
@@ -87,6 +87,7 @@ test("the server applies it: a wrong kind of field is answered in the family's e
   ws.send("null"); ws.send("[1,2]"); ws.send(JSON.stringify({ type: 5 }));
   const e1 = await ask({ type: "v2_term_send", id: 5, text: "x", csrf: s.csrf });
   assert.equal(e1.type, "v2_term_error"); assert.equal(e1.code, "bad_request"); assert.equal(e1.op, "send"); assert.match(e1.error, /id must be a string/);
+  const e4 = await ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1, label: "Yes", sig: 5, csrf: s.csrf }); assert.equal(e4.code, "bad_request"); assert.match(e4.error, /sig must be a string/);
   const e2 = await ask({ type: "v2_term_bogus", csrf: s.csrf });
   assert.equal(e2.type, "v2_term_error"); assert.equal(e2.error, "unknown message v2_term_bogus", "an unknown type reaches the bridge as it always did");
   assert.equal((await ask({ type: "v2_term_bogus" })).type, "v2_denied", "and without the token it is refused first (SG-3)");

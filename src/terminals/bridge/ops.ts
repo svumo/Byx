@@ -98,7 +98,7 @@ export function createOps(d: OpsDeps) {
   }
   // Every answer of a numbered menu goes through v2/press.js: arrows and Enter, checked on the screen at each step. A digit is never sent: on a highlighted text field it
   // would be typed into the field. When the screen does not confirm it, nothing more is sent and the card says so and offers the Terminal tab.
-  async function pressOn(t: Any, w: Any, held: Any, n: number, sig: string, o: { enter?: boolean } = {}) {
+  async function pressOn(t: Any, w: Any, held: Any, n: number, sig: string, o: { text?: string; esc?: boolean } = {}) {
     const r = await sn.press(w, t, held, n, sig, o);
     if (r === "ok") return;
     if (r === "busy") throw bad("this prompt is already being answered", "busy");
@@ -113,10 +113,9 @@ export function createOps(d: OpsDeps) {
     try { await opSend({ id: t.id, text: note }); return {}; } catch (e) { return { undelivered: String((e as Error).message || e).slice(0, 200) }; }
   }
   async function planFeedbackOp(t: Any, w: Any, n: number, sig: string, note: string) {
-    const io = sn.ioFor(t), text = note.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 2000);
-    await pressOn(t, w, null, n, sig, { enter: false });      // the highlight on that line is its text field
-    io.write(text); await sleep(formOpts.typeMs != null ? formOpts.typeMs : 120); io.write("\r");
-    sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n, note: true };
+    const text = note.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 2000);
+    await pressOn(t, w, null, n, sig, { text });      // the highlight on that line is its text field
+    sn.answered(w, t); terms.clearNeeds(t.id); setImmediate(() => update(w)); return { op: "answer", n, note: true };
   }
   // The folder-trust dialog, answered from the card's two buttons (a person's click is the only thing that gets here; BYX_AUTO_TRUST is the other writer of these keys, agents/claude.ts).
   // Everything is checked again at click time, before any key: the session has not started, the bridge has confirmed THIS prompt as the trust dialog, and the dialog is on the screen
@@ -142,6 +141,7 @@ export function createOps(d: OpsDeps) {
     const choice = String(m.choice || ""); if (!["allow_once", "allow_task", "deny", "option", "form", "trust"].includes(choice)) throw bad("choice must be allow_once, allow_task, deny, option, form or trust");
     if (choice === "form") return answerFormOp(t, w, m);
     if (choice === "trust") return answerTrustOp(t, w, m);
+    if (w.scr.busy) throw bad("this prompt is already being answered", "busy");      // also for an answer that would go through the hook
     const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
     const note = typeof m.note === "string" ? m.note.slice(0, 2000) : "";
     const changed = () => { setImmediate(() => update(w)); return bad("the question on the screen changed; look again", "no_prompt"); };
@@ -182,7 +182,7 @@ export function createOps(d: OpsDeps) {
     // A plan approval's "Tell Claude what to change" line is a feedback field: the highlight goes onto it, the text is typed, Enter sends it.
     if (choice === "option" && note.trim() && /^tell \w+ what to change/i.test(opt.label) && (sn.page(t) || {}).kind === "plan") return planFeedbackOp(t, w, opt.n, sig, note);
     // Copilot: on a "No, and tell Copilot..." row Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
-    if (w.cop && opt.choice === "deny") terms.write(t.id, "\x1b", { keepNeeds: true });
+    if (w.cop && opt.choice === "deny") await pressOn(t, w, held, opt.n, sig, { esc: true });
     else await pressOn(t, w, held, opt.n, sig);
     const still = held && terms.permRequest(t.id);
     if (still && still.rid === held.rid) terms.answerPermission(t.id, { via: "defer" });      // answered in the dialog itself: its hook is released, never the next request's

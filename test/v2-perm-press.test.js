@@ -103,6 +103,11 @@ test("an older page's number that is not in its list is refused", async () => {
   const b = fakeClaude({ held: REQ }), send = await ops(b);
   b.needs(); b.wait(SETTLED); await assert.rejects(send({ n: 9 }), /not offered/); assert.deepEqual(b.s.keys, []);
 });
+test("while one answer is being pressed, another is refused, also one that would go through the hook", async () => {
+  const b = fakeClaude({ held: REQ }), needs = b.needs(), send = await ops(b); let second;
+  const write = b.terms.write; b.terms.write = (id, k) => { if (!second) { second = send({ choice: "allow_once" }).then(() => "sent", (e) => e.code); } return write(id, k); };
+  await send(press(3, needs)); assert.equal(await second, "busy"); assert.equal(b.s.answered, 3); assert.deepEqual(b.s.hook, [{ via: "defer" }]);
+});
 test("two requests in a row: answering the first releases neither the second's hook nor its flag", async () => {
   const b = fakeClaude({ held: REQ }), needs = b.needs(), send = await ops(b), write = b.terms.write, next = { ...REQ, rid: "bbbbbb", at: 9 };
   b.terms.write = (id, k) => { const r = write(id, k); if (k === "\r") { b.s.held = next; b.term.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash?", at: 9 }; } return r; };

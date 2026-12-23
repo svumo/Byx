@@ -14,6 +14,7 @@ import { attachSlash } from "./slash.js";
 import { lightboxClick } from "./lightbox.js";
 import { FILE_MIME, atPath } from "../lib/filesView.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
+import { afterSent } from "../lib/sentText.js";
 import { MAX_FILES, LIMIT_WORDS, sizeWords, isPicture, fileProblem, filesOf, dragHasFiles, uploadFile, removeUpload } from "../lib/fileAttach.js";
 
 /** composer element -> its addFiles(list): a picture or file pasted on the page (outside any field) is handed to the chat on screen (app.js). */
@@ -39,15 +40,15 @@ const touch = () => !!(globalThis.matchMedia && globalThis.matchMedia("(pointer:
  * uploadTo: where a file goes (the chat's id, "new" on New chat); null = files can't go here (a Linked Server), and noFilesWhy() says why in plain words.
  * onSend's files: the ids of the uploaded files (lib/fileAttach.js), in the order they were added.
  * setReply(r): while a permission card with a Deny answer is open, this box is the note that goes with the denial. r: { key, who, busy, onSend(text) }, or null
- * for the normal composer. Only text can go with a denial, so attaching and commands are off. A draft that was there when the card came is not sent by Enter
- * until the person has changed it.
+ * for the normal composer. Only text can go with a denial, so attaching and commands are off. A draft that was there when the card came is not sent by Enter,
+ * also with more written behind it: only the button sends it, or the person writes something else.
  * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, clear, dropFiles, dropOn, hasContent, insertText, menus }.
  */
 export function createComposer({ placeholder, hero, onSend, onFlash, slashTool = null, attachTo = null, atButton = false, uploadTo = null, noFilesWhy = null, net = undefined }) {      // net: where files upload (lib/net.js; a chat on a Linked Server uploads there)
   /** @type {{ key: number, name: string, size: number, state: "up" | "ok" | "err", pct: number, id: string, error: string, abort: () => void, el?: any, bar?: any, meta?: any }[]} */
   let files = [];
   let images = [], running = false, seq = 0;
-  let reply = null, said = "", heldDraft = null, basePlaceholder = placeholder;      // heldDraft: the text that was in the box when the card came; Enter does not send it
+  let reply = null, said = "", heldDraft = null, basePlaceholder = placeholder;      // heldDraft: the text that was in the box when the card came; Enter does not send it, nor what is added to it
   const canFiles = () => !!(uploadTo && uploadTo());
   const whyNot = () => (noFilesWhy && noFilesWhy()) || "Files can't be attached here. Pictures can.";
   const flash = (k, t) => { if (onFlash) onFlash(k, t); };
@@ -179,7 +180,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     if (!r && !was) return;
     if (said && (!r || r.key !== was.key)) { flash("clear", said); said = ""; }
     reply = r;
-    if (r && (!was || was.key !== r.key)) heldDraft = ta.value.trim() ? ta.value : null;
+    if (r && (!was || was.key !== r.key)) heldDraft = ta.value.trim() || null;
     if (!r) heldDraft = null;
     ta.placeholder = r ? "Or tell " + r.who + " what to do instead" : basePlaceholder;
     ta.setAttribute("aria-label", r ? "Note to send to " + r.who + " with the denial" : "Message");
@@ -191,12 +192,13 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     if (!r || !was) grow();      // the box is another width now
   }
 
-  ta.addEventListener("input", () => { heldDraft = null; if (reply) paintSend(); grow(); });
+  const guarded = () => heldDraft !== null && ta.value.trimStart().startsWith(heldDraft);
+  ta.addEventListener("input", () => { if (!guarded()) heldDraft = null; if (reply) paintSend(); grow(); });
   ta.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     e.preventDefault();
     if (reply && e.repeat) return;
-    if (reply && heldDraft !== null && ta.value === heldDraft) return hintNote("", "You typed this before the question came up. Press Deny and send, or change it first.");
+    if (reply && guarded()) return hintNote("", "You started this before the question came up. Press Deny and send to use it as the note, or write something else.");
     submit();
   });
   // A paste with files in it (a screenshot, a file copied in Explorer or Finder) attaches them; a paste of text stays text.
@@ -239,6 +241,15 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     hasContent, insertText,
     menus: { mention, slash },
     clear() { ta.value = ""; images = []; files = []; drawPreviews(); drawFiles(); grow(); },
+    /** A sent message's text leaves the box; what was written behind it stays, with the caret where it was. Other text, or an edited one, is left as it is. */
+    dropText(sent) {
+      const rest = afterSent(ta.value, sent); if (rest === null) return;
+      const held = guarded(), cut = ta.value.length - rest.length, a = ta.selectionStart, b = ta.selectionEnd;
+      ta.value = rest; if (held) heldDraft = rest.trim() || null;
+      if (rest && a != null) { ta.selectionStart = Math.max(0, a - cut); ta.selectionEnd = Math.max(0, b - cut); }
+      mention.close(); if (slash) slash.close();      // an open menu points at a place in the old text
+      if (reply) paintSend(); grow();
+    },
     /** What a sent message carried leaves the box; pictures and files added since stay. images: as onSend gave them; ids: the uploaded files' ids. */
     dropSent(sent, ids) {
       const gone = new Set((sent || []).map((p) => p.data)), had = new Set(ids || []); if (!gone.size && !had.size) return;

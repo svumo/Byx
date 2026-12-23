@@ -305,6 +305,15 @@ test("what a terminal view sends by itself (focus, cursor and device reports, co
   for (const s of ["1", "\r", "\x1b", "\x1b[A", "\x1b[I1"]) { t.needsInput = flag; S.m.write(t.id, s); assert.equal(t.needsInput, null, JSON.stringify(s)); }
   S.m.stop();
 });
+test("settleInterrupted: an interrupt later than the turn's start ends it; an older one, or a chat that is not working, changes nothing", async () => {
+  const S = setup({ idleGoMs: 60000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  assert.equal(S.m.settleInterrupted(t.id, Date.now() + 1000), false, "no turn is running");
+  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); await until(() => S.m.info(t).status === "busy"); assert.ok(t.turnStart > 0);
+  t.needsInput = { type: "permission_prompt", message: "m", at: 1 };
+  for (const at of [0, t.turnStart - 1, t.turnStart]) { assert.equal(S.m.settleInterrupted(t.id, at), false); assert.equal(S.m.info(t).status, "busy"); assert.ok(t.needsInput); }
+  assert.equal(S.m.settleInterrupted(t.id, t.turnStart + 1), true); assert.equal(S.m.info(t).status, "idle"); assert.equal(t.needsInput, null);
+  S.m.stop();
+});
 test("write({ person }) stamps lastInputAt; a bridge write does not", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd });
   S.m.write(t.id, "a"); assert.ok(!t.lastInputAt); const before = Date.now(); S.m.write(t.id, "b", { person: true }); assert.ok(t.lastInputAt >= before);

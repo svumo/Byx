@@ -649,6 +649,25 @@ test("Deny picked by its number: a Copilot or Codex screen prompt is refused wit
   }
 });
 
+test("a Copilot or Codex denial whose Esc does not close the menu is an error, and the card stays with the reason", async () => {
+  for (const account of ["copilot", "codex"]) {
+    const rows = ["Do you want to create probe.txt?", "❯ 1. Yes", "  2. No, and tell it what to do differently"];
+    const r = rig({ screen: () => rows, formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 40 } }); r.t1.account = account; r.t1.status = "busy"; r.t1.needsInput = { type: "permission_prompt", message: "m", at: 5 }; r.sync(); r.sync();
+    const n = sumOf(r).needs, [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 2, label: n.options[1].label, sig: n.sig }, "v2_term_error");
+    assert.equal(e.code, "no_prompt"); assert.match(e.error, /did not go through/); assert.deepEqual(r.calls.write.map((w) => w[1]), ["\x1b"], account);
+    assert.match(sumOf(r).needs.stalled, /Terminal tab/);
+  }
+});
+test("plan feedback: a second answer is refused until the first one's Enter is in, and an Enter that does not close the plan is an error", async () => {
+  const base = screenRows("plan-ready-to-code.txt"), m = menu(base), r = wire(rig({ screen: () => m.rows(), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 100, typeMs: 60 } }), m); r.sync(); r.sync();
+  const first = r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3, note: "keep it small", rid: 1 }, "v2_term_ack");
+  for (let i = 0; i < 200 && !r.calls.write.some((w) => w[1] === "keep it small"); i++) await new Promise((x) => setTimeout(x, 1));
+  const [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1, rid: 2 }, "v2_term_error"); assert.equal(e.code, "busy");
+  await first; assert.deepEqual(r.calls.write.map((w) => w[1]), [DOWN, DOWN, "keep it small", "\r"]);
+  const d = menu(base), key = d.key; d.key = (k) => { if (k !== "\r") key(k); };
+  const r2 = wire(rig({ screen: () => d.rows(), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 40, typeMs: 1 } }), d); r2.sync(); r2.sync();
+  const [e2] = await r2.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3, note: "x" }, "v2_term_error"); assert.match(e2.error, /did not go through/);
+});
 test("held permission (PermissionRequest hook): the card comes from the request, and the answer goes back through the hook, never as a keypress", async () => {
   const r = rig({ formOpts: { pollMs: 1, timeoutMs: 20, listSettleMs: 0 } }); r.t1.status = "busy";
   const hold = (canAlways, at) => { r.t1.permReq = { rid: "aaaaaa", at, tool: "Bash", label: "npm test", preview: '{"command":"npm test"}', canAlways }; r.t1.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash: npm test?", at }; };

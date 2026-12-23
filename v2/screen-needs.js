@@ -263,8 +263,9 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
   const sigOfScreen = (t) => { const rows = terms.screenLines(t.id), d = rows && DIALOG.parseScreen(rows); return d ? sigOf(null, d, rows) : ""; };
   const screenFields = (p) => ({ options: p.options, choices: choicesOf(p.options), screen: true, sig: p.sig, ...(p.unsafe ? { terminalOnly: true, note: TERMINAL_ONLY } : {}) });
 
-  /** Press answer n of the menu the person saw (sig), by arrows and Enter (v2/press.js). held: the request it must still be about. -> pressAnswer's result. */
-  async function press(w, t, held, n, sig, { enter = true } = {}) {
+  /** Press answer n of the menu the person saw (sig), by arrows and Enter (v2/press.js). held: the request it must still be about. text: typed into that answer's field
+   *  before Enter. esc: Esc instead (a denial on Copilot and Codex). One answer at a time, and "ok" only once the menu is gone. -> pressAnswer's result. */
+  async function press(w, t, held, n, sig, { text = "", esc = false } = {}) {
     const s = w.scr, io = ioFor(t);
     if (s.busy) return "busy";
     let start = null;
@@ -286,7 +287,14 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
       return gone >= 5;
     };
     s.busy = true; s.stall = null;
-    try { return await pressAnswer({ look, ended, write: io.write, sleep }, { n, sig, enter }, { ...formOpts, now }); }
+    const closed = async () => { for (const t0 = now(); ;) { if (ended()) return "ok"; if (now() - t0 > (formOpts.timeoutMs != null ? formOpts.timeoutMs : 5000)) return "unconfirmed"; await sleep(formOpts.pollMs != null ? formOpts.pollMs : 40); } };
+    try {
+      if (esc) { const at = look(); if (!at || at.sig !== sig) return "changed"; io.write("\x1b"); return await closed(); }
+      const r = await pressAnswer({ look, ended, write: io.write, sleep }, { n, sig, enter: !text }, { ...formOpts, now });
+      if (r !== "ok" || !text) return r;
+      io.write(text); await sleep(formOpts.typeMs != null ? formOpts.typeMs : 120); io.write("\r");
+      return await closed();
+    }
     finally { s.busy = false; }
   }
   /** After a press: wait until a message can be typed. Claude Code: its input box, empty (text of the person's in it must not be glued to a note). */
