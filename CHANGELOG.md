@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+
+- On a Mac, when a Project memory link cannot be removed because the folder is read-only, Shared setup now says "Byx is not allowed to write there" instead of "that did not work".
+
 ## [2.5.0] - 2026-12-23
 
 ### Added
