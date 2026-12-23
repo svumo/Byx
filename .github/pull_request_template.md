@@ -11,5 +11,5 @@
 ## Checklist
 
 - [ ] No secrets, tokens, real names, Tailscale logins, tailnet or device names in the code, comments, logs or screenshots
-- [ ] It fits the scope in CONTRIBUTING.md (single-user, no credential handling, nothing scheduled or triggered, no headless run on a plan login, no account pooling)
+- [ ] It fits the scope in CONTRIBUTING.md (single-user, no credential handling, nothing scheduled or triggered, headless runs only in Workflows on an API key, no account pooling)
 - [ ] I agree my contribution is released under the MIT licence

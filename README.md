@@ -111,7 +111,7 @@ Anthropic's terms do not mention a tool like this one. My reading is that it is 
 - **No automated runs on your login.** Chats are interactive: a person types in the terminal. No `codex exec` loops, no SDK, no scheduler. Workflows, which you start by hand, run `claude -p` on an API key only.
 - **No account switching, pooling or rotating.** One login per chat, and it stays on it. Byx does not watch your usage or limits.
 - **No hosted service.** One person, their own machines. There is no multi-user mode.
-- **No calls of its own** to Anthropic's, GitHub's or OpenAI's servers, and it never reads, copies or sends a CLI's login.
+- **No calls of its own** to Anthropic's, GitHub's or OpenAI's servers, except the Test button of a workflow API key when you press it. It never reads, copies or sends a CLI's login.
 
 ## Roadmap
 

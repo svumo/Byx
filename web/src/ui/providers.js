@@ -66,7 +66,7 @@ export function createProviders({ onChanged = () => {} } = {}) {
   function row(p) {
     const host = (() => { try { return new URL(p.baseUrl).host; } catch { return p.baseUrl; } })();
     return h("div", { class: "li" },
-      h("div", { class: "li-t" }, h("b", null, p.label), h("small", null, h("span", { class: "mono" }, host), " · " + (p.hasKey ? "key saved" : "no key") + (p.models && p.models.sonnet ? " · " + p.models.sonnet : ""))),
+      h("div", { class: "li-t" }, h("b", null, p.label), h("small", null, h("span", { class: "mono" }, host), " · " + (p.notUsable ? "not usable: " + p.notUsable : p.hasKey ? "key saved" : "no key") + (p.models && p.models.sonnet ? " · " + p.models.sonnet : ""))),
       h("div", { class: "lg-acts" }, button("Edit", { onClick: () => { form = formFrom(null, p); note = ""; draw(); } }), armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => remove(p) })));
   }
 

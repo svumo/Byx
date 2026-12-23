@@ -16,7 +16,8 @@ test("the meter: a message counts once, cached tokens count, no price means no d
   p.add("a", { input_tokens: 1e6, output_tokens: 1e6 });
   assert.equal(p.dollars(), 3);
   assert.equal(cleanPrice({ input: "", output: 2 }), null);
-  const k = createMeter({ kind: "key" }); k.add("a", { input_tokens: 1e6, output_tokens: 0 }, "claude-sonnet-x"); assert.equal(k.dollars(), 3);
+  const k = createMeter({ kind: "key" }); k.add("a", { input_tokens: 1e6, output_tokens: 0 }, "claude-sonnet-x"); k.add("b", { input_tokens: 1e6, output_tokens: 0 }, "claude-haiku-4-5"); assert.equal(k.dollars(), 4, "each message by its own model");
+  const u = createMeter({ kind: "key" }); u.add("a", { input_tokens: 1e6, output_tokens: 0 }, ""); assert.equal(u.dollars(), 15, "an unknown model is priced high, and never throws");
 });
 
 for (const [title, prices, unit] of [["no typed prices: the token limit", {}, "tokens"], ["typed prices: the dollar limit", { prov: { input: 3, output: 15 } }, "usd"]]) {
@@ -36,7 +37,7 @@ for (const [title, prices, unit] of [["no typed prices: the token limit", {}, "t
     else { assert.equal(run.unpriced, false); assert.equal(run.spentUsd, 36); }
     const [first] = starts(); assert.ok(!first.args.includes("--max-budget-usd"), "claude's own figure is not used for a provider");
     assert.ok(await waitFor(() => { try { process.kill(first.pid, 0); return false; } catch { return true; } }, 10000), "stopped");
-    runner.addMore(id);
+    runner.addMore(id, run.wait.ask);
     assert.ok(await waitFor(() => store.runs.get(id).state === "done", 15000), JSON.stringify(store.runs.get(id)));
     assert.equal(starts()[1].args[starts()[1].args.indexOf("--resume") + 1], first.args[first.args.indexOf("--session-id") + 1]);
   });

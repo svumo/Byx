@@ -1,31 +1,40 @@
 "use strict";
 // What a workflow is made of: an ordered list of three kinds of step. Also the one ready-made example, and how a step's prompt is put together.
+const { aiToolIn, refusal } = require("./check-command");
 const KINDS = ["ai", "approval", "check"];
 const MODES = ["default", "acceptEdits", "plan", "bypassPermissions"];
-const str = (v, n) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 const bad = (m) => Object.assign(new Error(m), { code: "bad_request" });
+/** A text as typed, trimmed. One that is too long is refused, never cut. */
+const str = (v, n, what) => { const s = typeof v === "string" ? v.trim() : ""; if (s.length > n) throw bad(what + " is too long (at most " + n + " characters)"); return s; };
+const MODEL = /^[\w.:/@\-\[\]]{0,100}$/;
+/** A number within the range, the default when nothing was typed, and a sentence otherwise. */
+const limit = (v, fallback, min, max, what) => { if (v == null || v === "") return fallback; const x = Number(v); if (!(x >= min && x <= max)) throw bad(what + " is between " + min + " and " + max); return x; };
 
 /** Whatever the page sent, made into a definition or an error with a plain sentence. */
 function cleanDef(raw) {
   const d = raw && typeof raw === "object" ? raw : {};
-  const name = str(d.name, 80); if (!name) throw bad("give the workflow a name");
+  const name = str(d.name, 80, "the name"); if (!name) throw bad("give the workflow a name");
   const list = Array.isArray(d.steps) ? d.steps : [];
   if (!list.length) throw bad("add at least one step");
   if (list.length > 20) throw bad("a workflow has at most 20 steps");
   const seen = new Set();
   const steps = list.map((s, i) => {
     const kind = s && KINDS.includes(s.kind) ? s.kind : null; if (!kind) throw bad("step " + (i + 1) + " is not one of: AI step, Your approval, Check");
-    let id = str(s.id, 24); if (!/^[a-z0-9]{1,24}$/.test(id) || seen.has(id)) id = "s" + (i + 1) + Math.random().toString(36).slice(2, 7);
+    let id = typeof s.id === "string" ? s.id : ""; if (!/^[a-z0-9]{1,24}$/.test(id) || seen.has(id)) id = "s" + (i + 1) + Math.random().toString(36).slice(2, 7);
     seen.add(id);
-    const out = { id, kind, name: str(s.name, 60) || (kind === "ai" ? "AI step" : kind === "approval" ? "Your approval" : "Check") };
-    if (kind === "ai") Object.assign(out, { account: str(s.account, 60), model: /^[\w.:/@\-]{0,100}$/.test(str(s.model, 100)) ? str(s.model, 100) : "", prompt: str(s.prompt, 20000), mode: MODES.includes(s.mode) ? s.mode : "default" });
-    if (kind === "check") out.command = str(s.command, 2000);
+    const out = { id, kind, name: str(s.name, 60, "a step's name") || (kind === "ai" ? "AI step" : kind === "approval" ? "Your approval" : "Check") };
+    if (kind === "ai") {
+      const model = str(s.model, 100, "the model"); if (!MODEL.test(model)) throw bad("step " + (i + 1) + ": that model name has characters Byx does not pass on");
+      Object.assign(out, { account: str(s.account, 60, "the account"), model, prompt: str(s.prompt, 20000, "a prompt"), mode: MODES.includes(s.mode) ? s.mode : "default" });
+    }
+    if (kind === "check") out.command = str(s.command, 2000, "a check's command");
     if (kind === "ai" && !out.prompt) throw bad("step " + (i + 1) + " needs a prompt");
     if (kind === "check" && !out.command) throw bad("step " + (i + 1) + " needs a command");
+    if (kind === "check") { const tool = aiToolIn(out.command); if (tool) throw bad("step " + (i + 1) + ": " + refusal(tool)); }
     return out;
   });
-  const usd = Number(d.limitUsd), tokens = Number(d.limitTokens);
-  return { name, project: str(d.project, 200), worktree: d.worktree !== false, limitUsd: usd > 0 && usd <= 1000 ? usd : 5, limitTokens: tokens > 0 && tokens <= 1e9 ? Math.round(tokens) : 2000000, steps };
+  const limitUsd = limit(d.limitUsd, 5, 0.01, 1000, "the dollar limit"), limitTokens = Math.round(limit(d.limitTokens, 2000000, 1, 1e9, "the token limit"));
+  return { name, project: str(d.project, 1000, "the project folder"), worktree: d.worktree !== false, limitUsd, limitTokens, steps };
 }
 
 const example = () => ({
@@ -34,7 +43,7 @@ const example = () => ({
     { id: "plan", kind: "ai", name: "Plan", account: "", model: "", mode: "plan", prompt: "Look at this project and write a short plan for the task. Do not change any file." },
     { id: "ok", kind: "approval", name: "You approve the plan" },
     { id: "build", kind: "ai", name: "Build", account: "", model: "", mode: "acceptEdits", prompt: "Carry out the approved plan." },
-    { id: "test", kind: "check", name: "Run the tests", command: "npm test" },
+    { id: "test", kind: "check", name: "Run the tests", command: "npm ci && npm test" },
   ],
 });
 

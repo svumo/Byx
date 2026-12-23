@@ -27,7 +27,7 @@ test("an account changed while the run waits: the next step is refused and no pr
   const fs = require("fs"), file = path.join(s.data, "flows", "runs", id + ".json"), rec = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.equal(run.wait.kind, "approval");
   rec.steps[2].account = "alpha"; fs.writeFileSync(file, JSON.stringify(rec));
-  await s.flows({ op: "approve", id });
+  await s.flows({ op: "approve", id, ask: run.wait.ask });
   const end = await s.until(id, (r) => r.state !== "running");
   assert.equal(end.state, "stopped"); assert.match(end.error, /Workflows need an API key/);
   assert.equal(s.starts().length, 1);
@@ -37,8 +37,8 @@ test("on a workflow key the same run finishes, and the key is in no answer, reco
   const s = await flowServer(t), key = await s.key();
   const def = await s.def([ai("key:" + key, "ECHO_KEY"), { kind: "approval" }, ai("key:" + key)]);
   const id = (await s.flows({ op: "start", defId: def.id })).json.run.id;
-  await s.until(id, (r) => r.state === "waiting");
-  await s.flows({ op: "approve", id });
+  const held = await s.until(id, (r) => r.state === "waiting");
+  await s.flows({ op: "approve", id, ask: held.wait.ask });
   const end = await s.until(id, (r) => r.state === "done" || r.state === "failed");
   assert.equal(end.state, "done", end.error);
   const starts = s.starts(); assert.equal(starts.length, 2);

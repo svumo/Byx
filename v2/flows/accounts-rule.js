@@ -4,7 +4,7 @@
 // and any provider on this computer or a private address (a local proxy could hide a plan login). No setting or variable turns this off:
 // the loopback opt-in for chats (BYX_PROVIDER_ALLOW_LOCALHOST) is deliberately not read here. Called at save (a warning), at run start and before every step.
 const NET = require("../../server/netguard");
-const MASK = require("../../server/credential-mask");
+const { maskSecret } = require("./mask");
 const { isPlanToken, PLAN_TOKEN } = require("./plan-token");
 
 const NEEDS_KEY = "Workflows need an API key. Plan logins are for chats.";
@@ -21,19 +21,22 @@ function checkNow(ref, { keys, accounts }) {
   let url; try { url = new URL(row.terminal.baseUrl); } catch { return no("That provider has no usable address."); }
   const why = url.protocol !== "https:" ? "it is not https" : NET.literalReason(url.hostname, { allowLoopback: false });
   if (why) return no("Workflows cannot use a provider on this computer or your own network (" + why + "). Chats on it still work.");
+  if (row.terminal.notUsable) return no(row.terminal.notUsable);
   const key = typeof row.terminal.getKey === "function" ? String(row.terminal.getKey() || "").trim() : "";
   if (!key) return no("The " + row.label + " provider has no key saved.");
   if (isPlanToken(key)) return no(PLAN_TOKEN);
   return { ok: true, kind: "provider", row, host: url.hostname, key };
 }
 
-/** checkNow, then the provider's name is looked up again: every address it gives must be public. */
+/** checkNow, then the key is read (a Library credential may give a plan token, or nothing), or the provider's name is looked up again: every address it
+ *  gives must be public. */
 async function check(ref, deps) {
   const r = checkNow(ref, deps);
-  if (!r.ok || r.kind !== "provider") return r;
+  if (!r.ok) return r;
+  if (r.kind === "key") { const v = deps.keys.value(r.keyId); return v.ok ? { ...r, key: v.key } : no(v.why); }
   const net = await NET.inspectHost(r.host, { allowLoopback: false, lookup: deps.lookup });
   if (net.reason) return no("Workflows cannot use that provider: " + net.reason + ".");
-  MASK.add("flow-provider-" + r.row.id, r.key);
+  maskSecret("flow-provider-" + r.row.id, r.key);
   return r;
 }
 

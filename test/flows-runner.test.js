@@ -23,7 +23,8 @@ function setup(t, over = {}) {
   const starts = () => { try { return fs.readFileSync(env.FLOW_AGENT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
   const start = (steps, extra = {}) => { const def = store.defs.put({ id: "d-test000001", createdAt: 1, ...TEMPLATE.cleanDef({ name: "T", project, worktree: false, steps, ...extra }) }); return runner.start({ defId: def.id }); };
   const until = async (id, ok) => (await waitFor(() => { const r = store.runs.get(id); return r && ok(r) ? r : null; }, 15000)) || assert.fail("never: " + JSON.stringify(store.runs.get(id)));
-  return { root, project, env, store, keys, key, runner, deps, starts, start, until };
+  const ask = (id) => store.runs.get(id).wait.ask;
+  return { root, project, env, store, keys, key, runner, deps, starts, start, until, ask };
 }
 const waiting = (kind) => (r) => r.state === "waiting" && r.wait.kind === kind;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -34,12 +35,12 @@ test("a failed check pauses the run; send back resumes the AI step before it wit
   await s.until(run.id, waiting("check"));
   assert.equal(s.starts().length, 1);
   await sleep(200); assert.equal(s.starts().length, 1, "nothing loops by itself");
-  s.runner.sendBack(run.id);
+  s.runner.sendBack(run.id, s.ask(run.id));
   await s.until(run.id, (r) => waiting("check")(r) && s.starts().length === 2);
   const [a, b] = s.starts();
   assert.ok(b.args.includes("--resume") && b.args[b.args.indexOf("--resume") + 1] === a.args[a.args.indexOf("--session-id") + 1], "the same session");
   assert.match(b.prompt, /untrusted-data[^>]*>\ntwo tests failed/);
-  s.runner.continue(run.id);
+  s.runner.continue(run.id, s.ask(run.id));
   assert.equal(s.store.runs.get(run.id).state, "done");
 });
 
@@ -59,15 +60,19 @@ test("a check never has the key, and stop ends a running step", async (t) => {
 test("after a restart a working run is interrupted and starts nothing until Continue; one waiting for approval keeps waiting", async (t) => {
   const s = setup(t);
   const working = await s.start([ai(s.key, "HANG")]);
-  await s.until(working.id, () => s.starts().length === 1);
-  const held = await s.start([{ kind: "approval" }]);
+  await s.until(working.id, (r) => r.steps[0].begun);
+  const other = path.join(s.root, "other"); fs.mkdirSync(other);
+  const held = await s.start([{ kind: "approval" }], { project: other });
+  // as if Byx had gone with the run working: the old runner lets go, and the record is as it was
+  const left = s.store.runs.get(working.id);
+  s.runner.stopAll(); s.store.runs.put(left);
   const again = createRunner(s.deps); again.recover();
   assert.equal(s.store.runs.get(working.id).state, "interrupted");
   assert.equal(s.store.runs.get(held.id).state, "waiting");
   await sleep(200); assert.equal(s.starts().length, 1);
-  again.continue(working.id);
+  again.continue(working.id, s.ask(working.id));
   await s.until(working.id, () => s.starts().length === 2);
-  assert.ok(s.starts()[1].args.includes("--resume"));
+  assert.ok(s.starts()[1].args.includes("--resume"), "the session had begun, so it is resumed");
   again.stopAll();
 });
 
@@ -76,7 +81,7 @@ test("a permission question waits on the person: allow, refuse, and a late answe
   for (const [allow, want] of [[true, "answered allow"], [false, "answered deny"]]) {
     const run = await s.start([ai(s.key, "ASK")]);
     const r = await s.until(run.id, waiting("permission"));
-    assert.equal(r.wait.tool, "Bash"); assert.match(r.wait.input, /echo hi/);
+    assert.equal(r.wait.tool, "Bash"); assert.deepEqual(r.wait.view.parts[0], { label: "Command", text: "echo hi" });
     assert.throws(() => s.runner.permission(run.id, "other", true), /no longer open/);
     s.runner.permission(run.id, r.wait.ask, allow);
     assert.equal((await s.until(run.id, (x) => x.state === "done")).steps[0].output, want);

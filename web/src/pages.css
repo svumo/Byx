@@ -120,4 +120,4 @@ a.btn { text-decoration: none; }
 .flw-note, .flw-where, .flw-warn { margin: 0; color: var(--tx2); font-size: 12.5px; }
 .flw-note--bad { color: var(--err); }
 .flw-warn { color: var(--warn); }
-@media (pointer: coarse) { .flw-body summary, .flw-check, .flw-set a { min-height: 44px; display: flex; align-items: center; } .flw-set .switch { min-width: 44px; } }
+@media (pointer: coarse) { .flw-body summary, .flw-check { min-height: 44px; display: flex; align-items: center; } .flw-runlink, .flw-set a { display: inline-block; min-height: 44px; line-height: 44px; } .flw-set .switch { min-width: 44px; } }

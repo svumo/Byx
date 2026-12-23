@@ -6,7 +6,7 @@ import { getJson, postJson } from "../lib/socket.js";
 import { NEEDS_KEY } from "../lib/flowsView.js";
 
 const URL_ = "/api/v2/flows";
-const CREDITS_PAGE = "https://support.claude.com";
+const CREDITS_PAGE = "https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan";
 
 /** onChanged(on): the switch's state, so the sidebar shows or hides its entry. */
 export function createFlowsSettings({ onChanged = () => {} } = {}) {
@@ -51,7 +51,7 @@ export function createFlowsSettings({ onChanged = () => {} } = {}) {
     el.append(h("div", { class: "grp" }, h("h3", null, "Workflows"),
       card([item("Workflows", "A short chain of AI steps that you start by hand, watch, and approve or stop.", switchEl({ checked: data.enabled, label: "Turn Workflows on", onChange: (v) => send({ op: "enable", on: v }) }))], { list: true }),
       h("p", { class: "d" }, "Workflows are billed per use on an API key. " + NEEDS_KEY + " Note that some plans include monthly API credits: ",
-        h("a", { href: CREDITS_PAGE, target: "_blank", rel: "noreferrer" }, "Anthropic's help pages"), ".")));
+        h("a", { href: CREDITS_PAGE, target: "_blank", rel: "noreferrer" }, "Anthropic's help article"), ".")));
     if (data.enabled) el.append(keysCard(), pricesCard() || "");
     if (note) el.append(h("p", { class: "set-p" + (bad ? " set-err" : ""), role: "status" }, note));
   }

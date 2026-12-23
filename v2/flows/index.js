@@ -3,8 +3,9 @@
 //   GET  /api/v2/flows                the switch, workflows, runs, keys (set or unset only), which accounts may be used
 //   GET  /api/v2/flows/run?id=<id>    one run
 //   POST /api/v2/flows { op, ... }    every change (needPost: a Read only device can watch and nothing else)
-// The modules: store.js, template.js, runner.js, keys.js, accounts-rule.js, claude-step.js, permission-mcp.js, worktree.js, cost.js.
-const path = require("path");
+// The modules: store.js, template.js, runner.js, keys.js, accounts-rule.js, claude-step.js, permission-mcp.js, ask-view.js, check-command.js, env.js, mask.js,
+// procs.js, plan-token.js, worktree.js, cost.js.
+const fs = require("fs"), path = require("path");
 const { createRoutes, readBody } = require("../../server/http-kit");
 const { createStore, newId } = require("./store");
 const { createKeys } = require("./keys");
@@ -22,7 +23,7 @@ function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null
   const store = createStore({ dir, log });
   const keys = createKeys({ file: path.join(dataDir, "flow-keys.json"), credentials, env, log });
   const notify = ({ kind, run, body }) => { if (!push) return; Promise.resolve(push.notify({ kind, title: run.name, body, tag: "flow:" + run.id + ":" + kind + ":" + run.at, url: "/v2/#/flows/run/" + run.id })).catch(() => { /* best effort */ }); };
-  const runner = createRunner({ store, keys, accounts, lookup, allowBypass, worktreeRoot, env, log, notify, onChange: (run) => bcast({ type: "v2_flow_changed", id: run.id, state: run.state }) });
+  const runner = createRunner({ store, keys, accounts, lookup, allowBypass, enabled: () => store.settings.get().enabled, worktreeRoot, env, log, notify, onChange: (run) => bcast({ type: "v2_flow_changed", id: run.id, state: run.state }) });
   runner.recover();
 
   const audit = (who, what) => record({ kind: "flows", what, who });
@@ -52,20 +53,29 @@ function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null
     },
     delete(b, who) { store.defs.remove(b.id); audit(who, "Workflow deleted"); },
     async start(b, who) { mustBeOn(); const run = await runner.start(b); audit(who, "Workflow run started: " + run.name); return { run }; },
-    approve(b, who) { mustBeOn(); runner.approve(b.id); audit(who, "Workflow step approved"); },
-    refuse(b, who) { runner.refuse(b.id); audit(who, "Workflow step refused"); },
+    approve(b, who) { mustBeOn(); runner.approve(b.id, b.ask); audit(who, "Workflow step approved"); },
+    refuse(b, who) { runner.refuse(b.id, b.ask); audit(who, "Workflow step refused"); },
     allow(b, who) { mustBeOn(); runner.permission(b.id, b.ask, true); audit(who, "Workflow action allowed"); },
     deny(b, who) { runner.permission(b.id, b.ask, false); audit(who, "Workflow action refused"); },
-    continue(b, who) { mustBeOn(); runner.continue(b.id); audit(who, "Workflow run continued"); },
-    sendBack(b, who) { mustBeOn(); runner.sendBack(b.id); audit(who, "Workflow step sent back"); },
-    addMore(b, who) { mustBeOn(); runner.addMore(b.id); audit(who, "Workflow limit raised"); },
+    continue(b, who) { mustBeOn(); runner.continue(b.id, b.ask); audit(who, "Workflow run continued"); },
+    sendBack(b, who) { mustBeOn(); runner.sendBack(b.id, b.ask); audit(who, "Workflow step sent back"); },
+    addMore(b, who) { mustBeOn(); runner.addMore(b.id, b.ask); audit(who, "Workflow limit raised"); },
     stop(b, who) { runner.stop(b.id); audit(who, "Workflow run stopped"); },
-    worktreeChanges(b) { const r = store.runs.get(b.id); if (!r || !r.branch) throw bad("that run has no worktree"); return { changes: WORKTREE.changes(r.cwd) }; },
-    removeWorktree(b, who) {
-      const r = store.runs.get(b.id); if (!r || !r.branch || r.removed) throw bad("that run has no worktree");
+    async worktreeChanges(b) { const r = worktreeOf(b.id); return await lookAt(r); },
+    async removeWorktree(b, who) {
+      const r = worktreeOf(b.id);
+      // looked at again on the confirming press: what changed since the person read the list is not thrown away
+      if ((await lookAt(r)).sig !== b.sig) throw bad("The folder changed since you looked. Look again.");
+      try { await WORKTREE.removeWorktree(r.repo, r.tree || r.cwd); } catch (e) { throw bad("could not remove the worktree: " + String(e.stderr || e.message).trim().slice(0, 200)); }
+      r.removed = true; if (r.state === "interrupted") { r.state = "stopped"; r.wait = null; } store.runs.put(r); audit(who, "Workflow worktree removed");
+    },
+    deleteRun(b, who) {
+      const r = store.runs.get(b.id); if (!r) throw bad("no such run");
       if (runner.busy(r.id) || r.state === "running" || r.state === "waiting") throw bad("stop the run first");
-      try { WORKTREE.removeWorktree(r.repo, r.cwd); } catch (e) { throw bad("could not remove the worktree: " + String(e.stderr || e.message).trim().slice(0, 200)); }
-      r.removed = true; if (r.state === "interrupted") r.state = "stopped"; store.runs.put(r); audit(who, "Workflow worktree removed");
+      if (r.branch && !r.removed) throw bad("remove the run's worktree first");
+      store.runs.remove(r.id);
+      for (const name of ["config", "check-home"]) fs.rmSync(path.join(dir, name, r.id), { recursive: true, force: true });
+      audit(who, "Workflow run deleted");
     },
     addKey(b, who) { const key = keys.add(b); audit(who, "Workflow API key added: " + key.label); return { key }; },
     removeKey(b, who) { keys.remove(b.id); audit(who, "Workflow API key removed"); },
@@ -77,6 +87,13 @@ function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null
       store.settings.set({ prices }); audit(who, "Workflow provider price changed");
     },
   };
+
+  function worktreeOf(id) {
+    const r = store.runs.get(id); if (!r || !r.branch || r.removed) throw bad("that run has no worktree");
+    if (runner.busy(r.id) || r.state === "running" || r.state === "waiting") throw bad("stop the run first");
+    return r;
+  }
+  async function lookAt(r) { try { return await WORKTREE.changes(r.tree || r.cwd); } catch (e) { throw bad("could not look at the worktree, so nothing was removed: " + String(e.stderr || e.message).trim().slice(0, 200)); } }
 
   const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => {
     const known = e && ["bad_request", "bad_json", "too_large"].includes(e.code);

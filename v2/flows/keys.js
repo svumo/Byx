@@ -4,7 +4,7 @@
 // This is the one file of Byx that names api.anthropic.com. The only call is Test (Anthropic's model list), and it runs only when the person presses it.
 const fs = require("fs");
 const { writeSecretFile } = require("../../server/secure-file");
-const MASK = require("../../server/credential-mask");
+const { maskSecret } = require("./mask");
 const NET = require("../../server/netguard");
 const CRED = require("../../server/credentials");
 const { pinnedFetch } = require("../custom-providers");
@@ -37,14 +37,27 @@ function createKeys({ file, credentials = null, resolve = CRED.resolveOne, fetch
     }
     if (isPlanToken(key)) return { ok: false, why: PLAN_TOKEN };
     if (!KEY.test(key)) return { ok: false, why: "That value does not look like an API key." };
-    MASK.add("flow-key-" + r.id, key);
+    maskSecret("flow-key-" + r.id, key);
     return { ok: true, key };
+  }
+  for (const r of rows()) if (r.key) maskSecret("flow-key-" + r.id, r.key);      // pasted keys are hidden from the start, not from their first use
+
+  /** For the environments of steps and Checks: the variables a key is read from, and every key's value. */
+  function secrets() {
+    const names = [], values = [];
+    for (const r of rows()) {
+      const entry = r.credential && credentials && credentials.get(r.credential);
+      if (entry) { if (entry.manager === "env") names.push(entry.ref); if (entry.envVar) names.push(entry.envVar); }
+      const v = value(r.id); if (v.ok) values.push(v.key);
+    }
+    return { names, values };
   }
 
   return {
     list: () => rows().map(view),
     has: (id) => rows().some((x) => x.id === id),
     value,
+    secrets,
     add({ label, key, credential }) {
       const list = rows(); if (list.length >= 10) throw bad("that is as many keys as Byx keeps (10)");
       const row = { id: newId("k"), label: String(label || "").trim().slice(0, 40) || "API key" };
@@ -55,7 +68,7 @@ function createKeys({ file, credentials = null, resolve = CRED.resolveOne, fetch
         const v = String(key || "").trim();
         if (isPlanToken(v)) throw bad(PLAN_TOKEN);
         if (!KEY.test(v)) throw bad("paste an API key");
-        MASK.add("flow-key-" + row.id, v);
+        maskSecret("flow-key-" + row.id, v);
         row.key = v;
       }
       save([...list, row]);

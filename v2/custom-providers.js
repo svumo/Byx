@@ -73,11 +73,11 @@ function clean(input, old, lenient = false, accounts = ACC) {      // lenient (T
   return { id, label, preset, baseUrl, modelsUrl, models, modelList: list, color: old ? old.color : null, key };
 }
 
-const publicRow = (r) => ({ id: r.id, label: r.label, preset: r.preset, baseUrl: r.baseUrl, modelsUrl: r.modelsUrl, models: r.models, modelList: r.modelList, color: r.color, hasKey: !!r.key, keyState: r.key ? "set" : "unset" });      // never the key itself
+const publicRow = (r) => ({ id: r.id, label: r.label, preset: r.preset, baseUrl: r.baseUrl, modelsUrl: r.modelsUrl, models: r.models, modelList: r.modelList, color: r.color, hasKey: !!r.key, keyState: r.key ? "set" : "unset", ...(r.notUsable ? { notUsable: r.notUsable } : {}) });      // never the key itself
 
 /** The account-table row (accounts.js setExtra) for a saved provider: kind "api". Its Claude config folder is its own, under ~/.byx/providers. */
 const rowOf = (r, getKey) => ({ id: r.id, kind: "api", label: r.label, color: r.color, default: false, models: r.models, modelList: r.modelList,
-  terminal: { dir: path.join(".byx", "providers", r.id), baseUrl: r.baseUrl, getKey: () => getKey(r.id), models: { ...r.models, fable: r.models.opus } } });
+  terminal: { dir: path.join(".byx", "providers", r.id), baseUrl: r.baseUrl, ...(r.notUsable ? { notUsable: r.notUsable } : {}), getKey: () => getKey(r.id), models: { ...r.models, fable: r.models.opus } } });
 
 /** A GET that connects ONLY to `pin` (addresses netguard already approved), so DNS cannot answer one thing to the check and another to the call (rebinding, threat model T6).
  *  Same shape as fetch for what test() reads: { status, ok, json() }. No redirects (a 3xx is an error, like redirect: "error"). TLS still checks the certificate for the real host name. */
@@ -102,11 +102,15 @@ function pinnedFetch(url, init = {}) {
 function createCustomProviders({ file, accounts = ACC, fetchFn = pinnedFetch, lookup = undefined, audit = () => {}, onChange = () => {}, log = () => {} } = {}) {
   let rows = [];
   const find = (id) => rows.find((r) => r.id === id) || null;
-  const apply = () => { accounts.setExtra(rows.map((r) => rowOf(r, (id) => (find(id) || {}).key || null))); try { onChange(); } catch (e) { log("custom providers: onChange failed: " + e.message); } };
+  const apply = () => { accounts.setExtra(rows.map((r) => rowOf(r, (id) => { const row = find(id); return row && !row.notUsable ? row.key || null : null; }))); try { onChange(); } catch (e) { log("custom providers: onChange failed: " + e.message); } };
   function load() {
     try {
       const j = JSON.parse(fs.readFileSync(file, "utf8")), out = [];
-      for (const r of Array.isArray(j.providers) ? j.providers : []) { try { const c = clean({ ...r }, { key: r.key, color: r.color }, false, accounts); out.push({ ...c, color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : PALETTE[out.length % PALETTE.length] }); } catch { /* a hand-edited row that no longer passes is skipped */ } }
+      for (const r of Array.isArray(j.providers) ? j.providers : []) { try {
+        // a saved plan token is not used, but its row stays, marked, so it does not vanish without a word (and is not dropped at the next save)
+        const plan = isPlanToken(r.key), c = clean(plan ? { ...r, key: "not-used-placeholder" } : { ...r }, { key: plan ? "not-used-placeholder" : r.key, color: r.color }, false, accounts);
+        if (plan) { c.key = r.key; c.notUsable = PLAN_TOKEN; log("custom providers: " + c.id + " holds a Claude plan token and is not usable"); }
+        out.push({ ...c, color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : PALETTE[out.length % PALETTE.length] }); } catch { /* a hand-edited row that no longer passes is skipped */ } }
       rows = out;
     } catch (e) { rows = []; if (e.code !== "ENOENT") log("custom providers: could not read " + path.basename(file)); }
     apply();

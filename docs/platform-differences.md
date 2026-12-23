@@ -157,7 +157,9 @@ Some things the scripts pin so that the runs can be compared:
 
 ## Workflows
 
-- **Linux** needs bubblewrap (`bwrap` on PATH): Claude Code uses it to keep the API key away from a step's commands and refuses to start without it, so Byx says so before a run starts. Windows and macOS need nothing extra.
+- **Linux** needs a working bubblewrap (`bwrap` on PATH): Claude Code uses it to keep the API key away from a step's commands and refuses to start without it, so Byx runs a small `bwrap` command before a run starts and says so if it fails. Windows and macOS need nothing extra.
+- **macOS logins in the Keychain:** that a Check's empty tool folders keep a Keychain login from being picked up has not been tested on a Mac.
+- **What a Check or step leaves running** is ended with it: by process group on Linux and macOS, by walking the process tree on Windows. A program that detaches itself on purpose can escape.
 - **Checks** run in `cmd.exe` on Windows and `/bin/sh` on Linux and macOS.
 - **Permission questions** travel over a named pipe on Windows and a local socket elsewhere.
 - **Bypass** is refused for root on Linux and macOS.
