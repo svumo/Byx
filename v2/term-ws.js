@@ -99,7 +99,7 @@ function createTermWs(d) {
       await handler(m, { out, reply, status });
     } catch (e) {
       const code = e instanceof BridgeError && CODES.includes(e.code) ? e.code : "failed";
-      out({ type: "v2_term_error", id: typeof m.id === "string" ? m.id : undefined, op, error: String((e && /** @type {any} */ (e).message) || e).slice(0, 300), code });
+      out({ type: "v2_term_error", id: typeof m.id === "string" ? m.id : undefined, op, error: String((e && /** @type {any} */ (e).message) || e).slice(0, 300), code, ...(code === "busy" && /** @type {any} */ (e).hold ? { hold: true } : {}) });
     }
   }
 

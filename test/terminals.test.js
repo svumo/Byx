@@ -31,7 +31,8 @@ function setup(extra = {}) {
   const ev = (t, e) => fs.appendFileSync(t.eventsFile, JSON.stringify({ t: Date.now(), session_id: t.sid, transcript_path: path.join(dir, "tr.jsonl"), ...e }) + "\n");
   return { dir, cwd, pty, m, mk, ev, h: (i = 0) => pty.spawned[i] };
 }
-const ready = async (S, t) => { S.ev(t, { hook_event_name: "SessionStart", source: "startup" }); await sleep(120); };
+const RULE = "\u2500".repeat(40), inBox = (x) => "\x1b[2J\x1b[H" + RULE + "\r\n\u276f " + x + "\r\n" + RULE;      // Claude Code's input box, holding x
+const ready = async (S, t) => { S.h().dataCb(inBox("")); S.ev(t, { hook_event_name: "SessionStart", source: "startup" }); await sleep(120); };
 
 test("launch: claude args, hooks overlay and a cleaned environment", () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "x", model: "sonnet", permissionMode: "acceptEdits", allowedTools: ["Bash(git:*)", "Read"], account: "default" });
@@ -228,7 +229,7 @@ test("terminal-hook.js appends the stdin JSON as one line", () => {
 
 test("typeLine types keystrokes then Enter (so /compact is a command, not pasted text); interrupt sends Esc and frees a terminal that never fires Stop", async () => {
   const S = setup({ idleGoMs: 60000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);      // (a slow machine must not reach the idle fallback of its own before the interrupt)
-  await S.m.typeLine(t.id, "/compact keep the\nplan"); const w = S.h().written; assert.deepEqual(w.slice(-2), ["/compact keep the plan", "\r"]);
+  setTimeout(() => S.h().dataCb(inBox("/compact keep the plan")), 100); await S.m.typeLine(t.id, "/compact keep the\nplan"); const w = S.h().written; assert.deepEqual(w.slice(-2), ["/compact keep the plan", "\r"]);
   S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "p", prompt: "x" }); for (let i = 0; i < 100 && S.m.info(t).status !== "busy"; i++) await sleep(20); assert.equal(S.m.info(t).status, "busy");      // the event is picked up on the next poll: a loaded machine may take a while
   assert.equal(S.m.interrupt(t.id), true); assert.equal(S.h().written.at(-1), "\x1b"); for (let i = 0; i < 200 && S.m.info(t).status !== "idle"; i++) await sleep(50); assert.equal(S.m.info(t).status, "idle");
   assert.equal(S.m.interrupt("t99"), false); S.m.stop();
@@ -242,7 +243,7 @@ test("disallowedTools: passed to claude as --disallowedTools, validated, and kep
 });
 
 // ---- Enter only after the TUI has absorbed the paste (a fixed 450 ms delay lost long prompts on a busy host)
-const PLACEHOLDER = (t) => "\x1b[2K\x1b[1G[Pasted text #1 +" + (t.split("\n").length) + " lines]";
+const PLACEHOLDER = (t) => inBox("[Pasted text #1 +" + (t.split("\n").length - 1) + " lines]");      // (30 lines read "+29 lines": Claude Code 2.1.357)
 test("a long prompt: Enter is pressed only after the paste placeholder is on screen", async () => {
   const S = setup({ echo: { ms: 500, fn: PLACEHOLDER }, pasteWaitMs: 5000 }); const t = S.m.create({ cwd: S.cwd, name: "long" }); await ready(S, t);
   const text = "Context line about the ticket.\n".repeat(60) + "Reply with exactly: ok";
@@ -255,16 +256,15 @@ test("a long prompt: Enter is pressed only after the paste placeholder is on scr
   await p; S.m.stop();
 });
 test("a short prompt is recognised by its own text on screen, so Enter is not held up", async () => {
-  const S = setup({ echo: { ms: 30, fn: (x) => "\x1b[1G> " + x }, pasteWaitMs: 5000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  const S = setup({ echo: { ms: 30, fn: inBox }, pasteWaitMs: 5000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
   const p = S.m.submit(t.id, "Reply with exactly: ok"); p.catch(() => {}); await sleep(500);
   const h = S.h(); assert.equal(h.written[1], "\r"); assert.ok(h.times[1] - h.times[0] < 400, "Enter " + (h.times[1] - h.times[0]) + " ms after the paste");
   S.m.stop();
 });
-test("a paste that never shows up: Enter goes anyway after pasteWaitMs", async () => {
+test("a paste that never shows up in the input box: no Enter after pasteWaitMs, the message is handed back as busy", async () => {
   const S = setup({ pasteWaitMs: 300 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
-  await S.m.submit(t.id, "hello");
-  const h = S.h(); assert.ok(h.times[1] - h.times[0] >= 280, "waited for the paste first: " + (h.times[1] - h.times[0]));
-  assert.equal(h.written.filter((x) => x === "\r").length, 1, "one Enter, no retries: nothing here re-presses it behind the person's back"); S.m.stop();
+  await assert.rejects(S.m.submit(t.id, "hello"), (e) => e.code === "busy");
+  const h = S.h(); assert.ok(Date.now() - h.times[0] >= 280, "waited for the paste first"); assert.equal(h.written.length, 1, "the paste, no Enter"); S.m.stop();
 });
 
 // ---- pid tracking: node-pty on Windows reports pid 0 right after spawn

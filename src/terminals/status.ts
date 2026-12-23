@@ -6,6 +6,7 @@ import DIALOG from "../../v2/dialog.js";
 import ABOUT from "../../v2/about-request.js";
 import turnFailure from "../../server/turn-failure.js";
 import { settleNote } from "./bridge/model.ts";
+import { promptTaken } from "./input.ts";
 import type { Agent } from "./agents/types.ts";
 import type { HookEvent, Lazy, Msg, PermReq, Term } from "./types.ts";
 
@@ -44,7 +45,7 @@ export function createStatus(d: StatusDeps) {
     else if (k === "PermissionResolved") { if (t.needsInput && !/^screen_/.test(String(t.needsInput.type))) t.needsInput = null; }
     else if (k === "ModelChange" || k === "ModeChange") { /* read from the events file by the bridge */ }
     else if (k === "SessionStart") { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; state(t); } }
-    else if (k === "UserPromptSubmit") { t.status = "busy"; t.needsInput = null; t.promptId = ev.prompt_id || null; t.lastPrompt = String(ev.prompt || "").slice(0, 2000); t.turnStart = ev.t || Date.now(); if (t.resumeNote) { settleNote(t); persist(); } }
+    else if (k === "UserPromptSubmit") { t.status = "busy"; t.needsInput = null; t.promptId = ev.prompt_id || null; t.lastPrompt = String(ev.prompt || "").slice(0, 2000); promptTaken(t, ev.prompt); t.turnStart = ev.t || Date.now(); if (t.resumeNote) { settleNote(t); persist(); } }
     else if (k === "Stop") {
       t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; t.needsLogin = false; t.turns++; t.lastText = typeof ev.last_assistant_message === "string" ? ev.last_assistant_message : t.lastText; touch(t);
     }

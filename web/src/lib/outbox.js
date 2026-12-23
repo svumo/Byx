@@ -59,7 +59,7 @@ export function createOutbox({ call, terms, errText = plain, onFail = () => {}, 
     const m = { type: "v2_term_send", id, text: it.text, images: it.images, ...(it.files && it.files.length ? { files: it.files } : {}), ...(force ? { force: true } : {}) };
     let r = null; try { r = await call(m, force ? 20000 : undefined); } catch { /* no answer: said below */ }       // a forced send waits for the turn to stop first
     if (r && r.type === "v2_term_ack" && r.ok !== false) { queue.done(id, it.qid); tell(id, { type: "sent" }); }
-    else if (r && r.type === "v2_term_error" && r.code === "busy") { queue.defer(id, it.qid); tell(id, { type: "busy", why: force ? errText(r) : "" }); }       // a restart / a question has the terminal: keep it, try again shortly
+    else if (r && r.type === "v2_term_error" && r.code === "busy") { queue.defer(id, it.qid, r.hold ? errText(r) : ""); tell(id, { type: "busy", why: force ? errText(r) : "" }); }       // a restart / a question has the terminal: keep it, try again shortly
     else {
       const why = r && r.timeout ? "the server did not answer; check the transcript before sending it again" : errText(r);
       queue.fail(id, it.qid, why); if (!tell(id, { type: "failed", why })) onFail(id, why);

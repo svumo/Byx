@@ -24,9 +24,9 @@ function maskRows(rows, lines, cols) {
 function createScreen(cols = 120, rows = 36) {
   if (!Headless) return null;
   let term; try { term = new Headless({ cols, rows, scrollback: 0, allowProposedApi: true }); } catch { return null; }
-  let dead = false, cache = null, waiting = 0;
-  const changed = () => { cache = null; waiting--; };
-  const size = (c, r) => { cache = null; if (!dead) try { term.resize(c, r); } catch { /* ignore */ } };
+  let dead = false, cache = null, typed = null, waiting = 0;
+  const changed = () => { cache = typed = null; waiting--; };
+  const size = (c, r) => { cache = typed = null; if (!dead) try { term.resize(c, r); } catch { /* ignore */ } };
   return {
     write(data) { if (!dead) try { waiting++; term.write(data, changed); } catch { waiting--; /* a bad sequence must not stop the terminal */ } },      // (the emulator parses later: changed() runs once it has)
     /** Output that is still to be parsed was drawn for the old size, so the resize waits its turn behind it. */
@@ -44,6 +44,24 @@ function createScreen(cols = 120, rows = 36) {
       for (let i = 0; i < term.rows; i++) { const l = b.getLine(b.viewportY + i); got.push(l); out.push(l ? l.translateToString(true, 0, term.cols) : ""); }
       if (MASK.active()) maskRows(out, got, term.cols);
       return (cache = Object.freeze(out));
+    },
+    /** lines() with every dim cell blank, and the cell under the cursor when dim text follows it. Claude Code draws the hints in its empty input box that way (the suggested
+     *  prompt, "Press up to edit queued messages"): dim, with the first letter under its own cursor, which is reversed and not dim. Typed text is never dim. Captured from
+     *  2.1.357: test/fixtures/v2-term/input-*.raw. Not masked: only for comparing, never shown. */
+    typedLines() {
+      if (dead) return [];
+      if (typed) return typed;
+      const b = term.buffer.active, out = [];
+      for (let i = 0; i < term.rows; i++) {
+        const l = b.getLine(b.viewportY + i); let s = "";
+        for (let x = 0; l && x < term.cols; x++) {
+          const c = l.getCell(x); if (!c || !c.getWidth()) continue;      // (the second half of a wide character)
+          const next = c.isInverse() && x + c.getWidth() < term.cols ? l.getCell(x + c.getWidth()) : null;
+          s += c.isDim() || (next && next.isDim()) ? " ".repeat(Math.max(1, c.getChars().length)) : c.getChars() || " ";
+        }
+        out.push(s.trimEnd());
+      }
+      return (typed = Object.freeze(out));
     },
     dispose() { if (!dead) { dead = true; try { term.dispose(); } catch { /* ignore */ } } },
   };

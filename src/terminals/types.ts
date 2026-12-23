@@ -19,7 +19,7 @@ export interface Pty {
 export interface PtyLib { spawn(file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string>; useConptyDll?: boolean }): Pty }
 
 /** The headless screen emulator (v2/screen.js), or a test's fake. */
-export interface Screen { write(d: string): void; lines(): string[]; resize(cols: number, rows: number): void; dispose(): void }
+export interface Screen { write(d: string): void; lines(): string[]; /** lines() without what is drawn dim: grey hints are not typed text (v2/screen.js) */ typedLines?(): string[]; resize(cols: number, rows: number): void; dispose(): void }
 
 /** jsonl-tail.js */
 /** lazy: the timer's read, which may skip a file the OS reported no change to (jsonl-tail.js) */
@@ -51,8 +51,11 @@ export interface Term {
   status: Status; needsInput: NeedsInput | null; sessionStarted: boolean; ready: boolean; idleSince?: number; bgActiveAt?: number; transcriptAt?: number; bgWork?: number; bgEndedAt?: number; turnStart?: number; lastEventAt: number;
   promptId: string | null; lastPrompt: string; lastText: string; lastError: string | null; needsLogin: boolean; needsChk: number; needsChkAt?: number;
   perm?: PermBroker | null; permReq?: PermReq | null; /** when the turn last moved on (Stop, a new prompt, ...): a held request older than this is over (status.ts) */ permMarkAt?: number; interruptedAt?: number; changing?: boolean; lastInputAt?: number;
-  /** text typed into the input box whose Enter was held back by a dialog (input.ts), whitespace removed; turn: the last prompt taken before it */
-  left?: { text: string; lines: number; head: string; tail: string; turn: number | undefined } | null;
+  /** input.ts. left: text Byx typed whose Enter was held back, whitespace removed (raw: as the screen shows it; lines: its line breaks; seen: it was in the input box; emptyAt: since when the box is empty
+   *  again; prompted: another prompt went in since; restored: a prompt that Esc put back there; cut: Byx has begun to clear it). lastTyped: the last prompt that went in, the same way. sentByHand: left texts the
+   *  person sent themselves, so the queued copy does not go again. */
+  left?: { text: string; raw: string; lines: number; head: string; seen: boolean; at: number; emptyAt?: number; prompted?: boolean; restored?: boolean; cut?: boolean } | null;
+  lastTyped?: { text: string; raw: string; lines: number; head: string }; sentByHand?: { text: string; at: number }[];
   // ---- the cap and idle closing (capacity.ts): prompts being typed now, who has it open, and why it was last closed by Byx
   typing?: number; waitingReady?: number; viewers?: number; viewedAt?: number; closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
   /** re-attached after a restart, but started by a Byx from before the live browser's key file: the browser works again once the chat is restarted (B13) */

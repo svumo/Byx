@@ -16,14 +16,15 @@ const RULE = "\u2500".repeat(60);
 function fakeTui({ swallow = 0, pasteMs = 150, spin = false } = {}) {
   const spawned = [];
   return { spawned, spawn() {
-    const h = { written: [], times: [], dataCb: null, exitCb: null, box: "", enters: 0, n: 0, onSubmit: null, shownAt: 0, screen: null, onPaste: null, approved: 0 };
-    h.draw = () => { if (!h.dataCb) return; h.n++; h.dataCb(h.screen != null ? "\x1b[2J\x1b[H" + h.screen : "\x1b[2J\x1b[H\u25cf Working " + h.n + "\r\n\r\n" + RULE + "\r\n\u276f " + h.box + "\r\n" + RULE + "\r\n  ? for shortcuts"); };
+    const h = { written: [], times: [], dataCb: null, exitCb: null, box: "", enters: 0, n: 0, onSubmit: null, shownAt: 0, screen: null, onPaste: null, approved: 0, inDialog: [], hint: "", vis: 0 };
+    h.draw = () => { if (!h.dataCb) return; h.n++; const box = h.box ? h.box.replace(/\n/g, "\r\n  ") : h.hint || ""; h.dataCb(h.screen != null ? "\x1b[2J\x1b[H" + h.screen : "\x1b[2J\x1b[H\u25cf Working " + h.n + "\r\n\r\n" + RULE + "\r\n\u276f " + box + "\r\n" + RULE + "\r\n  ? for shortcuts"); };
     h.p = { pid: 7000 + spawned.length, onData: (cb) => { h.dataCb = cb; }, onExit: (cb) => { h.exitCb = cb; }, resize() {}, kill() { clearInterval(h.iv); if (h.exitCb) h.exitCb({ exitCode: 0 }); },
       write: (d) => { h.written.push(d); h.times.push(Date.now());
-        if (d.startsWith("\x1b[200~")) setTimeout(() => { h.box = d.slice(6, -6); h.shownAt = Date.now(); if (h.onPaste) h.onPaste(); h.draw(); }, pasteMs);
+        if (d.startsWith("\x1b[200~")) setTimeout(() => { h.box += d.slice(6, -6); h.shownAt = Date.now(); if (h.onPaste) h.onPaste(); h.draw(); }, pasteMs);
         else if (d === "\r" && h.dialog) h.approved++;      // Enter answers the highlighted "Yes"
-        else if (d === "\x15") { if (h.screen == null) { h.box = h.box.split("\n").slice(0, -1).join("\n"); h.draw(); } }
+        else if (d === "\x15") { if (h.screen == null) { h.box = h.vis ? h.box.slice(0, Math.max(0, Math.ceil(h.box.length / h.vis) - 1) * h.vis) : h.box.split("\n").slice(0, -1).join("\n"); h.draw(); } }      // (vis: the box's width, a long line goes a row at a time)
         else if (d === "\r") { h.enters++; if (h.enters <= swallow || !h.box) return; const p = h.box; h.box = ""; h.draw(); if (h.onSubmit) h.onSubmit(p); }
+        else if (!d.startsWith("\x1b")) { if (h.dialog) h.inDialog.push(d); else { h.box += d; h.draw(); } }      // keystrokes
       } };
     if (spin) h.iv = setInterval(() => h.draw(), 20);
     spawned.push(h); return h.p;
@@ -271,6 +272,8 @@ const DIALOG_ROWS = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", 
 const openDialog = (h) => { h.dialog = true; h.screen = DIALOG_ROWS; h.draw(); }, closeDialog = (h) => { h.dialog = false; h.screen = null; h.draw(); };
 const ready = async (S) => { S.h.draw(); S.ev({ hook_event_name: "SessionStart" }); await sleep(200); };
 const MSG = "please run the tests\nand tell me what failed";
+const send = (S, x = MSG) => S.m.submit(S.term.id, x).then(() => "ok", (e) => e.code || e.message);
+const held = async (S, x = MSG) => { S.h.onPaste = () => openDialog(S.h); assert.equal(await send(S, x), "busy"); S.h.onPaste = null; };      // a dialog opened before Enter: the text stays in the box
 const sentTexts = (S) => { const got = [], was = S.h.onSubmit; S.h.onSubmit = (p) => { got.push(p); was(p); }; return got; };
 
 test("a permission dialog opens before the final Enter: it is not answered, the message is handed back as busy, and sending it again sends it once", async (t) => {
@@ -303,15 +306,119 @@ test("the same, for a message with a picture: the queued copy names the picture'
 });
 test("another prompt of the person's that only contains the held-back words is not taken for it: the message is still sent", async (t) => {
   const S = setup(t), got = sentTexts(S); await ready(S);
-  S.h.onPaste = () => openDialog(S.h); await assert.rejects(S.m.submit(S.term.id, "yes"), (e) => e.code === "busy");
-  S.h.onPaste = null; S.h.box = "yesterday it worked"; closeDialog(S.h); S.h.p.write("\r"); await sleep(100);
-  await S.m.submit(S.term.id, "yes"); assert.deepEqual(got, ["yesterday it worked", "yes"]);
+  await held(S, "yes"); S.h.box = "yesterday it worked"; closeDialog(S.h); S.h.p.write("\r"); await sleep(100);
+  assert.equal(await send(S, "yes"), "ok"); assert.deepEqual(got, ["yesterday it worked", "yes"]);
 });
-test("text left in the box that cannot be cleared: the next message is refused, not glued to it", async (t) => {
+test("text left in the box that cannot be cleared: the next message waits, not glued to it", async (t) => {
+  const S = setup(t); await ready(S); await held(S); closeDialog(S.h); await sleep(100);
+  const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15") S.h.written.push(d); else write(d); };
+  assert.equal(await send(S, "another one"), "busy"); assert.equal(enters(S.h), 0); assert.equal(S.h.box, MSG);
+});
+test("a long line left in the box takes several Ctrl+U: it is emptied before the message is typed again", async (t) => {
+  const S = setup(t), got = sentTexts(S), long = "word ".repeat(110) + "end"; S.h.vis = 58; await ready(S);
+  await held(S, long); closeDialog(S.h); await sleep(80);
+  assert.equal(await send(S, long), "ok"); assert.deepEqual(got, [long]); assert.ok(S.h.written.filter((w) => w === "\x15").length >= 10);
+});
+test("what Claude Code 2.1.357 shows for a paste is known as Byx's own: the placeholder counts every line break, an accent is one character", async (t) => {
+  for (const [typed, box] of [["a\nb\nc\nd\n", "[Pasted text #7 +4 lines]"], ["y".repeat(820), "[Pasted text #1]"], ["cafe\u0301 ok", "caf\u00e9 ok"], ["a\tb  c", "a    b  c"]]) {
+    const S = setup(t); await ready(S); S.h.onPaste = () => { S.h.box = box; }; assert.equal(await send(S, typed), "ok", box);
+  }
+  const S = setup(t); await ready(S); S.h.onPaste = () => { S.h.box = "[Pasted text #1 +9 lines]"; }; assert.equal(await send(S, "a\nb\nc\nd"), "busy", "another paste"); assert.equal(enters(S.h), 0);
+});
+test("the person changed or replaced the text Byx left: it is never wiped, and the message waits until the box is empty", async (t) => {
+  for (const box of ["fix the header but keep the logo, my own long addition", "my own notes [Pasted text #2 +40 lines]", "[Pasted text #1 +40 lines]"]) {
+    const S = setup(t), got = sentTexts(S); await ready(S); await held(S, "fix the header"); S.h.box = box; closeDialog(S.h); await sleep(80); const n = S.h.written.length;
+    assert.equal(await send(S, "fix the header"), "busy"); assert.equal(S.h.box, box); assert.equal(S.h.written.length, n, "nothing typed, nothing cleared"); assert.deepEqual(got, []);
+  }
+});
+test("text typed by hand in the Terminal tab and not sent is not joined to a Chat message; the message goes once the box is empty", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S); S.m.write(S.term.id, "HANDTYPED draft", { person: true }); await sleep(60); const n = S.h.written.length;
+  await assert.rejects(S.m.submit(S.term.id, "from the chat"), (e) => e.code === "busy" && e.hold && /unsent text in the input box/.test(e.message));
+  await assert.rejects(S.m.typeLine(S.term.id, "/model sonnet"), (e) => e.code === "busy"); assert.match(S.m.blocked(S.term.id), /unsent text/);
+  assert.equal(S.h.box, "HANDTYPED draft"); assert.equal(S.h.written.length, n);
+  S.h.box = ""; S.h.draw(); await sleep(60); assert.equal(S.m.blocked(S.term.id), ""); assert.equal(await send(S, "from the chat"), "ok"); assert.deepEqual(got, ["from the chat"]);
+});
+test("Claude Code's grey words in an empty box (real captures) are not typed text; typed text is", async (t) => {
+  const fx = (n) => fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", n + ".raw"), "utf8"), S = setup(t); await ready(S); S.term.screen.resize(100, 40);
+  for (const [name, why] of [["input-suggestion", ""], ["input-queued", ""], ["input-typed", "unsent"], ["input-typed-long", "unsent"]]) {
+    S.h.screen = fx(name); S.h.draw(); await sleep(60); assert.ok(S.term.screen.lines().some((l) => /^\u276f [a-zP]/.test(l)), name + " shows words");
+    assert.equal(/unsent text/.test(S.m.blocked(S.term.id)), !!why, name + ": " + S.m.blocked(S.term.id));
+  }
+  S.h.screen = null; S.h.hint = "\x1b[7mr\x1b[0m\x1b[2mun the tests\x1b[0m"; S.h.draw(); await sleep(60); const got = sentTexts(S);
+  assert.equal(await send(S, "hello"), "ok", "a message goes in over a suggestion"); assert.deepEqual(got, ["hello"]);
+});
+test("the dialog is gone and the input box is not drawn yet: nothing is typed or cleared until it is back", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S); await held(S);
+  S.h.dialog = false; S.h.screen = "\u25cf Working"; S.h.draw(); await sleep(80); const n = S.h.written.length, p = send(S); await sleep(400); assert.equal(S.h.written.length, n);
+  closeDialog(S.h); assert.equal(await p, "ok"); assert.deepEqual(got, [MSG]);
+});
+test("a box that stays out of sight: busy, nothing typed", async (t) => {
+  const S = setup(t); await ready(S); S.h.screen = "\u25cf Working"; S.h.draw(); await sleep(60);
+  assert.equal(await send(S), "busy"); assert.deepEqual(S.h.written, []);
+});
+test("a paste that arrives only after the dialog has gone is not typed a second time beside itself", async (t) => {
+  const S = setup(t, { pasteMs: 900 }), got = sentTexts(S); await ready(S); setTimeout(() => openDialog(S.h), 50);
+  assert.equal(await send(S), "busy"); closeDialog(S.h); await sleep(50); assert.equal(await send(S), "busy", "the paste can still arrive"); assert.equal(S.h.written.length, 1);
+  await sleep(900); assert.equal(S.h.box, MSG); assert.equal(await send(S), "ok"); assert.deepEqual(got, [MSG]); assert.equal(await send(S, "next message"), "ok"); assert.deepEqual(got, [MSG, "next message"]);
+});
+test("a paste that the dialog swallowed is typed again once it is clear that it will not arrive", async (t) => {
+  const S = setup(t, { pasteMs: 30 }, { pasteWaitMs: 600 }), got = sentTexts(S); await ready(S); setTimeout(() => openDialog(S.h), 5); S.h.onPaste = () => { S.h.box = ""; };
+  assert.equal(await send(S), "busy"); S.h.onPaste = null; closeDialog(S.h); await sleep(50); assert.equal(await send(S), "busy"); await sleep(700); assert.equal(await send(S), "ok"); assert.deepEqual(got, [MSG]);
+});
+test("the person sent the left text and then another prompt: the queued copy still does not go again", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S); await held(S); closeDialog(S.h); S.h.p.write("\r"); await sleep(100); S.h.p.write("next one"); S.h.p.write("\r"); await sleep(100);
+  assert.equal(await send(S), "ok"); assert.deepEqual(got, [MSG, "next one"]);
+});
+test("a dialog drawn between two rules is not taken for the box that holds a short message", async (t) => {
+  for (const x of ["1", "Yes", "hello"]) {
+    const S = setup(t); await ready(S); S.h.onPaste = () => { S.h.dialog = true; S.h.screen = "Do you want to proceed?\r\n" + RULE + "\r\n\u276f 1. Yes\r\n  2. No\r\n" + RULE + "\r\n Esc to cancel"; S.h.draw(); };
+    assert.equal(await send(S, x), "busy", x); assert.equal(S.h.approved, 0, x);
+  }
+});
+test("a question known only from the hook refuses the next message and a slash command too: submit does not drop the flag", async (t) => {
   const S = setup(t); await ready(S);
-  S.h.onPaste = () => openDialog(S.h); await assert.rejects(S.m.submit(S.term.id, MSG), (e) => e.code === "busy");
-  S.h.onPaste = null; closeDialog(S.h); await sleep(100); const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15") S.h.written.push(d); else write(d); };
-  await assert.rejects(S.m.submit(S.term.id, "another one"), (e) => e.code === "not_ready"); assert.equal(enters(S.h), 0); assert.equal(S.h.box, MSG);
+  S.h.onPaste = () => { S.ev({ hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission" }); S.h.dialog = true; S.h.screen = "unreadable question"; S.h.draw(); };
+  assert.equal(await send(S, "from A"), "busy"); S.h.onPaste = null; const n = S.h.written.length;
+  assert.equal(await send(S, "from B"), "busy"); await assert.rejects(S.m.typeLine(S.term.id, "/model sonnet"), (e) => e.code === "busy"); assert.equal(S.h.approved, 0); assert.equal(S.h.written.length, n); assert.ok(S.term.needsInput);
+});
+test("a slash command (typeLine) is not typed into a dialog that is already open", async (t) => {
+  const S = setup(t); await ready(S); openDialog(S.h); await sleep(60);
+  await assert.rejects(S.m.typeLine(S.term.id, "/model sonnet"), (e) => e.code === "busy"); assert.deepEqual(S.h.written, []); assert.equal(S.h.approved, 0);
+});
+test("the program ends before Enter: an error, not a message reported as sent", async (t) => {
+  const S = setup(t); await ready(S); S.h.onPaste = () => setTimeout(() => S.h.p.kill(), 5); assert.equal(await send(S), "exited");
+});
+test("a prompt that Esc put back into the box is cleared, all of it, before the next message; changed by the person it stays", async (t) => {
+  for (const edited of [false, true]) {
+    const S = setup(t), got = sentTexts(S); await ready(S); assert.equal(await send(S), "ok"); await sleep(100);
+    S.m.interrupt(S.term.id, { person: true, settleMs: 50 }); S.h.box = MSG + (edited ? " and more" : ""); S.h.draw(); await sleep(150);
+    assert.equal(await send(S, "something else"), edited ? "busy" : "ok"); assert.deepEqual(got, edited ? [MSG] : [MSG, "something else"]); if (edited) assert.equal(S.h.box, MSG + " and more");
+  }
+});
+// Codex and Copilot: their box is not read
+const cx = (n) => fs.readFileSync(path.join(__dirname, "fixtures", "codex-term", n + ".txt"), "utf8").split(/\r?\n/);
+async function codex(t, account = "codex") {
+  const S = setup(t), banner = cx("idle").slice(0, 7), h = S.h; S.term.account = account; S.term.sessionStarted = true; S.term.status = "idle"; h.above = [];
+  const seen = []; S.term.cdx = { found: true, loginChk: -1, tail: { read: () => ({ lines: seen.splice(0) }) }, tr: { push: (e) => [e] } }; h.onSubmit = (p) => seen.push({ hook_event_name: "UserPromptSubmit", prompt: p, t: Date.now() });      // (what the reader of Codex's session file makes of it)
+  h.draw = () => h.dataCb("\x1b[2J\x1b[H" + [...banner, ...h.above, ...(h.dialog ? cx("approval-exec") : ["", "\u203a " + h.box.replace(/\n/g, "\r\n  "), "", "  ? for shortcuts"])].join("\r\n")); h.draw(); await sleep(150); return S;
+}
+test("Codex: its startup banner is not an input box, so a dialog under it is seen before typing and before Enter; text left there is never typed beside", async (t) => {
+  const S = await codex(t); S.h.onPaste = () => { S.h.dialog = true; };
+  assert.equal(await send(S, "fix the header"), "busy"); assert.equal(S.h.approved, 0); S.h.onPaste = null; const n = S.h.written.length;
+  assert.equal(await send(S, "second"), "busy"); assert.equal(S.h.approved, 0); assert.equal(S.h.written.length, n);
+  S.h.dialog = false; S.h.draw(); await sleep(60); await assert.rejects(S.m.submit(S.term.id, "fix the header"), (e) => e.code === "busy" && /Byx's own text is still in the input box in the Terminal tab/.test(e.message)); assert.equal(S.h.written.length, n);
+  S.h.p.write("\r"); await sleep(100); assert.equal(await send(S, "fix the header"), "ok", "the person sent it: not again"); assert.equal(S.h.written.length, n + 1);
+});
+test("Codex: text left there that the person deletes lets the next message go", async (t) => {
+  const S = await codex(t); S.h.onPaste = () => { S.h.dialog = true; }; assert.equal(await send(S, "fix the header"), "busy"); S.h.onPaste = null; S.h.dialog = false; S.h.box = ""; S.m.write(S.term.id, "\x1b[3~", { person: true }); S.h.draw(); await sleep(60);
+  assert.equal(await send(S, "another"), "ok");
+});
+test("Codex and Copilot: a numbered message is not taken for a dialog, in the input box or above it", async (t) => {
+  for (const a of ["codex", "copilot"]) { const S = await codex(t, a), x = "1. Rename the button\n2. Remove the hint 'Esc to cancel'"; assert.equal(await send(S, x), "ok", a); S.h.above = ["\u203a " + x.replace("\n", "\r\n  ")]; S.h.draw(); await sleep(60); assert.equal(await send(S, x), "ok", a); }
+});
+test("Copilot's permission dialog (captured) holds a message back", async (t) => {
+  const S = await codex(t, "copilot"); S.h.dataCb("\x1b[2J\x1b[H" + JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "copilot-term", "permission-screen.json"), "utf8")).slice(-16).join("\r\n")); await sleep(60);
+  assert.equal(await send(S, "hello"), "busy"); assert.deepEqual(S.h.written, []);
 });
 test("a slash command (typeLine) does not answer a dialog that opens before its Enter", async (t) => {
   const S = setup(t); await ready(S);

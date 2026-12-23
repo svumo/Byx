@@ -25,6 +25,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Answering one permission prompt no longer dismisses the next one when it comes up straight away.
 - Without the `@xterm/headless` package, a prompt that can only be answered on the screen points to the Terminal tab instead of showing buttons that cannot work.
 - A message Byx is typing into the terminal no longer answers a permission prompt or question that opens just before its Enter. The Enter is held back and the message waits in the queue until the question is answered.
+- Text typed in the Terminal tab and not sent is no longer joined to the next message from the chat, and never deleted. The message waits in the queue, which says why, and goes by itself once the terminal's input box is empty. Changing the model waits or says so in the same way.
+- A message is no longer reported as sent when the tool stops before Byx could press Enter.
 - "The answer did not go through" is shown only on the prompt it was about, not on the next one that takes its place.
 - Queued messages: when the first message failed, is sent again and the terminal is busy, the ones behind it no longer wait for Retry. They go out after it, in order.
 - A message with pasted lines no longer shows Claude Code's `pasted_content` tags in the chat.

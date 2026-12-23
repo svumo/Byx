@@ -91,6 +91,18 @@ test("a first message that failed is sent again and the server is busy: it is qu
   answer = { type: "v2_term_ack", ok: true }; await pump(); await pump();
   assert.deepEqual(s.texts(), [FIRST, FIRST, FIRST, NEXT]); assert.deepEqual(s.queued(), []);
 });
+test("a message whose delivery is not known waits for the person's Retry, also when a new one is handed back as busy in front of it", async (t) => {
+  const s = await chat(t, { reply: () => ({ type: "v2_term_error", code: "busy", error: "busy" }) }), q = s.box.queue, a = q.add("t1", { text: "maybe delivered" }).item;
+  q.begin("t1", a.qid); q.fail("t1", a.qid, "the server did not answer"); q.pause("t1");
+  s.type("new"); await s.enter(); await s.ack(); assert.deepEqual(s.queued(), ["new", "maybe delivered"]); assert.equal(q.isPaused("t1"), false); assert.equal(q.list("t1")[1].error, "the server did not answer");
+});
+test("unsent text in the Terminal box: the message waits in the queue with the reason in plain words, and goes by itself", async (t) => {
+  const WHY = "There is unsent text in the input box in the Terminal tab: send it or delete it there."; let ok = false;
+  const s = await chat(t, { reply: () => (ok ? { type: "v2_term_ack", ok: true } : { type: "v2_term_error", code: "busy", hold: true, error: WHY }) }), pump = async () => { s.now += 5000; s.box.pump(); await tick(); await s.ack(); };
+  s.type(FIRST); await s.enter(); await s.ack(); const hint = () => s.view.el.querySelector(".tqueue-t").textContent;
+  assert.deepEqual(s.queued(), [FIRST]); assert.equal(hint(), WHY + " This message is sent by itself after that."); await pump(); assert.equal(hint(), WHY + " This message is sent by itself after that.", "still, after another try");
+  ok = true; await pump(); assert.deepEqual(s.queued(), []); assert.deepEqual(s.texts(), [FIRST, FIRST, FIRST]);
+});
 test("a stored draft of another chat loses only the sent text", async (t) => {
   const s = await chat(t); s.type(FIRST); await s.enter(); s.append("\n" + NEXT); s.show("t2"); await s.ack(); s.show("t1"); assert.equal(s.text(), NEXT);
 });

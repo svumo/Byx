@@ -17,20 +17,20 @@ function setup(t, screen) {
   return { m, pty, cwd };
 }
 
-test("a message sent while a startup dialog is open (no SessionStart yet, paste not shown) is refused and Enter is never pressed", async (t) => {
+test("a message sent while a startup dialog is open (no SessionStart yet) is held back: nothing is typed and Enter is never pressed", async (t) => {
   const S = setup(t), term = S.m.create({ cwd: S.cwd, name: "x", account: "" }), h = S.pty.spawned[0];
   h.dataCb(" Do you trust the files in this folder?\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n Enter to confirm · Esc to cancel");
-  await assert.rejects(S.m.submit(term.id, "please build the thing"), (e) => e.code === "not_ready" && /not at its prompt/.test(e.message));
-  assert.ok(h.written.some((w) => w.startsWith("\x1b[200~")), "the text was offered as a paste");
-  assert.ok(!h.written.includes("\r"), "Enter was not pressed on the dialog");
+  await assert.rejects(S.m.submit(term.id, "please build the thing"), (e) => e.code === "busy" && /Terminal tab/.test(e.message));
+  assert.deepEqual(h.written, [], "nothing typed into the dialog");
 });
 
-test("once the session has started, an unseen paste is still sent with Enter (a slow TUI must not lose the prompt)", async (t) => {
+test("once the session has started, a paste that does not show in the input box gets no Enter: the message is handed back as busy, not lost", async (t) => {
   const S = setup(t), term = S.m.create({ cwd: S.cwd, name: "x", account: "" }), h = S.pty.spawned[0];
   fs.appendFileSync(term.eventsFile, JSON.stringify({ t: Date.now(), hook_event_name: "SessionStart", session_id: term.sid }) + "\n");
   await new Promise((r) => setTimeout(r, 120));
-  await S.m.submit(term.id, "hello");
-  assert.ok(h.written.includes("\r"), "Enter pressed after the wait");
+  const RULE = "\u2500".repeat(40); h.dataCb("\x1b[2J\x1b[H" + RULE + "\r\n\u276f \r\n" + RULE);
+  await assert.rejects(S.m.submit(term.id, "hello"), (e) => e.code === "busy");
+  assert.equal(h.written.length, 1); assert.ok(!h.written.includes("\r"));
 });
 
 // Claude Code's input line aimed at a background agent ("❯ Message @Explore…"): a chat send switches it back to main first, or is refused. The screens are captures of
@@ -75,10 +75,10 @@ test("input line on @Explore with the keyboard left on the agent's row of the li
   assert.deepEqual(h.written, [UP, "\r", PASTE, "\r"]);
 });
 
-test("input line on @Explore with its history open (no placeholder): the agent list still says Explore, and main is reached", async (t) => {
+test("input line on @Explore with its history open (an old message stands in the box): it is the person's text, so nothing is pressed or typed", async (t) => {
   const { h, sent } = await send(t, "history");
-  await sent;
-  assert.deepEqual(h.written, [DOWN, DOWN, DOWN, "\r", PASTE, "\r"]);
+  await assert.rejects(sent, (e) => e.code === "busy" && /unsent text/.test(e.message));
+  assert.deepEqual(h.written, []);
 });
 
 test("input line on @Explore while main has a turn running: the same keys (none of them stops a turn)", async (t) => {
@@ -101,9 +101,9 @@ test("the switch stops half way (the list never takes the keyboard): not_ready, 
   assert.deepEqual(h.written, [DOWN, DOWN]);
 });
 
-test("back on main but the paste does not show on the input line: not_ready, no Enter after the paste", async (t) => {
+test("back on main but the paste does not show on the input line: busy, no Enter after the paste", async (t) => {
   const { h, sent } = await send(t, "explore", { pasteShows: false });
-  await assert.rejects(sent, refused(/Enter was not pressed/));
+  await assert.rejects(sent, (e) => e.code === "busy" && /Terminal tab/.test(e.message));
   assert.deepEqual(h.written, [DOWN, DOWN, "\r", PASTE]);
 });
 
@@ -112,14 +112,13 @@ test("on main with the keyboard still on the agent list: Enter only once the pas
   await ok.sent;
   assert.deepEqual(ok.h.written, [PASTE, "\r"]);
   const no = await send(t, "main-cursor-main", { pasteShows: false });
-  await assert.rejects(no.sent, refused(/Enter was not pressed/));
+  await assert.rejects(no.sent, (e) => e.code === "busy" && /Terminal tab/.test(e.message));
   assert.deepEqual(no.h.written, [PASTE]);
 });
 
-test("input line on main: the write sequence is the one it always was (no switch key, Enter even if the paste is not seen)", async (t) => {
-  const { h, sent } = await send(t, "main", { pasteShows: false });
-  await sent;
-  assert.deepEqual(h.written, [PASTE, "\r"]);
+test("input line on main: no switch key, and Enter only when the paste shows", async (t) => {
+  const { h, sent } = await send(t, "main"); await sent; assert.deepEqual(h.written, [PASTE, "\r"]);
+  const no = await send(t, "main", { pasteShows: false }); await assert.rejects(no.sent, (e) => e.code === "busy"); assert.deepEqual(no.h.written, [PASTE]);
 });
 
 test("Copilot and Codex terminals are never switched: even a screen that reads as @Explore gets no switch key, the paste goes first", async (t) => {

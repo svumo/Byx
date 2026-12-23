@@ -31,7 +31,7 @@ function rig(t, over = {}) {
     flagNeeds: (id, flag) => { const x = T.get(id); if (!x || x.needsInput || !flag) return false; x.needsInput = flag; return true; },
     clearNeeds: (id, o = {}) => { const x = T.get(id); if (!x || !x.needsInput || (o.screenOnly && !/^screen_/.test(String(x.needsInput.type)))) return false; x.needsInput = null; return true; },
     setChanging: (id, on) => { const x = T.get(id); if (x) x.changing = !!on; },
-    submit: async (id, text) => { if (over.submitFails && over.submitFails.n-- > 0) throw new Error("terminal is not running"); submitted.push([id, text]); },
+    submit: async (id, text) => { if (over.submitFails && over.submitFails.n-- > 0) throw Object.assign(new Error("terminal is not running"), over.submitFails.code ? { code: over.submitFails.code } : {}); submitted.push([id, text]); },
     create: (c) => { created.push(c); const x = mk("t" + (T.size + 1), { cwd: c.cwd, account: c.account, turns: 0, status: "idle", idleSince: clock.now }); T.set(x.id, x); return x; },
     waitReady: async () => {},
     copyTranscript: () => (over.copyFails ? { ok: false, error: "no transcript yet" } : { ok: true, file: "x", sid: "s" }),
@@ -85,6 +85,11 @@ test("unticking tells the chat too; ticking and unticking before delivery cancel
   assert.deepEqual(r.bridge.pendingNotes(), []);
 });
 
+test("a note held back (busy: unsent text in the input box) is tried until it goes, however often that is", async (t) => {
+  const r = rig(t, { submitFails: { n: 6, code: "busy" } }), set = setup(r); set("chat:t1", "skill", "a", "on");
+  for (let i = 0; i < 7; i++) { r.clock.now += 6000; r.tickNow(1); await tick(); }
+  assert.equal(r.submitted.length, 1); assert.match(r.submitted[0][1], /Attached skill a/);
+});
 test("project and everywhere ticks reach the chats they apply to, and only those", async (t) => {
   const r = rig(t), set = setup(r); r.T.set("t2", r.mk("t2", { cwd: OTHER }));
   set("project:probe", "memory", "notes", "on"); r.tickNow(1);

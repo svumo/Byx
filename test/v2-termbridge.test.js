@@ -231,19 +231,21 @@ test("interrupt: Escape, then the terminal is idle (Claude fires no Stop hook fo
   assert.ok(await until(() => r.msgs.some((m) => m.type === "v2_term_status" && m.summary.status === "idle")), "a status message with idle follows"); assert.equal(r.t1.status, "idle");
 });
 
-test("send after Stop: the input box is cleared first (Claude Code puts a prompt stopped before its answer back into the box); a plain send clears nothing", async () => {
-  const r = rig(); r.t1.status = "busy"; r.t1.turnStart = 55; r.sync();
+test("send after Stop: a Codex box is cleared once with Ctrl+U; for Claude Code the bridge presses nothing, submit clears the prompt that came back (terminal-send-gaps.test.js)", async () => {
+  for (const account of ["codex", "spare"]) {
+  const r = rig(); r.t1.account = account; r.t1.status = "busy"; r.t1.turnStart = 55; r.sync();
   await r.ask({ type: "v2_term_interrupt", id: "t1" }, "v2_term_ack"); r.t1.status = "idle";
   await r.ask({ type: "v2_term_send", id: "t1", text: "next", rid: 1 }, "v2_term_ack");
-  assert.deepEqual(r.calls.write.slice(-2), [["t1", "\x1b"], ["t1", "\x15"]]); assert.deepEqual(r.calls.submit.at(-1), ["t1", "next"]);
-  await r.ask({ type: "v2_term_send", id: "t1", text: "again", rid: 2 }, "v2_term_ack"); assert.equal(r.calls.write.filter(([, k]) => k === "\x15").length, 1, "only once per Stop");
+  assert.deepEqual(r.calls.write.filter(([, k]) => k === "\x1b" || k === "\x15"), account === "codex" ? [["t1", "\x1b"], ["t1", "\x15"]] : [["t1", "\x1b"]]); assert.deepEqual(r.calls.submit.at(-1), ["t1", "next"]);
+  await r.ask({ type: "v2_term_send", id: "t1", text: "again", rid: 2 }, "v2_term_ack"); assert.equal(r.calls.write.filter(([, k]) => k === "\x15").length, account === "codex" ? 1 : 0, "only once per Stop");
+  }
 });
 
-test("send with force while Claude is working: Escape once, wait for idle, clear the box (Ctrl+U), then the message; the ack says it interrupted", async () => {
+test("send with force while Claude is working: Escape once, wait for idle, then the message; the ack says it interrupted", async () => {
   const r = rig(); r.t1.status = "busy"; r.t1.turnStart = 55; r.sync();
   const [ack] = await r.ask({ type: "v2_term_send", id: "t1", text: "do this instead", force: true, rid: 1 }, "v2_term_ack");
   assert.equal(ack.interrupted, true); assert.equal(r.t1.status, "idle");
-  assert.deepEqual(r.calls.write.filter(([, k]) => k === "\x1b" || k === "\x15"), [["t1", "\x1b"], ["t1", "\x15"]], "one Escape, then the clear: never two Escapes (a double Escape opens Claude Code's rewind)");
+  assert.deepEqual(r.calls.write.filter(([, k]) => k === "\x1b" || k === "\x15"), [["t1", "\x1b"]], "one Escape: never two (a double Escape opens Claude Code's rewind)");
   assert.deepEqual(r.calls.submit.at(-1), ["t1", "do this instead"]);
 });
 
@@ -788,6 +790,14 @@ test("a send that a dialog held back is answered as busy, so the page keeps it q
   const [e] = await r.ask({ type: "v2_term_send", id: "t1", text: "hello" }, "v2_term_error"); assert.equal(e.code, "busy"); assert.match(e.error, /question open/);
   await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created"); assert.deepEqual(r.calls.submit, []);
   open = false; assert.ok(await until(() => r.calls.submit.length === 1, 3000)); assert.deepEqual(r.calls.submit, [["t2", "start here"]]);
+});
+test("unsent text in the input box: a send is refused in plain words before a picture is saved or the turn is stopped; /model is not typed; a queued model waits for the box", async () => {
+  const WHY = "There is unsent text in the input box in the Terminal tab: send it or delete it there.", r = rig(); let why = WHY; r.terms.blocked = () => why;
+  r.t1.status = "busy"; const [e] = await r.ask({ type: "v2_term_send", id: "t1", text: "x", force: true, images: [{ data: "not a picture", mimeType: "image/png" }] }, "v2_term_error");
+  assert.equal(e.code, "busy"); assert.equal(e.hold, true); assert.equal(e.error, WHY); assert.deepEqual(r.calls.write, []); assert.deepEqual(r.calls.submit, []);
+  r.t1.status = "idle"; const [m] = await r.ask({ type: "v2_term_model", id: "t1", model: "sonnet" }, "v2_term_error"); assert.equal(m.code, "busy"); assert.equal(m.error, WHY); assert.deepEqual(r.calls.typed, []); assert.ok(!r.t1.changing);
+  r.t1.status = "busy"; await r.ask({ type: "v2_term_model", id: "t1", model: "sonnet" }, "v2_term_ack"); r.t1.status = "idle"; await new Promise((x) => setTimeout(x, 1000)); assert.deepEqual(r.calls.typed, []);
+  why = ""; assert.ok(await until(() => r.calls.typed.length === 1, 3000), "typed once the box is empty"); assert.deepEqual(r.calls.typed, [["t1", "/model sonnet"]]);
 });
 test("a stall is shown: the answer is refused with the reason, the need stays with an error the card can show, busy is cleared, and it ends when the person moves on", async () => {
   const s = sim([Q.colour, Q.size], { plan: true, stuckReview: true }), r = planRig(s);

@@ -1,6 +1,7 @@
 // The operations a person does on a running chat from the page: send a message (with "Send now", which stops a turn first), attach a picture to a draft, stop a turn,
 // answer a question or a permission prompt, resume and stop. Each returns the ws reply (without rid) or throws a BridgeError.
 import PERM from "../../../server/terminal-perm.js";
+import OPS from "../../../v2/term-ops.js";
 import FA from "../../../v2/form-answer.js";
 import RAW from "../../../v2/raw-dialog.js";
 import { isTrustDialog, selectTrustRow } from "../trust-keys.ts";
@@ -26,6 +27,7 @@ export interface OpsDeps {
 
 export function createOps(d: OpsDeps) {
   const { terms, sn, notes, restarts, formOpts, now, sleep, bad, need, update, serial, images, files: attached } = d;
+  const held = (msg: string) => Object.assign(bad(msg, "busy"), { hold: true });      // hold: the page shows these words next to the message that waits
   async function opSend(m: Any) {
     const { t, w } = need(m.id, { running: true });
     if (restarts.busy(t.id)) throw bad("the terminal is changing its model or mode; try again in a moment", "busy");
@@ -38,6 +40,8 @@ export function createOps(d: OpsDeps) {
     if (cmd && Array.isArray(m.images) && m.images.length) throw bad("a /" + cname + " command cannot carry pictures; send them in a message of their own");
     if (cmd && Array.isArray(m.files) && m.files.length) throw bad("a /" + cname + " command cannot carry files; send them in a message of their own");
     const fpaths = attached.resolve(t.id, m.files);                      // the chat's own uploads (bridge/files.ts): refused before anything is saved or typed
+    // Held back for now (text left in the input box, a question on the screen): said before a picture is saved or a turn is stopped, as the page tries again every few seconds.
+    const why = typeof terms.blocked === "function" ? terms.blocked(t.id) : ""; if (why) throw held(why);
     const files = images.saveImages(t.id, m.images);
     const body = images.withImages(files, attached.withFiles(fpaths, text));      // image lines, then file lines, then the text (the transcript reads them back in that order)
     if (!body) throw bad("empty message");
@@ -54,10 +58,11 @@ export function createOps(d: OpsDeps) {
           for (const end = now() + d.forceWaitMs; t.status === "busy" && now() < end;) await sleep(40);       // Esc fires no Stop hook: terminals.js marks the turn finished after settleMs
           if (t.status === "busy") throw bad("Claude did not stop in time (a long tool may still be running); the message was not sent", "busy");
         }
-        if (terms.takeInterrupted(t.id)) { terms.write(t.id, "\x15"); await sleep(150); }   // Claude Code puts a prompt that was stopped before it answered back into the input box: clear it (Ctrl+U) or the new message is glued onto the old one
+        // Claude Code puts a prompt that was stopped before it answered back into the input box: submit() clears it when the box holds just that (input.ts noteRestored).
+        if (OPS.modelIsFlag(t.account) && terms.takeInterrupted(t.id)) { terms.write(t.id, "\x15"); await sleep(150); }
         await terms.submit(t.id, out.full);
       });
-    } catch (e) { out.failed(); if (e && (e as Any).code === "busy") throw bad(String((e as Error).message), "busy"); throw e; }      // busy: a dialog held the Enter back (input.ts): the page keeps the message and sends it again
+    } catch (e) { out.failed(); if (e && (e as Any).code === "busy") throw (e as Any).hold ? held(String((e as Error).message)) : bad(String((e as Error).message), "busy"); throw e; }      // held back (input.ts): the page keeps the message and sends it again
     out.sent();
     setImmediate(() => update(w)); return { op: "send", ...(out.noted ? { noted: true } : {}), ...(interrupted ? { interrupted: true } : {}) };
   }

@@ -255,7 +255,7 @@ function handleTerminalsApi(req, res, url) {
       if (p === "/api/terminals/remove") { TERMS.remove(id); return sendJson(res, 200, { ok: true }); }
       if (p === "/api/terminals/send") { await TERMS.submit(id, String(m.text || "")); return sendJson(res, 200, { ok: true }); }
       return sendJson(res, 404, { ok: false, error: "unknown action" });
-    } catch (e) { return sendJson(res, 400, { ok: false, error: String(e.message || e).slice(0, 300) }); }
+    } catch (e) { return sendJson(res, 400, { ok: false, error: String(e.message || e).slice(0, 300), ...(e.code === "busy" ? { code: "busy" } : {}) }); }      // busy: nothing was sent, try again
   }, (e) => replyError(res, e));
 }
 // ---- Server usage (Settings > Server usage): the machine's load, from the platform's system reader (src/sysstats). An OS with no reader yet: supported=false, nothing runs.

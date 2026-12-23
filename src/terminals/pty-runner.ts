@@ -84,6 +84,7 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     t.p = p; t.pid = p.pid > 0 ? p.pid : null;      // Windows: 0 at first, resolved by syncPid() in the next ticks
     if (!t.pid) { let n = 0; const retry = () => { if (t.p !== p) return; if (o.syncPid(t) || p.pid > 0 || ++n > 50) return; setTimeout(retry, 50); }; setTimeout(retry, 50); }
     if (t.screen) t.screen.dispose(); t.screen = (o.screen || SCREEN.createScreen)(cols, rows); t.cols = cols; t.rows = rows;      // same size as the PTY; resize() keeps them equal
+    t.left = null;      // a new program has an empty input box (input.ts)
     if (seed) { seed = MASK.maskTerminal(seed); t.buf = seed.length > MAX_BUF ? seed.slice(seed.length - MAX_BUF) : seed; t.screen!.write(seed); t.outTotal = (t.outTotal || 0) + seed.length; }
     const out = (d: string) => { if (t.screen) t.screen.write(d); t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF + BUF_SLACK) t.buf = t.buf.slice(t.buf.length - MAX_BUF); o.notify(t, { type: "out", data: d }); };
     // Library > Credentials: a value Byx loaded is shown as "[credential <name>]" in the stream, the ring buffer and the screen alike (credential-mask.js). The end of a chunk

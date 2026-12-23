@@ -158,10 +158,10 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (s.status === "stopped") return flash("err", "This terminal is stopped. Resume it first.");
     const id = curId, b0 = box(), queue = b0.queue, paused = queue.isPaused(id) || (queue.list(id)[0] || {}).error === FIRST_FAILED, way = wayOf(b0);
     const took = () => { dropDraft(id, String(text || "").trim()); composer.dropSent(images, files); };      // only what went: the person may have typed the next message by the time the server answers
-    const keep = (why, first = false) => {
-      const q = queue.add(id, { text, images, files, first });
+    const keep = (why, first = false, note = "") => {
+      const q = queue.add(id, { text, images, files, first, note });
       if (!q.ok) return flash("err", q.error);
-      if (first && paused) queue.resume(id);      // it is in front of them now: what waited for it (or for the person, after Stop) goes after it, as when it is taken at once
+      if (first && paused) queue.resume(id, FIRST_FAILED);      // it is in front of them now: what waited for it (or for the person, after Stop) goes after it, as when it is taken at once
       took(); b0.arm(); followUps.draw(); flash("", why);      // b0: the chat may be another Server's by the time a busy answer comes back
     };
     // One at a time: a second message sent behind one still on its way would be typed into whatever the tool shows by then, which may be a question. The one on its way is
@@ -180,8 +180,8 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (!isBtw(text) && (s.status === "running" || (!paused && queue.size(id)))) return keep("Queued. It is sent when " + who(s) + " finishes, while this window is open.");
     const mark = !way.has(id); if (mark) way.set(id, { text, images: new Set((images || []).map((p) => p.data)), files: new Set(files) });      // (a /btw may go while another is on its way)
     let r; try { r = await ws.call({ type: "v2_term_send", id, text, images, ...(files.length ? { files } : {}) }); } finally { if (mark) way.delete(id); }
-    if (r && r.type === "v2_term_ack" && r.ok !== false) { took(); if (paused) { queue.resume(id); b0.arm(); draw(getState()); } return; }
-    if (r && r.type === "v2_term_error" && r.code === "busy") return keep("The terminal is busy for a moment (a restart or a question). Queued: it is sent as soon as that is over, while this window is open.", true);   // the server knows better than the page's last poll
+    if (r && r.type === "v2_term_ack" && r.ok !== false) { took(); if (paused) { queue.resume(id, FIRST_FAILED); b0.arm(); draw(getState()); } return; }
+    if (r && r.type === "v2_term_error" && r.code === "busy") return keep(r.hold ? errText(r) + " Queued: it is sent by itself after that, while this window is open." : "The terminal is busy for a moment (a restart or a question). Queued: it is sent as soon as that is over, while this window is open.", true, r.hold ? errText(r) : "");   // the server knows better than the page's last poll
     // What was queued behind it must not go ahead of it: it waits for Retry, or until this one has gone.
     const next = mark && !isBtw(text) && !paused ? queue.list(id)[0] : null; if (next) { queue.fail(id, next.qid, FIRST_FAILED); followUps.draw(); }
     flash("err", errText(r));

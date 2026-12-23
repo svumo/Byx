@@ -92,11 +92,12 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
     settled(t.id);
     if ((t.model || (OPS.kindOf(t.account) === "codex" ? "auto" : "")) === c.model && !pickMoves(t, c.model, LISTS.lists().peek(t.account))) return { op: "model", model: c.model, changed: false };
     if (OPS.modelIsFlag(t.account)) return copilotModel(t, w, c, status);
+    const no = typeof terms.blocked === "function" ? terms.blocked(t.id) : ""; if (no) throw bad(no, "busy");      // unsent text in the input box, or a question: /model would be typed into it
     lock(t);                                                             // one change at a time; nothing else may type into the line while /model is going in
     let res;
     try {
       const mark = t.outTotal || 0;
-      await terms.typeLine(t.id, "/model " + c.model);
+      try { await terms.typeLine(t.id, "/model " + c.model); } catch (e) { throw e && e.code === "busy" ? bad(e.message, "busy") : e; }
       res = await confirmModelSwitch(t, mark);
       if (res.ok) await sleep(modelSettleMs);
     } finally { unlock(t); }
@@ -243,7 +244,8 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
         if (p.model) {
           const v = p.model, st2 = t.p ? statusNow(w, t) : "stopped"; delete p.model;
           if (OPS.changeWaits(st2)) p.model = v;                            // the mode restart is still settling: next tick
-          else await model(t, w, { model: v }, st2).catch((e) => log("terminal bridge: queued model for " + id + " failed: " + String((e && e.message) || e).slice(0, 160)));
+          else await model(t, w, { model: v }, st2).catch((e) => { if (e && e.code === "busy") { if (!p.model) p.model = v; return; }      // not now (a question, unsent text in the box): the next tick
+            log("terminal bridge: queued model for " + id + " failed: " + String((e && e.message) || e).slice(0, 160)); });
         }
       }
     } finally { p.busy = false; if (!p.mode && !p.model) drop(id); setImmediate(() => update(w)); }

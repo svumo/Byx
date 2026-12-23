@@ -69,3 +69,14 @@ test("terminals API and /term-ws are behind identity, second factor and CSRF che
   assert.equal(await wsTry(port, "/term-ws?id=t1", { cookie, origin: "" }), "refused", "ws without an Origin refused");
   assert.equal(await wsTry(port, "/nope-ws", { cookie }), "refused", "unknown ws path refused");
 });
+
+test("/api/terminals/send answers a message that is held back with the code busy", { skip: process.platform === "win32" && "the stand-in CLI is a script with a #! line" }, async (t) => {
+  const os = require("os"), dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-held-")), bin = path.join(dir, "claude"); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // a session that has started and shows no input box
+  fs.writeFileSync(bin, "#!" + process.execPath + "\nconst m = /([^\"\\\\]+\\.events\\.jsonl)/.exec(process.argv.join(' '));\nif (m) require('fs').appendFileSync(m[1], JSON.stringify({ t: Date.now(), hook_event_name: 'SessionStart' }) + '\\n');\nprocess.stdout.write('working'); setInterval(() => {}, 1e6);\n", { mode: 0o755 });
+  const { port, cookie, csrf } = await startServer(t, { prefix: "byx-held-", env: { BYX_CLAUDE_BIN: bin, BYX_TMUX: "0" } }); CSRF = csrf;
+  const post = async (u, o) => { const r = await req(port, "POST", u, { cookie, ...J() }, JSON.stringify(o)); return { status: r.status, j: JSON.parse(r.body) }; };
+  const made = await post("/api/terminals/new", { project: "~" }); assert.equal(made.status, 200, JSON.stringify(made.j));
+  const r = await post("/api/terminals/send", { id: made.j.terminal.id, text: "hi" }); assert.equal(r.status, 400); assert.equal(r.j.ok, false); assert.equal(r.j.code, "busy", JSON.stringify(r.j));
+  await post("/api/terminals/kill", { id: made.j.terminal.id });
+});
