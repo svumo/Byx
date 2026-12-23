@@ -8,7 +8,7 @@ import { button, armedButton, segmented, card, item, acct } from "../components.
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
-import { signInWait, deferWhile, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
+import { signInWait, deferWhile, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, notSignedIn, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/logins";
 
@@ -42,7 +42,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   // A folder found on this computer becomes an account as it is (nothing in it is touched); the list is read again so it leaves "Found".
   async function adopt(f) {
     busy = true; say("Adding " + f.name + "…"); const r = await postJson(URL_, adoptBody(f, names.get(f.folder))); busy = false;
-    if (await after(r)) { names.delete(f.folder); loadedAt = 0; await load(true); say("Added " + ((r.account && r.account.label) || f.label) + ". " + (r.account && r.account.signedIn ? identityText(r.account) + "." : "Sign in to use it.")); }
+    if (await after(r)) { names.delete(f.folder); loadedAt = 0; await load(true); say("Added " + ((r.account && r.account.label) || f.label) + ". " + (r.account && (r.account.signedIn || r.account.ownAccess) ? identityText(r.account) + "." : "Sign in to use it.")); }
   }
   async function rename(a, text) {
     const label = String(text || "").trim(); renaming = null;
@@ -108,12 +108,12 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     const who = identityText(a), same = sameAsText(a), via = routeText(a);
     return h("div", { class: "li lg-row" + (same ? " lg-row--same" : "") },
       h("div", { class: "li-t" }, name, h("small", null, (via ? via.tool : a.kind === "claude" || !a.kind ? "Claude Code" : toolName(a.kind)) + " · ", h("span", { class: "mono" }, a.folder || "the tool's own folder"), a.source && SOURCE[a.source] ? " · " + SOURCE[a.source] : ""),
-        who ? h("small", { class: "lg-who" + (a.signedIn === false ? " lg-who--off" : "") }, who) : null,
+        who ? h("small", { class: "lg-who" + (notSignedIn(a) ? " lg-who--off" : "") }, who) : null,
         via && via.models ? h("small", { class: "lg-who" }, via.models) : null,
         same ? h("small", { class: "lg-same", role: "status" }, same) : null,
         a.installed === false ? h("small", { class: "lg-who lg-who--off" }, toolName(a.kind) + " is not installed on this computer: install it (its row below), then sign in.") : null),
       h("div", { class: "lg-acts" },
-        via ? null : a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: a.signedIn === false || same ? "primary" : undefined, onClick: () => signIn(a), disabled: wait.busy(), title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
+        via ? null : a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: notSignedIn(a) || same ? "primary" : undefined, onClick: () => signIn(a), disabled: wait.busy(), title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
         a.removable ? (edit ? button("Save name", { variant: "primary", onClick: (e) => rename(a, e.currentTarget.closest(".lg-row").querySelector("input").value) }) : button("Rename", { variant: "ghost", onClick: () => { renaming = a.id; draw(); } })) : null,
         a.removable ? armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => remove(a) }) : null));
   }
@@ -152,7 +152,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     const who = identityText(f), via = routeText(f), same = !via && f.sameAs && f.sameAs.length ? "Same login as " + f.sameAs.map((x) => x.label || x.id).join(" and ") + ": adding it gives you that account twice." : "";
     return h("div", { class: "li lg-row" },
       h("div", { class: "li-t" }, nm, h("small", null, (via ? via.tool : toolName(f.kind)) + " · ", h("span", { class: "mono" }, f.folder)),
-        who ? h("small", { class: "lg-who" + (f.signedIn === false ? " lg-who--off" : "") }, who) : null,
+        who ? h("small", { class: "lg-who" + (notSignedIn(f) ? " lg-who--off" : "") }, who) : null,
         via && via.models ? h("small", { class: "lg-who" }, via.models) : null,
         same ? h("small", { class: "lg-same", role: "status" }, same) : null),
       h("div", { class: "lg-acts" }, button("Add", { variant: "primary", onClick: () => adopt(f), disabled: busy, title: "Adds this folder as an account, as it is: nothing in it is changed" })));

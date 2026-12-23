@@ -40,6 +40,13 @@ test("identity in words, and the warning when two profiles hold the same login",
   const { identityText, sameAsText } = await import("../web/src/lib/loginsData.js");
   assert.equal(identityText({ kind: "claude", signedIn: true, who: "a@example.com", org: "Org A" }), "Signed in as a@example.com (Org A)");
   assert.equal(identityText({ kind: "claude", signedIn: false }), "Not signed in yet");
+  assert.equal(identityText({ kind: "claude", signedIn: false, ownAccess: true }), "Uses its own key or cloud sign-in", "a folder with its own key, key helper, Bedrock or Vertex is not shown as not signed in");
+  assert.equal(identityText({ kind: "claude", signedIn: true, who: "a@example.com", ownAccess: true }), "Signed in as a@example.com", "a login still shows as one");
+  const { notSignedIn, signInResult: ended } = await import("../web/src/lib/loginsData.js");
+  assert.equal(notSignedIn({ signedIn: false }), true); assert.equal(notSignedIn({ signedIn: false, ownAccess: true }), false); assert.equal(notSignedIn({ signedIn: true }), false); assert.equal(notSignedIn({ signedIn: null }), false);
+  const own = ended({ id: "work", signedIn: false, ownAccess: true, sameAs: [] }, "Work");      // the ended sign-in banner: said as it is, never as an error or a need
+  assert.equal(own.kind, "i"); assert.equal(own.title, "Work uses its own key or cloud sign-in."); assert.ok(!/not signed in/i.test(own.title + own.text)); assert.equal(own.action, "signin");
+  assert.equal(ended({ id: "work", signedIn: false, sameAs: [] }, "Work").kind, "need", "a folder with no way in still says not signed in");
   assert.match(identityText({ kind: "codex", signedIn: true, who: "" }), /^Signed in \(Codex does not say to whom/);
   assert.equal(identityText({ kind: "copilot", signedIn: null, who: "" }), "", "not known: nothing said");
   assert.equal(sameAsText({ label: "Play", who: "a@example.com", sameAs: [{ id: "work", label: "Work" }] }), "This is the same login as Work (a@example.com). They share one account and its limits: sign in again and pick a different account for Play.");

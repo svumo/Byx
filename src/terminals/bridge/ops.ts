@@ -199,7 +199,9 @@ export function createOps(d: OpsDeps) {
   // ack at the time of the change could only say "it will start in Auto"). A chat that was already running is not started again, so nothing is read.
   function opResume(m: Any) {
     const { t, w } = need(m.id), was = !!t.p;
-    try { terms.resume(t.id); } catch (e) { throw bad(String((e && (e as Error).message) || e).slice(0, 300), "failed"); }
+    let got: Any; try { got = terms.resume(t.id); } catch (e) { throw bad(String((e && (e as Error).message) || e).slice(0, 300), "failed"); }
+    // An ended sign-in whose account has another sign-in running: the engine starts nothing and hands back that one (one sign-in per account). Said, not acked as resumed.
+    if (got && got.id && got.id !== t.id) throw bad("A sign-in for this account is already running.", "busy");
     if (!was && t.p && t.permissionMode === "auto") restarts.started(t, w, "auto");
     return { op: "resume" };
   }

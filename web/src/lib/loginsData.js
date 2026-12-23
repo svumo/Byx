@@ -52,11 +52,15 @@ export function signInBanner(label, kind) {
     text: "This terminal runs " + signInCommand(kind) + " in " + who + "'s own folder. If you have more than one " + toolName(kind) + " login, choose the one for " + who + " in the browser, not one another profile already uses. The login itself stays in that folder and never passes through this app." };
 }
 
-/** Which login an account holds, in words (Settings › Accounts rows, the found folders). a: { kind, signedIn, who, org, route }. */
+/** A Claude folder that needs no Claude login: its own settings bring a key, a key helper, Bedrock or Vertex (ownAccess on the row, GET /api/v2/logins). */
+export const OWN_ACCESS = "Uses its own key or cloud sign-in";
+/** Whether a row is to be shown as not signed in: the folder holds no login and brings no way in of its own. */
+export const notSignedIn = (a) => !!a && a.signedIn === false && !a.ownAccess;
+/** Which login an account holds, in words (Settings › Accounts rows, the found folders). a: { kind, signedIn, who, org, route, ownAccess }. */
 export function identityText(a) {
   if (!a) return "";
   if (a.route) return a.route.keySet ? "API key set in this folder" : "No API key in this folder's settings";      // a routed folder (routeText): a key, never a login, and never the key itself
-  if (a.signedIn === false) return "Not signed in yet";
+  if (a.signedIn === false) return a.ownAccess ? OWN_ACCESS : "Not signed in yet";
   if (a.who) return "Signed in as " + a.who + (a.org ? " (" + a.org + ")" : "");
   if (a.signedIn === true) return a.kind === "codex" ? "Signed in (Codex does not say to whom without opening its token file, so it is not shown)" : "Signed in";
   return "";
@@ -94,6 +98,8 @@ export function signInResult(row, label, { failed = false, retrying = false } = 
   const others = (Array.isArray(row.sameAs) ? row.sameAs : []).map((x) => x && (x.label || x.id)).filter(Boolean);
   if (others.length) return { key: "signin", kind: "e", title: "This is the same login as " + others.join(" and ") + ".",
     text: (row.who ? "Both are signed in as " + row.who + ", so they" : "They") + " share one account and its limits. Sign in again and pick a different account for " + who + ".", action: "signin" };
+  // no Claude login, and none needed: said as it is, not as a sign-in that failed (Sign in again stays, as a plain button)
+  if (row.signedIn === false && row.ownAccess) return { key: "signin", kind: "i", title: who + " uses its own key or cloud sign-in.", text: "It needs no Claude sign-in: pick it in New chat.", action: "signin" };
   if (row.signedIn === false) return { key: "signin", kind: "need", title: who + " is not signed in.", text: "The sign-in ended before it finished. Sign in again to try once more.", action: "signin" };
   // a clean login: the engine turns this chat into a normal chat on the account when the sign-in ends (src/terminals/index.ts convertLogin). One it did not (signed in later, or
   // somewhere else) says so and offers Start chat
