@@ -4,7 +4,7 @@
 import { h, clear } from "../lib/dom.js";
 import { button, switchEl, card } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
-import { ITEMS, stateWord, summaryLine, resultLine, mcpTools, importable, itemName } from "../lib/sharedData.js";
+import { ITEMS, stateWord, summaryLine, resultLine, mcpTools, importable, itemName, memoryWords, mergeable, mergeLine, memoryOffLine } from "../lib/sharedData.js";
 import { toolName } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/shared";
@@ -31,9 +31,15 @@ export function createSharedSetup() {
 
   function accountsTable() {
     if (!v.enabled || !v.accounts.length) return null;
+    // Project memory (Claude accounts, when its item is on): one line per account in counts, and Merge into shared for an account with notes of its own
+    const memory = (a) => (a.memory ? [
+      ...memoryWords(a.memory).map(([t, tone], i) => h("div", { class: "kv" }, h("span", null, i ? "" : itemName("memory")), h("b", { class: "sh-st sh-st--" + tone }, t))),
+      mergeable(a.memory) ? h("div", { class: "prov-btns" }, button("Merge into shared", { disabled: busy, title: "Moves this account's own project notes into your memory store. A note that differs from the shared one is kept under both names.", onClick: () => send({ op: "merge", account: a.id }, mergeLine) })) : null,
+    ].filter(Boolean) : []);
     return h("div", { class: "sh-grid" }, ...v.accounts.map((a) => h("div", { class: "acc-card" },
       h("div", { class: "acc-h" }, h("b", null, a.label), h("span", { class: "grow" }), h("span", { class: "st st--idle" }, toolName(a.kind))),
-      ...(a.rows.filter((r) => r.state !== "no-source").length ? a.rows.filter((r) => r.state !== "no-source").map((r) => { const [t, tone] = stateWord(r.state); return h("div", { class: "kv" }, h("span", null, itemName(r.item)), h("b", { class: "sh-st sh-st--" + tone }, t)); }) : [h("div", { class: "kv" }, h("span", null, "Nothing in the shared folder for this tool yet"), h("b", null, "-"))]))));
+      ...(a.rows.filter((r) => r.state !== "no-source").length ? a.rows.filter((r) => r.state !== "no-source").map((r) => { const [t, tone] = stateWord(r.state); return h("div", { class: "kv" }, h("span", null, itemName(r.item)), h("b", { class: "sh-st sh-st--" + tone }, t)); }) : a.memory ? [] : [h("div", { class: "kv" }, h("span", null, "Nothing in the shared folder for this tool yet"), h("b", null, "-"))]),
+      ...memory(a))));
   }
   function instructionsBox() {
     const seed = importable(v);
@@ -77,7 +83,7 @@ export function createSharedSetup() {
     el.append(h("p", { class: "d" }, "Chat history is not shared: to bring a conversation across, use Carry on in a new chat."));
     const rows = [tick("Same instructions, skills and MCP servers on every account", v.enabled, (on) => send({ op: "set", enabled: on }), summaryLine(v))];
     if (v.enabled) {
-      rows.push(...ITEMS.map((i) => tick(i.label, !!v.items[i.key], (on) => send({ op: "set", items: { [i.key]: on } }), i.hint + (i.key !== "mcp" && v.sources[i.key] !== undefined ? "  (" + (typeof v.sources[i.key] === "number" ? v.sources[i.key] + " in the shared folder" : v.sources[i.key] ? "file found" : "no file yet") + ")" : ""))),
+      rows.push(...ITEMS.map((i) => tick(i.label, !!v.items[i.key], (on) => send({ op: "set", items: { [i.key]: on } }, i.key === "memory" && !on ? memoryOffLine : undefined), i.hint + (i.key !== "mcp" && v.sources[i.key] !== undefined ? "  (" + (typeof v.sources[i.key] === "number" ? v.sources[i.key] + " in the shared folder" : v.sources[i.key] ? "file found" : "no file yet") + ")" : ""))),
         h("div", { class: "li" }, h("div", { class: "li-t" }, h("b", null, "Shared folder"), h("small", { class: "mono" }, v.dir)), button("Check again", { variant: "ghost", disabled: busy, onClick: () => send({ op: "recheck" }) })));
     }
     el.append(card(rows, { list: true }));

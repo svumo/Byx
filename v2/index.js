@@ -21,7 +21,7 @@ const { imagesDirOf, moveStrayImages } = require("../src/terminals/imagesDir.ts"
 const { createFiles, protectedDirs } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
-const { createClaudeMemory } = require("./claude-memory");
+const { createClaudeMemory, memoryDirOf } = require("./claude-memory");
 const { markInstalled } = require("./account-store");      // GET /api/v2/accounts: a Copilot or Codex account whose CLI is not on this machine is marked, so New chat leaves it out      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
 const { createBypass } = require("./bypass");                                // Byx Desktop's "Allow Bypass perms" switch
 const { createSynced } = require("./synced");                                // Fleet > Synced from devices: the read-only records paired Byx Desktops sent (sync-store.js)
@@ -98,7 +98,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const bypassView = createBypass({ bypass, allowed: () => !!terminals && terminals.allowBypass === true, sendJson, needPost, readJson, loginOf, bridge: () => bridge, bcast });
 
   // ---- Claude memory (v2/claude-memory.js): browse and edit the memory store. BYX_MEMORY overrides the folder (default ~/byx-memory, outside the app's own folder).
-  const claudeMemory = createClaudeMemory({ dir: memoryDir || process.env.BYX_MEMORY || path.join(home, "byx-memory"), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
+  const claudeMemory = createClaudeMemory({ dir: memoryDir || memoryDirOf(home), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
   // ---- MCP servers (mcp.js): read-only list from one JSON file. BYX_MCP overrides it (default ~/.byx/mcp.json). Claude Code's own ~/.claude.json is never read.
   const mcpPath = () => mcpFile || process.env.BYX_MCP || (isDesktop(process.env) ? PLAT_DIRS().own.mcp : path.join(home, ".byx", "mcp.json"));
 
@@ -204,11 +204,19 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   // Logins of Claude Code, Copilot and Codex (v2/account-store.js): the folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential.
   if (accountStore) {
     api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools(), os: engineOs }));
+    // What a new account starts with: shared setup on or off, how many items were linked into this account's folder, and what could not be (sentences, no paths).
+    const startOf = (account, who) => {
+      if (!sharedSetup) return {};
+      const shared = { enabled: !!sharedSetup.state().enabled, linked: 0, problems: [] };
+      try { const r = sharedSetup.recheck(who); shared.linked = (r.perAccount || {})[account.id] || 0; shared.problems = (r.problems || []).filter((p) => p.account === account.id).map((p) => String(p.error).slice(0, 200)); }
+      catch (e) { if (shared.enabled) shared.problems.push("the shared setup could not be linked"); /* the account is added either way */ }
+      return { shared };
+    };
     api.post("/api/v2/logins", async (req, res) => {
       const m = await readJson(req, 8192) || {}, who = loginOf(req);
       try {
-        if (m.op === "add") { const account = accountStore.add(m, who); if (sharedSetup) { try { sharedSetup.recheck(who); } catch { /* the account is added either way */ } } return sendJson(res, 200, { ok: true, account, accounts: accountStore.list() }); }
-        if (m.op === "adopt") { const account = accountStore.adopt(m, who); if (sharedSetup) { try { sharedSetup.recheck(who); } catch { /* the account is added either way */ } } return sendJson(res, 200, { ok: true, account, accounts: accountStore.list(), found: accountStore.found() }); }
+        if (m.op === "add") { const account = accountStore.add(m, who); return sendJson(res, 200, { ok: true, account, ...startOf(account, who), accounts: accountStore.list() }); }
+        if (m.op === "adopt") { const account = accountStore.adopt(m, who); return sendJson(res, 200, { ok: true, account, ...startOf(account, who), accounts: accountStore.list(), found: accountStore.found() }); }
         if (m.op === "rename") { const account = accountStore.rename(m.id, m.label, who); return sendJson(res, 200, { ok: true, account, accounts: accountStore.list() }); }
         if (m.op === "remove") return sendJson(res, 200, { ok: true, ...accountStore.remove(m.id, who), accounts: accountStore.list() });
         return sendJson(res, 400, { ok: false, error: "bad op: must be add, adopt, rename or remove" });
@@ -225,7 +233,8 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
         if (m.op === "recheck") return sendJson(res, 200, { ok: true, ...sharedSetup.recheck(who) });
         if (m.op === "instructions") return sendJson(res, 200, { ok: true, ...sharedSetup.saveInstructions(m.text, who) });
         if (m.op === "import") return sendJson(res, 200, { ok: true, ...sharedSetup.importInstructions(String(m.account || ""), { overwrite: m.overwrite === true }, who) });
-        return sendJson(res, 400, { ok: false, error: "bad op: must be set, recheck, instructions or import" });
+        if (m.op === "merge") return sendJson(res, 200, { ok: true, ...(await sharedSetup.merge(String(m.account || ""), who)) });      // Project memory: one account's own notes into the memory store
+        return sendJson(res, 400, { ok: false, error: "bad op: must be set, recheck, instructions, import or merge" });
       } catch (e) { return sendJson(res, e && e.code === "exists" ? 409 : e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not change the shared setup", code: e && e.code }); }
     });
   }

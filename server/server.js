@@ -160,7 +160,7 @@ const BYPASS = PROFILE === "desktop" ? require("./bypass-switch").createBypassSw
 // A chat's address and key for it are in an owner-only file (file), rewritten once listening: a chat tmux kept alive across a restart then reaches this Byx (B13). Port 0 is no address yet.
 const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(REPO, "scripts", "browser-mcp.js") }), browserForget: (id) => LIVEBROWSER.forget(id), dataDir: TERMS_DIR, imagesDir: imagesDirOf(DATA), env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
   allowBypassFn: BYPASS ? BYPASS.on : undefined,
-  sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); },
+  sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; if (r && r.kind === "api") return []; later("shared").linkMemory(c.account, c.cwd); return later("shared").mcpFlags(c.kind, c.id); },
   // Library > Credentials: at a chat's start and resume, the values of the credentials that apply to it with "Load into the chat's environment" on (v2/index.js credentialEnv)
   credentials: (t, x) => (built.v2 ? built.v2.credentialEnv(t, x) : null) });
 built.terms = TERMS;
@@ -170,7 +170,7 @@ const ACCOUNT_STORE = require("../v2/account-store").createAccountStore({ home: 
   audit, log: LOG.scoped("accounts") });
 // Settings > Accounts > Share my setup (v2/shared-setup.js): one set of instructions, skills and MCP servers for every account; links for named items, launch flags for MCP. Writes data/shared-setup.json.
 const SHARED = require("../v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
-  dir: process.env.BYX_SHARED || OWN.shared, mcpFile: () => MCP_FILE, audit, log: LOG.scoped("shared-setup") });
+  dir: process.env.BYX_SHARED || OWN.shared, mcpFile: () => MCP_FILE, memoryDir: require("../v2/claude-memory").memoryDirOf(HOME), audit, log: LOG.scoped("shared-setup") });
 built.shared = SHARED;
 const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
 // Shutdown, in one place: Ctrl+C or a service stop exits, and on exit every terminal is let go of, then V2 (once it is built). With tmux (src/terminals/tmux.ts) the

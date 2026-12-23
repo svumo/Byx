@@ -88,7 +88,7 @@ export interface TerminalsOpts {
   killOutside?: (pid: number) => Promise<unknown>;
   screen?: ((cols: number, rows: number) => Screen) | null;
   /** Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js) */
-  sharedArgs?: (x: { kind: string; account: string; id: string }) => unknown;
+  sharedArgs?: (x: { kind: string; account: string; id: string; cwd: string }) => unknown;
   /** the tmux backend: true / false over BYX_TMUX and the profile (tmux.ts tmuxWanted). Never with a test's own pty. */
   tmux?: boolean;
   /** the live browser's grant for one terminal (terminals.js) */
@@ -379,7 +379,7 @@ export function createTerminals(o: TerminalsOpts) {
     if (resume && !login && t.pinned) { const r = resumeChoice(t, LISTS.lists().forResume(t.account)); model = r.model; if (r.note) { pickModel(t, r.model); t.resumeNote = r.note; } }
     const args = login ? ag.loginArgs(l) : ag.args(model === t.model ? t : { ...t, model }, l);
     // Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js). Nothing is written into a tool's folder.
-    if (!login && typeof o.sharedArgs === "function") { try { const x = o.sharedArgs({ kind: ag.kind, account: t.account, id: t.id }); if (Array.isArray(x)) args.push(...x); } catch (e) { log("terminals: shared setup flags not added to " + t.id + ": " + (e as Error).message); } }
+    if (!login && typeof o.sharedArgs === "function") { try { const x = o.sharedArgs({ kind: ag.kind, account: t.account, id: t.id, cwd: t.cwd }); if (Array.isArray(x)) args.push(...x); } catch (e) { log("terminals: shared setup flags not added to " + t.id + ": " + (e as Error).message); } }
     const env = ag.env(baseEnv()); env.TERM = "xterm-256color";
     if (l.browserEnv) Object.assign(env, l.browserEnv);
     t.launchedAt = Date.now();
