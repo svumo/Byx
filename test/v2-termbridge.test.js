@@ -792,6 +792,13 @@ test("a send that a dialog held back is answered as busy, so the page keeps it q
   assert.ok(await until(() => note(), 3000)); assert.match(note().note, /^Your first message waits\. claude has a question open/);      // the page says why
   open = false; assert.ok(await until(() => r.calls.submit.length === 1, 3000)); assert.deepEqual(r.calls.submit, [["t2", "start here"]]); assert.equal(new Set(mids.slice(1)).size, 1); assert.ok(mids[1]); await until(() => !note(), 1000); assert.equal(note(), null);
 });
+test("a new chat that is removed while its first message waits: no error is thrown past the log", async () => {
+  const r = rig(), errs = [], on = (e) => errs.push(e); process.on("unhandledRejection", on); let n = 0;
+  try {
+    r.terms.submit = async () => { n++; if (n === 1) throw Object.assign(new Error("a question is open"), { code: "busy" }); throw new Error("terminal is not running"); };
+    await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created"); assert.ok(await until(() => n === 1, 2000)); const get = r.terms.get; r.terms.get = (id) => (id === "t2" ? null : get(id));    assert.ok(await until(() => n === 2, 3000)); await new Promise((x) => setTimeout(x, 100)); assert.deepEqual(errs, []);
+  } finally { process.off("unhandledRejection", on); }
+});
 test("a new chat's first message that cannot be sent is kept on the page with the reason", async () => {
   const r = rig(); r.terms.submit = async () => { throw Object.assign(new Error("it may already have been sent"), { code: "unsure" }); };
   await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created");

@@ -45,7 +45,7 @@ export function createStatus(d: StatusDeps) {
     else if (k === "PermissionResolved") { if (t.needsInput && !/^screen_/.test(String(t.needsInput.type))) t.needsInput = null; }
     else if (k === "ModelChange" || k === "ModeChange") { /* read from the events file by the bridge */ }
     else if (k === "SessionStart") { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; state(t); } }
-    else if (k === "UserPromptSubmit") { t.status = "busy"; t.needsInput = null; t.promptId = ev.prompt_id || null; t.lastPrompt = String(ev.prompt || "").slice(0, 2000); promptTaken(t, ev.prompt); t.firstNote = null; t.turnStart = ev.t || Date.now(); if (t.resumeNote) { settleNote(t); persist(); } }
+    else if (k === "UserPromptSubmit") { t.status = "busy"; t.needsInput = null; t.promptId = ev.prompt_id || null; t.lastPrompt = String(ev.prompt || "").slice(0, 2000); promptTaken(t, ev.prompt); if (t.firstNote && !t.firstNote.text) t.firstNote = null; t.turnStart = ev.t || Date.now(); if (t.resumeNote) { settleNote(t); persist(); } }
     else if (k === "PromptText") promptTaken(t, ev.prompt);      // Codex: the text of the prompt the turn began with
     else if (k === "Stop") {
       t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; t.needsLogin = false; t.turns++; t.lastText = typeof ev.last_assistant_message === "string" ? ev.last_assistant_message : t.lastText; touch(t);
