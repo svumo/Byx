@@ -211,3 +211,13 @@ test("a changed account table is read again by every page, and a Linked Server's
   assert.match(read("app.js"), /m\.type === "v2_accounts_changed"\) loadAccounts\(\)[^\n]*accountsAt/);
   assert.match(read("lib/linkedServers.js"), /m\.type === "v2_accounts_changed"\) \{ relist\(origin\)/);
 });
+
+test("a just-added account's card says what it starts with: shared setup on (what was linked, or the problem), off (empty, and where to turn it on)", async () => {
+  const { startsWithText } = await import("../web/src/lib/loginsData.js");
+  assert.equal(startsWithText(undefined), "", "an older server says nothing, so the card shows no line");
+  assert.match(startsWithText({ enabled: false, linked: 0, problems: [] }), /^This account starts empty.*turn on Share my setup between accounts in Settings, under Shared setup\.$/);
+  assert.match(startsWithText({ enabled: true, linked: 3, problems: [] }), /^Shared setup is on: 3 items were linked into this account\./);
+  assert.match(startsWithText({ enabled: true, linked: 1, problems: [] }), /1 item was linked/);
+  assert.match(startsWithText({ enabled: true, linked: 0, problems: [] }), /nothing needed linking into this account yet/);
+  assert.match(startsWithText({ enabled: true, linked: 2, problems: ["Windows did not allow a link here"] }), /could not be linked into this account: Windows did not allow a link here\.$/);
+});

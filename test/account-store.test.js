@@ -145,6 +145,22 @@ test("HTTP: every open page is told when the account table changes, and gets a f
   assert.ok(await waitFor(() => told(a) === 3), "a rename and a removal too");
 });
 
+test("HTTP: adding an account says what it starts with (shared setup off, then on); Merge into shared takes an account id only", async (t) => {
+  const s = await startServer(t, { prefix: "byx-as-", env: (home) => ({ BYX_CLAUDE_BIN: process.execPath, BYX_SHARED: path.join(home, "shared") }), setup(home) { fs.mkdirSync(path.join(home, "shared", "skills", "demo"), { recursive: true }); fs.writeFileSync(path.join(home, "shared", "instructions.md"), "be brief\n"); } });
+  const off = await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Work" }));
+  assert.deepEqual(off.json.shared, { enabled: false, linked: 0, problems: [] });
+  assert.equal((await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "set", enabled: true }))).json.view.items.memory, false, "Project memory stays off when shared setup is turned on");
+  const on = await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Second" }));
+  assert.equal(on.json.shared.enabled, true); assert.deepEqual(on.json.shared.problems, []);
+  if (fs.existsSync(path.join(s.home, ".claude-second", "skills"))) assert.equal(on.json.shared.linked, 2, "its instructions and skills, and no other account's links");
+  assert.equal(fs.existsSync(path.join(s.home, ".claude-second", "projects")), false);
+  const off2 = await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "merge", account: "second" })); assert.equal(off2.status, 400); assert.match(off2.json.error, /Project memory is off/);
+  assert.equal((await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "set", items: { memory: true } }))).json.view.accounts.find((a) => a.id === "second").memory.store, false, "no memory store yet");
+  const none = await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "merge", account: "second" })); assert.equal(none.status, 404); assert.match(none.json.error, /Memory page/);
+  assert.equal((await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "merge", account: "../../etc", folder: "/etc" }))).status, 400);
+  assert.equal(fs.existsSync(path.join(s.home, "byx-memory")), false, "the store is not made from here");
+});
+
 // ---- several logins of one tool: the folders already there, which login each holds, and two profiles on one login
 const oauthFile = (dir, email, acc) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ primaryApiKey: "sk-ant-secret-x", oauthAccount: { accountUuid: acc, emailAddress: email, organizationUuid: "org-" + acc, organizationName: "Org " + acc } })); };
 

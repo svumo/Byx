@@ -228,6 +228,7 @@
     "commands": "boolean",
     "instructions": "boolean",
     "mcp": "boolean",
+    "memory": "boolean",
     "skills": "boolean"
    },
    "mcp": {

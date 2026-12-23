@@ -5,6 +5,7 @@ export const ITEMS = [
   { key: "commands", label: "Commands", hint: "Slash commands (Claude Code only)." },
   { key: "agents", label: "Agents", hint: "Sub-agents (Claude Code only)." },
   { key: "mcp", label: "MCP servers", hint: "Passed to each chat when it starts. Nothing is written into a tool's own folder." },
+  { key: "memory", label: "Project memory", hint: "What Claude has learned about each project, the same on every Claude account. Kept in your memory store." },
 ];
 
 const WORDS = {
@@ -46,3 +47,29 @@ export function mcpTools(s) {
 /** Accounts that have their own instruction file and so can seed the shared one. */
 export const importable = (v) => (v && v.enabled && !v.sources.instructions ? (v.accounts || []).filter((a) => a.rows.some((r) => r.item === "instructions" && r.state === "own")) : []);
 export const itemName = (k) => (ITEMS.find((i) => i.key === k) || { label: k }).label;
+
+// ---- Project memory (Claude accounts): one line per account, in counts. m: { store, shared, own, other, missing } from the server.
+const projects = (n) => n + (n === 1 ? " project" : " projects");
+/** The lines for one account: [[text, tone], ...]. */
+export function memoryWords(m) {
+  if (!m) return [];
+  if (!m.store) return [["No memory store yet. Create it on the Memory page.", "idle"]];
+  const out = [];
+  if (m.shared) out.push(["Shared (" + projects(m.shared) + ")", "ok"]);
+  if (m.own) out.push([m.own === 1 ? "1 project has its own notes, kept" : m.own + " projects have their own notes, kept", "idle"]);
+  if (m.other) out.push([projects(m.other) + " with your own link, kept", "idle"]);
+  if (m.missing) out.push([projects(m.missing) + " not linked yet", "idle"]);
+  return out.length ? out : [["Linked when a chat starts in a project", "idle"]];
+}
+/** "Merge into shared" is offered for an account that has notes of its own. */
+export const mergeable = (m) => !!(m && m.store && m.own > 0);
+/** What a merge did, as one line. */
+export function mergeLine(r) {
+  const n = (r && r.merged) || 0, both = (r && r.both) || 0;
+  let t = "Merged " + n + (n === 1 ? " note." : " notes.");
+  if (both) t += " " + both + " kept under both names.";
+  if (r && r.problems && r.problems.length) t += " " + r.problems.length + " could not be merged: " + r.problems[0].error + ".";
+  return t;
+}
+/** What switching Project memory off did. */
+export const memoryOffLine = (r) => { const n = (r && r.memoryRemoved) || 0; return "Removed " + n + (n === 1 ? " link" : " links") + ". The notes stay in your memory store."; };
