@@ -114,11 +114,12 @@ test("a ResizeObserver refit and a window focus scroll only when the view was at
 function vvRig({ narrow, vv }) {
   const mq = { matches: narrow, ls: [], addEventListener(t, f) { this.ls.push(f); }, removeEventListener(t, f) { this.ls = this.ls.filter((x) => x !== f); } };
   const props = {};
-  const root = { style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: (k) => { delete props[k]; } } };
+  const classes = new Set();
+  const root = { style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: (k) => { delete props[k]; } }, classList: { toggle: (c, v) => { if (v) classes.add(c); else classes.delete(c); }, remove: (c) => classes.delete(c) } };
   const vvls = {};
   const visualViewport = vv ? { height: vv, scale: 1, addEventListener: (t, f) => { (vvls[t] = vvls[t] || []).push(f); }, removeEventListener: (t, f) => { vvls[t] = (vvls[t] || []).filter((x) => x !== f); } } : undefined;
   const win = { matchMedia: (q) => { assert.equal(q, "(max-width: 899px)"); return mq; }, visualViewport };
-  return { mq, props, root, win, vvls, setMatch(m) { mq.matches = m; for (const f of mq.ls.slice()) f({ matches: m }); }, fireVv(type, h) { visualViewport.height = h; for (const f of (vvls[type] || []).slice()) f({ type }); } };
+  return { classes, mq, props, root, win, vvls, setMatch(m) { mq.matches = m; for (const f of mq.ls.slice()) f({ matches: m }); }, fireVv(type, h) { visualViewport.height = h; for (const f of (vvls[type] || []).slice()) f({ type }); } };
 }
 
 test("startViewportHeight: narrow sets --vvh to the visual viewport's height and follows its resize and scroll; wide never sets it; wide again removes it", async () => {
@@ -139,6 +140,23 @@ test("startViewportHeight: narrow sets --vvh to the visual viewport's height and
   assert.deepEqual(n.props, {}, "no visualViewport: never set");
 });
 
+test("startViewportHeight: a page that iOS slides up for the keyboard is put back, and where it stays slid the app moves along", async () => {
+  const { startViewportHeight } = await imp("lib/viewportHeight.js");
+  const a = vvRig({ narrow: true, vv: 852 }), wls = {}, timers = []; let stuck = false;
+  Object.assign(a.win, { innerHeight: 852, addEventListener: (t, f) => { (wls[t] = wls[t] || []).push(f); }, removeEventListener: (t, f) => { wls[t] = (wls[t] || []).filter((x) => x !== f); },
+    setTimeout: (f) => timers.push(f), clearTimeout: () => {}, scrollTo: () => { if (!stuck) a.win.visualViewport.pageTop = 0; } });
+  a.win.visualViewport.pageTop = 0;
+  const stop = startViewportHeight(a.win, a.root);
+  assert.equal(a.props["--vvt"], "0px"); assert.equal(a.classes.has("kb-open"), false);
+  a.win.visualViewport.pageTop = 300; a.fireVv("resize", 480);
+  assert.equal(a.props["--vvh"], "480px"); assert.equal(a.props["--vvt"], "0px", "put back to the top"); assert.ok(a.classes.has("kb-open"));
+  stuck = true; a.win.visualViewport.pageTop = 210; for (const f of wls.scroll) f();
+  assert.equal(a.props["--vvt"], "210px", "iOS keeps it slid: the app is where the screen is");
+  a.win.visualViewport.pageTop = 90; for (const f of wls.focusin) f(); assert.equal(timers.length, 3); timers[2](); assert.equal(a.props["--vvt"], "90px", "also when the last move came without an event");
+  a.win.visualViewport.pageTop = 0; a.fireVv("resize", 852); assert.equal(a.props["--vvt"], "0px"); assert.equal(a.classes.has("kb-open"), false, "the keyboard is gone");
+  stop(); assert.deepEqual(a.props, {}); assert.equal(Object.values(wls).flat().length, 0);
+});
+
 test("startViewportHeight: while the page is pinch-zoomed the last value stays, and it follows again at 100%", async () => {
   const { startViewportHeight } = await imp("lib/viewportHeight.js");
   const a = vvRig({ narrow: true, vv: 844 });
@@ -154,10 +172,10 @@ test("startViewportHeight: while the page is pinch-zoomed the last value stays, 
 test("CSS: .app takes var(--vvh, 100dvh) only inside the 899 px block (with the title bar subtracted); app.js starts it once", () => {
   const css = src("shell.css");
   const phone = css.split("@media (max-width: 899px)").slice(1).join("\n");
-  assert.match(phone, /\.app \{ height: var\(--vvh, 100dvh\); \}/);
+  assert.match(phone, /\.app \{ height: var\(--vvh, 100dvh\); top: var\(--vvt, 0px\); \}/);
   assert.match(phone, /body\.has-tb \.app \{ height: calc\(var\(--vvh, 100dvh\) - var\(--tb-h\)\); \}/);
   const wide = css.split("@media (max-width: 899px)")[0];
-  assert.doesNotMatch(wide, /--vvh/, "desktop rules are unchanged");
+  assert.doesNotMatch(wide, /--vv[ht]/, "desktop rules are unchanged");
   const app = src("app.js");
   assert.equal((app.match(/startViewportHeight\(/g) || []).length, 1);
 });

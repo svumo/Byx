@@ -202,6 +202,7 @@ label.prow { cursor: pointer; }
 
 /* Overlays (spec 5.6 item 14, components.js): the scrim [.ovl] holds a sheet [.sheet] or a dialog [.ndlg]; 16px from every edge, so a sheet fits a phone with 16px margins */
 .scrim, .ovl { position: fixed; inset: 0; z-index: 40; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: max(16px, env(safe-area-inset-top, 0px)) 16px 16px; box-sizing: border-box; }
+@media (max-width: 899px) { .scrim, .ovl { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100dvh); } }      /* a phone: a sheet is above the on-screen keyboard too, and scrolls inside (lib/viewportHeight.js) */
 .modal, .sheet { width: min(460px, 100%); max-height: min(660px, 100%); box-sizing: border-box; display: flex; flex-direction: column; border-radius: var(--r-l); background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-sheet); overflow: hidden; }
 .modal-head, .sheet-head { display: flex; align-items: center; gap: 10px; padding: 14px 12px 6px 16px; }
 .modal-head h2, .sheet-head h2 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -88,7 +88,12 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     });
   }
 
-  const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, hero ? 320 : 180) + "px"; };
+  // As tall as the text up to a limit, then it scrolls inside. Over a phone's keyboard the limit is about four lines, so the chat stays readable above it.
+  const limit = () => (document.documentElement.classList.contains("kb-open") ? 120 : hero ? 320 : 180);
+  const grow = () => {
+    const at = ta.scrollTop; ta.style.height = "auto"; const full = ta.scrollHeight, h1 = Math.min(full, limit()); ta.style.height = h1 + "px";
+    if (full > h1) ta.scrollTop = ta.selectionEnd === ta.value.length ? full : at;      // measuring resets the scroll: the line being typed stays in view
+  };
   const drawPreviews = () => {
     previews.textContent = ""; previews.hidden = !images.length;
     images.forEach((p, i) => previews.append(h("div", { class: "pv" }, h("button", { type: "button", class: "pvo", "aria-label": "View attachment " + (i + 1) + " full size", onClick: lightboxClick("data:" + p.mimeType + ";base64," + p.data, "attachment " + (i + 1)) }, h("img", { src: "data:" + p.mimeType + ";base64," + p.data, alt: "attachment " + (i + 1) })),
@@ -193,6 +198,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   }
 
   const guarded = () => heldDraft !== null && ta.value.trimStart().startsWith(heldDraft);
+  ta.addEventListener("kb-change", () => { if (ta.scrollHeight) grow(); });      // a phone's keyboard has come or gone (app.js): the limit is another one. A hidden box measures 0 and keeps its height; refit() when it shows again
   ta.addEventListener("input", () => { if (!guarded()) heldDraft = null; if (reply) paintSend(); grow(); });
   ta.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
@@ -237,6 +243,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     focus: () => ta.focus(),
     setPlaceholder: (t) => { basePlaceholder = t; if (!reply) ta.placeholder = t; },
     setReply,
+    refit: () => { if (ta.scrollHeight) grow(); },
     getText: () => ta.value, setText(t) { ta.value = t || ""; if (reply) paintSend(); grow(); },
     hasContent, insertText,
     menus: { mention, slash },

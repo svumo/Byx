@@ -51,6 +51,7 @@
 
 @media (max-width: 899px) {
   .dock { padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .kb-open .dock { padding-bottom: 8px; }      /* the keyboard covers the home bar */
   .composer .send { width: 44px; height: 44px; }
   .composer .c-at, .composer .c-sl, .composer .chint, .composer .c-attl { display: none; }
   .cbar { row-gap: 8px; }                  /* attach and send share the first line; the option chips get the full width below instead of squeezing into a column */
