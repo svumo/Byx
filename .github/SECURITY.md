@@ -202,3 +202,7 @@ These are not fixed, on purpose or because they cannot be, and are repeated here
 - **No alerting.** Failed unlocks and denied devices are written to the log only. Nothing tells you when they happen.
 - **Byx Desktop can reach any tailnet address.** The Desktop app's content rules (`desktop/src-tauri/tauri.conf.json`, `policy.rs`) and its address check (`server_origin()` in `desktop/src-tauri/src/device.rs`) allow any https `*.ts.net` address, not only the Servers you linked.
 - **Lockouts are kept in memory.** The wait after too many wrong unlock attempts is held by the running server only, so restarting Byx clears it.
+
+## Workflows
+
+Workflows (off by default) run `claude -p` on an API key you add. Keys are kept owner-only in `<data>/flow-keys.json` or as a Library > Credentials reference, never returned to the page, refused by the Files tab and masked in step output. A step gets the key in its environment. Byx asks Claude Code to keep it away from the commands the step runs, which lowers the risk and does not remove it: treat a step as able to read what you can read. A Read only device can watch a run and do nothing else. A run's steps and output are kept in `<data>/flows`, owner-only.

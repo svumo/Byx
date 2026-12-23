@@ -165,3 +165,12 @@ You should not need these. Byx sets some itself, and others exist for the test s
 | `BYX_DENYLIST` | Development: a file of your own identifiers (one regex per line) that `scripts/prepush-scan.js` and `test/no-personal-data.test.js` also look for. Keep it outside the repository |
 | `BYX_WHOIS_STUB`, `BYX_TEST_WHOIS` | Test hooks for the `tailscale whois` check. Only honoured when `NODE_ENV=test` |
 
+## Workflows
+
+Settings > Workflows. Off by default. Turn it on, add a Claude API key (pasted, or a Library > Credentials reference read at each step) and press Test. Test shows that the key is accepted, not that it has credit. A sidebar entry then lists your workflows and runs.
+
+- Steps: **AI step** (account, model, prompt, permissions), **Your approval**, **Check** (a command; it passes when it ends without an error).
+- Each run has a limit (5 US dollars by default). For a custom provider, type its prices to get a dollar limit; without them the cost shows as unknown and a token limit applies (2,000,000 by default).
+- A run works in its own git worktree and branch unless you turn that off. Nothing is merged or pushed.
+- One switch per computer. In Byx Desktop, a Linked Server's own pages are separate.
+- On Linux, install bubblewrap (`sudo apt-get install bubblewrap`) first.

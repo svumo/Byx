@@ -209,7 +209,8 @@ test("private gate: no Tasks, Workflows, Automated or Security entry without the
   }
   assert.ok(results.find((r) => r.name === "publicServer").nav.some((n) => /^Fleet\b/.test(n)), "Fleet's tile (its label may carry its count: \"Fleet: 1 live\")");
   const src = rd("web/src/ui/sidebarNav.js") + rd("web/src/ui/sidebar.js");
-  assert.ok(!/"(Tasks|Workflows|Automated)"/.test(src), "public code names no private destination");
+  assert.ok(!/"(Tasks|Automated)"/.test(src), "public code names no private destination");
+  assert.equal((src.match(/"Workflows"/g) || []).length, 1, "the one Workflows entry is this computer's own (FLOWS_NAV)");
 });
 
 test("Ctrl/⌘K focuses the search from anywhere (the kbd says which), Esc clears it", async () => {

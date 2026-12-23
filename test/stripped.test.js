@@ -55,10 +55,12 @@ test("no file of this checkout has a private-named path", () => {
 });
 
 // ---- 2. words that must not appear, by where
+// This computer's own Workflows (v2/flows/, API keys only) say their name on the page: these console files alone.
+const OWN_WORKFLOWS = new Set(["features.js", "flowsView.js", "settingsNav.js"].map((n) => "web/src/lib/" + n).concat(["flows.js", "flowBuilder.js", "flowRun.js", "settingsFlows.js", "sidebarNav.js"].map((n) => "web/src/ui/" + n)));
 const TEXT_RULES = [
   // the console: no private copy, and no kind of thing named after a private feature (lib/features.js alone knows the capability names)
   ["private copy in the console", (f) => /^web\/src\//.test(f), /Workflow memory|workflows have learned|task is ready for review/i],
-  ["a private-named kind in the console", (f) => /^web\/src\//.test(f) && f !== "web/src/lib/features.js", /workflow/i],
+  ["a private-named kind in the console", (f) => /^web\/src\//.test(f) && !OWN_WORKFLOWS.has(f), /workflow/i],
   ["an account usage card in the console", (f) => /^web\/src\//.test(f), /["'`] usage["'`]|key: "usage"/],
   ["a private attachment type", (f) => f === "v2/attachments.js" || f === "v2/term-attach.js", /workflow/i],
   ["a private chat field in the protocol", (f) => f === "src/protocol.ts" || f === "src/terminals/bridge/status.ts", /\bworkflow\??\s*:/],
@@ -98,6 +100,7 @@ test("no kept source talks to api.anthropic.com or the oauth usage endpoint, nam
   const bad = [];
   for (const f of SOURCES) {
     let src = read(f);
+    if (f === "v2/flows/keys.js") src = src.replace('const HOST = "api.anthropic.com";', "").replace("// This is the one file of Byx that names api.anthropic.com.", "");      // the key's Test: Anthropic's model list, only when the person presses it
     if (f === "src/accounts/detect.ts") src = src.replace('has(dir, ".credentials.json")', "");      // asks only whether the file is there, to offer a login folder; never opened
     for (const [name, re] of [["api.anthropic.com", /api\.anthropic\.com/], ["oauth/usage", /oauth\/usage/], ["accountpool", /account[-_ ]?pool/i], [".credentials.json", /\.credentials\.json/]]) if (re.test(src)) bad.push(f + " mentions " + name);
   }
@@ -126,4 +129,15 @@ test(".github/workflows holds exactly the CI, release and CodeQL workflows: noth
     assert.doesNotMatch(yml, /\bschedule["']?\s*:|workflow_run|repository_dispatch/, f + " must start only from a pull request, a push, a tag or by hand");
     assert.doesNotMatch(yml, /claude|codex|copilot|anthropic|openai/i, f + " must not run (or fetch) an AI CLI");
   }
+});
+
+// Workflows run claude headless on an API key the person added, and only when they press a button. These keep it that way.
+test("only v2/flows/claude-step.js starts claude headless, and nothing in v2/flows can start a run by itself or use a plan login", () => {
+  const engine = SOURCES.filter((f) => /^(server|v2|src)\//.test(f) && /\.(m?js|ts)$/.test(f));
+  assert.deepEqual(engine.filter((f) => f !== "v2/flows/claude-step.js" && /--output-format|--input-format|--permission-prompt-tool|claude-agent-sdk/.test(read(f).replace(/\/\/[^\n]*/g, ""))), []);
+  const flows = engine.filter((f) => f.startsWith("v2/flows/"));
+  assert.ok(flows.length >= 8, "the flows are there");
+  const bad = /setTimeout|setInterval|setImmediate|\bcron\b|schedul\w*\(|webhook[\w]*\(|CLAUDE_CODE_OAUTH_TOKEN|claudeAiOauth|\.credentials\.json|terminalDir|configDir\(/;
+  assert.deepEqual(flows.filter((f) => bad.test(read(f).replace(/\/\/[^\n]*/g, ""))), []);
+  assert.deepEqual(flows.filter((f) => /runner\.start\(/.test(read(f))), ["v2/flows/index.js"], "a run starts from the start button's route only");
 });

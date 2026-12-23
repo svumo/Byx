@@ -142,7 +142,7 @@ test("per-mode sections: Approvals and audit (counts, audit log, the panic switc
   assert.deepEqual(nums, [["Waiting for you", "1"], ["Decided today", "2"], ["Running on this Server", "2"]]);
   assert.ok(el.querySelector(".sc-sum .card.need"), "a chat waiting: the amber card");
   assert.equal(el.querySelectorAll(".sc-audit .sc-line").length, 2, "the workflow line is not shown without the capability");
-  assert.doesNotMatch(text(el), /workflow/i);
+  assert.doesNotMatch(text(el.querySelector(".sc-audit")), /workflow/i);
   const cut = el.querySelectorAll("button").find((b) => b.textContent === "Cut off access…");
   assert.ok(cut, "step one: the callout's button"); assert.ok(el.querySelector(".callout.w"));
   click(cut);

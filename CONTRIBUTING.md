@@ -9,7 +9,7 @@ Byx is a single-user, Windows-first remote console for your own Claude Code term
 Please open an issue first for anything big. These are out of scope on purpose, so a pull request for them will be declined:
 
 - Handling, storing or forwarding Claude credentials or tokens
-- Headless, scheduled or automated Claude runs
+- Scheduled, looped or triggered runs (timers, webhooks, start on boot), and any headless run on a plan login. The one headless use is Workflows: started by hand, API key only, all in `v2/flows/`
 - Account switching or pooling
 - Multi-user or hosted-service features
 

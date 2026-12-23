@@ -35,7 +35,9 @@ const TRACES = Object.freeze({
   usage: [/\b(5 ?h|7 ?d) (usage|limit)\b/i, /usage meter/i],
 });
 
-const isHidden = (el) => el.hidden || el.getAttribute("aria-hidden") === "true" || (el.style && el.style.display === "none");
+/** This computer's own Workflows (public, API keys only) say their name: their nav entries, their Settings section and their page are no trace of a private feature. */
+const isLocalFlows = (el) => el.getAttribute("data-sec") === "flows" || el.getAttribute("data-dest") === "flows" || /(^|\s)(flw-set|flows)(\s|$)/.test(el.getAttribute("class") || "");
+const isHidden = (el) => el.hidden || el.getAttribute("aria-hidden") === "true" || (el.style && el.style.display === "none") || isLocalFlows(el);
 
 /** The text a person sees: text nodes outside hidden / aria-hidden parts, joined with spaces. */
 function visibleText(el) {

@@ -80,10 +80,8 @@ test("the built bundle ships no private entry point: no Automated section, Needs
   const js = gate.bundleSource();
   for (const w of ["Needs you inbox", "Show workflows", "Move to another account", "Move this chat to another account", "Workflows run on your Server"]) assert.ok(!js.includes(w), "public/v2 contains " + JSON.stringify(w));
   assert.ok(!/["`]Automated["`]/.test(js), "no Automated sidebar section label");
-  // Known before R4 and data-driven: lib/ticks.js names the "Workflows" kind of an attach item, shown only when the engine sends workflow items (public never does).
-  // Library and attach tickets put it behind featureOn; until then it is the only "Workflows" string allowed.
-  const hits = (js.match(/Workflows/g) || []).length;
-  assert.ok(hits <= 1, "public/v2 has " + hits + " \"Workflows\" strings; only lib/ticks.js TYPE_LABEL is known");
+  // "Workflows" itself is public (this computer's own, on API keys); the private engine's words are not (test/stripped.test.js names the files that may say it).
+  assert.ok(!/Workflow memory|workflows have learned|task is ready for review/i.test(js), "public/v2 ships private workflow copy");
 });
 
 // ---- R21: the sweep over every screen and the built bundle's strings (spec 4, both modes)
@@ -107,6 +105,7 @@ const SCREENS = {
   phoneTabs: ["v2-phone-tabs.test.js"],              // the phone's row of open chats (under 600 px)
   linkBar: ["v2-link-polish.test.js"],               // a Byx Desktop waits to link (the Web console's banner)
   serverPage: ["v2-server-pages.test.js"],           // Byx Desktop: a Linked Server's own page, only when it offers it and its switch is on
+  flows: ["v2-flows-web.test.js"],                   // this computer's own Workflows page: its own name, nothing of a private feature
 };
 const NO_TEXT = ["resizer"];      // a drag handle with no words
 

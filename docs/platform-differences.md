@@ -154,3 +154,11 @@ Some things the scripts pin so that the runs can be compared:
   otherwise takes them from the machine, and a Linux container has no mouse, so it drew the touch buttons in the sidebar.
 - Font hinting and LCD text are off. Subpixel positioning is left on: with it off, Chrome on Linux and macOS rounds the baseline differently from Windows, and text sat
   a pixel higher.
+
+## Workflows
+
+- **Linux** needs bubblewrap (`bwrap` on PATH): Claude Code uses it to keep the API key away from a step's commands and refuses to start without it, so Byx says so before a run starts. Windows and macOS need nothing extra.
+- **Checks** run in `cmd.exe` on Windows and `/bin/sh` on Linux and macOS.
+- **Permission questions** travel over a named pipe on Windows and a local socket elsewhere.
+- **Bypass** is refused for root on Linux and macOS.
+- **Stop** ends the whole process tree (taskkill on Windows, the process group elsewhere).

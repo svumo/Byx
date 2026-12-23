@@ -1,0 +1,18 @@
+# 0005: Workflows run on API keys only
+
+## Decision
+
+Byx has Workflows: ordered steps (AI step, your approval, check), started by hand, run with the official `claude -p`. They use a workflow API key or a public custom provider, never a plan login. The rule is one function (`v2/flows/accounts-rule.js`) with no setting to turn it off. Project settings files are left out; the project's CLAUDE.md is passed in. Code calls them "flows"; the page says "Workflows".
+
+## Why
+
+A short build-and-check chain is useful, and an API key is the way meant for non-interactive use. Plan logins stay for interactive chats.
+
+## Left out
+
+Schedules, webhooks, Codex and Copilot, account pooling, usage polling, merging, pushing, deploying.
+
+## Consequences
+
+- Byx is no longer "nothing headless": docs say what exactly is.
+- A check is a command line the person typed, so it runs in the system shell. It is the only place a shell is used.
