@@ -69,6 +69,7 @@ export interface Route { provider: string; host: string; models: string[]; keySe
 
 // The routed folders, read once per settings.json while it does not change (like cached above, its own map: a different file and a different answer).
 const routes = new Map<string, { size: number; mtime: number; v: Route | null }>();
+const access = new Map<string, { size: number; mtime: number; v: boolean }>();      // ownAccessOf, per settings.json
 const MODEL = /^[\w.:/@\-]{1,100}$/;                                     // the same model names a provider terminal accepts (v2/term-ops.js API_MODEL)
 const isAnthropic = (host: string): boolean => host === "anthropic.com" || host.endsWith(".anthropic.com");
 /** The name to show for an endpoint's host: Z.ai's GLM (z.ai, and bigmodel.cn, its address in mainland China), else "Custom endpoint <host>". */
@@ -110,6 +111,27 @@ export function routeOf(dir: string | null, { home = "" }: { home?: string } = {
     }
   } catch { v = null; }
   routes.set(f, { size: st.size, mtime: st.mtimeMs, v }); return v;
+}
+
+/**
+ * Whether a Claude folder's own settings.json gives Claude Code a way in that is not a Claude login: an apiKeyHelper, an API key or auth token in its env, or Bedrock or
+ * Vertex switched on there. Such a folder works with no oauthAccount, so it is not "not signed in". Only yes or no: the key itself is never returned, kept or logged.
+ * dir null: the default login (~/.claude/settings.json).
+ */
+export function ownAccessOf(dir: string | null, { home = "" }: { home?: string } = {}): boolean {
+  const base = dir || (home ? path.join(home, ".claude") : ""); if (!base) return false;
+  const f = path.join(base, "settings.json");
+  let st: fs.Stats; try { st = fs.statSync(f); } catch { access.delete(f); return false; }
+  const hit = access.get(f); if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) return hit.v;
+  let v = false;
+  try {
+    if (st.isFile() && st.size <= MAX_JSON) {
+      const j = JSON.parse(fs.readFileSync(f, "utf8").replace(/^\uFEFF/, "")), env = j && typeof j === "object" && j.env && typeof j.env === "object" ? j.env : {};
+      const on = (x: unknown) => x === true || x === 1 || /^(1|true|yes|on)$/i.test(str(x, 10));
+      v = !!(j && typeof j === "object") && (!!str(j.apiKeyHelper) || !!str(env.ANTHROPIC_API_KEY) || !!str(env.ANTHROPIC_AUTH_TOKEN) || on(env.CLAUDE_CODE_USE_BEDROCK) || on(env.CLAUDE_CODE_USE_VERTEX));
+    }
+  } catch { v = false; }
+  access.set(f, { size: st.size, mtime: st.mtimeMs, v }); return v;
 }
 
 /** The organisation id of a Claude login, for naming its model catalogue file (v2/model-sources.js). Server only: it never goes into an API answer. */
@@ -159,4 +181,4 @@ export function sameLogin(rows: readonly { id: string; key: string }[]): Map<str
 }
 
 /** Tests: forget the cached reads. */
-export const _forget = (): void => { cache.clear(); routes.clear(); };
+export const _forget = (): void => { cache.clear(); routes.clear(); access.clear(); };

@@ -188,3 +188,14 @@ test("web boot: with no saved list the built-in one is the server's default row;
   const w = await W.loadAccounts({ fetchFn: async (u, o) => okFetch(LIST, [])(u, o), storage: { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } } });
   assert.equal(w.source, "server", "a storage that throws on write does not fail the load");
 });
+
+test("publicList: a Claude folder that works without a Claude login (a key helper, a key, Bedrock in its settings.json) is not sent as not signed in, and its key never leaves", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "acc-own-")), secret = ["never", "sent", "anywhere"].join("-");
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); require("../src/accounts/detect.ts")._forget(); });
+  const dir = (name, settings) => { const d = path.join(root, name); fs.mkdirSync(d, { recursive: true }); if (settings) fs.writeFileSync(path.join(d, "settings.json"), JSON.stringify(settings)); return d; };
+  withTable(t, ["helper:Helper:" + dir("helper", { apiKeyHelper: secret }), "key:Key:" + dir("key", { env: { ANTHROPIC_API_KEY: secret } }), "bed:Bedrock:" + dir("bed", { env: { CLAUDE_CODE_USE_BEDROCK: "1" } }), "bare:Bare:" + dir("bare", { model: "opus" }), "none:None:" + dir("none")].join(","));
+  const rows = Object.fromEntries(ACC.publicList().map((r) => [r.id, r]));
+  for (const id of ["helper", "key", "bed"]) assert.equal("signedIn" in rows[id], false, id + ": not marked as not signed in");
+  assert.equal(rows.bare.signedIn, false); assert.equal(rows.none.signedIn, false, "a folder with no way in still says so");
+  assert.equal(JSON.stringify(ACC.publicList()).includes(secret), false);
+});

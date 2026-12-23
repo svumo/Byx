@@ -110,3 +110,20 @@ test("routeOf: a folder whose settings.json points Claude Code at another host i
   assert.ok(!all.includes(TOKEN) && !all.includes(HIDDEN), "the key never leaves the module");
   assert.equal(D.providerName("z.ai"), "Z.ai GLM"); assert.equal(D.providerName("notz.ai"), "Custom endpoint notz.ai"); assert.equal(D.providerName(""), "Custom endpoint");
 });
+
+test("ownAccessOf: a Claude folder whose settings.json brings its own way in (a key helper, a key or token, Bedrock or Vertex) says yes, and only yes or no", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "byx-detect-")); t.after(() => { fs.rmSync(home, { recursive: true, force: true }); D._forget(); });
+  const dir = (name, settings) => { const d = path.join(home, name); fs.mkdirSync(d, { recursive: true }); if (settings !== undefined) fs.writeFileSync(path.join(d, "settings.json"), typeof settings === "string" ? settings : JSON.stringify(settings)); return d; };
+  const yes = { helper: { apiKeyHelper: "/usr/local/bin/get-key" }, key: { env: { ANTHROPIC_API_KEY: HIDDEN } }, token: { env: { ANTHROPIC_AUTH_TOKEN: TOKEN } }, tokenAnth: { env: { ANTHROPIC_AUTH_TOKEN: TOKEN, ANTHROPIC_BASE_URL: "https://api.anthropic.com" } },
+    bedrock: { env: { CLAUDE_CODE_USE_BEDROCK: "1" } }, vertex: { env: { CLAUDE_CODE_USE_VERTEX: "true" } }, bedrockNum: { env: { CLAUDE_CODE_USE_BEDROCK: 1 } } };
+  for (const [name, s] of Object.entries(yes)) {
+    const got = D.ownAccessOf(dir(".claude-" + name, s), { home });
+    assert.equal(got, true, name); assert.equal(D.identityOf("claude", path.join(home, ".claude-" + name), { home }).signedIn, false, name + ": still no Claude login in it");
+  }
+  const no = { empty: {}, model: { model: "opus", env: { ANTHROPIC_MODEL: "x" } }, off: { env: { CLAUDE_CODE_USE_BEDROCK: "0", CLAUDE_CODE_USE_VERTEX: "", ANTHROPIC_API_KEY: "  " } }, broken: "{half", list: "[1]" };
+  for (const [name, s] of Object.entries(no)) assert.equal(D.ownAccessOf(dir(".claude-" + name, s), { home }), false, name);
+  assert.equal(D.ownAccessOf(dir(".claude-none"), { home }), false, "no settings.json");
+  assert.equal(D.ownAccessOf(null, { home }), false); dir(".claude", { apiKeyHelper: "x" }); assert.equal(D.ownAccessOf(null, { home }), true, "the default login: ~/.claude/settings.json");
+  const d = dir(".claude-later", {}); assert.equal(D.ownAccessOf(d, { home }), false);
+  fs.writeFileSync(path.join(d, "settings.json"), JSON.stringify({ env: { ANTHROPIC_API_KEY: HIDDEN } })); assert.equal(D.ownAccessOf(d, { home }), true, "a changed file is read again");
+});
