@@ -208,11 +208,12 @@ export function createTmux(o: TmuxOpts) {
   function readLock(id: string): Lock | null { try { const j = JSON.parse(fs.readFileSync(lockFile(id), "utf8")); return j && typeof j.session === "string" ? j : null; } catch { return null; } }
   function writeLock(id: string, l: Lock): void { try { SF.writeSecretFile(lockFile(id), JSON.stringify(l)); } catch (e) { log("terminals: could not write the lock of " + id + ": " + (e as Error).message); } }
   const dropLock = (id: string): void => { try { fs.unlinkSync(lockFile(id)); } catch { /* none */ } };
-  /** The same agent the lock was written for: the pane's pid, started at the same moment (a reused pid has another start time). */
+  /** The same agent the lock was written for: the pane's pid, started at the same moment (a reused pid has another start time). That is enough: the conversation may be
+   *  another one by now (/clear and /resume give a running Claude Code a new id). The conversation is compared only when a start time cannot be read. */
   function lockMatches(p: Pane, l: Lock | null, sid: string | null): boolean {
     if (!l || l.session !== p.name || l.pid !== p.pid) return false;
-    if (sid && l.sid && l.sid !== sid) return false;
-    const now = procStart(p.pid); return !l.procStart || !now || l.procStart === now;
+    const now = procStart(p.pid); if (l.procStart && now) return l.procStart === now;
+    return !(sid && l.sid && l.sid !== sid);
   }
 
   // The first session starts the tmux server. On the server profile that happens inside a user scope of byx-terminals.slice, so the server (and every pane it forks)

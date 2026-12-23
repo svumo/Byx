@@ -63,6 +63,9 @@ test("tmux: two terminals survive a restart of Byx (killed outright) and are re-
   child.kill("SIGKILL"); await new Promise((r) => child.on("exit", r));
   assert.ok(alive(first.a[1]) && alive(first.b[1]), "both agents outlived the Byx that started them");
   assert.deepEqual(s.sessions().sort(), ["byx-" + first.a[0], "byx-" + first.b[0]].sort());
+  // b's conversation changed while it ran (/clear gives a running Claude Code a new id): its lock still names the one it was started with
+  const lockFile = path.join(s.dir, "terminals", first.b[0] + ".tmux.lock"), lock = JSON.parse(fs.readFileSync(lockFile, "utf8"));
+  fs.writeFileSync(lockFile, JSON.stringify({ ...lock, sid: "00000000-0000-4000-8000-000000000000" }));
   const before = s.agents().sort((x, y) => x - y);
   assert.equal(before.length, 2, "two agents run"); assert.equal(s.kids().length, 2, "with one child each");
 
