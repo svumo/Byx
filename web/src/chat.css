@@ -329,25 +329,6 @@ pre code { background: none; padding: 0; }
   .tneeds.perm .perm-b--many .btn { flex: 1 1 100%; max-width: 100%; }
   .tneeds.perm .perm-term { flex: 1 1 100%; margin-left: 0; min-height: 44px; text-align: center; justify-content: center; }
 }
-/* a phone: the card and the message box leave most of the screen to the chat. Short answers share a row, long ones go under them (the reading order stays the terminal's), the way to the
-   terminal is an icon in the title row, and the model, permission and account chips are away until the card is answered. Every target is still 44px. */
-@media (max-width: 599px) {
-  .tneeds.perm:not(.tneeds--done) { gap: 6px; padding: 8px 10px; }
-  .tneeds.perm .perm-termi { display: inline-flex; width: 44px; height: 44px; margin: -8px -8px -8px -6px; }
-  .tneeds.perm > .perm-boxw, .tneeds.perm .perm-boxw > .perm-box { min-height: 32px; }
-  .tneeds.perm .perm-box { max-height: calc(5.5 * 1.5em + 8px); padding: 6px 10px; }      /* half a line shows, so a long one is seen to go on */
-  .tneeds.perm .is-more > .perm-more { position: absolute; inset: auto 1px 1px; display: flex; align-items: flex-end; justify-content: flex-end; gap: 4px; height: 34px; padding: 0 8px 3px; border-radius: 0 0 var(--r-m) var(--r-m); background: linear-gradient(to bottom, transparent, var(--bg0) 62%); color: var(--tx); font: 500 12px var(--font); pointer-events: none; }
-  .tneeds.perm .perm-b { gap: 6px; }
-  .tneeds.perm .perm-b .btn, .tneeds.perm .perm-b--many .btn { flex: 1 1 calc(50% - 3px); padding-inline: 10px; }
-  .tneeds.perm .perm-b .btn.is-long { order: 1; flex-basis: 100%; }
-  .tneeds.perm .perm-b .nkey, .tneeds.perm .perm-b .perm-term { display: none; }
-  .dock-in:has(> .tneeds-host > .tneeds.perm:not(.tneeds--done)) > .composer .chips { display: none; }
-  .dock-in:has(> .tneeds-host > .tneeds.perm:not(.tneeds--done)) > .composer { row-gap: 6px; padding: 4px 8px; }
-  .tchat .dock-in .composer.is-reply .ta { order: 2; grid-column: auto; }
-  .tchat .dock-in .composer.is-reply .sendbtn { grid-column: auto; }
-  .tchat .dock-in .composer.is-reply.is-empty .ta { grid-column: 2 / -1; }
-  .tchat .dock-in .composer.is-reply.is-empty .sendbtn { display: none; }
-}
 .tflash { margin: 0 0 8px; padding: 6px 12px; border-radius: var(--r-m); background: var(--bg2); color: var(--tx2); font-size: 13px; }
 .tflash.err { color: var(--err); }
 
@@ -569,4 +550,24 @@ pre code { background: none; padding: 0; }
 /* 380 px and under (a 360 px phone): tighter gaps, so the title keeps room beside Stop, the switch and the ... menu */
 @media (max-width: 380px) {
   .tchat .chat-head.chd-phone { gap: 4px; padding-left: 6px; padding-right: 6px; }
+}
+
+/* a phone: the card and the message box leave most of the screen to the chat. Short answers share a row, long ones go under them (the reading order stays the terminal's), the way to the
+   terminal is an icon in the title row, and the model, permission and account chips are away until the card is answered. Every target is still 44px. */
+@media (max-width: 599px) {
+  .tneeds.perm:not(.tneeds--done) { gap: 6px; padding: 8px 10px; }
+  .tneeds.perm .perm-termi { display: inline-flex; width: 44px; height: 44px; margin: -8px -8px -8px -6px; }
+  .tneeds.perm > .perm-boxw, .tneeds.perm .perm-boxw > .perm-box { min-height: 32px; }
+  .tneeds.perm .perm-box { max-height: calc(5.5 * 1.5em + 8px); padding: 6px 10px; }      /* half a line shows, so a long one is seen to go on */
+  .tneeds.perm .is-more > .perm-more { position: absolute; inset: auto 1px 1px; display: flex; align-items: flex-end; justify-content: flex-end; gap: 4px; height: 34px; padding: 0 8px 3px; border-radius: 0 0 var(--r-m) var(--r-m); background: linear-gradient(to bottom, transparent, var(--bg0) 62%); color: var(--tx); font: 500 12px var(--font); pointer-events: none; }
+  .tneeds.perm .perm-b { gap: 6px; }
+  .tneeds.perm .perm-b .btn, .tneeds.perm .perm-b--many .btn { flex: 1 1 calc(50% - 3px); padding-inline: 10px; }
+  .tneeds.perm .perm-b .btn.is-long { order: 1; flex-basis: 100%; }
+  .tneeds.perm .perm-b .nkey, .tneeds.perm .perm-b .perm-term { display: none; }
+  .dock-in:has(> .tneeds-host > .tneeds.perm:not(.tneeds--done)) > .composer .chips { display: none; }
+  .dock-in:has(> .tneeds-host > .tneeds.perm:not(.tneeds--done)) > .composer { row-gap: 6px; padding: 4px 8px; }
+  .tchat .dock-in .composer.is-reply .ta { order: 2; grid-column: auto; }
+  .tchat .dock-in .composer.is-reply .sendbtn { grid-column: auto; }
+  .tchat .dock-in .composer.is-reply.is-empty .ta { grid-column: 2 / -1; }
+  .tchat .dock-in .composer.is-reply.is-empty .sendbtn { display: none; }
 }
