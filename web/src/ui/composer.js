@@ -239,6 +239,11 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     hasContent, insertText,
     menus: { mention, slash },
     clear() { ta.value = ""; images = []; files = []; drawPreviews(); drawFiles(); grow(); },
+    /** What a sent message carried leaves the box; pictures and files added since stay. images: as onSend gave them; ids: the uploaded files' ids. */
+    dropSent(sent, ids) {
+      const gone = new Set((sent || []).map((p) => p.data)), had = new Set(ids || []); if (!gone.size && !had.size) return;
+      images = images.filter((p) => !gone.has(p.data)); files = files.filter((f) => !had.has(f.id)); drawPreviews(); drawFiles();
+    },
     /** Another chat is opened in this box: files uploaded for the last one can't go to it, so their chips go (uploads stopped, copies deleted). */
     dropFiles() { for (const f of files.slice()) removeFile(f); },
     setBusy(b) { send.disabled = !!b; send.classList.toggle("is-busy", !!b); },      // a start is waiting for the server: the button is off, the text stays

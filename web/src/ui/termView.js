@@ -48,10 +48,12 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const phone = window.matchMedia ? window.matchMedia("(max-width: 599px)") : { matches: false };     // a phone (the phone chat tabs' width): the header row holds the Chat/Terminal switch as icons and a ... menu; 600-899 px keeps the strip under the row
   const who = (s) => toolWord(accountKind((s && s.account) || ""));      // "Claude", "Copilot" or "Codex": the tool this chat runs, for every sentence that names it
   // follow-ups typed while Claude works. A Linked Server's view moves between Servers, so the outbox is asked for each time and watched the first time it is seen.
+  // onWay: outbox -> chat id -> the text of the message the server has not answered yet (it answers once the tool has taken it, a second or more later)
+  const onWay = new WeakMap(), wayOf = (b) => { let m = onWay.get(b); if (!m) onWay.set(b, m = new Map()); return m; };
   const own = outbox ? null : createOutbox({ call: (m, ms) => ws.call(m, ms), terms: () => { const st = getState(); return st.termsLoaded ? st.v2terms || [] : null; } }), watched = new Set();
   const box = () => {
     const b = outbox ? outbox() : own;
-    if (!watched.has(b)) { watched.add(b); b.watch((id, e) => {
+    if (!watched.has(b)) { watched.add(b); b.hold((id) => wayOf(b).has(id)); b.watch((id, e) => {
       if (id !== curId || b !== box()) return false;
       const seen = tab === "chat" && el.isConnected && !el.closest("[hidden]");      // on its Terminal tab, or behind a split window's Files tab: the app's notice says it instead
       if (seen && e.type === "failed") flash("err", "A queued message was not sent: " + e.why); else if (seen && e.type === "busy" && e.why) flash("err", e.why);
@@ -144,24 +146,31 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (!sc.ok) return flash("err", sc.why);
     if (s.status === "needs_you" && planFbOn(s)) {      // plan feedback: pick the "Tell Claude what to change" line and type the text into Claude's feedback field (the server does both)
       const note = String(text || "").trim(); if (!note) return flash("err", "Type what " + who(s) + " should change first.");
-      const r = await call(answerMessage(curId, planFb.n, note), "", 30000);
-      if (r) { planFb = null; composer.clear(); drafts.delete(curId); draw(getState()); }
+      const id = curId, r = await call(answerMessage(id, planFb.n, note), "", 30000);
+      if (r) { if (id === curId) planFb = null; dropDraft(id, note); composer.dropSent(images, files); draw(getState()); }
       return;
     }
     if (s.status === "needs_you") return flash("err", who(s) + " is waiting for your answer above. Answer it first.");
     if (s.status === "stopped") return flash("err", "This terminal is stopped. Resume it first.");
-    const id = curId, b0 = box(), queue = b0.queue, paused = queue.isPaused(id);
+    const id = curId, b0 = box(), queue = b0.queue, paused = queue.isPaused(id), way = wayOf(b0);
+    const took = () => { dropDraft(id, String(text || "").trim()); composer.dropSent(images, files); };      // only what went: the person may have typed the next message by the time the server answers
     const keep = (why) => {
       const q = queue.add(id, { text, images, files });
       if (!q.ok) return flash("err", q.error);
-      composer.clear(); drafts.delete(id); b0.arm(); followUps.draw(); flash("", why);      // b0: the chat may be another Server's by the time a busy answer comes back
+      took(); b0.arm(); followUps.draw(); flash("", why);      // b0: the chat may be another Server's by the time a busy answer comes back
     };
     // Claude is working (or earlier messages are still queued, which go first): keep it and send it when the turn is over.
     // A paused queue (the person pressed Stop) does not hold a new message back: it goes out now and the pause ends.
     // /btw is a side question Claude Code answers while its turn runs (owner, 2026-11-29): it goes in now, never into the queue.
     if (!isBtw(text) && (s.status === "running" || (!paused && queue.size(id)))) return keep("Queued. It is sent when " + who(s) + " finishes, while this window is open.");
-    const r = await ws.call({ type: "v2_term_send", id, text, images, ...(files.length ? { files } : {}) });
-    if (r && r.type === "v2_term_ack" && r.ok !== false) { composer.clear(); drafts.delete(id); if (paused) { queue.resume(id); draw(getState()); } return; }
+    // One at a time: a second message sent behind one still on its way would be typed into whatever the tool shows by then, which may be a question.
+    if (!isBtw(text) && way.has(id)) {
+      if (text === way.get(id) && !(images || []).length && !files.length) return;      // Enter pressed twice
+      return keep("Queued. It is sent after the message before it, while this window is open.");
+    }
+    const mark = !way.has(id); if (mark) way.set(id, text);      // (a /btw may go while another is on its way)
+    let r; try { r = await ws.call({ type: "v2_term_send", id, text, images, ...(files.length ? { files } : {}) }); } finally { if (mark) way.delete(id); }
+    if (r && r.type === "v2_term_ack" && r.ok !== false) { took(); if (paused) { queue.resume(id); draw(getState()); } return; }
     if (r && r.type === "v2_term_error" && r.code === "busy") return keep("The terminal is busy for a moment (a restart or a question). Queued: it is sent as soon as that is over, while this window is open.");   // the server knows better than the page's last poll
     flash("err", errText(r));
   }
