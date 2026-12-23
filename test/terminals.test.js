@@ -299,6 +299,21 @@ test("needs flag verbs: flagNeeds only sets an empty flag, clearNeeds({screenOnl
   assert.equal(S.m.flagNeeds("t99", { type: "x" }), false); assert.equal(S.m.clearNeeds("t99"), false);
   S.m.stop();
 });
+test("what a terminal view sends by itself (focus, cursor and device reports, colours, mouse moves) is not an answer: the flag stays; a person's key, click or wheel clears it", () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd }), flag = { type: "permission_prompt", message: "m", at: 3 };
+  for (const s of ["\x1b[I", "\x1b[O", "\x1b[12;40R", "\x1b[?1;2c", "\x1b[0n", "\x1b[<35;10;5M", "\x1b[<32;10;5M", "\x1b[<51;10;5M\x1b[<51;11;5M", "\x1b]11;rgb:0000/0000/0000\x07"]) { t.needsInput = flag; S.m.write(t.id, s); assert.equal(t.needsInput, flag, JSON.stringify(s)); }
+  for (const s of ["1", "\r", "\x1b", "\x1b[A", "\x1b[I1", "\x1b[<0;10;5M", "\x1b[<0;10;5m", "\x1b[<2;10;5M", "\x1b[<64;10;5M", "\x1b[<65;10;5M", "\x1b[<35;10;5M\x1b[<0;10;5M"]) { t.needsInput = flag; S.m.write(t.id, s); assert.equal(t.needsInput, null, JSON.stringify(s)); }
+  S.m.stop();
+});
+test("settleInterrupted: an interrupt later than the turn's start ends it; an older one, or a chat that is not working, changes nothing", async () => {
+  const S = setup({ idleGoMs: 60000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  assert.equal(S.m.settleInterrupted(t.id, Date.now() + 1000), false, "no turn is running");
+  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); await until(() => S.m.info(t).status === "busy"); assert.ok(t.turnStart > 0);
+  t.needsInput = { type: "permission_prompt", message: "m", at: 1 };
+  for (const at of [0, t.turnStart - 1, t.turnStart]) { assert.equal(S.m.settleInterrupted(t.id, at), false); assert.equal(S.m.info(t).status, "busy"); assert.ok(t.needsInput); }
+  assert.equal(S.m.settleInterrupted(t.id, t.turnStart + 1), true); assert.equal(S.m.info(t).status, "idle"); assert.equal(t.needsInput, null);
+  S.m.stop();
+});
 test("write({ person }) stamps lastInputAt; a bridge write does not", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd });
   S.m.write(t.id, "a"); assert.ok(!t.lastInputAt); const before = Date.now(); S.m.write(t.id, "b", { person: true }); assert.ok(t.lastInputAt >= before);
@@ -385,7 +400,9 @@ test("permission hook: a question answered in the raw Terminal tab (the dialog w
   fs.writeFileSync(path.join(dir, "ffffff.req.json"), JSON.stringify({ rid: "ffffff", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await sleep(120);
   assert.equal(S.m.get(t.id).needsInput.type, "permission_hook"); assert.equal(S.m.permRequest(t.id).seen, true, "the dialog was seen beside the hook");
   rows = ["", "", " ● Wrote a.txt", "", ""]; await sleep(150);
-  assert.equal(S.m.get(t.id).needsInput, null, "answered in the terminal: the card is gone"); assert.equal(S.m.permRequest(t.id), null);
+  assert.ok(S.m.get(t.id).needsInput, "a screen that only misses the dialog proves nothing");
+  rows = [" ● Wrote a.txt", "─".repeat(40), "❯ ", "─".repeat(40), "  ? for shortcuts"]; await sleep(1600);
+  assert.equal(S.m.get(t.id).needsInput, null, "answered in the terminal: the input box is back, the card is gone"); assert.equal(S.m.permRequest(t.id), null);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "ffffff.res.json"), "utf8")).behavior, "defer", "the hook was handed back, not left waiting");
   S.m.stop();
 });

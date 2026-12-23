@@ -36,6 +36,8 @@ test.before(async () => {
 });
 test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
 
+/** The chats have arrived: their tabs show their own titles. Before that a click is lost in the redraw, and every title is the same placeholder (seen on a loaded machine). */
+const named = async (p) => { const ok = await p.until("(() => new Set([" + ["t4", "t7", "t6"].map((id) => titleOf(id)).join(", ") + "]).size === 3 ? 1 : null)()"); assert.ok(ok, "the chats loaded"); };
 // two windows: t4 alone, and t7 with t6 behind a tab (three different titles in the fake data)
 const MUX = { ids: ["t4", "t7"], groups: [{ u: "t4", chats: ["t4"], active: "t4" }, { u: "t7", chats: ["t7", "t6"], active: "t7" }], focus: "t4", tree: null, tabs: {} };
 
@@ -83,6 +85,7 @@ test("split view: the panel button turns the details panel on beside the windows
 test("split view: the panel follows the focused window, and the chat tab picked in it", { skip: SKIP }, async () => {
   const p = await page(1600, 900, { "byx.v2.splitPanel": "1" });
   try {
+    await named(p);
     const t4 = await p.ev(titleOf("t4")), t7 = await p.ev(titleOf("t7")), t6 = await p.ev(titleOf("t6"));
     assert.equal(new Set([t4, t7, t6]).size, 3, "three different titles: " + [t4, t7, t6]);
     assert.equal((await p.until("(() => { const s = " + STATE + "; return s.shown ? s : null; })()")).title, t4);
@@ -100,6 +103,7 @@ test("split view under 1100 px: the panel button opens the details as a sheet wi
   try {
     let s = await p.ev(STATE);
     assert.equal(s.shown, false, "a narrow window never opens with the windows covered");
+    await named(p);
     await p.ev("document.querySelector('.mux-panel').click()");
     s = await p.until("(() => { const s = " + STATE + "; return s.sheet && s.shown ? s : null; })()");
     assert.ok(s, "the sheet opens"); assert.equal(s.pressed, "true"); assert.equal(s.title, await p.ev(titleOf("t4")));

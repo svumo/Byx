@@ -145,15 +145,36 @@ test("macOS, real: a session file with this machine's lstart text for a live pro
   assert.equal(createOutside({ profiles: [{ account: "work", dir: home }] }).list({ fresh: true }).length, 0, "an older session's file for a pid now used by a later process: stale");
 });
 
-test("on this machine a real running process matches its own creation time (Windows, Linux, macOS) and is trusted elsewhere", () => {
+// The test after this one skips when the reader has no reading (a slow machine). This one keeps that skip honest: a reader that is broken, not slow, fails here.
+test("the creation-time reader of this machine has a reading for a live process when it is given time (Windows: 60 s instead of the app's 8 s)", { skip: !["win32", "linux", "darwin"].includes(process.platform) }, async () => {
+  const reader = process.platform === "win32" ? require("../src/platform/win32.ts").startTimeReader(60000) : PLAT.procStartTime;
+  const want = process.platform === "win32" ? /^\d{15,20}$/ : /^\d{1,20}$/;
+  const now = reader.sync(process.pid); assert.match(String(now), want, "sync: digits for this very process");
+  assert.match(String(reader.sync(process.ppid)), want, "sync: the parent too (the pid the next test uses)");
+  assert.equal(await reader.async(process.pid), now, "async reads the same value");
+  assert.equal(sameProcess(now, reader.sync(process.pid), reader.tolerance, reader), true, "two readings of one process are the same process");
+  if (process.platform === "win32") { const ms = Number((BigInt(now) - 116444736000000000n) / 10000n); assert.ok(ms > Date.now() - 86400000 && ms <= Date.now() + 5000, "a FILETIME of today: " + now); }
+});
+
+test("on this machine a real running process matches its own creation time (Windows, Linux, macOS) and is trusted elsewhere", (t) => {
   const home = tmp(), d = path.join(home, "sessions"); fs.mkdirSync(d);
   const o = createOutside({ profiles: [{ account: "work", dir: home }] });
   // The test process itself is excluded (Byx never lists its own pid), so use its parent, a process that is certainly alive.
   const pid = process.ppid;
   fs.writeFileSync(path.join(d, pid + ".json"), JSON.stringify({ pid, sessionId: sid(30), cwd: home, procStart: "134000000000000001", kind: "interactive" }));
-  const found = o.list({ fresh: true });
-  if (["win32", "linux", "darwin"].includes(process.platform)) assert.equal(found.length, 0, "a wrong creation time is stale on the real process table");
-  else assert.equal(found.length, 1, "without a way to read the creation time the live pid is trusted");
+  let found = o.list({ fresh: true });
+  if (["win32", "linux", "darwin"].includes(process.platform)) {
+    // A creation time that cannot be read is trusted by design (the pid stays listed). On a loaded machine the reader itself can time out (Windows starts PowerShell for
+    // it, 8 s at most), and that is not the wrong answer this test is about. So when the pid is still listed, ask the module's own reader: if it had no reading either, try
+    // again, and skip only when it never had one. A reading that was there with the pid still listed afterwards is the real failure.
+    let unread = 0, tries = 1;
+    for (; found.length && tries < 4; tries++) {
+      if (PLAT.procStartTime.sync(pid) === null) unread++;
+      found = o.list({ fresh: true });
+    }
+    if (found.length && unread === tries - 1 && PLAT.procStartTime.sync(pid) === null) return t.skip("the creation time of pid " + pid + " could not be read in " + (tries + 1) + " tries on this machine (the reader timed out or has no access), so the pid is trusted as designed and there is nothing to compare");
+    assert.equal(found.length, 0, "a wrong creation time is stale on the real process table (the reader had a reading in " + (tries - unread) + " of " + tries + " tries)");
+  } else assert.equal(found.length, 1, "without a way to read the creation time the live pid is trusted");
   if (process.platform === "linux") {      // the real procStart (field 22 of /proc/<pid>/stat, as Claude Code writes it) is the same process
     const st = fs.readFileSync("/proc/" + pid + "/stat", "utf8"), start = st.slice(st.lastIndexOf(")") + 2).split(" ")[19];
     fs.writeFileSync(path.join(d, pid + ".json"), JSON.stringify({ pid, sessionId: sid(31), cwd: home, procStart: start, kind: "interactive" }));

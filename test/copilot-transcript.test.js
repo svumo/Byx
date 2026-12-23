@@ -75,3 +75,13 @@ test("copilot transcript: a Synced copy (sync-redact.js) of an assistant message
     assert.deepStrictEqual(a.blocks.map((b) => [b.type, b.redacted || false, b.text]), [["thinking", true, ""], ["text", false, "Done."]]);
   }
 });
+
+test("copilot transcript: activity card facts: MCP names, a start that comes after the request, the end time", () => {
+  const x = createNormalizer(), t = (s) => ({ timestamp: "2026-11-19T10:00:0" + s + ".000Z" });
+  x.push(L("assistant.message", { messageId: "a1", toolRequests: [{ toolCallId: "c1", name: "gh-list", mcpServerName: "gh", mcpToolName: "list", arguments: {} }, { toolCallId: "c2", name: "view", arguments: { path: "a" } }] }, t(0)));
+  assert.ok(!("startedAt" in x.items()[0].blocks[0]), "asked for, not started");
+  x.push(L("tool.execution_start", { toolCallId: "c1", toolName: "gh-list", mcpServerName: "gh", mcpToolName: "list" }, t(1)) + L("tool.execution_complete", { toolCallId: "c1", success: true, result: { content: "ok" } }, t(3)));
+  const [c1, c2] = x.items()[0].blocks;
+  assert.deepEqual(c1.mcp, { server: "gh", tool: "list" }); assert.equal(c1.endedAt - c1.startedAt, 2000); assert.ok(!("mcp" in c2) && !("endedAt" in c2));
+  assert.strictEqual(x.items().length, 1, "the start of a known call adds no item");
+});

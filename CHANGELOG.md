@@ -4,6 +4,34 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- One model picker for New chat, the quick window and a chat's model chip. It shows the models each account's own tool lists now, with a search box for long lists, older versions (and each maker's models on Copilot) folded away, a Refresh row and when the list was read. The pick is saved per account.
+- A linked server at protocol level 12 shows its own model list.
+- A Copilot chat on Auto is started with `--model auto`, so Copilot picks the model, not the default in your Copilot settings. An existing chat set to Auto does the same from its next restart.
+
+### Changed
+- Permission prompts in the chat: one plain question, the command, file change or tool details shown once, and the terminal's own answers (same words and numbers, in the terminal's order; on a phone the short answers come first and the long ones under them; a number in the chat presses nothing), the chat's own message box to deny with a reason ("Deny and send"), an "Answer in the terminal" link, and one line once answered. Deny on a Copilot or Codex prompt now sends Esc.
+- On a phone the permission card leaves most of the screen to the chat: short answers share a row, the note is one line with its button beside it, long commands scroll inside the card, and the way to the terminal is an icon in the title row.
+- A web search asks "Search the web?" with the query, and a page "Open this page?" with its address.
+- Protocol level 12: `undelivered` on the answer to a denial with a note, `needs.notes` on a permission card, and `label` and `sig` on the answer to one.
+- A chat shows the model that is really answering, also after `/model` typed in the terminal. It resumes on the version you picked; if the tool no longer offers it, on the family's current default, with a line saying so until you carry on. A chat saved by an earlier Byx resumes on the version it last ran when that belongs to its saved choice; otherwise the saved choice is used. Picking a family's default row (Opus, say) moves a chat that is still on an older version. A chat on Auto shows both ("Auto · GPT-6.2"); its menu ticks Auto and marks the model that answers "running now", and picking that one keeps it.
+- Protocol level 12: `v2_models`, `v2_models_refresh`, and `resumeNote` and `picked` on a chat's summary.
+- Terminal chats: the "N steps" group is now an activity card. A headline says what is happening now, and each kind of work has its own row (Edited, Read, Searched, Ran, each MCP server, Web, Agents, Other) that opens to the files, commands, changes and output. A row opens by itself when a new failure arrives while the chat is on screen, and stays closed if you close it until the next one; rows that had already failed when you open a chat stay closed. An opened search shows the number of results its output states. Times and +/- counts are shown only when the session file has them.
+
+### Fixed
+- A permission card in the chat no longer disappears after switching to the Terminal tab, resizing or reloading while the terminal is still asking.
+- Answering from the chat works wherever the terminal's highlight is and never types into the terminal's text fields (it could corrupt a "don't ask again" rule). An answer that cannot be confirmed says so instead of showing as answered.
+- A note sent with Deny reaches Claude as your own message.
+- Answering one permission prompt no longer dismisses the next one when it comes up straight away.
+- Without the `@xterm/headless` package, a prompt that can only be answered on the screen points to the Terminal tab instead of showing buttons that cannot work.
+- A chat stopped with Esc in the Terminal tab no longer stays on "Thinking..." with queued messages held.
+- A message typed while the one before it was still being sent could vanish from the box, or be sent together with the first one again. Now the sent text leaves the box and what you wrote behind it stays; pressing Enter before then queues only the new part.
+- Queued messages: when a message waits because the terminal still has an open question that the chat shows no card for, the queue says "Sent once the open question is answered. Check the Terminal tab." instead of "Sent when Claude finishes".
+- Queued messages: when a chat is closed while its queue is paused or waiting on Retry, the queue is dropped with a notice straight away, also when no chat is on screen.
+- Queued messages: Send now is off while the queue says it waits for an open question.
+- Byx Desktop: unlinking a server, a server removing this device, or turning server switching off, drops the messages still queued for its chats and says so in a notice. Before, they stayed queued unseen and kept the page from reloading on a new version.
+- Memory: the number of search results stays visible in a narrow notes column. Only a project's note count is hidden there.
+
 ## [2.3.2] - 2026-12-22
 
 ### Fixed
@@ -17,7 +45,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Byx Desktop: a linked server's own pages come first in the sidebar, as on that server, with the server's icons.
 
 ### Fixed
-- A chat that keeps working after its turn would have ended (a goal or a loop that carries on by itself) is no longer closed as idle: idle time now counts from its session file's last write. While that file was written in the last 3 minutes, the chat is also not recycled to make room for a new chat, and not closed by the memory watchdog's total-memory stop or critical-pressure close. Its per-chat memory limit is unchanged.
+- A chat that keeps working after its turn would have ended (a goal or a loop that carries on by itself) is no longer closed as idle: idle time now counts from its session file's last write. While that file was written in the last 3 minutes, and clearly after the turn ended (more than 10 seconds after), the chat is also not recycled to make room for a new chat, and not closed by the memory watchdog's total-memory stop or critical-pressure close. Its per-chat memory limit is unchanged.
 - A turn that ends in an error now starts the idle clock, as a finished turn does.
 - Byx Desktop: a linked server's page stays hidden until it has loaded, so its empty frame can't show white.
 

@@ -27,7 +27,7 @@ export interface Lazy { lazy?: boolean }
 export interface Tail { file?: string; read(o?: Lazy): { lines: string[]; reset?: boolean } }
 
 /** A held permission request (terminal-perm.js), plus what the screen watch has learned about it. */
-export interface PermReq { rid: string; tool?: string; label?: string; at?: number; canAlways?: boolean; /** the subagent that asked (Claude Code's agent_id), empty for the main thread */ agent?: string; seen?: boolean; gone?: number; [k: string]: unknown }
+export interface PermReq { rid: string; tool?: string; label?: string; at?: number; canAlways?: boolean; /** a size-limited copy of the tool's input (terminal-perm.js), and whether anything was cut from it */ input?: Record<string, unknown>; inputCut?: boolean; /** the folder the hook ran in */ cwd?: string; /** the subagent that asked (Claude Code's agent_id), empty for the main thread */ agent?: string; seen?: boolean; gone?: number; [k: string]: unknown }
 export interface PermBroker { prepare(): void; touch(o?: Lazy): void; poll(o?: Lazy): PermReq | null; answer(rid: string, a: { behavior: string; message?: string; always?: boolean }): boolean; releaseAll(): void }
 
 export interface NeedsInput { type: string; message?: string; at?: number; hook?: boolean; [k: string]: unknown }
@@ -39,6 +39,8 @@ export type HookEvent = Record<string, any>;
 export interface Term {
   // ---- persisted (session-store.ts)
   id: string; name: string; cwd: string; sid: string; model: string; permissionMode: string; account: string;
+  /** the model that answers, the version the pick ran on, and whether the pick is newer than the last answer (bridge/model.ts); model is the pick. oldPin: the pin was only read from history */
+  running?: string; pinned?: string; pickNewer?: boolean; waitLabel?: string; modelAt?: number; oldPin?: boolean; resumeNote?: string;
   allowedTools: string[]; disallowedTools: string[]; addDirs: string[]; source: string; createdAt: number; lastActiveAt: number | null; turns: number;
   /** when a sign-in terminal's login was found and the same chat went on as a normal chat on that account (index.ts loginDone): the web shows "You're set up" over it */
   signedInAt?: number | null;

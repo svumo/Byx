@@ -8,6 +8,7 @@
 // The saved picks of a Server are removed when it is unlinked (sweepRemotePicks).
 import { modeItems, serverModes } from "./termControls.js";
 import { termModel } from "./newChatModels.js";
+import { listFor } from "./modelList.js";
 
 export const PICKS_PREFIX = "byx.v2.newChatRemote.";
 export const SERVER_KIND = "claude";      // the model list of every Server account (lib/accounts.js modelKind would say otherwise for a same-named local account)
@@ -24,6 +25,10 @@ export function remoteSave(origin, patch, storage) {
   const st = storeOf(storage); if (!origin || !st) return;
   try { st.setItem(remoteKey(origin), JSON.stringify({ ...remoteSaved(origin, st), ...patch })); } catch { /* storage full or off: the picks are just not remembered */ }
 }
+/** The model picked for one account of a Server. */
+export function remoteSaveModel(/** @type {string} */ origin, /** @type {string} */ account, /** @type {string} */ id, /** @type {any} */ storage) { remoteSave(origin, /** @type {any} */ ({ models: { ...(remoteSaved(origin, storage).models || {}), [account]: id } }), storage); }
+/** How to ask a linked Server for its lists, or null for one below level 12 (nothing new is sent there). readOnly: it lets this device look only, so it would refuse a Refresh. @param {any} sess lib/linkedServers.js session(id) */
+export const linkOf = (sess) => (sess && typeof sess.level === "function" && sess.level() >= 12 ? { origin: sess.origin, send: sess.ws.send, readOnly: typeof sess.access === "function" && sess.access() === "read" } : null);
 /** Forget the picks of every Server whose origin is not in keep (a Server that was unlinked or removed this device, and the keys an older version made by machine id). @param {Iterable<string>} keep @param {any} [storage] */
 export function sweepRemotePicks(keep, storage) {
   const st = storeOf(storage); if (!st || typeof st.key !== "function") return;
@@ -52,7 +57,7 @@ export function remoteChoices({ machine, sess, storage }) {
   const saved = remoteSaved(origin, storage), account = names.includes(saved.account) ? saved.account : names[0];
   const offered = serverModes(sess.accounts(), account, sess.modes());      // the modes of THAT account when the Server lists them (Auto is not for a routed one), else the Server's one list (an older Server: no Auto in it)
   const modeList = (/** @type {string} */ cur) => modeItems(cur, offered, SERVER_KIND).filter((m) => m.value !== "plan" && (m.value === "default" || offered.includes(m.value)));      // never plan: the Agent | Plan switch covers it
-  const model = termModel(SERVER_KIND, saved.model);
+  const model = termModel(SERVER_KIND, (saved.models && saved.models[account]) || saved.model, listFor(origin, account));
   const permission = modeList("").some((m) => m.value === saved.permission) ? saved.permission : "default";
   return { state: "ready", name, origin, names, account, kind: SERVER_KIND, model, permission, modes: modeList(permission) };
 }

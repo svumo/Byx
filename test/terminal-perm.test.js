@@ -28,6 +28,21 @@ test("describe: tool, a one-line label, a trimmed preview, and whether 'allow fo
   assert.equal(P.describe({ ...bash(), agent_id: "agent-7" }).agent, "agent-7", "a subagent's request says which (status.ts leaves it alone when the main turn moves on)"); assert.equal(P.describe(bash()).agent, "");
 });
 
+test("describe: the input goes along as valid, size-limited data, key fields first, and says when it was cut", () => {
+  const d = P.describe({ tool_name: "Write", cwd: "/home/you/app", tool_input: { content: "x".repeat(50000), file_path: "a.txt" } });
+  assert.equal(d.inputCut, true); assert.equal(d.input.file_path, "a.txt"); assert.equal(d.input.content.length, 4000); assert.equal(d.cwd, "/home/you/app");
+  const small = P.describe(bash()); assert.deepEqual(small.input, { command: "npm test", description: "run" }); assert.equal(small.inputCut, false);
+  const many = P.describe({ tool_input: { list: Array.from({ length: 41 }, (_, i) => i) } }); assert.equal(many.input.list.length, 40); assert.equal(many.inputCut, true);
+  const deep = P.describe({ tool_input: { a: { b: { c: { d: { e: 1 } } } } } }); assert.equal(deep.inputCut, true);
+  const huge = P.describe({ tool_input: { ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => ["k" + i, "\u0001".repeat(4000)])), command: "go" } });
+  assert.ok(JSON.stringify(huge.input).length <= 16000); assert.equal(huge.input.command, "go"); assert.equal(huge.inputCut, true);
+  const dir = tmp(), b = P.createPermBroker({ dir, alive: () => true }); b.prepare();
+  fs.writeFileSync(path.join(dir, "aaaaaa.req.json"), JSON.stringify({ rid: "aaaaaa", pid: 1, at: 1, ...d, input: { content: "y".repeat(9000) }, inputCut: false }));
+  const r = b.poll(); assert.equal(r.input.content.length, 4000); assert.equal(r.inputCut, true); assert.equal(r.cwd, "/home/you/app");
+  fs.writeFileSync(path.join(dir, "aaaaaa.req.json"), JSON.stringify({ rid: "aaaaaa", pid: 1, at: 1, input: "nope", cwd: 7 }));
+  const old = b.poll(); assert.ok(!("input" in old) && !("cwd" in old) && !("inputCut" in old));
+});
+
 test("decisionOutput: allow, allow for the session (only the session suggestions go back), deny with a message; anything else prints nothing", () => {
   const s = bash().permission_suggestions;
   assert.deepEqual(P.decisionOutput({ behavior: "allow" }, s), { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } });

@@ -6,13 +6,44 @@ import { createFollowQueue } from "./termQueue.js";
 const plain = (/** @type {any} */ r) => (r && r.error) || "the server did not answer";
 
 /**
+ * The one notice for queued messages that went with their Servers. gone: [{ name, dropped }]; linked: Server switching is still on (so the Servers were unlinked).
+ * Returns { from, title, text }, or null when nothing was dropped. One notice for all of them: the notice corner keeps only its newest two (ui/machineToasts.js).
+ */
+export function outboxGoneNotice(/** @type {{ name: string, dropped: number }[]} */ gone, /** @type {boolean} */ linked) {
+  const lost = gone.filter((g) => g.dropped > 0), n = lost.reduce((a, g) => a + g.dropped, 0); if (!n) return null;
+  const names = lost.map((g) => g.name), one = names.length === 1;
+  const why = linked ? (one ? "this Server is no longer linked." : "these Servers are no longer linked: " + names.join(", ") + ".") : "Server switching was turned off" + (one ? "." : " (" + names.join(", ") + ").");
+  return { from: one ? names[0] : names.length + " Servers", title: n === 1 ? "A queued message was not sent" : n + " queued messages were not sent", text: (n === 1 ? "It was" : "They were") + " dropped: " + why };
+}
+
+/**
+ * The outboxes of the Linked Servers, one each, made when first asked for. make(id): a new outbox for that Server.
+ * @param {(id: string) => ReturnType<typeof createOutbox>} make
+ */
+export function createOutboxes(make) {
+  /** @type {Map<string, ReturnType<typeof createOutbox>>} */ const map = new Map();
+  return {
+    for(/** @type {string} */ id) { let b = map.get(id); if (!b) map.set(id, b = make(id)); return b; },
+    all: () => [...map.values()],
+    /** Servers that keep(id) no longer names (unlinked, this device revoked, or Server switching is off) lose their outbox. Returns [{ id, dropped }]: how many queued messages went with each. */
+    keepOnly(/** @type {(id: string) => boolean} */ keep) {
+      const gone = [];
+      for (const [id, b] of [...map]) if (!keep(id)) { map.delete(id); gone.push({ id, dropped: b.drop() }); }
+      return gone;
+    },
+  };
+}
+
+/**
  * call(message, ms): the socket's request (lib/socket.js call). terms(): that engine's terminals ({ id, status }), or null while they are not known (not connected).
  * onFail(id, why): a message that was not sent while no view showed its chat (a view that shows it says so itself).
+ * errText(r): the words for a refused send. Extension point (no caller in this repo passes one): a build whose server answers with its own error shapes gives its reader here.
  * @param {{ call: (m: any, ms?: number) => Promise<any>, terms: () => any[] | null, errText?: (r: any) => string, onFail?: (id: string, why: string) => void, now?: () => number, setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void }} o
  */
 export function createOutbox({ call, terms, errText = plain, onFail = () => {}, now = Date.now, setTimer = (fn, ms) => setInterval(fn, ms), clearTimer = (t) => clearInterval(t) }) {
   const queue = createFollowQueue({ now });
   /** @type {Set<(id: string, e: { type: string, why?: string }) => boolean | void>} */ const views = new Set();
+  // Extension point: a build with features of its own that take a terminal for a while (no caller in this repo) registers hold(fn) to keep queued messages out meanwhile.
   /** @type {Set<(id: string) => boolean>} */ const holds = new Set();
   /** @type {any} */ let timer = 0;
   // id -> createdAt of the chat its queued messages were typed for. A Server gives a closed chat's id to the next new chat, so the id alone does not say it is the same chat.
@@ -65,7 +96,9 @@ export function createOutbox({ call, terms, errText = plain, onFail = () => {}, 
     queue, deliver, pump, arm,
     /** fn(id, event) for each change; it returns true when it shows that chat. */
     watch(/** @type {(id: string, e: { type: string, why?: string }) => boolean | void} */ fn) { views.add(fn); },
-    /** fn(id) -> true while something else has that terminal: nothing queued goes in meanwhile. */
+    /** The engine is gone (its Server was unlinked): every queued message is dropped and the pump stops. Returns how many were dropped. */
+    drop() { let n = 0; for (const id of queue.ids()) n += queue.clear(id); born.clear(); if (timer) { clearTimer(timer); timer = 0; } return n; },
+    /** fn(id) -> true while something else has that terminal: nothing queued goes in meanwhile. Extension point (see holds above): kept for builds that add such a feature. */
     hold(/** @type {(id: string) => boolean} */ fn) { holds.add(fn); },
   };
 }

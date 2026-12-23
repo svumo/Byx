@@ -23,13 +23,15 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
   const q = (id) => { let x = Q.get(id); if (!x) { x = { items: [], paused: false, seq: 0 }; Q.set(id, x); } return x; };
   const drop = (id) => { const x = Q.get(id); if (x && !x.items.length) Q.delete(id); };     // an empty queue is no queue: it cannot stay paused
   return {
-    /** -> { ok: true, item } or { ok: false, error }. images: the composer's [{ data, mimeType }]; files: the ids of its uploaded files (lib/fileAttach.js). */
-    add(id, { text = "", images = [], files = [] } = {}) {
+    /** -> { ok: true, item } or { ok: false, error }. images: the composer's [{ data, mimeType }]; files: the ids of its uploaded files (lib/fileAttach.js).
+     *  first: it was written before the ones that wait (the server handed it back), so it goes ahead of them. */
+    add(id, { text = "", images = [], files = [], first = false } = {}) {
       text = String(text || "").trim(); images = Array.isArray(images) ? images : []; files = Array.isArray(files) ? files.filter((f) => typeof f === "string" && f) : [];
       if (!text && !images.length && !files.length) return { ok: false, error: "nothing to queue" };
       const x = q(id); if (x.items.length >= MAX_QUEUED) { drop(id); return { ok: false, error: "The queue is full (" + MAX_QUEUED + " messages). Cancel one first." }; }
       const item = { qid: id + "#" + ++x.seq + "-" + now().toString(36), text, images, files, at: now(), sending: false, error: "" };
-      x.items.push(item); return { ok: true, item };
+      if (first) x.items.splice(x.items[0] && x.items[0].sending ? 1 : 0, 0, item); else x.items.push(item);
+      return { ok: true, item };
     },
     list: (id) => (Q.has(id) ? Q.get(id).items.slice() : []),
     ids: () => [...Q.keys()],
@@ -78,11 +80,12 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
 }
 
 /** Why the queue is not sending now, in words for the person ("" when it is just waiting for Claude to finish). */
-export function queueHint({ status, held, paused, error }) {
+export function queueHint({ status, held, paused, error, waits = false }) {
   if (paused) return "Paused because you stopped Claude.";
   if (error) return "This message was not sent: " + error;
   if (status === "stopped") return "The terminal is stopped. Resume it and the queued messages are sent.";
   if (status === "needs_you") return "Waiting for your answer above.";
+  if (waits) return "Sent once the open question is answered. Check the Terminal tab.";      // the server still waits for an answer the chat shows no card for
   if (held) return "Held while the account limit is handled.";
   return "Sent when Claude finishes, while this window is open.";
 }

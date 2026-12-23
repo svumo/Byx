@@ -39,11 +39,24 @@ export function toolLabel(name: unknown, input: unknown): string {
   }
 }
 
+// What the activity card reads off a tool_use block, beside its fields above. Each is left out when the session file does not say it (v2/terminal-bridge.README.md).
+/** "mcp__<server>__<tool>" -> { server, tool }: split at the first double underscore after the prefix, so single underscores in the server's name survive. */
+export function mcpFromName(name: unknown): { server: string; tool: string } | null {
+  const n = str(name); if (!n.startsWith("mcp__")) return null;
+  const i = n.indexOf("__", 5); return i > 5 && i + 2 < n.length ? { server: n.slice(5, i), tool: n.slice(i + 2) } : null;
+}
+/** How many lines a whole new file has. */
+export const lineCount = (text: string): number => (text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0);
+
+const PATH_KEYS = ["file_path", "path", "notebook_path"];
 // Keeps a tool input small enough to send to a browser. -> { input, truncated }
 export function clampInput(input: unknown): { input: unknown; truncated: boolean } {
   if (!input || typeof input !== "object") return { input: input == null ? {} : input, truncated: false };
   let json = ""; try { json = JSON.stringify(input); } catch { return { input: {}, truncated: true }; }
-  if (json.length > MAX_INPUT_JSON) return { input: { preview: clip(json, 2000) }, truncated: true };
+  if (json.length > MAX_INPUT_JSON) {      // too large: the start of it as text, and the file it is about (the page counts and names files by these)
+    const kept: J = {}; if (!Array.isArray(input)) for (const k of PATH_KEYS) { const v = (input as J)[k]; if (typeof v === "string" && v && v.length <= 1000) kept[k] = v; }
+    return { input: { ...kept, preview: clip(json, 2000) }, truncated: true };
+  }
   let truncated = false; const out: J = Array.isArray(input) ? [...input] : { ...(input as J) };
   for (const k of Object.keys(out)) if (typeof out[k] === "string" && out[k].length > MAX_INPUT_STR) { out[k] = clip(out[k], MAX_INPUT_STR); truncated = true; }
   return { input: out, truncated };

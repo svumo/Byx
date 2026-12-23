@@ -89,6 +89,7 @@
    "needsLogin": "boolean",
    "outside": "null",
    "permissionMode": "string",
+   "picked": "string",
    "pid": "string",
    "project": "null",
    "sid": "string",

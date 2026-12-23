@@ -161,7 +161,7 @@ test("needs-you cards: a permission, plan, review or startup is the warn card [.
   assert.match(css, /\.tneeds-t \{[^}]*color: var\(--tx2\)/, "the time is --tx2 (--tx3 is under 4.5:1 on the dark --warnbg)");
   const f = src("ui/termForm.js");
   for (const w of ['"Read the plan"', '"Send answer"', '"Answer in Terminal"', '"Open Terminal"']) assert.ok(f.includes(w), w);
-  assert.ok(src("ui/termNeeds.js").includes('"Deny and send note"'));
+  assert.ok(src("ui/composer.js").includes('"Deny and send"'));      // the permission card (test/v2-perm-card.test.js)
 });
 
 test("a chat on a Linked Server: each connection state is one banner kind with today's words and its one action", async () => {

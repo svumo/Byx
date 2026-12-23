@@ -8,7 +8,7 @@
 // The review page is checked against what the person chose BEFORE "1" is sent.
 const { parseScreen } = require("./dialog.js");
 
-const RIGHT = "\x1b[C", LEFT = "\x1b[D", DOWN = "\x1b[B";
+const RIGHT = "\x1b[C", LEFT = "\x1b[D", UP = "\x1b[A", DOWN = "\x1b[B";
 class FormError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
 const same = (a, b) => { a = norm(a); b = norm(b); return !!a && !!b && (a.startsWith(b) || b.startsWith(a)); };      // the screen may show a long question cut or wrapped
@@ -45,8 +45,17 @@ async function answerForm(io, spec, opt = {}) {
     const q = questions[i], a = answers[i], text = typed(a.other);
     const r = await waitFor((d) => isQ(d) && same(d.question, q.question) && (i === 0 || !d.tabs.length || !d.tabs[i - 1] || d.tabs[i - 1].done));
     if (!r.ok) throw lost("question " + (i + 1));
-    const d = r.d, other = d.options.find((o) => o.other);
+    let d = r.d;
     if (!!q.multiSelect !== d.multi) throw lost("single and multiple choice differ");
+    // A digit typed while the highlight is on the free-text row goes into its box (its label is then the text): arrow up onto a listed answer first.
+    const listed = (o) => !!o && (o.chat || q.options.some((x) => norm(x.label) === norm(o.label)));
+    while (typeof d.cursor === "number" && d.cursor > 1 && !listed(d.options[d.cursor - 1])) {
+      const from = d.cursor; io.write(UP);
+      const up = await waitFor((x) => isQ(x) && x.cursor !== from);
+      if (!up.ok) throw lost("the highlight did not leave the text box");
+      d = up.d;
+    }
+    const other = d.options.find((o) => o.other);
     if (!d.multi) {
       if (text) {
         if (!other) throw lost("no free-text row");

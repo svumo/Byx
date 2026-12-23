@@ -17,11 +17,12 @@ test("checkModel: a Claude terminal takes Claude Code's aliases and claude-* ids
 });
 
 test("every model the new-chat lists offer passes the server check, and the mode choices are the server's modes", async () => {
-  const { MODELS } = await lib("newChatModels.js"), C = await lib("termControls.js");
+  const { MODELS, modelsFor } = await lib("newChatModels.js"), C = await lib("termControls.js"), L = await lib("modelList.js");
   for (const [id] of MODELS.claude) assert.equal(OPS.checkModel(id).ok, true, id);
   assert.deepEqual(C.MODE_CHOICES.map((m) => m.value).sort(), [...OPS.MODES].sort());
-  assert.deepEqual(C.modelItems("haiku").map((i) => i.value), MODELS.claude.map((m) => m[0]), "Claude aliases");
-  assert.equal(C.modelItems("haiku").find((i) => i.selected).value, "haiku");
+  const rows = L.modelRows(L.fallbackList(modelsFor("claude")), { current: "haiku" });
+  assert.deepEqual(rows.map((r) => r.id), MODELS.claude.map((m) => m[0]), "the picker's rows before a list arrives: Claude aliases");
+  assert.deepEqual(rows.filter((r) => r.selected).map((r) => r.id), ["haiku"]);
 });
 
 test("checkMode: plan, acceptEdits, auto and default always; bypassPermissions only when the host opted in (BYX_ALLOW_BYPASS=1)", async () => {

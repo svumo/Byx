@@ -23,9 +23,10 @@ import { reduceTerms } from "./termData.js";
 import { colorMap, colorFor } from "./sidebarPrefs.js";
 import { MAX_PROJECTS } from "./machines.js";
 import { serverModes } from "./termControls.js";
+import { putList, forgetAsked } from "./modelList.js";
 import { sweepRemotePicks, forgetRemotePicks } from "./remoteChoices.js";      // New chat's remembered picks per Server (by its address): gone with the link
 
-export const CLIENT_LEVEL = 11;         // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
+export const CLIENT_LEVEL = 12;         // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
 export const POLL_MS = 2000;            // how often "waiting for approval" asks the Server
 export const WAIT_MS = 11 * 60 * 1000;  // and for how long: the Server's request lasts 10 minutes (devices.js PENDING_MS), so a Server unreachable past that has let it expire
@@ -479,6 +480,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       l.gaveUp = true; return;
     }
     if (m.type === "csrf") { l.csrf = typeof m.token === "string" ? m.token : ""; return; }
+    if (m.type === "v2_models" || m.type === "v2_denied") putList(origin, m);      // its own model lists (level 12), by its address, or a refused Refresh of one
     if (m.type === "v2_sidebar_archived") { l.archived = archivedTerms(m.archived); send(); return; }      // archived (or restored) in its own console: gone from (back in) the group at once
     // The chats are the Server's terminal summaries as its own console keeps them (l.terms, termData.js reduceTerms: the same reducer over the same messages), so
     // each row's status, name and recency (lastActiveAt) are the ones its own sidebar draws. A state change does not touch the recency there, nor here.
@@ -527,7 +529,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
         let settled = false;
         const fin = () => { if (!settled) { settled = true; ok(); } };
         const t = setTimer(fin, CONNECT_MS);
-        ws.addEventListener("open", () => { ws.send(JSON.stringify({ type: "hello", level: CLIENT_LEVEL })); ws.send(JSON.stringify({ type: "v2_term_list" })); });
+        ws.addEventListener("open", () => { ws.send(JSON.stringify({ type: "hello", level: CLIENT_LEVEL })); ws.send(JSON.stringify({ type: "v2_term_list" })); forgetAsked(e.origin); });
         ws.addEventListener("message", (/** @type {MessageEvent} */ ev) => {
           let m = null; try { m = JSON.parse(String(ev.data)); } catch { return; }
           if (lives.get(e.origin) !== l || l.sock !== ws) return;
@@ -633,6 +635,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     const send = (/** @type {Record<string, unknown>} */ obj) => { const l = cur(); if (!l || !l.sock) return false; try { l.sock.send(JSON.stringify(l.csrf ? { ...obj, csrf: l.csrf } : obj)); return true; } catch { return false; } };
     return {
       id, origin, name: m.name,
+      level: () => { const x = byId(id); return x ? x.level : 0; },
       open: () => !!cur(),
       ws: {
         send,

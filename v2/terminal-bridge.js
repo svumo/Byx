@@ -20,6 +20,8 @@ const ACC = require("../server/accounts");
 const { isInside: inside } = require("../server/paths");        // the one "is this path inside that folder" rule
 const { createTold } = require("./term-attach");
 const OPS = require("./term-ops");
+const LISTS = require("./model-lists");
+const { applyModel, claudeModelReader } = require("../src/terminals/bridge/model.ts");      // the picked and the running model of each chat
 const { createAttachNotes } = require("./attach-notes");      // what each chat has been told about its attachments, and the notes it is owed
 const { createRestarts } = require("./term-restarts");          // the model and mode chips
 const { spendOf } = require("./term-spend");                 // tokens used and the API-equivalent cost, from the chat's items
@@ -27,7 +29,7 @@ const { loadPrices } = require("../server/prices");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
 const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type
-const { readTail, scanTitle, movedOnAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
+const { readTail, scanTitle, movedOnAt, interruptedAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
 const { followActivity, total: workTotal } = require("../src/terminals/bridge/activity.ts");     // sub-agents, background jobs and monitors still running (every running chat, open in a page or not)
 const { statusOf, createSummaries } = require("../src/terminals/bridge/status.ts");         // the status and summary the page shows, and web push
 const { createOps } = require("../src/terminals/bridge/ops.ts");                            // send, attach a picture, stop a turn, answer, resume, stop
@@ -91,12 +93,22 @@ function createBridge(o) {
       let ev; try { ev = JSON.parse(l); } catch { continue; }
       const k = ev.hook_event_name;
       if (ev.permission_mode) w.permMode = String(ev.permission_mode);
+      if (w.cli && ev.model && (k === "ModelChange" || k === "ModelRunning")) noteModel(t, k === "ModelChange" && !autoAnswer(t) ? { type: "pick", id: String(ev.model), at: ev.t } : { type: "answer", model: String(ev.model), at: ev.t });
       if (k === "ModelChange") { if (ev.model) w.model = String(ev.model); }
       else if (k === "SessionStart") { w.failure = null; if (ev.model) w.model = String(ev.model); }
       else if (k === "UserPromptSubmit" || k === "Stop") w.failure = null;
       else if (k === "StopFailure") w.failure = failureOf(ev);
     }
   }
+
+  // Codex names no change of its own: a new model in its turn_context counts as a pick, except right after the person picked Auto, where it is what Auto gave
+  const autoAnswer = (t) => !!t.pickNewer && t.model === "auto" && OPS.kindOf(t.account) === "codex";
+  const noteModel = (t, ev) => { if (typeof terms.noteModel === "function") terms.noteModel(t.id, ev); else applyModel(t, ev); };
+  // a /model typed in the terminal and the model of each answer, from the same bytes the background work is read from
+  const readModel = (w, t, text, start) => {
+    if (start || !w.modelReader) w.modelReader = claudeModelReader(() => LISTS.lists().peek(t.account));
+    for (const ev of w.modelReader.push(text)) noteModel(t, ev);
+  };
 
   // The mode shown follows the mode Claude Code is really in: answering a plan with "accept edits" / "bypass permissions" or Shift+Tab in the raw tab changes it without
   // a restart, and the launch mode in terminals.js would stay behind. The footer line is the truth while it is on the screen (two reads in a row, so a half-painted frame
@@ -129,6 +141,8 @@ function createBridge(o) {
   // A "needs you" card the transcript has gone past (Claude wrote more after it was asked, a prompt went in, the turn ended) is over: the person answered in the
   // terminal, or the CLI moved on by itself. terminals.js hands a held request back and drops the flag (status.ts settleNeeds), so every client agrees.
   function settleFromTranscript(w, t) {
+    // stopped with a key in the Terminal tab (Esc, or "No" on a prompt): no Stop hook comes, so the chat would say "Thinking" and hold the queue for ever
+    if (t.status === "busy" && w.norm && typeof terms.settleInterrupted === "function") { const stopped = interruptedAt(w.norm.items()); if (stopped) terms.settleInterrupted(t.id, stopped); }
     if (!t.needsInput || !w.norm || typeof terms.settleNeeds !== "function") return;
     const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
     const since = Number(held ? held.at : t.needsInput.at) || 0, at = movedOnAt(w.norm.items(), since, held ? String(held.tool || "") : "");
@@ -142,7 +156,7 @@ function createBridge(o) {
     try { followMode(w, t); } catch (e) { log("terminal bridge: " + w.id + ": mode: " + e.message); }
     // background work: read for every chat (not only the open ones), so the lists can say "Running · 1 monitor" after the main turn ended; terminals.js keeps such a chat open
     // calm: the footer is trusted only for an idle chat with nothing asked, and never during a restart (followMode keeps no fresh rows then)
-    try { w.activity = w.cli ? null : followActivity(w, t.transcript || null, { now: now(), since: t.launchedAt || 0, live: !!t.p, calm: t.status === "idle" && !t.needsInput && !restarts.busy(t.id), rows: w.modeRows || null }); if (typeof terms.noteWork === "function") terms.noteWork(t.id, workTotal(w.activity)); }
+    try { w.activity = w.cli ? null : followActivity(w, t.transcript || null, { now: now(), since: t.launchedAt || 0, live: !!t.p, calm: t.status === "idle" && !t.needsInput && !restarts.busy(t.id), rows: w.modeRows || null, onText: (text, start) => readModel(w, t, text, start) }); if (typeof terms.noteWork === "function") terms.noteWork(t.id, workTotal(w.activity)); }
     catch (e) { w.activity = null; log("terminal bridge: " + w.id + ": activity: " + e.message); }
     let items = [];
     if (hot(w)) {
@@ -160,7 +174,7 @@ function createBridge(o) {
     if (json === w.last) return;
     const prev = w.last ? JSON.parse(w.last) : null; w.last = json;
     toSubs(w, { type: "v2_term_status", id: w.id, summary: s });
-    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || JSON.stringify(prev.activity || null) !== JSON.stringify(s.activity || null) || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
+    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || JSON.stringify(prev.activity || null) !== JSON.stringify(s.activity || null) || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.needs && prev.needs.sig) !== (s.needs && s.needs.sig) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
       bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project, activity: s.activity || null });
     if (prev) pushFor(w, prev, s);
   }

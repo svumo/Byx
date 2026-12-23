@@ -11,6 +11,7 @@
   --acc: #2bd373; --accl: #2bd373; --accbg: #16301f; --run: #2bd373;
   --live: #3ddc97; --rest: #8a8e9c; --warn: #f5b94a; --err: #ff6b6b;
   --info: #8ea6ff; --warnbg: #382b12; --errbg: #3a1c1c; --infobg: #1c2440;
+  --c-read: #7cb4f5; --c-find: #b79cf5; --c-edit: #f0b45c; --c-run: #4fd690; --c-mcp: #ec8fcb;
   --proj: #46d6c8; --skill: #e879c8; --pc1: #46d6c8; --pc2: #c08cf0; --pc3: #f0a070; --pc4: #7fa6ff; --pc5: #f08cc8;
   --pc6: #b8c94a; --pc7: #5cc8e8; --pc8: #9aa8bf; --tl-close: #ff5f57; --tl-min: #febc2e; --tl-max: #28c840; --tl-ink: rgba(0, 0, 0, .55);
   --tl-edge: rgba(0, 0, 0, .18); --on-acc: #0a0a0a; --knob: #fff;
@@ -51,6 +52,7 @@
   --acc: #1b8046; --accl: #187440; --accbg: #e3f8ea; --run: #187440;
   --live: #187440; --rest: #64625c; --warn: #8f5b00; --err: #b83838;
   --info: #3a5bd0; --warnbg: #fcefd4; --errbg: #fbe4e4; --infobg: #e7ecfc;
+  --c-read: #2f6fc4; --c-find: #7a52c7; --c-edit: #a86200; --c-run: #0f8a48; --c-mcp: #b03a86;
   --proj: #0e8a80; --skill: #bf3a98; --pc1: #158276; --pc2: #9b59d0; --pc3: #b85f28; --pc4: #3f74c9; --pc5: #c2468f;
   --pc6: #6f7f1a; --pc7: #1683a6; --pc8: #66758c; --tl-close: #ff5f57; --tl-min: #febc2e; --tl-max: #28c840; --tl-ink: rgba(0, 0, 0, .55);
   --tl-edge: rgba(0, 0, 0, .18); --on-acc: #ffffff; --knob: #ffffff;
@@ -67,6 +69,7 @@
     --acc: #1b8046; --accl: #187440; --accbg: #e3f8ea; --run: #187440;
     --live: #187440; --rest: #64625c; --warn: #8f5b00; --err: #b83838;
     --info: #3a5bd0; --warnbg: #fcefd4; --errbg: #fbe4e4; --infobg: #e7ecfc;
+    --c-read: #2f6fc4; --c-find: #7a52c7; --c-edit: #a86200; --c-run: #0f8a48; --c-mcp: #b03a86;
     --proj: #0e8a80; --skill: #bf3a98; --pc1: #158276; --pc2: #9b59d0; --pc3: #b85f28; --pc4: #3f74c9; --pc5: #c2468f;
     --pc6: #6f7f1a; --pc7: #1683a6; --pc8: #66758c; --tl-close: #ff5f57; --tl-min: #febc2e; --tl-max: #28c840; --tl-ink: rgba(0, 0, 0, .55);
     --tl-edge: rgba(0, 0, 0, .18); --on-acc: #ffffff; --knob: #ffffff;

@@ -274,7 +274,7 @@ async function trustCard(t, { call, home = true } = {}) {
   const s = { id: "t1", status: "needs_you", account: "work", needs: { at: 5, kind: "startup", prompt: "trust", question: "q", message: "Pick an answer below", screen: ["x"], options: [], cwd: "/home/you", home } };
   let needs; const v = { id: () => "t1", who: () => "Claude", summary: () => s, doc: () => ({ items: [] }), setTab() {}, flash() {}, lastErr: () => "no_prompt", queue: {}, drawQueue() {},
     call: async (m) => { sent.push(m); return call ? call() : { type: "v2_term_ack" }; }, redraw: () => needs.draw(s) };
-  needs = mod.createTermNeeds(v, { needsHost: host }); needs.draw(s);
+  needs = mod.createTermNeeds(v, { needsHost: host, composer: { setReply() {} } }); needs.draw(s);
   return { host, needs, s, sent, buttons: () => host.querySelectorAll("button"), text: () => gate.visibleText(host) };
 }
 test("the trust card on the page: folder on the title line, one amber line, one button row; a click reads Trusting… at once and the card then folds into Folder trusted", async (t) => {

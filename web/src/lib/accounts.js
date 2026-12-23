@@ -3,6 +3,7 @@
 // Loaded once at boot, before the first screen is drawn, so every screen reads the same list.
 // If the server cannot be reached the last good copy (localStorage) or a built-in list is used, so the app always starts.
 
+import { relist } from "./modelList.js";
 import { request } from "./transport.js";      // the engine's address and auth (lib/transport.js): the page's own origin on a Server, the engine's base URL in Byx Desktop
 
 export const FALLBACK_COLOR = "#8a8e9c";
@@ -101,7 +102,7 @@ export async function loadAccounts({ fetchFn = (...a) => request(...a), storage,
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const rows = await askServer({ fetchFn, timeoutMs });
-      setAccounts(rows); if (store) keep(store, rows);
+      setAccounts(rows); relist(); if (store) keep(store, rows);
       return { accounts: list, source: "server" };
     } catch { if (attempt < retries) await wait(250); }
   }
