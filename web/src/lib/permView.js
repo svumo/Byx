@@ -7,6 +7,7 @@ const EDIT = new Set(["edit", "multiedit", "notebookedit", "str_replace", "str_r
 const WRITE = new Set(["write", "create", "write_file"]);
 const READ = new Set(["read", "view", "read_file"]);
 const WEB = new Set(["webfetch", "web_fetch", "fetch"]);
+const SEARCH = new Set(["websearch", "web_search"]);
 const WRAPS = new Set(["Task", "Agent", "task", "REPL"]);      // calls that run other tools: what they hold is not what a prompt asks about
 const SERVERS = { github: "GitHub" };
 
@@ -89,6 +90,14 @@ function diffBody(kind, input) {
   return d && file ? { type: "diff", ...d, everywhere: input.replace_all === true || (Array.isArray(input.edits) && input.edits.some((e) => e && e.replace_all === true)) } : null;
 }
 
+// A web search or a page: its one line (the query, the address), or the rows when the request holds more than that. A row that only holds a default says nothing.
+const DEFAULTS = { mode: ["standard", "default"] };
+const says = ([k, v]) => !(v == null || v === "" || v === false || (Array.isArray(v) && !v.length) || (DEFAULTS[k] || []).includes(v));
+function oneLine(input, key, known = []) {
+  const list = Object.entries(input).filter(says), line = str(input[key]).trim();
+  return line && list.every(([k]) => k === key || known.includes(k)) ? { type: "text", text: line } : rows(Object.fromEntries(list));
+}
+
 /** The title, the icon and the body for one tool call. */
 function action({ tool, input, raw, asked }, cwd) {
   if (asked) return { title: "", icon: "act-other", body: { type: "text", text: raw } };
@@ -106,7 +115,8 @@ function action({ tool, input, raw, asked }, cwd) {
   if (EDIT.has(name)) return out("Edit this file?", "act-edit", diffBody("edit", i) || rows(i));
   if (WRITE.has(name)) return out("Write this file?", "act-edit", diffBody("write", i) || rows(i));
   if (READ.has(name)) { const file = str(i.file_path) || str(i.path); return out("Read this file?", "act-read", file ? { type: "file", file } : rows(i)); }
-  if (WEB.has(name)) return out("Open this web page?", "act-web", rows(i));
+  if (WEB.has(name)) return out("Open this page?", "act-web", oneLine(i, "url", ["prompt"]));
+  if (SEARCH.has(name)) return out("Search the web?", "act-web", oneLine(i, "query"));
   return out(tool ? "Use " + tool + "?" : "", "act-other", rows(i));
 }
 

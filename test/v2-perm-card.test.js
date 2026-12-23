@@ -22,8 +22,8 @@ async function card(t, needs, o = {}) {
   const mod = await imp("ui/termNeeds.js"), { createComposer } = await imp("ui/composer.js");
   const host = document.createElement("div"), sent = [], tabs = [], queued = [], cancelled = [];
   let s = { id: "t1", status: "needs_you", account: "work", cwd: "/home/you/chat", needs }, items = o.items || [], id = "t1", n;
-  const messages = [], flashed = [];
-  const composer = createComposer({ placeholder: "Message Claude", onSend: (x) => messages.push(x.text), onFlash: (k, x) => flashed.push(x), slashTool: () => "claude" });
+  const messages = [], flashed = [], kinds = [];
+  const composer = createComposer({ placeholder: "Message Claude", onSend: (x) => messages.push(x.text), onFlash: (k, x) => { flashed.push(x); kinds.push(k); }, slashTool: () => "claude" });
   composer.setText(o.draft || "");
   const box = composer.el.querySelector("textarea"), send = composer.el.querySelector(".sendbtn");
   const v = { readOnly: () => "", dropDraft: (i, x) => { if (i === id && composer.getText().trim() === x) composer.setText(""); }, id: () => id, who: () => o.who || "Claude", summary: () => s, doc: () => ({ items }), setTab: (x) => tabs.push(x), flash() {}, lastErr: () => "no_prompt", drawQueue() {},
@@ -36,7 +36,7 @@ async function card(t, needs, o = {}) {
   return { host, sent, tabs, queued, cancelled, timers, needs: n, all, numbered,
     names: () => numbered().map(name), text: () => gate.visibleText(host), title: () => gate.visibleText(host.querySelector(".tneeds-h b")),
     links: () => all().filter((b) => gate.visibleText(b) === "Answer in the terminal"),
-    composer, box, send, messages, flashed,
+    composer, box, send, messages, flashed, kinds,
     type(text) { box.value = text; box.dispatchEvent(mini.makeEvent("input")); return box; },
     set(next, extra = {}) { s = { ...s, status: next ? "needs_you" : "running", needs: next, ...extra }; n.draw(s); },
     items(x) { items = x; n.draw(s); }, chat(x) { id = x; s = { ...s, id: x }; n.reset(); n.draw(s); } };
@@ -89,7 +89,10 @@ test("lib/permView.js: Codex and Copilot names, argv commands and patches", asyn
   assert.equal(v("edit", { path: "a.js", old_str: "1", new_str: "2" }).body.added, 1);
   assert.equal(v("create", { path: "a.js", file_text: "x" }).title, "Write this file?");
   assert.equal(v("view", { path: "a.js" }).title, "Read this file?");
-  assert.equal(v("web_fetch", { url: "https://example.com" }).title, "Open this web page?");
+  for (const input of [{ url: "https://example.com/a" }, { url: "https://example.com/a", prompt: "Sum it up" }]) { const w = v("WebFetch", input); assert.equal(w.title, "Open this page?"); assert.deepEqual(w.body, { type: "text", text: "https://example.com/a" }); }
+  const q = v("WebSearch", { query: "byx release notes", mode: "standard", allowed_domains: [] }); assert.equal(q.title, "Search the web?"); assert.equal(q.icon, "act-web"); assert.deepEqual(q.body, { type: "text", text: "byx release notes" });
+  assert.deepEqual(v("WebSearch", { query: "a", mode: "deep", allowed_domains: ["example.com"] }).body.rows, [["query", "a"], ["mode", "deep"], ["allowed_domains", '["example.com"]']], "anything that is not a default is shown");
+  assert.equal(v("Other", { mode: "standard" }).body.rows.length, 1, "other tools as before");
   assert.equal(v("Mystery", { a: 1 }).title, "Use Mystery?");
 });
 
@@ -161,6 +164,19 @@ test("an old draft is never sent by an accidental Enter: it takes an edit or the
   const e = await card(t, held(), { draft: "old" }); e.type("old, edited"); mini.key(e.box, "Enter"); await tick(); assert.equal(e.sent[0].note, "old, edited");
   const b = await card(t, held(), { draft: "old" }); b.send.click(); await tick(); assert.equal(b.sent[0].note, "old");
   const n = await card(t, held()); n.type("typed for the first"); n.set(held({ at: 9 })); mini.key(n.box, "Enter"); await tick(); assert.deepEqual(n.sent, [], "a new question guards the text again");
+});
+
+test("what the composer said about the card goes when the card goes, and nothing else does", async (t) => {
+  const c = await card(t, held(), { draft: "half a message" });
+  mini.key(c.box, "Enter"); const hint = c.flashed[0]; assert.match(hint, /before the question/); assert.deepEqual(c.kinds, [""]);
+  c.set(null); assert.deepEqual(c.kinds, ["", "clear"]); assert.equal(c.flashed[1], hint);
+  c.set(held({ at: 9 })); c.set(null); assert.equal(c.kinds.length, 2, "nothing was said about this one");
+});
+
+test("the way to the terminal is also an icon in the title row (a phone), and only short answers may share a row", async (t) => {
+  const c = await card(t, screen({ options: [YES, { n: 2, label: "Yes, and don't ask again for: node *", choice: "allow_task" }, { ...NO, n: 3 }] }));
+  const icon = c.host.querySelector(".tneeds-h .perm-termi"); assert.equal(icon.getAttribute("aria-label"), "Answer in the terminal"); icon.click(); assert.deepEqual(c.tabs, ["term"]);
+  assert.deepEqual(c.numbered().map((b) => b.classList.contains("is-long")), [false, true, false]); assert.deepEqual(c.names(), ["Yes", "Yes, and don't ask again for: node *", "No"], "the terminal's order");
 });
 
 test("a note is sent with the denial in one request; the box keeps the text unless the server says it went in", async (t) => {

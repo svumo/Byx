@@ -117,7 +117,7 @@ if (process.env.BYX_FAKE_STATES === "1") {
         review: { answers: [{ question: "Which inbox should load first?", answer: "The shared inbox" }, { question: "Show unread counts?", answer: "Per inbox" }, { question: "Who gets the daily summary?", answer: "" }], warning: "You have not answered all questions" } } },
   });
 }
-// BYX_FAKE_PERM=1: one chat for each shape of the permission card (ui/permCard.js): run, edit, write, MCP, four options from the screen, shortened. Off by default.
+// BYX_FAKE_PERM=1: one chat for each shape of the permission card (ui/permCard.js): run, edit, write, MCP, four options from the screen, shortened, a web search. Off by default.
 if (process.env.BYX_FAKE_PERM === "1") {
   const yes = { n: 1, label: "Yes", choice: "allow_once" };
   const hook = [yes, { n: 2, label: "Yes, and don't ask again this session", choice: "allow_task" }, { n: 3, label: "No", choice: "deny" }, { n: 4, label: "Answer in the terminal instead", choice: null }];
@@ -129,6 +129,7 @@ if (process.env.BYX_FAKE_PERM === "1") {
   ask(54, "Open an issue", { tool: "mcp__github__create_issue", input: { owner: "you", repo: "example-app", title: "The greeting ignores the name", body: "Steps: call greet('Sam') and read what comes back." } });
   ask(55, "Run a command", { via: undefined, options: [yes, { n: 2, label: "Yes, and don't ask again for: node *", choice: "allow_task" }, { n: 3, label: "Yes, and switch to auto mode \u00b7 auto mode handles these prompts for you", choice: "allow_once" }, { n: 4, label: "No", choice: "deny" }] });
   T_.t55.items.push(asst("t55a", t0(0), [tool("t55k", "Bash", "node", { command: "node -e \"console.log(41+1)\"" }, "running")]));
+  ask(57, "Look it up", { via: undefined, tool: "WebSearch", input: { query: "example-app remote server URL connect Claude Code", mode: "standard" }, options: [yes, { n: 2, label: "Yes, and don't ask again for Web Search commands in /home/you", choice: "allow_task" }, { n: 3, label: "No", choice: "deny" }] });
   ask(56, "Write a big file", { tool: "Write", input: { file_path: "data/sample.json", content: "x".repeat(4000) }, inputCut: true });
 }
 if (DEMO) { for (const k of Object.keys(T_)) delete T_[k]; Object.assign(T_, D.terminals); }

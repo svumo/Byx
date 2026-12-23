@@ -96,6 +96,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const changed = (k, v) => { const s = JSON.stringify(v); if (sigs[k] === s) return false; sigs[k] = s; return true; };
 
   function flash(kind, text) {
+    if (kind === "clear") { if (flashEl.textContent === text) flashEl.hidden = true; return; }
     flashEl.hidden = false; flashEl.className = "tflash" + (kind === "err" ? " err" : ""); flashEl.textContent = text;
     clearTimeout(flashTimer); flashTimer = setTimeout(() => { flashEl.hidden = true; }, 7000);
   }

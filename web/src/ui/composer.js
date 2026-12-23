@@ -33,7 +33,7 @@ const NO_COMMANDS = "Commands can't go with a denial. Answer the question first.
 const touch = () => !!(globalThis.matchMedia && globalThis.matchMedia("(pointer: coarse)").matches);
 
 /**
- * opts: { placeholder, hero, onSend({text, images, files, followUp}), onFlash(kind, text), slashTool () => tool, attachTo () => { session?, project? } | null,
+ * opts: { placeholder, hero, onSend({text, images, files, followUp}), onFlash(kind, text) (kind "clear": take that text away if it still shows), slashTool () => tool, attachTo () => { session?, project? } | null,
  *   uploadTo () => "t<N>" | "new" | null, noFilesWhy () => string }
  * attachTo: what the Attach sheet attaches to (the chat, or on New chat the picked project); without it "+ Attach" offers pictures and files only.
  * uploadTo: where a file goes (the chat's id, "new" on New chat); null = files can't go here (a Linked Server), and noFilesWhy() says why in plain words.
@@ -47,7 +47,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   /** @type {{ key: number, name: string, size: number, state: "up" | "ok" | "err", pct: number, id: string, error: string, abort: () => void, el?: any, bar?: any, meta?: any }[]} */
   let files = [];
   let images = [], running = false, seq = 0;
-  let reply = null, heldDraft = null, basePlaceholder = placeholder;      // heldDraft: the text that was in the box when the card came; Enter does not send it
+  let reply = null, said = "", heldDraft = null, basePlaceholder = placeholder;      // heldDraft: the text that was in the box when the card came; Enter does not send it
   const canFiles = () => !!(uploadTo && uploadTo());
   const whyNot = () => (noFilesWhy && noFilesWhy()) || "Files can't be attached here. Pictures can.";
   const flash = (k, t) => { if (onFlash) onFlash(k, t); };
@@ -140,7 +140,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   }
   async function addFiles(list) {
     const all = [...(list || [])].filter(Boolean); if (!all.length) return;
-    if (reply) return flash("err", NO_FILES);
+    if (reply) return hintNote("err", NO_FILES);
     for (const f of all) {
       if (isPicture(f) && images.length < MAX_IMAGES) { try { images.push(await shrink(f)); continue; } catch { /* not readable as a picture here: it goes as a file */ } }
       if (isPicture(f) && !canFiles()) { flash("err", "Up to " + MAX_IMAGES + " pictures a message."); continue; }
@@ -157,12 +157,13 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     onSend({ text: ta.value.trim(), images: images.map((p) => ({ data: p.data, mimeType: p.mimeType })), files: files.map((f) => f.id), followUp: running });
   };
 
-  // The note that goes with a denial (setReply).
+  // The note that goes with a denial (setReply). What is said about it is about the card, so it goes when the card goes.
+  const hintNote = (k, t) => { said = t; flash(k, t); };
   function submitReply() {
     const text = ta.value.trim();
     if (!text || reply.busy) return;
-    if (/^\/[a-z][\w:-]*(\s|$)/i.test(text)) return flash("err", NO_COMMANDS);
-    if (text.length > MAX_NOTE) return flash("err", "Shorten it: a note sent with a denial can be up to " + MAX_NOTE + " characters.");
+    if (/^\/[a-z][\w:-]*(\s|$)/i.test(text)) return hintNote("err", NO_COMMANDS);
+    if (text.length > MAX_NOTE) return hintNote("err", "Shorten it: a note sent with a denial can be up to " + MAX_NOTE + " characters.");
     reply.onSend(text);
   }
   function paintSend() {
@@ -171,10 +172,12 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     send.classList.toggle("send--deny", deny);
     send.textContent = ""; send.append(deny ? h("span", null, label) : icon("send", 16));
     send.disabled = deny && (reply.busy || !ta.value.trim());
+    el.classList.toggle("is-empty", deny && !ta.value.trim());      // a phone shows the button once there is text (chat.css)
   }
   function setReply(r) {
     const was = reply;
     if (!r && !was) return;
+    if (said && (!r || r.key !== was.key)) { flash("clear", said); said = ""; }
     reply = r;
     if (r && (!was || was.key !== r.key)) heldDraft = ta.value.trim() ? ta.value : null;
     if (!r) heldDraft = null;
@@ -185,21 +188,22 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     el.classList.toggle("is-reply", !!r);
     for (const row of [previews, fileRow]) row.title = r ? "Not sent with a denial. Kept for your next message." : "";
     paintSend();
+    if (!r || !was) grow();      // the box is another width now
   }
 
-  ta.addEventListener("input", () => { heldDraft = null; grow(); if (reply) paintSend(); });
+  ta.addEventListener("input", () => { heldDraft = null; if (reply) paintSend(); grow(); });
   ta.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     e.preventDefault();
     if (reply && e.repeat) return;
-    if (reply && heldDraft !== null && ta.value === heldDraft) return flash("", "You typed this before the question came up. Press Deny and send, or change it first.");
+    if (reply && heldDraft !== null && ta.value === heldDraft) return hintNote("", "You typed this before the question came up. Press Deny and send, or change it first.");
     submit();
   });
   // A paste with files in it (a screenshot, a file copied in Explorer or Finder) attaches them; a paste of text stays text.
   ta.addEventListener("paste", (e) => { const f = filesOf(e.clipboardData); if (f.length) { e.preventDefault(); addFiles(f); } });
   // A row dragged out of the Files tab carries its relative path: it becomes @path in the text. Files dragged from the desktop are attached; the box lights up
   // while they are over it or over the chat around it (dropOn). Drag events give no "left for good", so the light goes out a moment after the last dragover.
-  const insertText = (t) => { const s = ta.selectionStart == null ? ta.value.length : ta.selectionStart, e2 = ta.selectionEnd == null ? s : ta.selectionEnd; ta.value = ta.value.slice(0, s) + t + ta.value.slice(e2); ta.selectionStart = ta.selectionEnd = s + t.length; grow(); ta.focus(); if (reply) paintSend(); };
+  const insertText = (t) => { const s = ta.selectionStart == null ? ta.value.length : ta.selectionStart, e2 = ta.selectionEnd == null ? s : ta.selectionEnd; ta.value = ta.value.slice(0, s) + t + ta.value.slice(e2); ta.selectionStart = ta.selectionEnd = s + t.length; if (reply) paintSend(); grow(); ta.focus(); };
   let dropT = 0;
   const unlit = () => { clearTimeout(dropT); el.classList.remove("is-drop"); };
   const lit = () => { if (reply) return; el.classList.add("is-drop"); clearTimeout(dropT); dropT = setTimeout(unlit, 250); };
@@ -231,7 +235,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     focus: () => ta.focus(),
     setPlaceholder: (t) => { basePlaceholder = t; if (!reply) ta.placeholder = t; },
     setReply,
-    getText: () => ta.value, setText(t) { ta.value = t || ""; grow(); if (reply) paintSend(); },
+    getText: () => ta.value, setText(t) { ta.value = t || ""; if (reply) paintSend(); grow(); },
     hasContent, insertText,
     menus: { mention, slash },
     clear() { ta.value = ""; images = []; files = []; drawPreviews(); drawFiles(); grow(); },
