@@ -198,7 +198,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   }
 
   const guarded = () => heldDraft !== null && ta.value.trimStart().startsWith(heldDraft);
-  ta.addEventListener("byx-keyboard", () => { if (ta.scrollHeight) grow(); });      // a phone's keyboard has come or gone (app.js): the limit is another one. A hidden box measures 0 and keeps its height
+  ta.addEventListener("kb-change", () => { if (ta.scrollHeight) grow(); });      // a phone's keyboard has come or gone (app.js): the limit is another one. A hidden box measures 0 and keeps its height; refit() when it shows again
   ta.addEventListener("input", () => { if (!guarded()) heldDraft = null; if (reply) paintSend(); grow(); });
   ta.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
@@ -243,6 +243,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     focus: () => ta.focus(),
     setPlaceholder: (t) => { basePlaceholder = t; if (!reply) ta.placeholder = t; },
     setReply,
+    refit: () => { if (ta.scrollHeight) grow(); },
     getText: () => ta.value, setText(t) { ta.value = t || ""; if (reply) paintSend(); grow(); },
     hasContent, insertText,
     menus: { mention, slash },
