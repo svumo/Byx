@@ -8,8 +8,9 @@
 // "maybe" keeps the hook's own answers on the card (they reach this request whatever the screen shows); once such a dialog is gone the hook is handed back as after a "yes".
 //
 // What identifies a request, by tool (test/v2-about-request.test.js has the same table):
-//   Bash, PowerShell, REPL     every line of the command or code, each as a line of its own
-//   Edit, MultiEdit            the file, and the diff's rows: all of them are this edit's lines, and one is a line that really differs between old and new
+//   Bash, PowerShell, REPL     every line of the command or code, each as a line of its own, and no other line in the dialog's command
+//   Edit, MultiEdit            the file, and the diff's rows: all of them are this edit's lines, and one is a line that really differs between old and new;
+//                              a one-line edit inside a longer row: the removed row with the edit made is the added row
 //   Write                      the file, and the numbered rows: all new rows are lines of the content
 //   NotebookEdit               the file and every line of the new source
 //   Read                       the file (its folders too, as far as they are shown), in a dialog titled Read
@@ -37,6 +38,14 @@ function wordShown(rows, value) {
 function linesShown(rows, text) {
   const R = rows.map(squash), want = linesOf(text).map(squash).filter(Boolean);
   return !!want.length && want.every((w) => R.some((first, i) => { let s = first; for (let j = i; s && w.startsWith(s); s += R[++j]) { if (s === w) return true; if (j + 1 >= R.length) return false; } return false; }));
+}
+/** The dialog's command is this command and nothing more. Between its two dotted rules only the command counts; a dialog without rules has the description under (or over) it. */
+function commandOnly(rows, text, description) {
+  const bare = (s) => str(s).replace(/\s+/g, ""), all = (R) => R.map((r) => bare(r.replace(/^\s*[│┃]|[│┃]\s*$/g, ""))).join("");      // (squash would drop a pipe, which is part of a command)
+  const from = rows.findIndex((r) => DOTS.test(r)), to = rows.findLastIndex((r) => DOTS.test(r)), cmd = bare(text), about = bare(description);
+  if (from >= 0) return to > from && all(rows.slice(from + 1, to)) === cmd;
+  const title = rows.findIndex((r) => r.trim()), ask = rows.findLastIndex((r) => /^\s*(?:do you want|would you like) to\b/i.test(r)), body = all(rows.slice(title + 1, ask < 0 ? rows.length : ask));
+  return body === cmd || (!!about && (body === cmd + about || body === about + cmd));
 }
 /** A text argument: one line as words, more as lines. */
 const valueShown = (rows, v) => (linesOf(v).filter((l) => l.trim()).length > 1 ? linesShown(rows, v) : wordShown(rows, v));
@@ -74,6 +83,15 @@ function diffRows(rows, signed) {
 }
 const isLine = (row, q) => row.forms.some((f) => f === q || (row.cut && q.startsWith(f)));
 
+/** Every n rows in a row, as one text (an edit can turn one line into several). */
+const runs = (rows, n) => rows.slice(0, Math.max(0, rows.length - n + 1)).flatMap((_, i) => rows.slice(i, i + n).reduce((texts, r) => texts.flatMap((t) => r.forms.map((f) => t + f)).slice(0, 8), [""]));
+/** A row with the edit made in it: at each place the old text is, and at all of them. */
+function madeIn(row, old, next) {
+  const out = []; if (!old) return out;
+  for (let i = row.indexOf(old); i >= 0; i = row.indexOf(old, i + 1)) out.push(row.slice(0, i) + next + row.slice(i + old.length));
+  if (out.length > 1) out.push(row.split(old).join(next));
+  return out;
+}
 /** The rows of an edit's diff against its old and new text. An edit may start or end in the middle of a line, and the diff shows whole lines. */
 function matchEdit(rows, edits, created) {
   const R = diffRows(rows, !created).filter((r) => created || r.sign !== " "); if (!R.length) return "maybe";
@@ -83,22 +101,29 @@ function matchEdit(rows, edits, created) {
     let da = only(a.l, b.l), db = only(b.l, a.l); if (!da.size && !db.size) { da = new Set(a.l.filter(Boolean)); db = new Set(b.l.filter(Boolean)); }      // moved lines, or only spaces changed
     return { "-": { ...a, differs: da }, "+": { ...b, differs: db }, swap: a.l.length === 1 && a.l[0] ? [a.l[0], b.l.join("")] : null };
   });
-  const removed = R.filter((r) => r.sign === "-").flatMap((r) => r.forms);
-  let sure = false;
+  const removed = R.filter((r) => r.sign === "-").flatMap((r) => r.forms), signed = (sign) => R.filter((r) => r.sign === sign);
+  for (const s of sides) {      // a one-line old or new text may be a part of its row: does a removed row, with the edit made, give the added one?
+    const a = s["-"].l, b = s["+"].l; if (a.length > 1 && b.length > 1) continue;
+    const added = new Set(runs(signed("+"), b.length));
+    s.fits = runs(signed("-"), a.length).some((f) => madeIn(f, a.join(""), b.join("")).some((x) => added.has(x)));
+  }
+  let sure = false, unproven = false;
   for (const r of R) {
-    let mine = false;
+    let mine = false, loose = false;
     for (const s of sides) {
       const { l, whole, differs } = s[created ? "+" : r.sign], last = l.length - 1;
       l.forEach((q, i) => {
         if (!q) return;
         const part = r.forms.some((f) => (i === 0 && last === 0 ? f.includes(q) : i === 0 ? f.endsWith(q) : i === last && !whole ? f.startsWith(q) : false));
+        if (part && last === 0 && !isLine(r, q) && !created && !s.fits) { loose = true; return; }      // the words are in the row, but the row is not this edit's
         if (isLine(r, q) || part) { mine = true; if (differs.has(q)) sure = true; }
       });
       if (r.sign === "+" && s.swap && removed.some((f) => f.includes(s.swap[0]) && r.forms.includes(f.split(s.swap[0]).join(s.swap[1])))) mine = sure = true;
     }
-    if (!mine) return "no";      // a changed line this edit does not have: another edit of the file
+    if (!mine && loose) unproven = true;
+    else if (!mine) return "no";      // a changed line this edit does not have: another edit of the file
   }
-  return sure ? "yes" : "maybe";
+  return sure && !unproven ? "yes" : "maybe";
 }
 function matchWrite(rows, content, created) {
   const all = diffRows(rows, !created), R = all.filter((r) => r.sign !== "-"), l = linesOf(content).map(squash).filter(Boolean);
@@ -116,7 +141,7 @@ function matchRequest(req, rows) {
   if (KIND.some(([re, ok]) => re.test(title) && !ok)) return "no";
   if (run) {
     const text = str(i.command) || str(i.code) || label;
-    return yes(linesShown(at, text)) || (squash(text) && squash(at.join("\n")).includes(squash(linesOf(text).find((x) => x.trim())).slice(0, 200)) ? "maybe" : "no");
+    return yes(linesShown(at, text) && commandOnly(at, text, i.description)) || (squash(text) && squash(at.join("\n")).includes(squash(linesOf(text).find((x) => x.trim())).slice(0, 200)) ? "maybe" : "no");
   }
   const file = str(i.file_path) || str(i.notebook_path);
   if (!mcp && file) {

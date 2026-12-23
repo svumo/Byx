@@ -256,16 +256,6 @@ export function withoutStaleNeeds(s, items) {
   return moved ? { ...s, status: ended ? "idle" : "running", needs: null } : s;
 }
 
-/** The newest tool call that has no result yet: what a permission dialog is most likely about. */
-export function pendingTool(items) {
-  for (let i = (items || []).length - 1; i >= 0; i--) {
-    const it = items[i];
-    if (it.type !== "message" || it.role !== "assistant" || it.sidechain) continue;
-    for (let j = it.blocks.length - 1; j >= 0; j--) { const b = it.blocks[j]; if (b.type === "tool_use" && b.status === "running") return b; }
-  }
-  return null;
-}
-
 /** The call the live line talks about: the newest one of this turn with no result yet, or a script that still runs. A waiting call (Poll) counts only when nothing else runs. A call an earlier turn left without a result is not running. */
 export function runningStep(items) {
   let idle = null;
@@ -278,15 +268,6 @@ export function runningStep(items) {
     for (let j = it.blocks.length - 1; j >= 0; j--) { const b = it.blocks[j]; if (b.type !== "tool_use" || !isRunning(b)) continue; if (!isIdleCall(b)) return b; idle = idle || b; }
   }
   return idle;
-}
-
-/** Short mono preview of a tool call's input (never the whole thing). */
-export function inputPreview(block) {
-  if (!block) return "";
-  const i = block.input || {};
-  const first = i.command || i.file_path || i.path || i.pattern || i.url || i.query || i.description || i.preview || "";
-  const s = String(first || block.label || "");
-  return s.length > 600 ? s.slice(0, 600) + "…" : s;
 }
 
 // ---- the permission dialog (needs)

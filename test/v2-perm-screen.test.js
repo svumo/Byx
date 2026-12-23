@@ -67,6 +67,24 @@ function bridge({ rows, held = null, type = "permission_prompt", cli }) {
 }
 const REQ = { rid: "aaaaaa", at: 5, tool: "Bash", input: { command: "touch probe-file.txt" }, label: "touch probe-file.txt", preview: "", canAlways: true };
 
+test("a menu that is not a permission raises no card; the prompts that are one still do", () => {
+  const menu = (title, q, yes = "Yes", no = "No") => ["─".repeat(60), " " + title, "", " " + q, " ❯ 1. " + yes, "   2. " + no, "", " Enter to confirm · Esc to cancel"];
+  const none = [menu("Switch model?", "This conversation is cached for the current model.", "Yes, switch to Sonnet 5.5", "No, go back"), menu("Switch model?", "The full history gets re-read. Continue?"), menu("Clear history", "Are you sure?"), menu("Settings", "Turn on notifications?")];
+  for (const rows of none) { const b = bridge({ rows, type: null }); assert.equal(b.read(), null, rows[1] + rows[3]); assert.equal(b.term.needsInput, null); }
+  for (const rows of [FOUR, NARROW, FIVE, screen("permission-webfetch-nofooter"), screen("permission-skill-120"), screen("permission-edit-far-45")]) assert.equal(bridge({ rows, type: null }).read().kind, "permission");
+  const wrapped = screen("permission-edit-far-45").flatMap((l) => (/^ Do you want/.test(l) ? [" Do you want to make this edit to", " a-much-longer-name-than-that.txt?"] : [l])); assert.equal(bridge({ rows: wrapped, type: null }).read().kind, "permission", "a wrapped question");
+  const b = bridge({ rows: FOUR, type: null }); assert.equal(b.read().kind, "permission"); b.read(none[0]); assert.equal(b.read(none[0]), null, "nor does it take over a card the screen raised");
+});
+test("answers mixed with other screen text are not offered: a held request keeps the hook's own, and the next clean read brings the terminal's", () => {
+  const swap = (re, f) => FOUR.flatMap((l) => (re.test(l) ? f(l) : [l])), dots = "╌".repeat(80);
+  const bad = { rule: swap(/2\. Yes/, (l) => [l + "   " + dots]), between: swap(/3\. Yes/, (l) => [dots, l]), twoOnARow: swap(/2\. Yes/, (l) => [l + "   3. Yes, and more"]), again: swap(/3\. Yes/, (l) => ["   2. Yes, and older text", l]) };
+  for (const [name, rows] of Object.entries(bad)) {
+    const b = bridge({ rows, held: REQ }), n = b.read();
+    assert.deepEqual(n.options.map((o) => o.label), PERM.optionsOf(REQ).map((o) => o.label), name); assert.equal(n.sig, undefined, name);
+    assert.equal(b.read(FOUR).options.length, 4, name + ": read again");
+    const open = bridge({ rows }).read(); assert.deepEqual([open.options, open.terminalOnly], [[], true], name + ": with nothing held there is only the terminal");
+  }
+});
 test("a held request carries the dialog's own answers, at any width, and keeps the tool's input", () => {
   for (const rows of [FOUR, NARROW]) {
     const n = bridge({ rows, held: REQ }).read();

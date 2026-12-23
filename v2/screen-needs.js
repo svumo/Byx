@@ -30,6 +30,7 @@ const SCREEN_KINDS = new Set(["question", "review", "plan"]);
 // Permission menus are read off the screen too, for every tool: the dialog is the source of truth for the answers. Codex has no other sign of one. Claude Code and Copilot
 // keep an input box under their own text and take it away for a dialog, so a numbered list in the text is never taken for a menu (v2/dialog.js livePermission).
 const PERMISSION_WAIT = /permission|approv/i;
+const PERMISSION_ASK = /^(?:do you want to|would you like to)\b/i;
 const TERMINAL_ONLY = "This menu can't be shown here. Answer it in the terminal.";
 const sleepReal = (ms) => new Promise((r) => setTimeout(r, ms));
 const str = (v, n) => (typeof v === "string" ? v : "").replace(/\s+/g, " ").trim().slice(0, n);
@@ -241,13 +242,14 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
   const page = (t) => { const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null; return rows ? DIALOG.parseScreen(rows) : null; };
 
   // Is this parsed menu a permission prompt to show? A hook or a notification that says one is up settles it; without that (a restart, a held request handed
-  // back) it has to look like one: a plain "Yes" first and a "No".
+  // back) it has to look like one: a tool's question ("Do you want to ...?"), a plain "Yes" first and a "No". "Switch model?" and the like are not one.
   function isPermission(w, t, d, rows) {
     if (w.cli === "codex") return true;
     if (t.waitingReady || !DIALOG.livePermission(rows, d)) return false;
     const q = startupPrompt(rows, { quietMs: 0, started: false, cli: w.cli }); if (q && q.id === "trust") return false;      // the trust question's words left on the screen are not a permission
-    if (t.needsInput && PERMISSION_WAIT.test(String(t.needsInput.type))) return true;
-    return /^yes\b/i.test(d.options[0].label) && d.options.some((o) => /^no\b/i.test(o.label));
+    if (t.needsInput && PERMISSION_WAIT.test(String(t.needsInput.type)) && !/^screen_/.test(String(t.needsInput.type))) return true;      // (a flag this file set proves nothing)
+    const asks = DIALOG.promptRows(rows).map((r) => r.replace(/^[\s│┃|]+/, "")).filter(Boolean).slice(-4).some((r) => PERMISSION_ASK.test(r));      // (the question may wrap)
+    return (asks || PERMISSION_ASK.test(d.question)) && (d.garbled || /^yes$/i.test(d.options[0].label)) && d.options.some((o) => /^no\b/i.test(o.label));
   }
   // What a press is checked against: the same request (or, with none held, the same words above the answers) and the same answers.
   const sigOf = (held, d, rows) => crypto.createHash("sha1").update(JSON.stringify([held ? held.rid : DIALOG.promptText(rows), d.options.map((o) => DIALOG.squash(o.label))])).digest("hex").slice(0, 16);
@@ -258,7 +260,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null;
     if (!rows) return null;
     const d = DIALOG.parseScreen(rows);
-    if (!d || d.kind !== "permission" || (held ? !DIALOG.livePermission(rows, d) || !aboutRequest(held, rows) : !isPermission(w, t, d, rows))) return null;
+    if (!d || d.kind !== "permission" || (held && d.garbled) || (held ? !DIALOG.livePermission(rows, d) || !aboutRequest(held, rows) : !isPermission(w, t, d, rows))) return null;
     return { options: optionsOn(d), sig: sigOf(held, d, rows), question: d.question, unsafe: !!d.unsafe };
   }
   const sigOfScreen = (t) => { const rows = terms.screenLines(t.id), d = rows && DIALOG.parseScreen(rows); return d ? sigOf(null, d, rows) : ""; };
@@ -419,8 +421,8 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
             ...(about ? { tool: was.tool, ...(was.input ? { input: was.input } : {}), ...(was.inputCut ? { inputCut: true } : {}), ...(was.cwd ? { cwd: was.cwd } : {}) } : {}) };
         }
       } else if (d && d.kind === "plan") {
-        const options = d.options.map((o) => ({ n: o.n, label: o.label, choice: classify(o.label) }));
-        const out = { ...base, kind: d.kind, question: d.question, options, choices: choicesOf(options) };
+        const options = d.garbled ? [] : d.options.map((o) => ({ n: o.n, label: o.label, choice: classify(o.label) }));
+        const out = { ...base, kind: d.kind, question: d.question, options, choices: choicesOf(options), ...(d.garbled ? { terminalOnly: true, note: TERMINAL_ONLY } : {}) };
         if (d.kind === "plan") { const plan = planOf(w, t, d); if (plan) { out.plan = plan; out.planTitle = planTitleOf(plan) || undefined; } }
         return out;
       }

@@ -206,7 +206,7 @@ test("no screen emulator: the card offers no answers and points at the terminal,
   assert.deepEqual(needs().options.map((o) => o.label), ["Yes", "No", "Answer in the terminal instead"]);
   await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1, label: "Yes" }, "v2_term_ack"); assert.deepEqual(r.calls.perm, [["t1", { via: "allow" }]]);
 });
-test("answer: the bridge presses the digit the open dialog assigns to the choice", async () => {
+test("answer: the bridge moves to the answer the open dialog has for the choice with the arrow keys, then presses Enter", async () => {
   const three = menu(["─".repeat(40), " Do you want to create probe.txt?", " ❯ 1. Yes", "   2. Yes, and switch to accept edits", "   3. No", "", " Esc to cancel"]);
   let rows = three.rows; const r = wire(rig({ screen: () => rows(), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200, listSettleMs: 0 } }), three); r.t1.status = "busy";
   const keys = () => r.calls.write.map((w) => w[1]);

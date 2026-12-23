@@ -12,6 +12,7 @@
 const RULE = /^\s*[─━═╌╍┄┈\-]{6,}\s*$/;
 const OPT = /^(\s*)(?:[❯›>]\s*)?([1-9])\.\s+(\S.*?)\s*$/;
 const CURSOR = /^\s*[❯›>]\s/;
+const RULE_IN = /[─━═╌╍┄┈]{6,}/, TWO_ANSWERS = /[1-9]\.\s+\S.*?\s{2,}(?:[❯›>]\s*)?[1-9]\.\s+\S/;
 const FOOTER = /(Enter to (?:select|confirm)|Esc to cancel)/i;
 const TABBAR = /^\s*(?:←\s+)?[☐☒]\s+\S/;
 const BOX = /^\[([ ✔xX✓])\]\s+(.*)$/;
@@ -93,13 +94,16 @@ function menuDialog(L, footer) {
   let start = -1;
   for (let i = footer - 1; i >= 0; i--) { const m = OPT.exec(L[i]); if (m && m[2] === "1") { start = i; break; } }
   if (start < 0) return null;
-  const options = []; let cursor = null;
+  const options = [], column = L[start].search(/\d\./); let cursor = null, garbled = false, ruled = false;      // garbled: other screen text is mixed into the answers, so they are not a clean read
   for (let i = start; i < footer; i++) {
     const line = L[i]; if (!line.trim()) continue;
     if (options.length && MENU_END.test(line)) break;
     const m = OPT.exec(line);
+    if (RULE.test(line)) { ruled = true; continue; }
+    if (m && (ruled || TWO_ANSWERS.test(line) || (+m[2] !== options.length + 1 && line.search(/\d\./) === column))) garbled = true;      // a rule between two answers, two on one row, or a number out of turn
+    if (RULE_IN.test(line)) garbled = true;
     if (m && +m[2] === options.length + 1) { options.push({ n: options.length + 1, label: clean(m[3]), description: "" }); if (CURSOR.test(line)) cursor = options.length; }
-    else if (options.length && !RULE.test(line)) options[options.length - 1].label = clean(options[options.length - 1].label + " " + line);
+    else if (options.length) options[options.length - 1].label = clean(options[options.length - 1].label + " " + line);
   }
   let question = "", q = -1; for (let i = start - 1; i >= 0; i--) { const l = L[i].replace(/[│┃|]/g, "").trim(); if (l && !RULE.test(l) && !MORE.test(l)) { question = l.slice(0, 300); q = i; break; } }
   // OpenAI Codex asks "Would you like to run the following command?" and then shows the command (and a reason) between the question and the options: keep all of it, question first.
@@ -111,9 +115,9 @@ function menuDialog(L, footer) {
   }
   if (options.length < 2) return null;
   // A menu that buttons cannot stand for: ten or more answers (only 1-9 are keys; the rest were read as more text of the ninth) or rows with tick boxes.
-  const unsafe = options.length > 9 || options.some((o) => BOX.test(o.label) || /^type something/i.test(o.label)) || L.slice(start, footer).some((l) => /^\s*(?:[❯›>]\s*)?\d{2}\.\s/.test(l));
+  const unsafe = garbled || options.length > 9 || options.some((o) => BOX.test(o.label) || /^type something/i.test(o.label)) || L.slice(start, footer).some((l) => /^\s*(?:[❯›>]\s*)?\d{2}\.\s/.test(l));
   const plan = PLAN_TEXT.test(question + " " + options.map((o) => o.label).join(" ")) || planTitleAbove(L, start);
-  return { kind: plan ? "plan" : "permission", question, options, cursor, ...(unsafe ? { unsafe: true } : {}) };
+  return { kind: plan ? "plan" : "permission", question, options, cursor, ...(unsafe ? { unsafe: true } : {}), ...(garbled ? { garbled: true } : {}) };
 }
 
 /**

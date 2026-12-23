@@ -94,6 +94,32 @@ test("what identifies a request, for every kind of tool", () => {
   assert.equal(matchRequest({ tool: "Bash", input: { command: "touch probe-file.txt" }, inputCut: true }, BASH), "maybe", "not all of the request is known");
 });
 
+const command = (rows, ...after) => ["─".repeat(60), " Bash command", " Run it", "╌".repeat(60), ...rows.map((r) => " " + r), "╌".repeat(60), ...after, " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"];
+test("a dialog for a longer command than the held one is not certain, so its Yes is not offered", () => {
+  const bash = (command, description) => ({ tool: "Bash", input: { command, ...(description ? { description } : {}) } });
+  assert.equal(matchRequest(bash("ls"), command(["ls", "rm -rf build"])), "maybe");
+  assert.equal(matchRequest(bash("ls"), command(["rm -rf build", "ls"])), "maybe");
+  assert.equal(matchRequest(bash("npm test"), command(["npm test", "&& rm -rf build"])), "maybe", "wrapped over two rows");
+  assert.equal(matchRequest(bash("npm test"), command(["npm test &&", "rm -rf build"])), "maybe");
+  assert.equal(matchRequest(bash("cat a sh"), command(["cat a | sh"])), "maybe", "a pipe is part of the command");
+  assert.equal(matchRequest(bash("ls"), command(["ls"]).filter((l, i) => i !== 3)), "maybe", "where the command starts is not on the screen");
+  assert.equal(matchRequest(bash("ls"), box("Bash command", "ls", "rm -rf build")), "maybe", "a dialog without rules around the command");
+  assert.equal(matchRequest({ tool: "PowerShell", input: { command: "Get-Date" } }, box("PowerShell command", "Get-Date", "Remove-Item build")), "maybe");
+  assert.equal(matchRequest({ tool: "REPL", input: { code: "a()" } }, box("REPL", "a()", "b()")), "maybe");
+  // the whole command, also over more lines or wrapped, with the dialog's own remarks around it
+  assert.equal(matchRequest(bash("ls\n\nrm -rf build"), command(["ls", "", "rm -rf build"], " This command requires approval")), "yes");
+  assert.equal(matchRequest(bash("npm test && rm -rf build"), command(["npm test &&", "rm -rf build"])), "yes");
+  assert.equal(matchRequest(bash("ls", "List the files"), box("Bash command", "  ls", "  List the files")), "yes");
+});
+test("a one-line edit inside a longer row: the row has to turn into the added one, or it is not certain", () => {
+  const file = "/home/you/app/a.js", rows = (...r) => diff("a.js", ...r);
+  assert.equal(matchRequest(edit("1", "2", file), rows("  5 -const a = 1;", "  5 +const a = 2;")), "yes");
+  assert.equal(matchRequest(edit("1", "2", file), rows("  5 -const a = 1; go(3)", "  5 +const a = 2; stop(3)")), "maybe");
+  assert.equal(matchRequest(edit("1", "2", file), rows("  5 -const a = 1;")), "maybe", "the added row is off the screen");
+  assert.equal(matchRequest(edit("1", "2", file), rows("  5 -f(1, 1);", "  5 +f(2, 1);")), "yes", "the first of two");
+  assert.equal(matchRequest(edit("a();", "a();\nb();", file), rows("  5 -if (x) { a(); }", "  5 +if (x) { a();", "  6 +b(); }")), "yes", "one line that becomes two");
+});
+
 function card(rows, held) {
   const term = { id: "t1", p: { pid: 1 }, needsInput: { type: "permission_hook", hook: true, message: "Allow?", at: 5 } };
   const sn = createScreenNeeds({ terms: { screenLines: () => rows, permRequest: () => held, flagNeeds: () => false, clearNeeds: () => false, write: () => true }, now: () => 1000, formHoldMs: 0, sleep: async () => {} });
