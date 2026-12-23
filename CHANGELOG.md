@@ -22,6 +22,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - A permission card in the chat no longer disappears after switching to the Terminal tab, resizing or reloading while the terminal is still asking.
 - Answering from the chat works wherever the terminal's highlight is and never types into the terminal's text fields (it could corrupt a "don't ask again" rule). An answer that cannot be confirmed says so instead of showing as answered.
 - A note sent with Deny reaches Claude as your own message.
+- Answering one permission prompt no longer dismisses the next one when it comes up straight away.
+- Without the `@xterm/headless` package, a prompt that can only be answered on the screen points to the Terminal tab instead of showing buttons that cannot work.
 - A chat stopped with Esc in the Terminal tab no longer stays on "Thinking..." with queued messages held.
 - A message typed while the one before it was still being sent could vanish from the box. Only what was sent leaves the box now, and a second message waits in the queue.
 - Queued messages: when a message waits because the terminal still has an open question that the chat shows no card for, the queue says "Sent once the open question is answered. Check the Terminal tab." instead of "Sent when Claude finishes".

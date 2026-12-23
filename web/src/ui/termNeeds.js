@@ -132,7 +132,7 @@ export function createTermNeeds(v, { needsHost, composer }) {
     const onTerminal = async () => {
       if (!pv.held || pv.screen || pv.link == null) return v.setTab("term");      // the dialog is on the terminal already
       stalls.delete(at); answering.set(at, "link"); redraw();      // held by the hook: hand the question back first, so the terminal shows it
-      const r = await v.call(answerMessage(id, pv.link));
+      const r = await v.call(answerMessage(id, pv.link, "", { label: (s.needs.options.find((o) => o.n === pv.link) || {}).label }));
       answering.delete(at);
       if (!r) failed(v.lastErr() || "the answer was not sent"); else if (v.id() === id) v.setTab("term");
     };

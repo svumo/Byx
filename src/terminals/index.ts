@@ -109,9 +109,10 @@ export interface TerminalsOpts {
   memSampleMs?: number;
 }
 
-/** The log line when tmux was asked for (BYX_TMUX=1 or the server profile) and is not used: terminals run directly, and what to install. */
 // What a terminal view sends by itself (focus in and out, device and cursor reports, colour answers, mouse moves): not the person answering anything.
 const AUTO_REPLY = /^(?:\x1b\[[IO]|\x1b\[[?>]?[\d;]*[Rcn]|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/;
+
+/** The log line when tmux was asked for (BYX_TMUX=1 or the server profile) and is not used: terminals run directly, and what to install. */
 export function fallbackText(why: string, bin: string | null, platform: string): string {
   const install = bin ? "" : platform === "darwin" ? " (brew install tmux, or MacPorts: sudo port install tmux)" : platform === "linux" ? " (sudo apt install tmux)" : "";
   return "terminals: tmux backend off: " + why + install + "; terminals run directly with node-pty and stop when Byx stops or restarts";

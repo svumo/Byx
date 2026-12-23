@@ -104,8 +104,8 @@ test("a press is checked against the screen first: same prompt and same words, o
   const b = bridge({ rows: FOUR, held: REQ }), n = b.read(), o = await ops(b);
   await assert.rejects(o.press({ n: 2, label: "Yes, something else", sig: n.sig }), /changed/);
   await assert.rejects(o.press({ n: 2, label: n.options[1].label, sig: "old" }), /changed/);
-  await assert.rejects(o.press({ n: 3 }), /changed/, "an older page, without the words: its number must not mean the hook's own list");
   b.state.rows = FIVE; await assert.rejects(o.press({ n: 1, label: "Yes", sig: n.sig }), /changed/);
+  await assert.rejects(o.press({ n: 3 }), /changed/, "an older page, without the words: refused, the screen has another list than the one it shows (what it may press: v2-perm-press.test.js)");
   assert.deepEqual(o.keys, []); assert.deepEqual(o.answered, []);
   b.state.rows = NARROW; await o.press({ n: 1, label: "Yes", sig: n.sig });
   assert.deepEqual(o.keys, ["\r"], "the highlight is on it already: Enter, never a digit"); assert.deepEqual(o.answered, [{ via: "defer" }], "the hook is released");

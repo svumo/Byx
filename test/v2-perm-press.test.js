@@ -37,9 +37,9 @@ function fakeClaude({ at = 1, held = null, stuck = false, deaf = false, type = "
   };
   let clock = 1000;
   const sn = createScreenNeeds({ terms, now: () => (clock += 10), formHoldMs: 0, sleep: async () => {} });
-  const w = { id: "t1", scr: sn.newState(), norm: null };
+  const w = { id: "t1", scr: sn.newState(), norm: null }, wait = (ms) => { clock += ms; };
   const needs = () => { sn.scan(w, term); sn.scan(w, term); return sn.needsOf(w, term); };
-  return { s, term, terms, sn, w, needs };
+  return { s, term, terms, sn, w, needs, wait };
 }
 async function ops(b) {
   const { createOps } = await import("../src/terminals/bridge/ops.ts");
@@ -61,6 +61,55 @@ for (const from of [1, 2, 3, 4]) for (const n of [1, 2, 3, 4]) for (const held o
     assert.deepEqual(b.s.hook, held ? [{ via: "defer" }] : []);
   });
 }
+
+// A page from before protocol level 12 sends the number alone. It means the list that page was last sent, and only once that list has been up for a while.
+const SETTLED = 3000;
+for (const n of [1, 2, 3, 4]) for (const held of [REQ, null]) {
+  test("an older page's bare number " + n + (held ? " (held request)" : " (screen only)") + ": that answer of the dialog it shows", async () => {
+    const b = fakeClaude({ at: 2, held }), send = await ops(b);
+    b.needs(); b.wait(SETTLED); b.needs();
+    await send({ n });
+    assert.equal(b.s.answered, n); assert.equal(b.s.typed, "");
+    assert.deepEqual(b.s.hook, held ? [{ via: "defer" }] : []);
+  });
+}
+test("an older page's bare number is refused while the list has only just changed, and when the screen has another list than the page", async () => {
+  const b = fakeClaude({ held: REQ }), send = await ops(b), dialog = b.s.after;
+  b.s.after = [""]; assert.equal(b.needs().options[2].label, "No"); b.wait(SETTLED);      // the hook's own list: 3 is No
+  b.s.after = dialog;                                                                        // the dialog is up, the page has not been told
+  for (const n of [1, 2, 3, 4]) await assert.rejects(send({ n }), /changed/);
+  b.needs();                                                                                 // told just now: the press may still be for the old list
+  for (const n of [1, 2, 3, 4]) await assert.rejects(send({ n }), /changed/);
+  assert.deepEqual(b.s.keys, []); assert.deepEqual(b.s.hook, []);
+  b.wait(SETTLED); await send({ n: 4 }); assert.equal(b.s.answered, 4);
+});
+test("an older page's bare number is refused when another request took the place of the one it shows", async () => {
+  const b = fakeClaude({ held: REQ }), send = await ops(b);
+  b.needs(); b.wait(SETTLED); b.s.held = { ...REQ, rid: "bbbbbb" };
+  await assert.rejects(send({ n: 1 }), /changed/);
+  b.needs(); await assert.rejects(send({ n: 1 }), /changed/);
+  assert.deepEqual(b.s.keys, []); assert.deepEqual(b.s.hook, []);
+});
+test("an older page's bare number for the hook's own list goes through the hook", async () => {
+  const b = fakeClaude({ held: REQ }), send = await ops(b);
+  b.s.after = [""]; b.needs(); b.wait(SETTLED); await send({ n: 3 });
+  assert.deepEqual(b.s.hook, [{ via: "deny" }]); assert.deepEqual(b.s.keys, []);
+});
+test("an older page's bare number for the first list of a prompt needs no wait: there was no other list it could mean", async () => {
+  const b = fakeClaude({ held: REQ }), send = await ops(b);
+  b.needs(); await send({ n: 4 }); assert.equal(b.s.answered, 4);
+});
+test("an older page's number that is not in its list is refused", async () => {
+  const b = fakeClaude({ held: REQ }), send = await ops(b);
+  b.needs(); b.wait(SETTLED); await assert.rejects(send({ n: 9 }), /not offered/); assert.deepEqual(b.s.keys, []);
+});
+test("two requests in a row: answering the first releases neither the second's hook nor its flag", async () => {
+  const b = fakeClaude({ held: REQ }), needs = b.needs(), send = await ops(b), write = b.terms.write, next = { ...REQ, rid: "bbbbbb", at: 9 };
+  b.terms.write = (id, k) => { const r = write(id, k); if (k === "\r") { b.s.held = next; b.term.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash?", at: 9 }; } return r; };
+  await send(press(1, needs));
+  assert.equal(b.s.answered, 1); assert.deepEqual(b.s.hook, [], "the second request is still held");
+  assert.equal(b.s.held, next); assert.equal(b.term.needsInput && b.term.needsInput.at, 9, "and still asks");
+});
 
 test("a highlight that does not move: nothing more is sent, the card says so and stays unanswered", async () => {
   const b = fakeClaude({ at: 2, held: REQ, stuck: true }), needs = b.needs(), send = await ops(b);

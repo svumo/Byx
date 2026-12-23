@@ -8,6 +8,7 @@
 //   sn.scan(w, t)           look at the screen: two reads in a row confirm a dialog, two misses end it; keeps terminals.js's needs flag equal to what the screen shows
 //   sn.needsOf(w, t)        the `needs` object for a terminal that needs the person (null when it does not)
 //   sn.page(t)              the dialog on the screen right now (v2/dialog.js shape) or null
+//   sn.listShown(w, t)     the answers a page without signatures shows, for its bare number (null: not certain)
 //   sn.dialogOf(w, t)       { options:[{ n, label, choice }] } for a plain numbered answer, or null
 //   sn.questionsOf(w)       the questions of a pending AskUserQuestion, from the transcript
 //   sn.ioFor(t)             rows / write / sleep for v2/form-answer.js (keys go in as a person's would, keeping the needs flag)
@@ -35,7 +36,8 @@ const sameText = (a, b) => { a = str(a, 400).toLowerCase(); b = str(b, 400).toLo
 const optOut = (o) => ({ n: o.n, label: o.label, description: o.description || "", choice: classify(o.label), checked: o.checked == null ? undefined : o.checked, other: o.other || undefined, chat: o.chat || undefined });
 const formQuestion = (d) => ({ question: str(d.question, 400), header: str(d.header || (d.tabs[0] && d.tabs[0].label), 40), multiSelect: !!d.multi,
   options: d.options.filter((o) => !o.other && !o.chat).map((o) => ({ label: str(o.label, 120), description: str(o.description, 300) })) });
-const newState = () => ({ d: null, at: 0, sig: "", cand: "", seen: 0, miss: 0, hold: 0, busy: false, last: null, has: false, form: null, tried: false, st: null, stCand: "", stSeen: 0, stMiss: 0, stAt: 0, auto: 0, stall: null, stallSeen: false });
+const newState = () => ({ d: null, at: 0, sig: "", cand: "", seen: 0, miss: 0, hold: 0, busy: false, last: null, has: false, form: null, tried: false, st: null, stCand: "", stSeen: 0, stMiss: 0, stAt: 0, auto: 0, stall: null, stallSeen: false, told: "", toldOld: -Infinity });
+const LIST_SETTLE_MS = 2000;      // for this long after a list of answers was replaced, a press may still have been meant for the old one
 const AUTO_MS = 60000;      // a page answered from the chat arms the review page for this long
 
 // The newest AskUserQuestion / ExitPlanMode call that has no result yet, from the transcript: clean question text, option descriptions and all the questions at once
@@ -359,8 +361,19 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     const evidence = { head: d && d.planHead, code: repl ? openingOfCode(repl.input && repl.input.code) : null, file: d && d.planFile };      // what the screen and the cut call say about which plan this is
     return planFile(w, configDirOf(t), w.scr.planCache || (w.scr.planCache = {}), now(), evidence);
   }
+  // The list of answers a page was last told (told), and when the one before it went (toldOld). A page from before protocol level 12 answers with the number alone, so this is what its number means.
+  const heldOf = (t) => (typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null);
+  const listKey = (t, n) => (!n || n.kind !== "permission" ? "" : n.sig || JSON.stringify([(heldOf(t) || {}).rid || "", n.options.map((o) => [o.n, o.label])]));
+  /** For a bare number: { options, sig? } the page shows, null when that is not certain (the screen has another list by now, or this one replaced another so
+   *  recently that the press may have been meant for that), undefined when no permission prompt is involved. */
+  function listShown(w, t) {
+    const n = needsFrom(w, t), key = listKey(t, n), s = w.scr;
+    if (!key && !s.told) return undefined;
+    return key === s.told && now() - s.toldOld >= (formOpts.listSettleMs != null ? formOpts.listSettleMs : LIST_SETTLE_MS) ? { options: n.options, sig: n.sig } : null;
+  }
   function needsOf(w, t) {
-    const n = needsFrom(w, t);
+    const n = needsFrom(w, t), key = listKey(t, n), s = w.scr;
+    if (key !== s.told) { if (s.told) s.toldOld = now(); s.told = key; }
     if (n && w.scr.stall) n.stalled = w.scr.stall.msg;
     return n;
   }
@@ -404,20 +417,20 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
       }
       return { ...base, kind: hookKind, question: "", options: [], choices: [] };      // the hook fired, the screen does not show it (yet)
     }
-    const key = (t.outTotal || 0) + ":" + t.needsInput.at;              // no emulator: the old read of the raw bytes
+    const key = (t.outTotal || 0) + ":" + t.needsInput.at;              // no emulator: the raw bytes still give the question, but a press cannot be checked, so no answers are offered
     if (w.needsKey !== key) { w.needsKey = key; w.dialog = parseDialog(String(t.buf || "").slice(-8000)); }
     const d = w.dialog;
-    return { ...base, kind: hookKind, question: d ? d.question : "", options: d ? d.options : [], choices: d ? d.choices : [] };
+    return { ...base, kind: hookKind, question: d ? d.question : "", options: [], choices: [], terminalOnly: true, note: TERMINAL_ONLY };
   }
 
   // The numbered menu a plain answer ("allow_once", "option 2" ...) is pressed against, or null when the question is not on the screen.
   function dialogOf(w, t) {
     if (w.scr.has) { const rows = terms.screenLines(t.id), sd = DIALOG.parseScreen(rows); return sd && !sd.unsafe && (sd.kind !== "permission" || isPermission(w, t, sd, rows)) ? { options: sd.options.map((o) => ({ n: o.n, label: o.label, choice: classify(o.label) })) } : null; }
-    return parseDialog(String(t.buf || "").slice(-8000));
+    return null;      // no emulator: nothing can be pressed safely
   }
 
   // A screen-found dialog is over once it is answered: forget it, and do not look again for a moment (the old frame is still on the screen for a little)
-  const answered = (w, t) => { const s = w.scr; s.d = null; s.sig = ""; s.form = null; s.tried = false; s.auto = 0; s.stall = null; s.stallSeen = false; s.hold = now() + formHoldMs; terms.clearNeeds(t.id, { screenOnly: true }); };
+  const answered = (w, t) => { const s = w.scr; s.d = null; s.sig = ""; s.form = null; s.tried = false; s.auto = 0; s.stall = null; s.stallSeen = false; if (s.told) s.toldOld = now(); s.told = ""; s.hold = now() + formHoldMs; terms.clearNeeds(t.id, { screenOnly: true }); };
 
   // Typing an answer into the form did not get through (the screen did not follow, the review page was refused ...). The need stays, now carrying the reason, so the chat shows
   // an error and the way out (the Terminal tab) instead of a card that waits for ever. It ends when the person or Claude moves on (terminals.js clears the flag on a key or a hook).
@@ -436,7 +449,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
       .finally(() => { s.busy = false; s.cand = ""; s.seen = 0; try { onChange(w); } catch { /* nothing to tell */ } });
   }
 
-  return { newState, scan, needsOf, page, prompt, press, inputReady, sigOfScreen, dialogOf, questionsOf, ioFor, answered, arm, stalled };
+  return { newState, scan, needsOf, page, prompt, listShown, press, inputReady, sigOfScreen, dialogOf, questionsOf, ioFor, answered, arm, stalled };
 }
 
 module.exports = { createScreenNeeds, planOfCode, planIO, openingOfCode, openingOf, sameOpening };

@@ -299,6 +299,12 @@ test("needs flag verbs: flagNeeds only sets an empty flag, clearNeeds({screenOnl
   assert.equal(S.m.flagNeeds("t99", { type: "x" }), false); assert.equal(S.m.clearNeeds("t99"), false);
   S.m.stop();
 });
+test("what a terminal view sends by itself (focus, cursor and device reports, colours, mouse moves) is not an answer: the flag stays; a person's key clears it", () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd }), flag = { type: "permission_prompt", message: "m", at: 3 };
+  for (const s of ["\x1b[I", "\x1b[O", "\x1b[12;40R", "\x1b[?1;2c", "\x1b[0n", "\x1b[<35;10;5M", "\x1b]11;rgb:0000/0000/0000\x07"]) { t.needsInput = flag; S.m.write(t.id, s); assert.equal(t.needsInput, flag, JSON.stringify(s)); }
+  for (const s of ["1", "\r", "\x1b", "\x1b[A", "\x1b[I1"]) { t.needsInput = flag; S.m.write(t.id, s); assert.equal(t.needsInput, null, JSON.stringify(s)); }
+  S.m.stop();
+});
 test("write({ person }) stamps lastInputAt; a bridge write does not", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd });
   S.m.write(t.id, "a"); assert.ok(!t.lastInputAt); const before = Date.now(); S.m.write(t.id, "b", { person: true }); assert.ok(t.lastInputAt >= before);

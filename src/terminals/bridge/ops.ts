@@ -146,16 +146,23 @@ export function createOps(d: OpsDeps) {
     const note = typeof m.note === "string" ? m.note.slice(0, 2000) : "";
     const changed = () => { setImmediate(() => update(w)); return bad("the question on the screen changed; look again", "no_prompt"); };
     const done = async (n: number, denied: boolean) => {
-      sn.answered(w, t); terms.clearNeeds(t.id);
+      const next = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
+      sn.answered(w, t); if (!next || (held && next.rid === held.rid)) terms.clearNeeds(t.id);      // another request is held by now: the flag is that one's
       const sent = denied && note.trim() ? await noteAfter(t, w, note) : {};
       setImmediate(() => update(w)); return { op: "answer", n, ...sent };
     };
     // An answer read off the screen (the card carries its signature) is checked first: the same prompt and the same words, else nothing is sent and the card is drawn again.
-    const signed = choice === "option" && typeof m.sig === "string";
+    // A page from before that sends the number alone: it is looked up in the list that page shows and then checked like any other, or refused when that list is not certain.
+    let label = m.label, seenSig = m.sig;
+    if (choice === "option" && label === undefined && seenSig === undefined) {
+      const list = sn.listShown(w, t); if (list === null) throw changed();
+      if (list) { const o = (list.options as Any[]).find((x) => x.n === (m.n | 0)); if (!o) throw bad("that option is not offered", "not_offered"); label = o.label; seenSig = list.sig; }
+    }
+    const signed = choice === "option" && typeof seenSig === "string";
     if (held && !signed) {                                              // held by the PermissionRequest hook, its dialog not read yet: the answer goes back through the hook
       const opts = PERM.optionsOf(held) as Any[], opt = choice === "option" ? opts.find((o) => o.n === (m.n | 0)) : opts.find((o) => o.choice === choice);
-      // A number alone could be meant for the dialog's list (an older page, without the signature): the words must be the hook's own list's too
-      if (choice === "option" && m.label !== (opt && opt.label) && sn.prompt(w, t, held)) throw changed();
+      // The number could be meant for the dialog's list: the words must be the hook's own list's too
+      if (choice === "option" && label !== (opt && opt.label) && sn.prompt(w, t, held)) throw changed();
       if (!opt) throw bad(choice === "option" ? "that option is not offered" : "this prompt does not offer " + choice, "not_offered");
       if (!terms.answerPermission(t.id, { via: opt.via })) throw bad("that prompt is no longer waiting", "no_prompt");
       return done(opt.n, opt.via === "deny");
@@ -163,9 +170,9 @@ export function createOps(d: OpsDeps) {
     const p = sn.prompt(w, t, held);
     let opt: Any = null, sig = "";
     if (signed) {
-      opt = p && p.sig === m.sig ? (p.options as Any[]).find((o) => o.n === (m.n | 0) && RAW_SAME(o.label, m.label)) : null;
+      opt = p && p.sig === seenSig ? (p.options as Any[]).find((o) => o.n === (m.n | 0) && RAW_SAME(o.label, label)) : null;
       if (!opt) throw changed();
-      sig = m.sig;
+      sig = seenSig;
     } else {
       const dialog = sn.dialogOf(w, t), page = sn.page(t);
       if (!dialog || !page) throw bad("the question is not on the screen (answer it in the terminal)", "no_prompt");
@@ -177,7 +184,8 @@ export function createOps(d: OpsDeps) {
     // Copilot: on a "No, and tell Copilot..." row Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
     if (w.cop && opt.choice === "deny") terms.write(t.id, "\x1b", { keepNeeds: true });
     else await pressOn(t, w, held, opt.n, sig);
-    if (held) terms.answerPermission(t.id, { via: "defer" });      // answered in the dialog itself: the hook is released
+    const still = held && terms.permRequest(t.id);
+    if (still && still.rid === held.rid) terms.answerPermission(t.id, { via: "defer" });      // answered in the dialog itself: its hook is released, never the next request's
     return done(opt.n, opt.choice === "deny");
   }
   // A stopped chat that was set to Auto starts in Auto: one footer read after its first ready, and the same "not available" note as a new chat when Claude Code is not in it (the mode
