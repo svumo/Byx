@@ -17,8 +17,10 @@ export const MODE_CHOICES = [
 
 export const modeLabel = (mode) => MODE_LABEL[mode] || mode || "Asks first";
 
+/** "Auto · " before the model that answers in a chat set to Auto. */
+export const autoTag = (pick, model) => (pick === "auto" && model && model !== "auto" ? "Auto · " : "");
 /** The chip's model text: the label of the alias in this terminal's list, the id itself when it is not in the list, "Model" when none is known. */
-export const modelChipLabel = (model, kind, list) => (model ? modelLabel(kind || "claude", model, list) : "Model");      // kind: "copilot", "codex", "api:<id>", or Claude when empty (modelKind() in accounts.js)
+export const modelChipLabel = (model, kind, list, pick = "") => (model ? autoTag(pick, model) + modelLabel(kind || "claude", model, list) : "Model");      // kind: "copilot", "codex", "api:<id>", or Claude when empty (modelKind() in accounts.js)
 
 /** A Claude account's kind: modelKind() in accounts.js gives "claude" for it (callers pass that), and "" is the same thing (no account known). Copilot, Codex, a provider ("api:<id>")
  *  and a routed Claude folder (also "api:<id>") are not. Same as the server's kindOf() in v2/term-ops.js not being "api", "copilot" or "codex". */

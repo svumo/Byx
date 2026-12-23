@@ -10,7 +10,7 @@ let openAt = null;
  * link: { origin, send, readOnly? } for the Server the account is on, or null (an older one: the built-in rows only, no Refresh). readOnly: Refresh is off, and says so.
  * fallback: [[id, label]] shown before a list arrives. onPick(id, label).
  */
-export function openModelMenu(anchor, { link = null, account = "", fallback = [], current = "", onPick }) {
+export function openModelMenu(anchor, { link = null, account = "", fallback = [], current = "", running = "", onPick }) {
   if (openAt === anchor) { closeMenu(true); return; }      // a second press on the same button closes it
   const list = () => (link && listFor(link.origin, account)) || fallbackList(fallback);
   let query = "", waiting = false, why = "", stop = () => {};      // why: how the last Refresh failed
@@ -19,7 +19,7 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
   const rows = h("div", { class: "mm-rows", role: "listbox", "aria-label": "Model" });
   const foot = h("div", { class: "mm-foot" });
   const box = h("div", { class: "mm" }, search, rows, foot);
-  const options = () => [...box.querySelectorAll("button.mm-row:not([disabled])")];
+  const options = () => [...box.querySelectorAll("button.mm-row")].filter((n) => !n.disabled);
   // Rows are kept by id and changed in place: a list arriving while the menu is open must not swap what is under the pointer or move the scroll.
   const kept = new Map(), keep = (key, make) => kept.get(key) || (kept.set(key, make()), kept.get(key));
   const modelRow = (r) => {
@@ -61,7 +61,7 @@ export function openModelMenu(anchor, { link = null, account = "", fallback = []
   function draw() {
     const l = list(), at = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null;
     search.hidden = l.defaults.length + l.models.length <= SEARCH_ABOVE;
-    const want = modelRows(l, { current, query, open }).map((r) => (r.group ? groupRow(r) : modelRow(r)));
+    const want = modelRows(l, { current, running, query, open }).map((r) => (r.group ? groupRow(r) : modelRow(r)));
     if (!want.length) want.push(keep("none", () => h("div", { class: "menu-note" }, "No model matches")));
     for (const n of [...rows.children]) if (!want.includes(n)) n.remove();
     want.forEach((n, i) => { if (rows.children[i] !== n) rows.insertBefore(n, rows.children[i] || null); });

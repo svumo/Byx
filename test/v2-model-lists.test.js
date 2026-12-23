@@ -225,3 +225,12 @@ test("v2_models and v2_models_refresh answer in one shape, only for an account a
     assert.deepEqual(asked, ["get copilot", "refresh copilot"]); assert.deepEqual(sent.filter((m) => m.type === "v2_models"), []);
   } finally { L.use(null); if (v2.stop) v2.stop(); }
 });
+
+test("a failed Refresh says so on its own answer and keeps the list and its time; the next good one says nothing", async () => {
+  let out = HELP; const r = rig({ run: async () => { if (!out) throw new Error("/secret/path"); return out; } });
+  const good = await r.lists.refresh("copilot"); assert.equal(good.failed, undefined);
+  out = ""; r.clock.t += 60000;
+  const bad = await r.lists.refresh("copilot"); assert.equal(bad.failed, true); assert.deepEqual([bad.fetchedAt, bad.models.length], [good.fetchedAt, 2]); assert.doesNotMatch(JSON.stringify(bad), /secret/);
+  assert.equal(r.lists.peek("copilot").failed, undefined, "only on that answer");
+  out = HELP; assert.equal((await r.lists.refresh("copilot")).failed, undefined);
+});

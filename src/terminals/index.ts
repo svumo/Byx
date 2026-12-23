@@ -40,7 +40,7 @@ import { createScheduler, slotOf } from "./scheduler.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 import { fail } from "./text.ts";
 import LISTS from "../../v2/model-lists.js";
-import { applyModel, pickModel, resumeChoice } from "./bridge/model.ts";
+import { applyModel, lastRun, pickModel, resumeChoice } from "./bridge/model.ts";
 import type { ModelEvent } from "./bridge/model.ts";
 import { CLAUDE_ONLY_MODEL } from "./agents/types.ts";
 import { imagesDirOf, removeChatImages } from "./imagesDir.ts";
@@ -324,7 +324,22 @@ export function createTerminals(o: TerminalsOpts) {
   const ensureTimer = () => { if (!timer) timer = scheduler.add(pollMs, (slice, slices) => tick(true, slice, slices)); };
 
   // ---- process
-  function launch(t: Term, { resume }: { resume: boolean }) {
+  // A Claude chat saved by an earlier Byx has no record of the model it ran: read from the end of its session file (256 KB, then 4 MB) before its first resume.
+  function readLastRun(t: Term) {
+    if (t.modelAt || t.pinned || t.running || t.waitLabel || !t.model || agentOf(t).kind !== "claude") return;
+    let fd = -1;
+    try {
+      const file = t.transcript || claudeTranscript(t); if (!file) return;
+      fd = fs.openSync(file, "r"); const size = fs.fstatSync(fd).size;
+      for (const max of [256 << 10, 4 << 20]) {
+        const b = Buffer.alloc(Math.min(size, max)), n = fs.readSync(fd, b, 0, b.length, size - b.length);
+        if (lastRun(t, b.toString("utf8", 0, n)) || size <= max) return;
+      }
+    } catch { /* not readable: the saved choice, as it is */ }
+    finally { if (fd >= 0) try { fs.closeSync(fd); } catch { /* closed */ } }
+  }
+
+  function launch(t: Term, { resume, made }: { resume: boolean; made?: boolean }) {      // made: just created here (a take-over), so its model was asked for now
     const ag = agentOf(t);
     const a = available(t.account); if (!a.ok) throw fail(a.error!, { noRetry: true });
     if (t.p) throw fail("terminal is already running");
@@ -355,7 +370,8 @@ export function createTerminals(o: TerminalsOpts) {
     const l: Launch = { resume, dir: t.account ? accountDir(t.account) : null, remote: !isDesktop(envOf()) };
     if (ag.begin) ag.begin(t, l);
     // a resume uses the version the pick ran on (bridge/model.ts); one the tool no longer offers gives way to the family's current default, and the chat says so
-    let model = t.model;
+    if (resume && !login && !made) readLastRun(t);
+    let model = t.waitLabel ? "" : t.model;      // a /model name not matched to an id yet: no flag, or the pick before it would come back
     if (resume && !login && t.pinned) { const r = resumeChoice(t, LISTS.lists().forResume(t.account)); model = r.model; if (r.note) { pickModel(t, r.model); t.resumeNote = r.note; } }
     const args = login ? ag.loginArgs(l) : ag.args(model === t.model ? t : { ...t, model }, l);
     // Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js). Nothing is written into a tool's folder.
@@ -431,7 +447,7 @@ export function createTerminals(o: TerminalsOpts) {
     const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account, allowedTools: tools, disallowedTools: denied, addDirs, source: c.login === true ? "login" : "ui" });
     T.set(t.id, t);
     if (c.credHint && typeof c.credHint === "object") credHints.set(t.id, c.credHint as { project?: string | null; attach?: unknown[] });      // the project and own ticks of a new chat, before they are saved (Library > Credentials)
-    try { launch(t, { resume: !!resumeSid }); } catch (e) { T.delete(t.id); credHints.delete(t.id); throw e; }
+    try { launch(t, { resume: !!resumeSid, made: true }); } catch (e) { T.delete(t.id); credHints.delete(t.id); throw e; }
     return t;
   }
   const glue = createOutsideGlue({ OUT, T, get, env: envOf, log, killOutside: o.killOutside, takeOverPollMs: o.takeOverPollMs, launch, create });

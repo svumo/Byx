@@ -110,12 +110,14 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
         const got = kind === "api" ? await readProvider(id) : await read(id, kind, ver);
         const good = saved[id] && saved[id].login === login && !saved[id].bundled;
         if (got && got.bundled) failed.set(id, now()); else failed.delete(id);      // the full list is tried again after RETRY, not after a day
-        if (got && !(got.bundled && good)) {
+        if (got && got.bundled && good) return { ...peek(id), failed: true };
+        if (got) {
           store(id, { login, version: ver, fetchedAt: now(), defaults: got.defaults, models: got.models, ...(got.asOf ? { asOf: got.asOf } : {}), ...(got.bundled ? { bundled: true } : {}) });
           const list = peek(id); try { onUpdate(list); } catch { /* a closed socket */ }
         }
       } catch {
         failed.set(id, now()); log("model lists: could not read the " + kind + " list of " + id);      // no error text: it may hold a path or a login
+        return { ...peek(id), failed: true };      // on this answer only
       } finally { running.delete(id); }
       return peek(id);
     })();

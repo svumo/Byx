@@ -58,8 +58,11 @@ export function shownModel(t: Any): string {
   return t.running ? (matches(t.model, t.running) ? pinOf(t.model, t.running) : t.running) : t.model || "";
 }
 
+/** The model the person is on by choice, sent beside the shown one: the version the pick is pinned to, else the pick itself ("" = none). It is what a resume goes back to. */
+export const pickedModel = (t: Any): string => (t && (t.waitLabel || t.pinned || t.model)) || "";
+
 /** Claude Code moved off the pick by itself, so picking the same one again is a real change. */
-export const switchedAway = (t: Any): boolean => !!(t.pinned && t.running && !t.pickNewer && t.model && !NEVER_PINNED.has(base(t.model)) && !matches(t.model, t.running));
+export const switchedAway = (t: Any): boolean => !!(t.running && !t.pickNewer && t.model && !NEVER_PINNED.has(base(t.model)) && !matches(t.model, t.running));
 
 /**
  * Is picking `picked`, the chat's own pick, still a real change? Yes when Claude Code moved off it, and when it is a family ("opus") that now means another version than the chat
@@ -96,6 +99,13 @@ export function resumeChoice(t: Any, list: Any, now = Date.now()): { model: stri
   const model = alias ? alias.id + (ONE_M.test(pinned) ? "[1m]" : "") : list.defaults.some((d: Any) => d.id === "auto") ? "auto" : "default";
   const to = alias ? alias.label : model === "auto" ? "Auto" : "the default model";
   return { model, note: nameOf(pinned, list) + " is no longer offered, so this chat resumed on " + to + "." };
+}
+
+/** The newest main-thread answer in the end of a session file, applied as history: a chat saved by an older Byx then resumes on the version it last ran. -> false when there is none. */
+export function lastRun(t: Any, tail: string): boolean {
+  let last: ModelEvent | null = null;
+  for (const ev of claudeModelReader(() => null).push(tail)) if (ev.type === "answer" && ev.at) last = ev;
+  return !!last && (applyModel(t, last), true);
 }
 
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;

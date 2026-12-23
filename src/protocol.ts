@@ -89,6 +89,8 @@ export interface TermSummary {
   credentialNotes?: string[];
   /** Background work still running (src/terminals/bridge/activity.ts): sent only while there is some. The page shows the chat as running ("Running · 1 monitor"). */
   activity?: TermActivity;
+  /** The model the person chose (the version it is pinned to; "auto"; "" = none), beside `model`, the one that answers. Absent from an older engine. */
+  picked?: string;
   /** The model version the chat was pinned to is no longer offered: one line saying what it resumed on. */
   resumeNote?: string;
 }
@@ -184,8 +186,8 @@ export type WsServerMessage =
   | TermCreated
   | TermAck
   | TermModeNote
-  /** An account's model list: the answer to v2_models / v2_models_refresh, and pushed when a newer one was read. error: not an account a chat may be started on. */
-  | ({ type: "v2_models"; account: string; source?: "tool" | "settings" | "builtin"; fetchedAt?: number; bundled?: boolean; defaults?: ModelRow[]; models?: ModelRow[]; error?: string } & Answer)
+  /** An account's model list: the answer to v2_models / v2_models_refresh, and pushed when a newer one was read. error: not an account a chat may be started on. failed: this Refresh could not read the list, so it is the one from before. */
+  | ({ type: "v2_models"; account: string; source?: "tool" | "settings" | "builtin"; fetchedAt?: number; bundled?: boolean; failed?: boolean; defaults?: ModelRow[]; models?: ModelRow[]; error?: string } & Answer)
   | ({ type: "v2_term_error"; id?: string; op: string; error: string; code: string } & Answer)
   | ({ type: "v2_web_state"; id: string; open: boolean; starting?: boolean; reason?: string; error?: string; url?: string; title?: string; loading?: boolean; paused?: boolean; busy?: boolean; w?: number; h?: number; log?: WebLogEntry[] } & Answer)
   | { type: "v2_web_frame"; id: string; data: string; w: number; h: number }

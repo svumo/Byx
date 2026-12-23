@@ -233,3 +233,16 @@ test("The quick window's model field: the menu opens at it, stays put, and the q
     assert.ok(await p.ev("!!document.querySelector('.tpop')"), "the quick window is still open");
   } finally { await p.close(); }
 });
+
+test("a Copilot chat on Auto: the chip names the model that answers, the menu ticks Auto and shows the running model above the groups", { skip: SKIP, timeout: 60000 }, async () => {
+  const p = await page("#/sessions/t31", 1280);
+  try {
+    const chip = "[...document.querySelectorAll('.composer .chip')].find((n) => /^Change the model/.test(n.title))";
+    await p.waitFor(chip + "?.innerText.trim() === 'Auto · GPT-6.2'");
+    await p.waitFor("/ · Auto · GPT-6\\.2$/.test([...document.querySelectorAll('.ov-chips .ovc')].map((n) => n.innerText.trim()).find((x) => /Copilot/.test(x)) || '')");      // Details, drawn before the list arrived
+    await p.click(chip); await p.waitFor("!!" + group("GPT"));
+    assert.deepEqual(await p.ev(ROWS), ["auto *", "gpt-6.2", "Claude (6)", "GPT (6)", "Gemini (3)", "Other (1)"]);
+    assert.equal(await p.ev("document.querySelector('.mm-row[data-id=\"gpt-6.2\"] small').innerText"), "running now");
+    anchored(await p.rect(MENU), await p.rect(chip), 1280, 800, "Auto chat: ");
+  } finally { await p.close(); }
+});

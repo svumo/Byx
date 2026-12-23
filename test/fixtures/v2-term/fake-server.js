@@ -136,7 +136,7 @@ const KINDS = process.env.BYX_FAKE_KINDS === "1" && !DEMO;
 if (KINDS) {
   const kb = { cwd: "C:\\Users\\you\\byx", project: "byx", source: "ui", status: "idle", needs: null, failure: null, live: true, turns: 1, createdAt: t0(40), lastActiveAt: t0(3), permissionMode: "default", items: [user("k1", t0(4), "hello"), asst("k2", t0(3), [{ type: "text", text: "Hi." }])] };
   Object.assign(T_, {
-    t31: { ...kb, id: "t31", name: "Copilot chat", title: "Copilot chat", account: "cop", model: "gpt-5", pid: 4131, sid: "k31" },
+    t31: { ...kb, id: "t31", name: "Copilot chat", title: "Copilot chat", account: "cop", picked: "auto", model: "gpt-6.2", pid: 4131, sid: "k31" },
     t32: { ...kb, id: "t32", name: "Routed chat", title: "Routed chat", account: "rt", model: "glm-5.3", pid: 4132, sid: "k32" },
     t33: { ...kb, id: "t33", name: "No Auto chat", title: "No Auto chat", account: "work", model: "claude-sonnet-5-5", pid: 4133, sid: "k33", noAuto: true },
   });
@@ -237,7 +237,7 @@ const MODELS = process.env.BYX_FAKE_MODELS === "1";
 // With BYX_FAKE_KINDS=1 the Copilot account "cop" answers with Auto and models by maker.
 const COPILOT_IDS = { Claude: ["claude-sonnet-5.5", "claude-opus-5.5", "claude-haiku-5.5", "claude-fable-5.1", "claude-sonnet-5", "claude-opus-5"], GPT: ["gpt-6.2", "gpt-6.2-sol", "gpt-6.1", "gpt-6", "gpt-6-mini", "gpt-5.6"], Gemini: ["gemini-4-pro", "gemini-4-flash", "gemini-3-pro"], Other: ["mai-code-1"] };
 const copilotList = (account) => ({ type: "v2_models", account, source: "tool", fetchedAt: now, defaults: [{ id: "auto", label: "Auto", section: "current" }],
-  models: Object.entries(COPILOT_IDS).flatMap(([group, ids]) => ids.map((id) => ({ id, label: id, group, section: "current" }))) });
+  models: Object.entries(COPILOT_IDS).flatMap(([group, ids]) => ids.map((id) => ({ id, label: id === "gpt-6.2" ? "GPT-6.2" : id, group, section: "current" }))) });
 const modelList = (account) => account === "cop" ? copilotList(account) : ({ type: "v2_models", account, source: "tool", fetchedAt: now,
   defaults: [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.2"], ["opus", "Opus 5.6"], ["haiku", "Haiku 5.5"]].map(([id, label]) => ({ id, label, section: "current" })),
   models: Array.from({ length: 24 }, (_, i) => ({ id: "claude-old-" + i, label: "Older model " + (i + 1), section: "older" })) });

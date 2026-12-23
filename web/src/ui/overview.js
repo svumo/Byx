@@ -11,6 +11,7 @@ import { projColor } from "../lib/projColor.js";
 import { resolveView, chatAliases, extraKinds, TYPE_ONE } from "../lib/ticks.js";
 import { accountKind, toolFull } from "../lib/accounts.js";
 import { attachOffered, upFor } from "../lib/termPanel.js";
+import { onLists } from "../lib/modelList.js";
 import { usageView } from "../lib/termSpend.js";
 import { pill, armedButton } from "../components.js";
 import { gateCtx } from "../lib/features.js";
@@ -30,6 +31,7 @@ const bar = (pct, tone) => h("div", { class: "ov-bar" + (tone ? " ov-bar--" + to
 export function createOverview({ openAttach, refreshAttach = () => {}, actions = null, net = null, web = null, onChange = () => {} } = {}) {
   let costOpen = false, stopFor = "", stopArmed = 0, note = { id: "", text: "", err: false };
   const busy = {};          // chat id -> "carry" | "compact" while that chat's button waits (another chat in this window is not held up by it)
+  onLists(() => onChange());      // a model list arrived: the chip row names the model from it
   const say = (id, text, err = false) => { note = { id, text, err }; onChange(); };
 
   function chipRow(session) {

@@ -7,7 +7,7 @@ const key = (origin, account) => (origin || "") + "|" + (account || "");
 /** A v2_models answer from a Server ("" = this one). It also ends a Refresh that waits for it; a v2_denied one is passed in for that alone. */
 export function putList(origin, m) {
   const ok = keep(origin, m), w = m && waits.get(m.rid);
-  if (w) w.end(ok ? "" : "Refresh was refused");
+  if (w) w.end(!ok ? "Refresh was refused" : m.failed ? "Could not read the list" : "");
   return ok;
 }
 function keep(origin, m) {
@@ -50,6 +50,11 @@ export function labelIn(list, id) {
   const hit = list && rowFor(id, list.defaults, list.models);
   return hit ? hit.label + (bare(id) !== String(id) ? " (1M)" : "") : "";
 }
+/** What a chat is on: its pick (the Server's `picked`), or the running model from an older Server, which sends no pick. No pick on Codex is Auto. */
+export const pickOf = (s, kind) => (s.picked === undefined ? s.model || "" : s.picked || (kind === "codex" ? "auto" : ""));
+/** Do two ids name the same model in this list? */
+export const sameModel = (list, a, b) => { const [x, y] = [a, b].map((id) => rowFor(id, list.defaults, list.models)); return x && y ? x === y : undated(a) === undated(b); };
+
 /** The saved id when the list still offers it, else its first usable row. A bundled list (Codex could not fetch the full one) is no proof that a saved id is gone. */
 export function pickFrom(list, want) {
   if (list && list.bundled && want && !all(list).some((m) => m.id === want)) return want;
@@ -70,17 +75,19 @@ export const OLDER = "Older versions";
 /**
  * The picker's rows in order: defaults, other current models, the selected model when its group is closed, then one group row per maker (Copilot) and one for older and
  * deprecated versions, each followed by its models when it is in `open`. With a search: every match, flat, with its maker.
+ * running: the model that answers now. When it is not the current choice (Auto, or the tool moved by itself) its row has the note "running now" and shows without opening a group too;
+ * with no current choice it has the tick.
  * -> [{ group, count, open } | { id, label, disabled, why, note, selected, pinned? }]
  */
-export function modelRows(list, { current = "", query = "", open = new Set() } = {}) {
+export function modelRows(list, { current = "", running = "", query = "", open = new Set() } = {}) {
   const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
   const match = (m) => words.every((w) => (m.label + " " + m.id + " " + (m.group || "")).toLowerCase().includes(w));
-  if (list.bundled && current && !rowFor(current, list.defaults, list.models)) list = { ...list, models: [...list.models, { id: current, label: current, section: "current" }] };
+  for (const id of new Set([current, running])) if (list.bundled && id && !rowFor(id, list.defaults, list.models)) list = { ...list, models: [...list.models, { id, label: id, section: "current" }] };
   const covered = new Set(list.defaults.map((d) => d.resolves).filter(Boolean));
   const rest = list.models.filter((m) => !covered.has(m.id));
-  const selected = (rowFor(current, list.defaults, rest) || {}).id;
+  const runs = (rowFor(running, list.defaults, rest) || {}).id, selected = current ? (rowFor(current, list.defaults, rest) || {}).id : runs;
   const copilot = list.models.some((m) => m.group);      // only Copilot's list names makers: its Auto says what it does
-  const row = (m, note = m.section === "deprecated" ? "Deprecated" : "") => ({ id: m.id, label: m.label, disabled: !!m.disabled, why: m.why || "", note, selected: m.id === selected });
+  const row = (m, note = m.section === "deprecated" ? "Deprecated" : "") => ({ id: m.id, label: m.label, disabled: !!m.disabled, why: m.why || "", note: [note, m.id === runs && runs !== selected ? "running now" : ""].filter(Boolean).join(" · "), selected: m.id === selected });
   const first = (d) => row(d, copilot && d.id === "auto" ? "Copilot picks the model" : "");
   const recent = rest.filter((m) => (m.section || "current") === "current");
   const older = [...rest.filter((m) => m.section === "older"), ...rest.filter((m) => m.section === "deprecated")];
@@ -89,9 +96,9 @@ export function modelRows(list, { current = "", query = "", open = new Set() } =
   const groups = [...new Set(recent.map((m) => m.group).filter(Boolean))].map((name) => [name, recent.filter((m) => m.group === name)]);
   if (older.length) groups.push([OLDER, older]);
   const out = [...list.defaults.map(first), ...recent.filter((m) => !m.group).map((m) => row(m))];
-  const hidden = groups.flatMap(([, models]) => models).find((m) => m.id === selected);
-  // the current choice shows without opening anything. It stays while its group is open, so the group row does not move under the pointer.
-  if (hidden) out.push({ ...row(hidden), pinned: true });
+  const hidden = groups.flatMap(([, models]) => models).filter((m) => m.id === selected || m.id === runs);
+  // the current choice and the running model show without opening anything. It stays while its group is open, so the group row does not move under the pointer.
+  out.push(...hidden.map((m) => ({ ...row(m), pinned: true })));
   for (const [name, models] of groups) {
     out.push({ group: name, count: models.length, open: open.has(name) });
     if (open.has(name)) out.push(...models.map((m) => row(m)));

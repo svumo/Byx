@@ -101,5 +101,5 @@ The model the person chose for a chat. A resume goes back to it.
 _Avoid_: selected model, default model
 
 **Running model**:
-The model that answered the chat last. It is what the chat shows, and can differ from the picked model.
+The model that answered the chat last. The chat shows it, after "Auto · " when the picked model is Auto. When it differs from the picked model, the model menu ticks the picked one and marks this one "running now".
 _Avoid_: current model, active model

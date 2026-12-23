@@ -172,6 +172,62 @@ test("an alias keeps the version it ran on after the alias moves; an automatic s
   } finally { r.end(); }
 });
 
+test("a /model name the list does not have is not undone by a restart before the next answer: no --model is passed, and the answer says what it was", () => {
+  const r = live();
+  try {
+    const t = r.create({ model: "opus" });
+    r.say(answer("claude-opus-5-5") + setModel("`Brandnew 7`")); assert.equal(r.model(t.id), "Brandnew 7");
+    r.terms.kill(t.id); t.p = null; r.terms.resume(t.id);
+    assert.equal(r.flag(1, "--model"), null, "the old pick is not passed"); assert.equal(r.model(t.id), "Brandnew 7");
+    r.say(answer("claude-brandnew-7")); assert.equal(r.model(t.id), "claude-brandnew-7");
+    r.terms.kill(t.id); t.p = null; r.terms.resume(t.id); assert.equal(r.flag(2, "--model"), "claude-brandnew-7");
+  } finally { r.end(); }
+});
+
+test("a stopped chat saved by an earlier Byx: its FIRST resume is on the version it last ran, read from the end of its session file; unreadable, another family or a record of its own: as before", () => {
+  const r = live(), old = (t) => { r.terms.kill(t.id); Object.assign(t, { p: null, running: "", pinned: "", pickNewer: false, waitLabel: "", modelAt: 0, oldPin: false, launchedAt: 0 }); };
+  const at = Date.now(), first = (pick, text, extra = {}) => {
+    const t = r.create({ model: pick }), f = path.join(r.dir, t.id + ".jsonl"); if (text !== null) fs.writeFileSync(f, text); t.transcript = f; old(t); Object.assign(t, extra);
+    const n = r.spawned.length; r.terms.resume(t.id); const got = r.flag(n, "--model"); r.terms.kill(t.id); t.p = null; return got;
+  };
+  try {
+    const ran = answer("claude-opus-5-1", ts(at - 9 * HOUR)) + answer("claude-opus-5-5", ts(at - HOUR));
+    assert.equal(first("opus", ran), "claude-opus-5-5");
+    assert.equal(first("opus[1m]", ran), "claude-opus-5-5[1m]");
+    assert.equal(first("opus", ran + answer("claude-haiku-5-5", { isSidechain: true, ...ts(at) }) + answer("<synthetic>", ts(at)) + line({ type: "user", ...ts(at), message: { content: "x".repeat(600 << 10) } })), "claude-opus-5-5", "a subagent, a synthetic line and a long last line are passed over");
+    assert.equal(first("opus", answer("claude-opus-5-5", ts(at)) + line({ type: "user", message: { content: "x".repeat(9 << 20) } })), "opus", "the read is bounded");
+    assert.equal(first("opus", ran + answer("claude-sonnet-5-5", ts(at))), "opus", "last ran another family: the saved choice stays");
+    assert.equal(first("claude-opus-5-1", ran), "claude-opus-5-1", "an exact version stays"); assert.equal(first("", ran), null);
+    assert.equal(first("opus", null), "opus", "no file"); assert.equal(first("opus", "not json\n"), "opus");
+    assert.equal(first("opus", ran, { modelAt: at, pickNewer: true }), "opus", "picked since");
+  } finally { r.end(); }
+});
+
+test("states, the server's half: pick (alias, exact id, Auto, 1M, unmapped name, none) x running (none yet, same, different) -> what the chat shows, its pick, does picking it again move it, what a resume passes", () => {
+  const list = { source: "tool", defaults: [{ id: "opus", label: "Opus 5.6", resolves: "claude-opus-5-6" }], models: [] };
+  // the resume column is resumeChoice; an unmapped name passes nothing (tested above on the real path). Live or stopped, the record is the same.
+  for (const [pick, answers, shown, picked, moves, resumes] of [
+    ["opus", [], "opus", "opus", false, "opus"],
+    ["opus", ["claude-opus-5-6"], "claude-opus-5-6", "claude-opus-5-6", false, "claude-opus-5-6"],
+    ["opus", ["claude-opus-5-5"], "claude-opus-5-5", "claude-opus-5-5", true, "claude-opus-5-5"],
+    ["opus", ["claude-opus-5-6", "claude-sonnet-5-5"], "claude-sonnet-5-5", "claude-opus-5-6", true, "claude-opus-5-6"],
+    ["opus", ["claude-sonnet-5-5"], "claude-sonnet-5-5", "opus", true, "opus"],
+    ["claude-opus-5-5", [], "claude-opus-5-5", "claude-opus-5-5", false, "claude-opus-5-5"],
+    ["claude-opus-5-5", ["claude-opus-5-5"], "claude-opus-5-5", "claude-opus-5-5", false, "claude-opus-5-5"],
+    ["claude-opus-5-5", ["claude-sonnet-5-5"], "claude-sonnet-5-5", "claude-opus-5-5", true, "claude-opus-5-5"],
+    ["opus[1m]", ["claude-opus-5-6"], "claude-opus-5-6[1m]", "claude-opus-5-6[1m]", false, "claude-opus-5-6[1m]"],
+    ["opus[1m]", ["claude-opus-5-6", "claude-sonnet-5-5"], "claude-sonnet-5-5", "claude-opus-5-6[1m]", true, "claude-opus-5-6[1m]"],
+    ["auto", [], "auto", "auto", false, "auto"],
+    ["auto", ["gpt-6.2"], "gpt-6.2", "auto", false, "auto"],
+    ["", ["claude-sonnet-5-5"], "claude-sonnet-5-5", "", false, ""],
+  ]) {
+    const t = { model: pick }, say = pick + " / " + answers.join(","); for (const model of answers) M.applyModel(t, { type: "answer", model });
+    assert.deepEqual([M.shownModel(t), M.pickedModel(t), M.pickMoves(t, pick, list), M.resumeChoice(t, null).model], [shown, picked, moves, resumes], say);
+  }
+  const t = { model: "opus", pinned: "claude-opus-5-5", running: "claude-opus-5-5" }; M.applyModel(t, { type: "pick", label: "Brandnew 7" });
+  assert.deepEqual([M.shownModel(t), M.pickedModel(t), M.pickMoves(t, "opus", list)], ["Brandnew 7", "Brandnew 7", true]);
+});
+
 test("Codex: turn_context gives the running model, a changed one is a pick, and Auto picked later stays Auto; Copilot: a session.model_change is a pick", () => {
   const cx = require("../server/codex-events").createTranslator(), cop = require("../server/copilot-events").createTranslator();
   const names = (tr, o) => tr.push(JSON.stringify(o)).filter((e) => /^Model/.test(e.hook_event_name)).map((e) => [e.hook_event_name, e.model]);

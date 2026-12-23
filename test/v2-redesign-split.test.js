@@ -296,6 +296,49 @@ test("a chat's model chip: the ticked row of a 1M chat keeps the 1M window; anot
   assert.deepEqual(press("claude-opus-5-5[1m]", "opus"), ["opus"], "another version"); assert.deepEqual(press("claude-opus-5-6", "opus"), ["opus"]);
 });
 
+// The states of a chat's model chip, the page's half (the server's half: test/v2-chat-model.test.js "states"). picked null: an older server, which sends the running model only.
+test("model chip states: chip text, tick, running row, and what pressing the tick and the running row asks for", async (t) => {
+  withDom(t);
+  const { createTermChips } = await imp("ui/termChips.js"), L = await imp("lib/modelList.js"), A = await imp("lib/accounts.js"), D = await imp("lib/detailsView.js");
+  A.setAccounts([{ id: "acc", kind: "claude", default: true }, { id: "cop", kind: "copilot" }, { id: "cdx", kind: "codex" }]); t.after(() => { A.setAccounts([]); L.forgetLists(); });
+  const list = (account, defaults, models) => L.putList("", { type: "v2_models", account, source: "tool", fetchedAt: 1, defaults, models });
+  list("acc", [{ id: "sonnet", label: "Sonnet 5.5", resolves: "claude-sonnet-5-5" }, { id: "opus", label: "Opus 5.6", resolves: "claude-opus-5-6" }], [{ id: "claude-opus-5-5", label: "Opus 5.5", section: "older" }, { id: "claude-opus-5-1", label: "Opus 5.1", section: "older" }]);
+  list("cop", [{ id: "auto", label: "Auto" }], [{ id: "gpt-6.2", label: "GPT-6.2", group: "GPT" }, { id: "claude-opus-5.5", label: "Claude Opus 5.5", group: "Claude" }]);
+  list("cdx", [{ id: "auto", label: "Auto" }], [{ id: "gpt-6", label: "GPT-6" }]);
+  const chipsEl = document.createElement("div"), sent = []; document.body.append(chipsEl);
+  const v = { id: () => "t1", narrow: { matches: false }, changed: () => true, flash() {}, who: () => "Claude", carry: { open() {} }, modelLink: () => ({ origin: "", send: () => true }), call: async (m) => { sent.push(m.model); return { op: "model", changed: true }; } };
+  const chips = createTermChips(v, { composer: { chipsEl } });
+  // Live, stopped and old rows give the page the same two values, so they are not told apart here.
+  //  what                          account  picked                   running                  chip                tick               note               press tick   press running
+  for (const [say, account, picked, model, chip, tick, note, onTick, onRunning] of [
+    ["alias, no answer yet", "acc", "opus", "opus", "Opus 5.6", "opus", null, []],
+    ["alias, same", "acc", "claude-opus-5-6", "claude-opus-5-6", "Opus 5.6", "opus", null, ["opus"]],      // the server answers "already on"
+    ["alias on an older version", "acc", "claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", "claude-opus-5-5", null, []],
+    ["exact id, moved by the tool", "acc", "claude-opus-5-5", "claude-sonnet-5-5", "Sonnet 5.5", "claude-opus-5-5", "sonnet", ["claude-opus-5-5"], ["sonnet"]],
+    ["1M, same", "acc", "claude-opus-5-5[1m]", "claude-opus-5-5[1m]", "Opus 5.5 (1M)", "claude-opus-5-5", null, []],
+    ["1M, moved by the tool", "acc", "claude-opus-5-5[1m]", "claude-sonnet-5-5", "Sonnet 5.5", "claude-opus-5-5", "sonnet", ["claude-opus-5-5[1m]"], ["sonnet"]],
+    ["unmapped name", "acc", "Brandnew 7", "Brandnew 7", "Brandnew 7", null, null],
+    ["no pick", "acc", "", "claude-sonnet-5-5", "Sonnet 5.5", "sonnet", null, ["sonnet"]],
+    ["Auto, no answer yet", "cop", "auto", "auto", "Auto", "auto", null, []],
+    ["Auto, Copilot", "cop", "auto", "gpt-6.2", "Auto · GPT-6.2", "auto", "gpt-6.2", [], ["gpt-6.2"]],
+    ["Auto, Codex", "cdx", "auto", "gpt-6", "Auto · GPT-6", "auto", "gpt-6", [], ["gpt-6"]],
+    ["no pick is Auto on Codex", "cdx", "", "gpt-6", "Auto · GPT-6", "auto", "gpt-6", [], ["gpt-6"]],
+    ["older server", "cop", null, "gpt-6.2", "GPT-6.2", "gpt-6.2", null, []],
+  ]) {
+    const s = { id: "t1", account, model, status: "idle", permissionMode: "default", ...(picked === null ? {} : { picked }) };
+    chips.draw(s); const b = chipsEl.querySelectorAll("button").find((x) => /model/.test(x.title)); assert.equal(b.textContent.trim(), chip, say + ": chip");
+    assert.ok(D.overviewChips({ account, model, picked: s.picked, status: "idle", mode: "default" }).find((x) => x.key === "kind").text.endsWith(" · " + chip), say + ": Details says the same");
+    const rows = () => document.body.querySelectorAll(".mm-rows .mm-row"), ticked = () => rows().filter((n) => n.getAttribute("aria-selected") === "true"), noted = () => rows().filter((n) => /running now/.test(n.textContent));
+    b.click(); assert.deepEqual([ticked().map((n) => n.dataset.id), noted().map((n) => n.dataset.id)], [tick ? [tick] : [], note ? [note] : []], say + ": tick and note, nothing opened");
+    if (!tick) { b.click(); continue; }
+    ticked()[0].click(); assert.deepEqual(sent.splice(0), onTick, say + ": the ticked row");
+    if (note) { b.click(); noted()[0].click(); assert.deepEqual(sent.splice(0), onRunning, say + ": the running row"); }
+  }
+  // the reason of a failed Refresh
+  let why = null, rid = ""; L.refreshList({ origin: "", send: (m) => { rid = m.rid; return true; } }, "cop", (x) => { why = x; });
+  L.putList("", { ...L.listFor("", "cop"), failed: true, rid }); assert.equal(why, "Could not read the list"); assert.equal(L.listFor("", "cop").fetchedAt, 1);
+});
+
 test("quick start form: a Space picker only when a Space exists; the chat that started goes into it, after the start worked (this computer by its id, a Linked Server by Server/id)", async (t) => {
   const sent = [], { pop, anchor, bus, Q, opts } = await openPop(t, { sent });
   const state = { projects: PROJECTS, termModes: ["plan", "acceptEdits", "default"], switching: false, machines: [], sidebar: {} }, layout = [];
