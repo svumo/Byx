@@ -15,7 +15,7 @@ const LABELS = ["Yes", "Yes, and always allow access to /home/you/app from this 
 
 async function statusOn(t) {
   const { createStatus } = await import("../src/terminals/status.ts");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "perm-screen-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "perm-screen-"));      // left in the temp folder: removing a folder the OS still watches keeps the process alive on Windows
   const perm = PERM.createPermBroker({ dir, alive: () => true }); perm.prepare();
   let rows = BLANK, clock = Date.now(); const real = Date.now; Date.now = () => clock; t.after(() => { Date.now = real; });
   const term = { id: "t1", perm, needsInput: null, permReq: null, screen: { lines: () => rows } };
