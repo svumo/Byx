@@ -8,7 +8,7 @@ import { button, armedButton, segmented, card, item, acct } from "../components.
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
-import { TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, routeText, adoptBody, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
+import { TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/logins";
 
@@ -33,7 +33,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   async function add() {
     const issue = addIssue(form, data.accounts); if (issue) { say(issue, true); return; }
     busy = true; say("Adding…"); const r = await postJson(URL_, addBody(form)); busy = false;
-    if (await after(r)) { fresh = r.account; form = null; note = ""; draw(); } 
+    if (await after(r)) { fresh = { ...r.account, shared: r.shared }; form = null; note = ""; draw(); } 
   }
   // A folder found on this computer becomes an account as it is (nothing in it is touched); the list is read again so it leaves "Found".
   async function adopt(f) {
@@ -90,6 +90,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     return h("div", { class: "acc-card lg-next", role: "status" },
       h("div", { class: "acc-h" }, badge(a), h("b", null, a.label + " is added. One more step: sign in."), h("span", { class: "grow" }), button("Not now", { variant: "ghost", onClick: () => { fresh = null; draw(); } })),
       h("p", { class: "set-p" }, ...byxText((a.signedIn ? "This folder is already signed in. " : "Byx made an empty folder for this " + toolName(a.kind) + " login (" + (a.folder || "its own folder") + "). ") + "Sign in once, in the tool itself, as the account you want for " + a.label + ", and the login stays in that folder. Byx never sees it.")),
+      startsWithText(a.shared) ? h("p", { class: "set-p" }, startsWithText(a.shared)) : null,
       h("ol", { class: "lg-steps" }, ...signInSteps(a.kind, a.label).map((s) => h("li", null, s))),
       h("div", { class: "prov-btns" }, button("Sign in now", { variant: "primary", onClick: () => signIn(a), disabled: !!waiting })));
   }

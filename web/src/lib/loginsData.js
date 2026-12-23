@@ -145,3 +145,11 @@ export function signInMessage({ id, kind, label, rid }) {
 }
 /** Where that chat opens: its Terminal tab. */
 export const signInHash = (terminalId) => "#/sessions/" + encodeURIComponent(terminalId) + "?tab=term";
+
+/** One line for a just-added account's card: what it starts with. shared: { enabled, linked, problems } from the add answer (v2/index.js); nothing from an older server. */
+export function startsWithText(shared) {
+  if (!shared) return "";
+  if (!shared.enabled) return "This account starts empty: no instructions, skills or MCP servers yet. To give every account the same ones, turn on Share my setup between accounts in Settings, under Shared setup.";
+  if (shared.problems && shared.problems.length) return "Shared setup is on, but something could not be linked into this account: " + shared.problems[0] + ".";
+  return "Shared setup is on" + (shared.linked ? ": " + shared.linked + (shared.linked === 1 ? " item was" : " items were") + " linked into this account" : ", and nothing needed linking into this account yet") + ". What every account shares is in Settings, under Shared setup.";
+}

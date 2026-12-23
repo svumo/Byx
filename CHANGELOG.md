@@ -4,6 +4,14 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Settings > Shared setup: "Project memory" for Claude accounts. What Claude has learned about each project is the same on every Claude account, kept in your memory store (the Memory page's folder). Each project's memory folder in an account becomes a link to the store when a chat starts there, and on "Check again" for projects that already have notes. It is off until you turn it on, also where shared setup is already on. While it is on, Byx lists the names in each Claude account's `projects` folder.
+- "Merge into shared" per account moves that account's own project notes into the memory store. A note with the same name and the same text is dropped, one that differs is kept under both names (`<name>-<account>.md`), and the lines of `MEMORY.md` are joined without duplicates. A memory folder that still holds notes is never replaced by a link, and turning the item off removes the links only.
+- After adding an account, its card says what it starts with: what shared setup linked into it, or that it starts empty and where to turn sharing on. The answers to `add` and `adopt` on `/api/v2/logins` carry `shared: { enabled, linked, problems }`.
+
+### Changed
+- Every memory store object on one folder shares one write queue, so a merge from shared setup and an edit on the Memory page never run git at the same time.
+
 ## [2.4.0] - 2026-12-23
 
 ### Added
