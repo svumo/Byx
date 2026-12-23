@@ -81,8 +81,8 @@ export interface TerminalsOpts {
   accountEnv?: (name: string) => { env?: Record<string, string>; error?: string };
   /** after a sign-in terminal ends: does the account's folder now hold a login that no other account has (accounts.js identity)? Then the same chat goes on as a normal chat */
   loginReady?: (name: string) => boolean;
-  /** an account has just signed in, or started a chat: its model list is read again when it is still the built-in one (tests replace it) */
-  refreshModels?: (account: string) => void;
+  /** an account has just signed in ("signin"), or started a chat ("start"): its model list is read again when it is still the built-in or a bundled one (tests replace it) */
+  refreshModels?: (account: string, why?: "signin" | "start") => void;
   pty?: PtyLib | null;
   claudeBin?: string | null; copilotBin?: string | null; codexBin?: string | null;
   killPtyGroup?: ((pid: number) => Promise<unknown>) | null;
@@ -205,14 +205,20 @@ export function createTerminals(o: TerminalsOpts) {
   const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
 
   const status = createStatus({ get, agentOf, notify, info, persist, log });
-  // The account's own model list is read when it has just signed in (convertLogin) or a chat of it starts its session, and only while it still has the built-in one: a read
-  // tried before the sign-in found nothing, and Claude Code writes its catalogue once it runs. Events replayed from the file at start-up are not a start.
-  const refreshModels = o.refreshModels || ((account: string) => { try { const l = LISTS.lists(); if (l.peek(account).source === "builtin") void l.refresh(account); } catch { /* the list stays as it is */ } });
+  // The account's own model list is read when it has just signed in (convertLogin) or a chat of it starts its session, and only while it still has the built-in one or
+  // a bundled Codex one (v2/model-lists.js): a read tried before the sign-in found nothing, and Claude Code writes its catalogue once it runs. A sign-in reads at once
+  // ("signin": also the first session of the chat the sign-in turned into, since the read at the sign-in came before the catalogue was there); any other chat start ("start")
+  // goes through the list's own start() check, which leaves a list alone that is being read, or failed to be read in the last 10 minutes. Neither asks the CLI for its
+  // version (null), so a chat start never runs the CLI a second time. Events replayed from the file at start-up or on a re-attach are not a start.
+  const refreshModels = o.refreshModels || ((account: string, why: "signin" | "start" = "start") => {
+    try { const l = LISTS.lists(), now = l.peek(account) as { source: string; bundled?: boolean }; if (now.source !== "builtin" && !now.bundled) return; if (why === "signin") void l.refresh(account, null); else l.start(account); } catch { /* the list stays as it is */ }
+  });
+  let replaying = false;      // reattach() reads a running chat's old events again
   const onEvent: Core["onEvent"] = (t, ev) => {
     const was = t.sessionStarted; status.onEvent(t, ev);
-    if (!was && t.sessionStarted && t.p && (!ev.t || Date.now() - Number(ev.t) < 60000)) refreshModels(t.account);
+    if (!was && t.sessionStarted && t.p && !replaying && (!ev.t || Date.now() - Number(ev.t) < 60000)) refreshModels(t.account, t.signedInAt && !t.turns ? "signin" : "start");
   };
-  let signedIn: (account: string) => void = () => {};      // the host tells the open pages (setSignedIn)
+  let signedIn: (account: string) => void = () => {};      // the host tells the open pages (setSignedIn): a sign-in terminal ended, whatever came of it
   const core: Core = { T, dataDir, env: envOf, log, notify, info, persist, onEvent, modes, get allowBypass() { return bypassOn(); } };
   const pollEvents = (t: Term, o?: Lazy) => agentOf(t).poll(t, core, o);
   const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault, enterCheckMs });
@@ -224,7 +230,7 @@ export function createTerminals(o: TerminalsOpts) {
       try { fs.unlinkSync(path.join(dataDir, t.id + ".browser.key.json")); } catch {}      // its live-browser key goes with it (written again at the next start or re-attach)
       t.browserRestart = false; if (o.browserForget) { try { o.browserForget(t.id); } catch {} }
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
-      if (t.source === "login" && t.killed) log("terminal " + t.id + ": the sign-in for " + t.account + " was stopped before it finished");
+      if (t.source === "login" && t.killed) { log("terminal " + t.id + ": the sign-in for " + t.account + " was stopped before it finished"); if (!stopped) tellSignIn(t.account); }
       if (t.source === "login" && !t.killed) setTimeout(() => loginDone(t), 0);
     } });
 
@@ -245,15 +251,17 @@ export function createTerminals(o: TerminalsOpts) {
     t.source = "ui"; t.signedInAt = Date.now(); t.needsLogin = false;
     t.name = String(ACC.label(t.account) || t.account || "chat").slice(0, 60);
     persist(); log("terminal " + t.id + " signed in: going on as a chat" + (start ? "" : " (not started)"));
-    if (start) refreshModels(t.account);      // not at engine start: nothing is read then
-    try { signedIn(t.account); } catch { /* a closed socket */ }
+    if (start) refreshModels(t.account, "signin");      // not at engine start: nothing is read then
+    tellSignIn(t.account);
     if (!start) { notify(t, { type: "state", info: info(t) }); return true; }
     try { launch(t, { resume: false }); notify(t, { type: "state", info: info(t) }); } catch (e) { t.lastError = (e as Error).message; notify(t, { type: "exit", info: info(t) }); persist(); }
     return true;
   }
   // The sign-in command ended and the folder holds no login a chat can go on with: one line, so a sign-in that came to nothing can be told from one never tried.
+  // (the open pages hear of every sign-in that ended, also one that came to nothing or landed on another account's login: their rows and warnings follow)
+  const tellSignIn = (account: string) => { try { signedIn(account); } catch { /* a closed socket */ } };
   const loginDone = (t: Term) => {
-    if (!convertLogin(t, { start: true }) && !stopped && T.get(t.id) === t && t.source === "login" && !t.p) log("terminal " + t.id + ": the sign-in for " + t.account + " ended without a login it can use (not signed in, or the same login as another account)");
+    if (!convertLogin(t, { start: true }) && !stopped && T.get(t.id) === t && t.source === "login" && !t.p) { tellSignIn(t.account); log("terminal " + t.id + ": the sign-in for " + t.account + " ended without a login it can use (not signed in, or the same login as another account)"); }
   };
   // A chat whose CLI showed "Not logged in" (the screen, or a turn that failed on its login) while the account's folder does hold a login: that is stale, not shown.
   const signedInNow = (account: string) => { try { return !!ACC.identity(account || ACC.defaultId(), envHome(), envOf()).signedIn; } catch { return false; } };
@@ -426,7 +434,7 @@ export function createTerminals(o: TerminalsOpts) {
     if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; try { t.perm!.touch(); } catch {} } t.permReq = null;
     t.events = createTail(t.eventsFile);
     runner.reattach(t, p);
-    const turns = t.turns, last = t.lastActiveAt; pollEvents(t); t.turns = turns; t.lastActiveAt = last;      // (the replayed Stop lines are turns already counted)
+    const turns = t.turns, last = t.lastActiveAt; replaying = true; try { pollEvents(t); } finally { replaying = false; } t.turns = turns; t.lastActiveAt = last;      // (the replayed Stop lines are turns already counted)
     ensureTimer(); persist(); log("terminal " + t.id + " re-attached to its tmux session (pid " + p.pid + ")");
   }
   // At start: every tmux session of ours is matched with terminals.json. A live one with a matching lock is re-attached; one without (no row, a reused pid, or another
@@ -475,9 +483,12 @@ export function createTerminals(o: TerminalsOpts) {
   // opts.fresh: start the same terminal (same session id) as a new conversation: for a terminal that never got a first message, so there is nothing to resume.
   // A sign-in chat that ended on a good login (also one from before this existed): Resume turns it into a chat on that account and starts it. A chat that began as a
   // sign-in and has had no turn yet has no conversation to resume: it starts fresh.
-  function resume(id: unknown, opts: { fresh?: boolean } = {}) {
+  // One sign-in at a time per account: resuming an ended sign-in chat while another sign-in of its account runs gives that one back and starts nothing.
+  // opts.signIn: Sign in was pressed for the account (bridge/create.ts opSignIn), so the sign-in runs again in this chat even when the folder holds a login by now.
+  function resume(id: unknown, opts: { fresh?: boolean; signIn?: boolean } = {}) {
     const t = get(id); if (!t) throw fail("no such terminal"); if (t.p) return t;
-    if (t.source === "login" && convertLogin(t, { start: true })) return t;
+    if (t.source === "login") { const open = [...T.values()].find((x) => x !== t && x.source === "login" && !!x.p && x.account === t.account); if (open) return open; }
+    if (t.source === "login" && !(opts && opts.signIn) && convertLogin(t, { start: true })) return t;
     launch(t, { resume: !(opts && opts.fresh) && !(t.signedInAt && !t.turns) }); return t;
   }
   // What the next launch (a resume) starts with, and what the chips show. The running process is not touched here: a model change is typed into it

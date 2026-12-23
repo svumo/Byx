@@ -2,8 +2,8 @@
 // The model list of each account: { account, source: "tool" | "settings" | "builtin", fetchedAt, defaults[], models[] }, a model being
 // { id, label, group, section: "current" | "older" | "deprecated", disabled?, why? }. bundled: true on a Codex list that is only what the program was built with (the full one could not
 // be read): it is shown, but a model it lacks is not gone or refused, and it never replaces a full list.
-// Read only when a client asks and the saved one is over a day old or the tool's version changed, when Refresh is pressed, or when the account has just signed in or started its
-// first chat and still has the built-in list (src/terminals/index.ts refreshModels). No timer, nothing at server start.
+// Read only when a client asks and the saved one is over a day old or the tool's version changed, when Refresh is pressed, or when the account has just signed in or started a
+// chat and still has the built-in list or a bundled one (src/terminals/index.ts refreshModels; start() below). No timer, nothing at server start.
 // The last good list is saved owner-only in <data>/model-lists.json, keyed by account id plus a one-way hash of its login, so another login in the same folder starts clean.
 // An added provider has no login: its hash is of its settings (endpoint, model list address, models), so an edited one, or another one under the same id, starts clean too.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
@@ -146,7 +146,17 @@ function createModelLists({ file = null, dataDir = null, accounts = ACC, now = D
     return list;
   }
 
-  return { get, peek, forResume, refresh, /** tests */ settled: () => pending };
+  /** A chat of the account has started: read its list when it has none of its own yet (or only a bundled one), unless it is being read or a read failed in the last RETRY.
+   *  The tool is not asked for its version (a chat start runs no second CLI for it), and a list that is there is left to get(). */
+  function start(account) {
+    const id = account || accounts.defaultId();
+    if (kindOf(accounts, id) === "api" || running.has(id) || heldBack(id)) return false;
+    const hit = saved[id] && saved[id].login === loginOf(id) ? saved[id] : null;
+    if (hit && !hit.bundled) return false;
+    pending = refresh(id, null).catch(() => {}); return true;
+  }
+
+  return { get, start, peek, forResume, refresh, /** tests */ settled: () => pending };
 }
 
 let current = null;

@@ -305,3 +305,28 @@ test("a list that cannot be read is logged for a signed-in account only", async 
   st.signedIn = true; st.key = "login-1";
   await lists.refresh("work"); assert.deepEqual(st.lines, ["model lists: could not read the copilot list of work"]);
 });
+
+test("a chat start reads a list that is not there yet, without asking the tool for its version, and not again while a failed read is held back", async () => {
+  let runs = 0, versions = 0, ok = false;
+  const r = rig({ version: async () => { versions++; return "1.0.0"; }, run: async () => { runs++; if (!ok) throw new Error("offline"); return HELP; } });
+  assert.equal(r.lists.start("copilot"), true); await r.lists.settled();
+  assert.equal(runs, 1); assert.equal(versions, 0, "no second CLI run for a version at a chat start");
+  for (let i = 0; i < 5; i++) { assert.equal(r.lists.start("copilot"), false, "held back after the failure"); await r.lists.settled(); }
+  assert.equal(runs, 1, "five more chat starts read nothing"); assert.equal(r.logs.filter((l) => /could not read/.test(l)).length, 1, "and log nothing more");
+  r.clock.t += 11 * 60 * 1000; ok = true;
+  assert.equal(r.lists.start("copilot"), true, "tried again after the hold-back"); await r.lists.settled();
+  assert.equal(runs, 2); assert.equal(r.lists.peek("copilot").source, "tool");
+  assert.equal(r.lists.start("copilot"), false, "a list that is there is left alone"); await r.lists.settled(); assert.equal(runs, 2);
+});
+
+test("a chat start on a bundled Codex list asks for the full one again, once the hold-back is over", async () => {
+  const out = JSON.stringify({ models: [{ slug: "gpt-6", display_name: "GPT-6", visibility: "list", priority: 1 }] });
+  let online = false, full = 0;
+  const r = rig({ run: async (o) => { if (o.args.includes("--bundled")) return out; full++; if (!online) throw new Error("offline"); return out; } });
+  await r.lists.refresh("codex", null);
+  assert.equal(r.lists.peek("codex").bundled, true); assert.equal(full, 1);
+  assert.equal(r.lists.start("codex"), false, "just read: held back"); await r.lists.settled(); assert.equal(full, 1);
+  r.clock.t += 11 * 60 * 1000; online = true;
+  assert.equal(r.lists.start("codex"), true); await r.lists.settled();
+  assert.equal(full, 2); assert.equal(r.lists.peek("codex").bundled, undefined, "the full list now");
+});
