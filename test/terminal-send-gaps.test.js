@@ -414,7 +414,7 @@ test("Codex: text left there that the person deletes lets the next message go", 
   assert.equal(await send(S, "another"), "ok");
 });
 test("Codex and Copilot: a numbered message is not taken for a dialog, in the input box or above it", async (t) => {
-  for (const a of ["codex", "copilot"]) { const S = await codex(t, a), x = "1. Rename the button\n2. Remove the hint 'Esc to cancel'"; assert.equal(await send(S, x), "ok", a); S.h.above = ["\u203a " + x.replace("\n", "\r\n  ")]; S.h.draw(); await sleep(60); assert.equal(await send(S, x), "ok", a); }
+  for (const a of ["codex", "copilot"]) { const S = await codex(t, a), x = "1. Rename the button\n2. Remove the hint 'Esc to cancel'"; assert.equal(await send(S, x), "ok", a); S.h.above = ["\u203a " + x.split("\n").join("\r\n  ")]; S.h.draw(); await sleep(60); assert.equal(await send(S, x), "ok", a); }
 });
 test("Copilot's permission dialog (captured) holds a message back", async (t) => {
   const S = await codex(t, "copilot"); S.h.dataCb("\x1b[2J\x1b[H" + JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "copilot-term", "permission-screen.json"), "utf8")).slice(-16).join("\r\n")); await sleep(60);
