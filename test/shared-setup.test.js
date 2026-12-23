@@ -197,7 +197,7 @@ test("Project memory on: two Claude accounts end on the same store folder; Copil
     assert.equal(fs.readFileSync(path.join(memOf(r, 1), "two.md"), "utf8"), "learned on a\n", "what one account learns, the other reads");
     for (const i of [2, 3]) assert.deepEqual(fs.readdirSync(path.join(r.accounts[i].folder, "projects", SLUG)), [], "account " + i);
     const v = r.s.view();
-    assert.deepEqual(v.accounts[0].memory, { store: true, shared: 1, own: 0, other: 0, missing: 0 });
+    assert.deepEqual(v.accounts[0].memory, { store: true, shared: 1, own: 0, files: 0, other: 0, missing: 0 });
     assert.equal(v.accounts[2].memory, undefined); assert.equal(v.memory.available, true);
     assert.ok(r.audits.some((e) => e.event === "shared_link" && e.item === "memory" && e.account === "b"));
     assert.equal(r.s.recheck().linked, 0, "a second look links nothing more");
@@ -215,7 +215,7 @@ test("Project memory never replaces notes: a folder with notes is kept, an empty
     assert.ok(isLinkTo(memOf(r, 0, "-p-two"), path.join(r.mem, "-p-two")), "the empty folder became the link");
     assert.ok(isLinkTo(memOf(r, 0, "-p-three"), other), "a link of your own stays");
     assert.ok(out.kept >= 2);
-    assert.deepEqual(r.s.view().accounts[0].memory, { store: true, shared: 1, own: 1, other: 1, missing: 0 });
+    assert.deepEqual(r.s.view().accounts[0].memory, { store: true, shared: 1, own: 1, files: 0, other: 1, missing: 0 });
   } finally { r.rm(); }
 });
 
@@ -288,20 +288,139 @@ test("Merge into shared moves one account's own notes into the store, keeps both
 
 test("turning Project memory off removes only the links it made; the notes stay in the store", { skip: !canLink && "this PC does not allow links" }, () => {
   const r = rig(); try {
-    hubNote(r); hubNote(r, "-p-two"); hubNote(r, "-p-three"); project(r, 0); project(r, 1);
+    hubNote(r); hubNote(r, "-p-two"); hubNote(r, "-p-three"); hubNote(r, "-p-four"); project(r, 0); project(r, 1);
     fs.mkdirSync(memOf(r, 0, "-p-two"), { recursive: true }); fs.writeFileSync(path.join(memOf(r, 0, "-p-two"), "mine.md"), "mine\n");
     const other = path.join(r.root, "elsewhere"); fs.mkdirSync(other); project(r, 1, "-p-three"); fs.symlinkSync(other, memOf(r, 1, "-p-three"), LINK);
+    project(r, 1, "-p-four"); fs.symlinkSync(path.join(r.mem, "-p-four"), memOf(r, 1, "-p-four"), LINK);      // a link the person made by hand, to the same place Byx would link to
     r.s.set(memOnSet);
+    assert.equal(r.s.view().accounts[1].memory.shared, 2, "a link of your own to the store counts as shared while it is on");
+    const saved = () => JSON.parse(fs.readFileSync(path.join(r.root, "data", "shared-setup.json"), "utf8")).memoryLinks;
+    assert.deepEqual(saved(), { a: [SLUG], b: [SLUG] }, "the links Byx made are written down, and only those");
     const out = r.s.set({ items: { memory: false } });
-    assert.equal(out.memoryRemoved, 2); assert.equal(out.removed, 2);
+    assert.equal(out.memoryRemoved, 2); assert.equal(out.removed, 2); assert.deepEqual(out.problems, []);
     assert.equal(fs.existsSync(memOf(r, 0)), false); assert.equal(fs.existsSync(memOf(r, 1)), false);
+    assert.ok(isLinkTo(memOf(r, 1, "-p-four"), path.join(r.mem, "-p-four")), "the link Byx did not make is still there");
+    assert.deepEqual(saved(), {});
     assert.equal(fs.readFileSync(path.join(memOf(r, 0, "-p-two"), "mine.md"), "utf8"), "mine\n"); assert.ok(isLinkTo(memOf(r, 1, "-p-three"), other));
     assert.equal(fs.readFileSync(path.join(r.mem, SLUG, "one.md"), "utf8"), "from the store\n");
     assert.ok(fs.existsSync(path.join(r.accounts[0].folder, "CLAUDE.md")), "the other items stay linked");
     r.s.set({ items: { memory: true } }); assert.ok(isLinkTo(memOf(r, 0), path.join(r.mem, SLUG)));
-    const off = r.s.set({ enabled: false });
+    const off = r.again().set({ enabled: false });      // after a restart: the list is read from the file
     assert.equal(off.memoryRemoved, 2); assert.equal(fs.existsSync(memOf(r, 0)), false); assert.equal(fs.readFileSync(path.join(r.mem, SLUG, "one.md"), "utf8"), "from the store\n");
+    assert.ok(fs.lstatSync(memOf(r, 1, "-p-four")).isSymbolicLink());
   } finally { r.rm(); }
+});
+
+test("turning Project memory off while the store cannot be reached still removes the links Byx made; one that cannot be removed is said, without a path", { skip: (!canLink && "this PC does not allow links") || (process.platform === "win32" && "needs folder permissions") }, () => {
+  const logs = [], r = rig({ log: (l) => logs.push(l) }); try {
+    hubNote(r); project(r, 0); project(r, 1);
+    r.s.set(memOnSet);
+    fs.renameSync(r.mem, r.mem + "-away");      // the store's disk is not mounted, or the folder was renamed: the links point nowhere
+    const root = process.getuid && process.getuid() === 0;
+    if (!root) fs.chmodSync(path.dirname(memOf(r, 1)), 0o555);      // account b's link cannot be removed
+    try {
+      const out = r.s.set({ items: { memory: false } });
+      assert.equal(fs.existsSync(memOf(r, 0)), false, "removed although the store is away"); assert.throws(() => fs.lstatSync(memOf(r, 0)));
+      if (root) return;
+      assert.equal(out.memoryRemoved, 1); assert.equal(out.problems.length, 1);
+      assert.equal(out.problems[0].error, "the memory link of myapp could not be removed: Byx is not allowed to write there"); assert.equal(out.problems[0].account, "b");
+      assert.ok(!JSON.stringify(out.problems).includes(r.root), "no path in the answer"); assert.ok(logs.some((l) => l.includes("EACCES")), "the file system's own words are in the log");
+      assert.ok(fs.lstatSync(memOf(r, 1)).isSymbolicLink());
+    } finally { if (!root) fs.chmodSync(path.dirname(memOf(r, 1)), 0o755); }
+    r.s.set({ items: { memory: true } }); assert.equal(r.s.set({ items: { memory: false } }).memoryRemoved, 1, "it was still written down, and is removed the next time");
+    assert.throws(() => fs.lstatSync(memOf(r, 1)));
+  } finally { r.rm(); }
+});
+
+test("Merge into shared moves nothing when a memory folder holds something that is not a note, and says which project and what; after that is moved away it merges and links", { skip: !canLink && "this PC does not allow links" }, async () => {
+  for (const [what, words] of [["dir", "a folder"], ["txt", "a file that is not a note"], ["name", "a note with a name the memory store cannot hold"], ["link", "a link"], ["two", "a file that is not a note and a folder"]]) {
+    const r = rig(); try {
+      fs.mkdirSync(r.mem); const m = memOf(r, 0); fs.mkdirSync(m, { recursive: true });
+      fs.writeFileSync(path.join(m, "n.md"), "a note\n"); fs.writeFileSync(path.join(m, "MEMORY.md"), "- [N](n.md)\n");
+      const inWay = [];
+      if (what === "dir" || what === "two") { fs.mkdirSync(path.join(m, "sub")); inWay.push("sub"); }
+      if (what === "txt" || what === "two") { fs.writeFileSync(path.join(m, ".DS_Store"), "x"); inWay.push(".DS_Store"); }
+      if (what === "name") { fs.writeFileSync(path.join(m, "my note.md"), "x\n"); inWay.push("my note.md"); }
+      if (what === "link") { fs.symlinkSync(path.join(r.root, "shared", "instructions.md"), path.join(m, "l.md")); inWay.push("l.md"); }
+      r.s.set(memOnSet);
+      const out = await r.s.merge("a");
+      assert.equal(out.merged, 0, what); assert.equal(out.linked, 0, what);
+      assert.deepEqual(out.problems, [{ account: "a", item: "memory", error: "the memory folder of myapp holds " + words + ", so none of its notes were moved" }], what);
+      assert.deepEqual(fs.readdirSync(m).sort(), ["MEMORY.md", "n.md", ...inWay].sort(), what + ": every note is still where the account reads it"); assert.equal(fs.readFileSync(path.join(m, "n.md"), "utf8"), "a note\n");
+      assert.deepEqual(fs.readdirSync(r.mem), [], what + ": nothing went into the store, not even an empty folder");
+      assert.equal(out.view.accounts[0].memory.own, 1);
+      for (const n of inWay) fs.rmSync(path.join(m, n), { recursive: true });
+      const ok = await r.s.merge("a"); assert.deepEqual(ok.problems, []); assert.equal(ok.merged, 1); assert.equal(ok.linked, 1);
+      assert.ok(isLinkTo(m, path.join(r.mem, SLUG))); assert.equal(fs.readFileSync(path.join(m, "n.md"), "utf8"), "a note\n");
+    } finally { r.rm(); }
+  }
+});
+
+test("a memory folder with no notes, only other files, is not counted as own notes, is not merged, and gets no folder in the store", { skip: !canLink && "this PC does not allow links" }, async () => {
+  const r = rig(); try {
+    fs.mkdirSync(r.mem); project(r, 1);
+    fs.mkdirSync(path.join(memOf(r, 0), "sub"), { recursive: true }); fs.writeFileSync(path.join(memOf(r, 0), "only.txt"), "x"); fs.writeFileSync(path.join(memOf(r, 0), "my note.md"), "x");
+    const out = r.s.set(memOnSet);
+    assert.deepEqual(out.view.accounts[0].memory, { store: true, shared: 0, own: 0, files: 1, other: 0, missing: 0 });
+    assert.equal(fs.existsSync(memOf(r, 1)), false, "no note anywhere, so the other account is not linked");
+    const m = await r.s.merge("a");
+    assert.equal(m.merged, 0); assert.deepEqual(m.problems, []); assert.deepEqual(fs.readdirSync(r.mem), [], "no empty folder in the store");
+    assert.deepEqual(fs.readdirSync(memOf(r, 0)).sort(), ["my note.md", "only.txt", "sub"]);
+  } finally { r.rm(); }
+});
+
+test("Project memory cannot be switched on while shared setup is off: refused in a sentence, and nothing is saved", { skip: !canLink && "this PC does not allow links" }, () => {
+  const r = rig(); try {
+    hubNote(r); project(r, 0);
+    assert.throws(() => r.s.set({ items: { memory: true } }), (e) => e.code === "off" && e.message === "Turn on shared setup first.");
+    assert.throws(() => r.s.set({ enabled: false, items: { memory: true, skills: false } }), /Turn on shared setup first\./);
+    assert.equal(r.s.state().items.memory, false); assert.equal(r.s.state().items.skills, true); assert.equal(fs.existsSync(path.join(r.root, "data", "shared-setup.json")), false);
+    r.s.set({ enabled: true }); assert.equal(fs.existsSync(memOf(r, 0)), false, "turning shared setup on later links no memory");
+    r.s.set({ items: { memory: true } }); assert.ok(isLinkTo(memOf(r, 0), path.join(r.mem, SLUG)));
+  } finally { r.rm(); }
+});
+
+test("what could not be done is a fixed sentence: no path and no file system text in the answer (that is in the log), and the same sentence once", { skip: (!canLink && "this PC does not allow links") || (process.platform === "win32" && "needs folder permissions") || (process.getuid && process.getuid() === 0 && "root may write anywhere") }, async () => {
+  const logs = [], r = rig({ log: (l) => logs.push(l) }); try {
+    hubNote(r); project(r, 0); fs.chmodSync(path.dirname(memOf(r, 0)), 0o555);
+    for (const s of ["a..b", "c..d"]) { fs.mkdirSync(memOf(r, 1, s), { recursive: true }); fs.writeFileSync(path.join(memOf(r, 1, s), "n.md"), "a\n"); }
+    try {
+      const out = r.s.set(memOnSet);
+      assert.deepEqual(out.problems.filter((p) => p.account === "a"), [{ account: "a", item: "memory", error: "the memory of myapp could not be linked: Byx is not allowed to write there" }]);
+      assert.equal(out.problems.filter((p) => p.account === "b").length, 1, "two folders with the same trouble, one sentence");
+      assert.ok(!JSON.stringify(out.problems).includes(r.root) && !/EACCES|symlink/.test(JSON.stringify(out.problems)));
+      assert.ok(logs.some((l) => /EACCES/.test(l) && l.includes(r.root)), "the log has the file system's own words");
+    } finally { fs.chmodSync(path.dirname(memOf(r, 0)), 0o755); }
+    // a merge that the file system refuses: the same rule
+    fs.mkdirSync(memOf(r, 0, "-p-x"), { recursive: true }); fs.writeFileSync(path.join(memOf(r, 0, "-p-x"), "n.md"), "a\n"); fs.writeFileSync(path.join(r.mem, "-p-x"), "a file where the hub would go");
+    const m = await r.s.merge("a");
+    assert.equal(m.problems.length, 1); assert.ok(!m.problems[0].error.includes(r.root) && !/ENOTDIR|EEXIST|mkdir|copyfile/.test(m.problems[0].error), m.problems[0].error);
+    assert.match(m.problems[0].error, /^(some notes of p x could not be moved|the notes of p x could not be merged)/);
+    assert.deepEqual(fs.readdirSync(memOf(r, 0, "-p-x")), ["n.md"]);
+  } finally { r.rm(); }
+});
+
+test("a recheck commits the notes chats wrote through the links, in one commit, only in the store's own git and only notes of linked projects", { skip: !canLink && "this PC does not allow links" }, async () => {
+  const { execFileSync } = require("child_process");
+  const g = (dir, ...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const r = rig({ memoryGit: true }); try {
+    hubNote(r); hubNote(r, "-p-unlinked"); g(r.mem, "init", "-q", "-b", "main"); g(r.mem, "add", "-A"); g(r.mem, "commit", "-q", "-m", "seed"); project(r, 0);
+    r.s.set(memOnSet); await r.s.idle();
+    assert.equal(g(r.mem, "rev-list", "--count", "HEAD"), "1", "nothing new, no commit");
+    fs.writeFileSync(path.join(memOf(r, 0), "learned.md"), "a chat wrote this\n"); fs.appendFileSync(path.join(memOf(r, 0), "one.md"), "and added this\n"); fs.writeFileSync(path.join(memOf(r, 0), "scratch.txt"), "x");
+    fs.writeFileSync(path.join(r.mem, "-p-unlinked", "other.md"), "not through a link\n");
+    r.s.recheck(); await r.s.idle();
+    assert.equal(g(r.mem, "rev-list", "--count", "HEAD"), "2"); assert.equal(g(r.mem, "log", "-1", "--pretty=%s"), "memory: notes written by chats");
+    assert.deepEqual(g(r.mem, "show", "--name-only", "--pretty=", "HEAD").split("\n").sort(), [SLUG + "/learned.md", SLUG + "/one.md"]);
+    assert.deepEqual(g(r.mem, "status", "--porcelain", "-uall").split("\n").sort(), ["?? " + SLUG + "/scratch.txt", "?? -p-unlinked/other.md"].sort());
+    r.s.recheck(); await r.s.idle(); assert.equal(g(r.mem, "rev-list", "--count", "HEAD"), "2");
+  } finally { r.rm(); }
+  // a store with no git of its own inside a folder that is a repo: nothing is committed into that one
+  const p = rig({ memoryGit: true }); try {
+    hubNote(p); g(p.root, "init", "-q", "-b", "main"); g(p.root, "commit", "-q", "--allow-empty", "-m", "seed"); project(p, 0);
+    p.s.set(memOnSet); fs.writeFileSync(path.join(memOf(p, 0), "learned.md"), "x\n"); p.s.recheck(); await p.s.idle();
+    assert.equal(g(p.root, "rev-list", "--count", "HEAD"), "1");
+  } finally { p.rm(); }
 });
 
 test("no memory store yet: nothing is linked, the store is not made from here, and the view says so", async () => {

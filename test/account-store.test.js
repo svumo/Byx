@@ -149,6 +149,7 @@ test("HTTP: adding an account says what it starts with (shared setup off, then o
   const s = await startServer(t, { prefix: "byx-as-", env: (home) => ({ BYX_CLAUDE_BIN: process.execPath, BYX_SHARED: path.join(home, "shared") }), setup(home) { fs.mkdirSync(path.join(home, "shared", "skills", "demo"), { recursive: true }); fs.writeFileSync(path.join(home, "shared", "instructions.md"), "be brief\n"); } });
   const off = await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Work" }));
   assert.deepEqual(off.json.shared, { enabled: false, linked: 0, problems: [] });
+  const early = await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "set", items: { memory: true } })); assert.equal(early.status, 400); assert.equal(early.json.error, "Turn on shared setup first."); assert.equal(early.json.code, "off");
   assert.equal((await s.req("POST", "/api/v2/shared", J, JSON.stringify({ op: "set", enabled: true }))).json.view.items.memory, false, "Project memory stays off when shared setup is turned on");
   const on = await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Second" }));
   assert.equal(on.json.shared.enabled, true); assert.deepEqual(on.json.shared.problems, []);
