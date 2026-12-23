@@ -89,12 +89,25 @@ function planTitleAbove(L, start) {
   return false;
 }
 
+/** Columns of the screen, from the nearest full-width rule above row i: 0 when there is none. */
+function colsAbove(L, i) { while (--i >= 0) if (/^[─━╌]{6,}$/.test(L[i])) return L[i].length; return 0; }
+/**
+ * Whether the terminal cut a word between two rows of an answer (label: the answer so far, col: where its text starts). Claude Code fills a row up to one column short of the
+ * edge, and cuts only a word that is longer than a whole row: a shorter one moves down whole. So: a full row, and the two halves together longer than a row holds.
+ * (A word that ends exactly at the edge before another long one reads the same. An answer is compared without its spaces, so that only shows.)
+ */
+function cutWord(label, row, next, cols, col) {
+  if (!cols || row.length !== cols - 1 || next.search(/\S/) !== col) return false;
+  return /\S*$/.exec(label)[0].length + /\S+/.exec(next)[0].length > cols - 1 - col;
+}
+
 /** The newest numbered menu above the footer: a permission or a plan-approval dialog. Wrapped labels are joined. */
 function menuDialog(L, footer) {
   let start = -1;
   for (let i = footer - 1; i >= 0; i--) { const m = OPT.exec(L[i]); if (m && m[2] === "1") { start = i; break; } }
   if (start < 0) return null;
-  const options = [], column = L[start].search(/\d\./); let cursor = null, garbled = false, ruled = false;      // garbled: other screen text is mixed into the answers, so they are not a clean read
+  const options = [], column = L[start].search(/\d\./), cols = colsAbove(L, start); let from = -1, col = -1;      // from: the last row of the answer being read
+  let cursor = null, garbled = false, ruled = false;      // garbled: other screen text is mixed into the answers, so they are not a clean read
   for (let i = start; i < footer; i++) {
     const line = L[i]; if (!line.trim()) continue;
     if (options.length && MENU_END.test(line)) break;
@@ -102,8 +115,8 @@ function menuDialog(L, footer) {
     if (RULE.test(line)) { ruled = true; continue; }
     if (m && (ruled || TWO_ANSWERS.test(line) || (+m[2] !== options.length + 1 && line.search(/\d\./) === column))) garbled = true;      // a rule between two answers, two on one row, or a number out of turn
     if (RULE_IN.test(line)) garbled = true;
-    if (m && +m[2] === options.length + 1) { options.push({ n: options.length + 1, label: clean(m[3]), description: "" }); if (CURSOR.test(line)) cursor = options.length; }
-    else if (options.length) options[options.length - 1].label = clean(options[options.length - 1].label + " " + line);
+    if (m && +m[2] === options.length + 1) { options.push({ n: options.length + 1, label: clean(m[3]), description: "" }); col = line.indexOf(m[3], line.search(/\d\./) + 2); from = i; if (CURSOR.test(line)) cursor = options.length; }
+    else if (options.length) { const o = options[options.length - 1], cut = from === i - 1 && cutWord(o.label, L[from], line, cols, col); o.label = clean(o.label + (cut ? line.trim() : " " + line)); from = i; }
   }
   let question = "", q = -1; for (let i = start - 1; i >= 0; i--) { const l = L[i].replace(/[│┃|]/g, "").trim(); if (l && !RULE.test(l) && !MORE.test(l)) { question = l.slice(0, 300); q = i; break; } }
   // OpenAI Codex asks "Would you like to run the following command?" and then shows the command (and a reason) between the question and the options: keep all of it, question first.

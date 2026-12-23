@@ -19,7 +19,7 @@ export interface Pty {
 export interface PtyLib { spawn(file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string>; useConptyDll?: boolean }): Pty }
 
 /** The headless screen emulator (v2/screen.js), or a test's fake. */
-export interface Screen { write(d: string): void; lines(): string[]; resize(cols: number, rows: number): void; dispose(): void }
+export interface Screen { write(d: string): void; lines(): string[]; /** lines() without what is drawn dim: grey hints are not typed text (v2/screen.js) */ typedLines?(): string[]; resize(cols: number, rows: number): void; dispose(): void }
 
 /** jsonl-tail.js */
 /** lazy: the timer's read, which may skip a file the OS reported no change to (jsonl-tail.js) */
@@ -51,6 +51,13 @@ export interface Term {
   status: Status; needsInput: NeedsInput | null; sessionStarted: boolean; ready: boolean; idleSince?: number; bgActiveAt?: number; transcriptAt?: number; bgWork?: number; bgEndedAt?: number; turnStart?: number; lastEventAt: number;
   promptId: string | null; lastPrompt: string; lastText: string; lastError: string | null; needsLogin: boolean; needsChk: number; needsChkAt?: number;
   perm?: PermBroker | null; permReq?: PermReq | null; /** when the turn last moved on (Stop, a new prompt, ...): a held request older than this is over (status.ts) */ permMarkAt?: number; interruptedAt?: number; changing?: boolean; lastInputAt?: number;
+  /** input.ts. left: text Byx typed whose Enter was held back, whitespace removed (typed: as it is; raw: as the screen shows it; shown: what the box looked like with it; seen: it was in the input box; emptyAt: since when the box is empty
+   *  again; prompted: another prompt went in since; restored: a prompt that Esc put back there; cut: Byx has begun to clear it; mid: the message's id, null for a command). lastTyped: the last prompt that went in, the same way.
+   *  settled: held-back messages that are no longer in the box (sure: they went in), looked up when the same message is tried again. late: one that never showed and was typed again: it may still arrive. took: ids of messages that went in. unseenAt: since when the input box cannot be read. */
+  left?: { mid?: string | null; typed: string; shown?: string; text: string; raw: string; head: string; seen: boolean; at: number; emptyAt?: number; prompted?: boolean; restored?: boolean; cut?: boolean } | null;
+  late?: Term["left"]; took?: string[]; lastTyped?: { typed: string; text: string; raw: string; head: string }; settled?: { mid: string; text: string; sure: boolean; at: number }[]; unseenAt?: number;
+  /** bridge/create.ts: why the first message of a new chat has not gone in yet, or was not sent (then with its text), for the page */
+  firstNote?: { note: string; text?: string } | null;
   // ---- the cap and idle closing (capacity.ts): prompts being typed now, who has it open, and why it was last closed by Byx
   typing?: number; waitingReady?: number; viewers?: number; viewedAt?: number; closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
   /** re-attached after a restart, but started by a Byx from before the live browser's key file: the browser works again once the chat is restarted (B13) */

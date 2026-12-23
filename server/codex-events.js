@@ -24,6 +24,7 @@ function modeOf(approval, sandbox) {
   return "default";
 }
 const errText = (e) => (!e ? "" : typeof e === "string" ? e : clip(e.message || e.error || JSON.stringify(e), 500));
+const { SYNTHETIC } = require("../v2/codex-transcript");
 const textOf = (content) => (Array.isArray(content) ? content.map((c) => (c && typeof c.text === "string" ? c.text : "")).join("") : "");
 
 /** @param {{ model?: string | null }} [o] model: the model this run was started with (--model), so a first turn on another one is a /model typed before it. Nothing for Auto: then the first model is just what Codex uses. */
@@ -47,6 +48,7 @@ function createTranslator({ model: started = null } = {}) {
       }
       case "response_item":
         if (p.type === "message" && p.role === "assistant") { const t = textOf(p.content); if (t.trim()) text = t; }
+        else if (p.type === "message" && p.role === "user") { const t = textOf(p.content); if (t.trim() && !SYNTHETIC.test(t)) ev.push(out({ hook_event_name: "PromptText", prompt: t }, at)); }      // task_started does not say it
         break;
       case "event_msg":
         switch (p.type) {

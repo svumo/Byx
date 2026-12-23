@@ -10,12 +10,13 @@ let mark = "86399"; try { mark = fs.readFileSync(require("path").join(__dirname,
 const kid = cp.spawn("sleep", [mark], { stdio: "ignore" });
 const bye = () => { try { kid.kill("SIGKILL"); } catch { /* gone */ } process.exit(0); };
 for (const s of ["SIGHUP", "SIGTERM", "SIGINT"]) process.on(s, bye);
-process.stdout.write("fake agent " + process.pid + " ready\r\n> ");
+const RULE = "\u2500".repeat(40), box = "\r\n" + RULE + "\r\n> \r\n" + RULE + "\x1b[1A\r\x1b[2C";      // an input box as Claude Code draws it, with the cursor in it
+process.stdout.write("fake agent " + process.pid + " ready" + box);
 ev("SessionStart", { source: at("--resume") ? "resume" : "startup" });
 let line = "";      // (the pane's terminal is in cooked mode: Enter arrives as \n)
 process.stdin.on("data", (d) => {
   for (const ch of String(d)) {
-    if (ch === "\r" || ch === "\n") { ev("UserPromptSubmit", { prompt: line }); process.stdout.write("\r\nyou said: " + line + "\r\n> "); ev("Stop"); line = ""; }
+    if (ch === "\r" || ch === "\n") { ev("UserPromptSubmit", { prompt: line }); process.stdout.write("\r\nyou said: " + line + box); ev("Stop"); line = ""; }
     else line += ch;
   }
 });

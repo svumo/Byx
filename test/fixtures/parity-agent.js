@@ -24,7 +24,7 @@ const ev = (name, x = {}) => { if (events) try { fs.appendFileSync(events, JSON.
 let n = 0;
 const tr = (o) => { try { fs.appendFileSync(trFile, JSON.stringify({ sessionId: sid, uuid: "u" + process.pid + "-" + ++n, timestamp: new Date().toISOString(), cwd: process.cwd(), ...o }) + "\n"); } catch { /* gone */ } };
 const say = (text) => tr({ type: "assistant", message: { id: "msg_" + process.pid + "_" + n, role: "assistant", model: "fake-parity", content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } } });
-const out = (s) => { try { process.stdout.write(s); } catch { process.exit(0); } };
+const out = (s) => { if (s.startsWith("\r\n")) s = "\r\n\x1b[J" + s.slice(2); try { process.stdout.write(s); } catch { process.exit(0); } };
 
 const kid = cp.spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)", "parity-kid"], { stdio: "ignore" });
 try { fs.writeFileSync(path.join(own, sid + ".pids"), JSON.stringify({ agent: process.pid, kid: kid.pid })); } catch { /* gone */ }
@@ -33,7 +33,8 @@ for (const s of ["SIGHUP", "SIGTERM", "SIGINT"]) process.on(s, bye);
 process.on("exit", () => { try { kid.kill("SIGKILL"); } catch { /* gone */ } });
 
 let busy = false, hook = null;
-const prompt = () => out("\r\n> ");
+// an input box as Claude Code draws it, between two rules, with the cursor in it (Byx types only into a box it can see)
+const RULE = "\u2500".repeat(40), prompt = () => out("\r\n" + RULE + "\r\n> \r\n" + RULE + "\x1b[1A\r\x1b[2C");
 function turnEnd(text) { busy = false; say(text); ev("Stop", { last_assistant_message: text }); out("\r\n" + text); prompt(); }
 function askPermission() {
   if (!permScript || !permDir) return turnEnd("permission: no hook");
@@ -49,7 +50,7 @@ function line(text) {
   const t = text.trim(); if (!t) { prompt(); return; }
   busy = true; ev("UserPromptSubmit", { prompt: t }); tr({ type: "user", message: { role: "user", content: t } });
   if (t === "perm") return askPermission();
-  if (t === "busy") { out("\r\nworking until interrupted"); return; }
+  if (t === "busy") { out("\r\nworking until interrupted"); prompt(); return; }
   turnEnd("you said: " + t);
 }
 

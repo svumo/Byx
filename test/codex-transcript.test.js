@@ -38,6 +38,14 @@ const SESSION = [
   ev("task_complete", { turn_id: "turn-1", last_agent_message: "Two files, patched.", duration_ms: 4200 }),
 ].join("");
 
+test("a Codex command given as an argv array: only [shell, -c, script] is cut to the script; any other list, longer ones too, is shown whole", () => {
+  const label = (command) => toolLabel("shell", { command });
+  assert.equal(label(["bash", "-lc", "ls -la"]), "ls -la");
+  assert.equal(label(["bash", "-lc", "ls \"$1\"", "sh", "/tmp"]), "bash -lc ls \"$1\" sh /tmp");
+  assert.equal(label(["git", "commit", "-m", "two words"]), "git commit -m two words");
+  const x = createNormalizer(); x.push(item("function_call", { name: "shell", arguments: JSON.stringify({ command: ["rg", "-n", "--glob", "*.ts", "argv"] }), call_id: "c9" }));
+  assert.equal(x.items()[0].blocks[0].label, "rg -n --glob *.ts argv");
+});
 test("codex transcript: typed text, replies, thinking and tools become chat items; injected context and mirrors are dropped", () => {
   const x = createNormalizer(); x.push(SESSION);
   assert.deepEqual(x.items().map(proj), [
@@ -109,7 +117,7 @@ test("codex tool labels", () => {
 test("codex events: session start, model and mode, a turn's start and end, abort and failure become hook events", () => {
   const tr = createTranslator(), k = (line) => tr.push(line.trim()).map((e) => e.hook_event_name + (e.model ? ":" + e.model : "") + (e.permission_mode ? "@" + e.permission_mode : ""));
   const lines = SESSION.split("\n").filter(Boolean).map((l) => l + "\n"), out = lines.flatMap(k);
-  assert.deepEqual(out, ["SessionStart", "ModeChange@default", "ModelRunning:gpt-5-codex@default", "UserPromptSubmit@default", "Stop@default"]);
+  assert.deepEqual(out, ["SessionStart", "ModeChange@default", "ModelRunning:gpt-5-codex@default", "UserPromptSubmit@default", "PromptText@default", "Stop@default"]);
   const stop = tr.push(ev("task_complete", { last_agent_message: "ok" }).trim())[0]; assert.equal(stop.last_assistant_message, "ok");
   assert.deepEqual(k(ev("turn_aborted", { reason: "interrupted" })), ["Abort@default"]);
   const fail = tr.push(ev("task_complete", { turn_id: "t3", error: { message: "usage limit reached" } }).trim())[0];

@@ -65,6 +65,7 @@ function rig(over = {}) {
     copyTranscript: (id, to) => { calls.copy.push([id, to]); return over.copyFails ? { ok: false, error: "no transcript yet" } : { ok: true, file: "x", sid: SID }; },
     waitReady: async (t) => { calls.ready.push(t.id); if (!t.p) throw Object.assign(new Error("exited"), { code: "exited" }); if (over.waitCode) throw Object.assign(new Error("not logged in"), { code: over.waitCode }); t.sessionStarted = true; },
     accounts: async () => ["default", "work", "spare"].map((name) => ({ name, loggedIn: true })),
+    ...(over.known ? { known: over.known } : {}),
   };
   const sent = [], pushed = [];
   const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: at("projects", "example-app") }, { name: "other", path: at("projects", "other") }], bcast: (o) => sent.push(o), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } },
@@ -231,20 +232,29 @@ test("interrupt: Escape, then the terminal is idle (Claude fires no Stop hook fo
   assert.ok(await until(() => r.msgs.some((m) => m.type === "v2_term_status" && m.summary.status === "idle")), "a status message with idle follows"); assert.equal(r.t1.status, "idle");
 });
 
-test("send after Stop: the input box is cleared first (Claude Code puts a prompt stopped before its answer back into the box); a plain send clears nothing", async () => {
-  const r = rig(); r.t1.status = "busy"; r.t1.turnStart = 55; r.sync();
+test("send after Stop: a Codex box is cleared once with Ctrl+U; for Claude Code the bridge presses nothing, submit clears the prompt that came back (terminal-send-gaps.test.js)", async () => {
+  for (const account of ["codex", "spare"]) {
+  const r = rig(); r.t1.account = account; r.t1.status = "busy"; r.t1.turnStart = 55; r.sync();
   await r.ask({ type: "v2_term_interrupt", id: "t1" }, "v2_term_ack"); r.t1.status = "idle";
   await r.ask({ type: "v2_term_send", id: "t1", text: "next", rid: 1 }, "v2_term_ack");
-  assert.deepEqual(r.calls.write.slice(-2), [["t1", "\x1b"], ["t1", "\x15"]]); assert.deepEqual(r.calls.submit.at(-1), ["t1", "next"]);
-  await r.ask({ type: "v2_term_send", id: "t1", text: "again", rid: 2 }, "v2_term_ack"); assert.equal(r.calls.write.filter(([, k]) => k === "\x15").length, 1, "only once per Stop");
+  assert.deepEqual(r.calls.write.filter(([, k]) => k === "\x1b" || k === "\x15"), account === "codex" ? [["t1", "\x1b"], ["t1", "\x15"]] : [["t1", "\x1b"]]); assert.deepEqual(r.calls.submit.at(-1), ["t1", "next"]);
+  await r.ask({ type: "v2_term_send", id: "t1", text: "again", rid: 2 }, "v2_term_ack"); assert.equal(r.calls.write.filter(([, k]) => k === "\x15").length, account === "codex" ? 1 : 0, "only once per Stop");
+  }
 });
 
-test("send with force while Claude is working: Escape once, wait for idle, clear the box (Ctrl+U), then the message; the ack says it interrupted", async () => {
+test("send with force while Claude is working: Escape once, wait for idle, then the message; the ack says it interrupted", async () => {
   const r = rig(); r.t1.status = "busy"; r.t1.turnStart = 55; r.sync();
   const [ack] = await r.ask({ type: "v2_term_send", id: "t1", text: "do this instead", force: true, rid: 1 }, "v2_term_ack");
   assert.equal(ack.interrupted, true); assert.equal(r.t1.status, "idle");
-  assert.deepEqual(r.calls.write.filter(([, k]) => k === "\x1b" || k === "\x15"), [["t1", "\x1b"], ["t1", "\x15"]], "one Escape, then the clear: never two Escapes (a double Escape opens Claude Code's rewind)");
+  assert.deepEqual(r.calls.write.filter(([, k]) => k === "\x1b" || k === "\x15"), [["t1", "\x1b"]], "one Escape: never two (a double Escape opens Claude Code's rewind)");
   assert.deepEqual(r.calls.submit.at(-1), ["t1", "do this instead"]);
+});
+
+test("send with force of a message that is already with Claude (sent by hand from the Terminal tab): the turn that answers it is not stopped", async () => {
+  const r = rig({ known: (id, mid) => id === "t1" && mid === "m1" }); r.t1.status = "busy"; r.sync();
+  const [ack] = await r.ask({ type: "v2_term_send", id: "t1", text: "do this", force: true, mid: "m1", rid: 1 }, "v2_term_ack");
+  assert.ok(!ack.interrupted); assert.equal(r.t1.status, "busy"); assert.equal(r.calls.write.filter(([, k]) => k === "\x1b").length, 0);
+  const [two] = await r.ask({ type: "v2_term_send", id: "t1", text: "do that", force: true, mid: "m2", rid: 2 }, "v2_term_ack"); assert.equal(two.interrupted, true, "another message still does");
 });
 
 test("send with force when Claude is already idle (the turn ended between the click and the send): no Escape, no clear, just the message", async () => {
@@ -548,7 +558,7 @@ test("start() polls on its own and stop() lets go of the terminals", async () =>
 const { sim, Q, RIGHT } = require("./helpers/formsim");
 const screenRows = (name) => fs.readFileSync(path.join(FX, "screens", name), "utf8").split("\n");
 const askLine = (questions, id = "toolu_q1") => ({ type: "assistant", uuid: "u-" + id, timestamp: new Date().toISOString(), message: { id: "msg_" + id, role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "tool_use", id, name: "AskUserQuestion", input: { questions } }] } });
-const sumOf = (r) => r.bridge.summaries().find((s) => s.id === "t1");
+const sumOf = (r) => r.bridge.summaries().find((s) => s.id === "t1"), sum2 = (r) => r.bridge.summaries().find((s) => s.id === "t2") || {};
 
 test("a question form is found on the screen with no hook: two reads confirm it, the flag follows it, a send is refused, and it ends when the screen shows no dialog", async () => {
   const s = sim([Q.colour]); let rows = s.rows; const r = rig({ screen: () => rows(), formHoldMs: 0 });
@@ -782,6 +792,35 @@ test("a review page the person reached in the Terminal tab is NOT submitted for 
   assert.equal(sumOf(warn).needs.review.warning.length > 0, true); assert.deepEqual(warn.calls.write, []);
 });
 
+test("a send that a dialog held back is answered as busy, so the page keeps it queued; a new chat's first message is typed again", async () => {
+  const r = rig(), submit = r.terms.submit, mids = [], note = () => (sum2(r).firstNote || null); let open = true;
+  r.terms.submit = async (id, text, o) => { mids.push(o && o.mid); if (open) throw Object.assign(new Error("claude has a question open on its screen"), { code: "busy" }); return submit(id, text); };
+  const [e] = await r.ask({ type: "v2_term_send", id: "t1", mid: "m1", text: "hello" }, "v2_term_error"); assert.equal(e.code, "busy"); assert.match(e.error, /question open/); assert.deepEqual(mids, ["m1"]);
+  await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created"); assert.deepEqual(r.calls.submit, []);
+  assert.ok(await until(() => note(), 3000)); assert.match(note().note, /^Your first message waits\. claude has a question open/);      // the page says why
+  open = false; assert.ok(await until(() => r.calls.submit.length === 1, 3000)); assert.deepEqual(r.calls.submit, [["t2", "start here"]]); assert.equal(new Set(mids.slice(1)).size, 1); assert.ok(mids[1]); await until(() => !note(), 1000); assert.equal(note(), null);
+});
+test("a new chat that is removed while its first message waits: no error is thrown past the log", async () => {
+  const r = rig(), errs = [], on = (e) => errs.push(e); process.on("unhandledRejection", on); let n = 0;
+  try {
+    r.terms.submit = async () => { n++; if (n === 1) throw Object.assign(new Error("a question is open"), { code: "busy" }); throw new Error("terminal is not running"); };
+    await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created"); assert.ok(await until(() => n === 1, 2000)); const get = r.terms.get; r.terms.get = (id) => (id === "t2" ? null : get(id));    assert.ok(await until(() => n === 2, 3000)); await new Promise((x) => setTimeout(x, 100)); assert.deepEqual(errs, []);
+  } finally { process.off("unhandledRejection", on); }
+});
+test("a new chat's first message that cannot be sent is kept on the page with the reason", async () => {
+  const r = rig(); r.terms.submit = async () => { throw Object.assign(new Error("it may already have been sent"), { code: "unsure" }); };
+  await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "start here" }, "v2_term_created");
+  assert.ok(await until(() => sum2(r).firstNote, 3000)); const s = sum2(r); assert.deepEqual(s.firstNote, { note: "Your first message was not sent. it may already have been sent", text: "start here" });
+  const D = await import("../web/src/lib/termData.js"), b = D.termBanners(s).find((x) => x.key === "first"); assert.ok(b && /was not sent/.test(b.title) && b.text === "start here");
+});
+test("unsent text in the input box: a send is refused in plain words before a picture is saved or the turn is stopped; /model is not typed; a queued model waits for the box", async () => {
+  const WHY = "There is unsent text in the input box in the Terminal tab: send it or delete it there.", r = rig(); let why = WHY; r.terms.blocked = () => why;
+  r.t1.status = "busy"; const [e] = await r.ask({ type: "v2_term_send", id: "t1", text: "x", force: true, images: [{ data: "not a picture", mimeType: "image/png" }] }, "v2_term_error");
+  assert.equal(e.code, "busy"); assert.equal(e.hold, true); assert.equal(e.error, WHY); assert.deepEqual(r.calls.write, []); assert.deepEqual(r.calls.submit, []);
+  r.t1.status = "idle"; const [m] = await r.ask({ type: "v2_term_model", id: "t1", model: "sonnet" }, "v2_term_error"); assert.equal(m.code, "busy"); assert.equal(m.error, WHY); assert.deepEqual(r.calls.typed, []); assert.ok(!r.t1.changing);
+  r.t1.status = "busy"; await r.ask({ type: "v2_term_model", id: "t1", model: "sonnet" }, "v2_term_ack"); r.t1.status = "idle"; await new Promise((x) => setTimeout(x, 1000)); assert.deepEqual(r.calls.typed, []);
+  why = ""; assert.ok(await until(() => r.calls.typed.length === 1, 3000), "typed once the box is empty"); assert.deepEqual(r.calls.typed, [["t1", "/model sonnet"]]);
+});
 test("a stall is shown: the answer is refused with the reason, the need stays with an error the card can show, busy is cleared, and it ends when the person moves on", async () => {
   const s = sim([Q.colour, Q.size], { plan: true, stuckReview: true }), r = planRig(s);
   r.sync(); r.sync(); await settle(r);

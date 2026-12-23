@@ -43,7 +43,8 @@ export function createOutboxes(make) {
 export function createOutbox({ call, terms, errText = plain, onFail = () => {}, now = Date.now, setTimer = (fn, ms) => setInterval(fn, ms), clearTimer = (t) => clearInterval(t) }) {
   const queue = createFollowQueue({ now });
   /** @type {Set<(id: string, e: { type: string, why?: string }) => boolean | void>} */ const views = new Set();
-  // Extension point: a build with features of its own that take a terminal for a while (no caller in this repo) registers hold(fn) to keep queued messages out meanwhile.
+  // hold(fn) keeps queued messages out while something else has the terminal. The chat view (ui/termView.js) does so while a message typed there is on its way; a build with
+  // features of its own that take a terminal for a while can too.
   /** @type {Set<(id: string) => boolean>} */ const holds = new Set();
   /** @type {any} */ let timer = 0;
   // id -> createdAt of the chat its queued messages were typed for. A Server gives a closed chat's id to the next new chat, so the id alone does not say it is the same chat.
@@ -55,10 +56,10 @@ export function createOutbox({ call, terms, errText = plain, onFail = () => {}, 
 
   /** Put one queued message (begin() was called for it) into its terminal. force: "Send now": the server presses Escape once if the tool is working, waits for it to stop, then sends (opSend in v2/terminal-bridge.js). */
   async function deliver(/** @type {string} */ id, /** @type {any} */ it, force = false) {
-    const m = { type: "v2_term_send", id, text: it.text, images: it.images, ...(it.files && it.files.length ? { files: it.files } : {}), ...(force ? { force: true } : {}) };
+    const m = { type: "v2_term_send", id, mid: it.mid, text: it.text, images: it.images, ...(it.files && it.files.length ? { files: it.files } : {}), ...(force ? { force: true } : {}) };
     let r = null; try { r = await call(m, force ? 20000 : undefined); } catch { /* no answer: said below */ }       // a forced send waits for the turn to stop first
     if (r && r.type === "v2_term_ack" && r.ok !== false) { queue.done(id, it.qid); tell(id, { type: "sent" }); }
-    else if (r && r.type === "v2_term_error" && r.code === "busy") { queue.defer(id, it.qid); tell(id, { type: "busy", why: force ? errText(r) : "" }); }       // a restart / a question has the terminal: keep it, try again shortly
+    else if (r && r.type === "v2_term_error" && r.code === "busy") { queue.defer(id, it.qid, r.hold ? errText(r) : ""); tell(id, { type: "busy", why: force ? errText(r) : "" }); }       // a restart / a question has the terminal: keep it, try again shortly
     else {
       const why = r && r.timeout ? "the server did not answer; check the transcript before sending it again" : errText(r);
       queue.fail(id, it.qid, why); if (!tell(id, { type: "failed", why })) onFail(id, why);
@@ -98,7 +99,7 @@ export function createOutbox({ call, terms, errText = plain, onFail = () => {}, 
     watch(/** @type {(id: string, e: { type: string, why?: string }) => boolean | void} */ fn) { views.add(fn); },
     /** The engine is gone (its Server was unlinked): every queued message is dropped and the pump stops. Returns how many were dropped. */
     drop() { let n = 0; for (const id of queue.ids()) n += queue.clear(id); born.clear(); if (timer) { clearTimer(timer); timer = 0; } return n; },
-    /** fn(id) -> true while something else has that terminal: nothing queued goes in meanwhile. Extension point (see holds above): kept for builds that add such a feature. */
+    /** fn(id) -> true while something else has that terminal: nothing queued goes in meanwhile. Called by the chat view (ui/termView.js) for a message on its way; see holds above. */
     hold(/** @type {(id: string) => boolean} */ fn) { holds.add(fn); },
   };
 }
