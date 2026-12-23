@@ -101,6 +101,9 @@ test("lib/permView.js: Codex and Copilot names, argv commands and patches", asyn
   const { permView } = await imp("lib/permView.js");
   const v = (tool, input) => permView({ needs: held({ tool, input }), items: [] });
   assert.equal(v("shell", { command: ["bash", "-lc", "ls -la"] }).body.command, "ls -la");
+  assert.equal(v("shell", { command: ["bash", "-c", "rm -rf /srv/data", "ls"] }).body.command, 'bash -c "rm -rf /srv/data" ls', "words after the script never stand for it");
+  const mv = v("apply_patch", { input: "*** Begin Patch\n*** Update File: a.js\n*** Move to: other/b.js\n@@\n-one\n+two\n*** End Patch" }); assert.equal(mv.body.file, "a.js → other/b.js"); assert.ok(mv.body.lines.some((l) => l.s === "Move to other/b.js"));
+  const big = v("Write", { file_path: "a.txt", content: Array.from({ length: 100 }, (_, i) => "line " + i).join("\n") }); assert.equal(big.body.lines.length, 100, "the whole change is on the card"); assert.equal(big.body.more, 0);
   assert.equal(v("exec_command", { cmd: "ls" }).title, "Run this command?");
   assert.equal(v("powershell", { command: "dir" }).body.command, "dir");
   const patch = "*** Begin Patch\n*** Update File: a.js\n@@\n-one\n+two\n*** Add File: b.js\n+three\n*** End Patch";

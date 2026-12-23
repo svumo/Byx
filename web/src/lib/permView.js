@@ -49,7 +49,7 @@ function named(input, dialog) {
 // ["bash", "-lc", "ls"] shows "ls"; any other list is its words, quoted where they hold a space
 function commandText(c) {
   if (!Array.isArray(c)) return str(c);
-  if (c.length >= 3 && /(?:^|[\\/])(?:bash|sh|zsh|powershell|pwsh|cmd)(?:\.exe)?$/i.test(str(c[0])) && /^[-/]\w*c(?:ommand)?$/i.test(str(c[1]))) return str(c[c.length - 1]);
+  if (c.length === 3 && /(?:^|[\\/])(?:bash|sh|zsh|powershell|pwsh|cmd)(?:\.exe)?$/i.test(str(c[0])) && /^[-/]\w*c(?:ommand)?$/i.test(str(c[1]))) return str(c[2]);      // with more after the script, every word is shown
   return c.map((x) => (/\s/.test(String(x)) ? JSON.stringify(String(x)) : String(x))).join(" ");
 }
 
@@ -68,6 +68,8 @@ function patchBody(text) {
   for (const l of text.split("\n")) {
     const m = /^\*\*\* (Update|Add|Delete) File: (.+)$/.exec(l.trim());
     if (m) { files.push(m[2]); lines.push({ t: " ", s: m[1] + " " + m[2] }); continue; }
+    const to = /^\*\*\* Move to: (.+)$/.exec(l.trim());
+    if (to && files.length) { files[files.length - 1] += " → " + to[1]; lines.push({ t: " ", s: "Move to " + to[1] }); continue; }
     if (!files.length || l.startsWith("***")) continue;
     if (l.startsWith("+")) { added++; lines.push({ t: "+", s: l.slice(1) }); }
     else if (l.startsWith("-")) { removed++; lines.push({ t: "-", s: l.slice(1) }); }
@@ -84,9 +86,9 @@ const rows = (input) => {
 function diffBody(kind, input) {
   const file = str(input.file_path) || str(input.path) || str(input.notebook_path);
   let d = null;
-  if (kind === "write") { d = stepDiff("Write", { file_path: file, content: typeof input.content === "string" ? input.content : input.file_text }); if (d) d = { ...d, whole: true }; }
-  else if (Array.isArray(input.edits)) d = stepDiff("MultiEdit", { file_path: file, edits: input.edits });
-  else d = stepDiff("Edit", { file_path: file, old_string: input.old_string ?? input.old_str, new_string: input.new_string ?? input.new_str });
+  if (kind === "write") { d = stepDiff("Write", { file_path: file, content: typeof input.content === "string" ? input.content : input.file_text }, Infinity); if (d) d = { ...d, whole: true }; }
+  else if (Array.isArray(input.edits)) d = stepDiff("MultiEdit", { file_path: file, edits: input.edits }, Infinity);      // the whole change: the card has no other place that shows the rest
+  else d = stepDiff("Edit", { file_path: file, old_string: input.old_string ?? input.old_str, new_string: input.new_string ?? input.new_str }, Infinity);
   return d && file ? { type: "diff", ...d, everywhere: input.replace_all === true || (Array.isArray(input.edits) && input.edits.some((e) => e && e.replace_all === true)) } : null;
 }
 

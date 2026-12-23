@@ -30,7 +30,7 @@ const DIFF_MAX = 60;      // lines shown in a step's diff box; the rest is one "
  * Also Codex's apply_patch (its own patch text) and Copilot's edit and create.
  * -> { file, lines: [{ t: " " | "-" | "+", s }], more, added, removed } or null for any other tool or an input without the strings.
  */
-export function stepDiff(name, input) {
+export function stepDiff(name, input, max = DIFF_MAX) {
   const i = input && typeof input === "object" ? input : null;
   if (!i) return null;
   const file = String(i.file_path || i.path || i.notebook_path || "");
@@ -44,6 +44,6 @@ export function stepDiff(name, input) {
   if (!lines || !lines.length) return null;
   const changed = lines.filter((l) => l.t !== " ");
   if (!changed.length) return null;
-  const shown = lines.length > DIFF_MAX ? changed.slice(0, DIFF_MAX) : lines;      // a long change shows only its changed lines
-  return { file, lines: shown, more: Math.max(0, (lines.length > DIFF_MAX ? changed.length : lines.length) - shown.length), added: changed.filter((l) => l.t === "+").length, removed: changed.filter((l) => l.t === "-").length };
+  const shown = lines.length > max ? changed.slice(0, max) : lines;      // a long change shows only its changed lines
+  return { file, lines: shown, more: Math.max(0, (lines.length > max ? changed.length : lines.length) - shown.length), added: changed.filter((l) => l.t === "+").length, removed: changed.filter((l) => l.t === "-").length };
 }

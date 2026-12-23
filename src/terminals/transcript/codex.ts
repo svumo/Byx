@@ -40,7 +40,7 @@ function patchFacts(text: string): { files: string[]; lines: { add: number; del:
 /** The command of a shell-like call: a string, or an argv array ["bash", "-lc", "..."]. */
 function commandOf(a: J): string {
   const c = a && (a.command != null ? a.command : a.cmd);
-  if (Array.isArray(c)) { const n = c.length; return str(n >= 3 && /^(?:bash|sh|zsh|powershell|pwsh|cmd)(?:\.exe)?$/i.test(str(c[0])) && /^[-/]\w*c(?:ommand)?$/i.test(str(c[1])) ? c[n - 1] : c.join(" ")); }
+  if (Array.isArray(c)) { const n = c.length; return str(n === 3 && /^(?:bash|sh|zsh|powershell|pwsh|cmd)(?:\.exe)?$/i.test(str(c[0])) && /^[-/]\w*c(?:ommand)?$/i.test(str(c[1])) ? c[2] : c.join(" ")); }
   return str(c);
 }
 export function toolLabel(name: string, args: unknown, input?: unknown): string {
