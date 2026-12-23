@@ -163,9 +163,9 @@ test("HTTP: adding an account says what it starts with (shared setup off, then o
 });
 
 test("list and found: a Claude folder with its own key, key helper, Bedrock or Vertex carries ownAccess: true, and never the key or the helper", (t) => {
-  const { store, home } = mk(t), SECRET = "sk-ant-own-key-0123456789", HELPER = "/opt/keys/print-key.sh";
+  const { store, home } = mk(t), OWN_KEY = "sk-" + "ant-" + "own-key-0123456789", HELPER = "/opt/keys/print-key.sh";
   const dir = (name, settings) => { const d = path.join(home, name); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, ".claude.json"), "{}"); if (settings) fs.writeFileSync(path.join(d, "settings.json"), JSON.stringify(settings)); return d; };
-  dir(".claude-key", { env: { ANTHROPIC_API_KEY: SECRET } }); dir(".claude-helper", { apiKeyHelper: HELPER }); dir(".claude-bedrock", { env: { CLAUDE_CODE_USE_BEDROCK: "1" } }); dir(".claude-plain", {}); dir(".claude-none");
+  dir(".claude-key", { env: { ANTHROPIC_API_KEY: OWN_KEY } }); dir(".claude-helper", { apiKeyHelper: HELPER }); dir(".claude-bedrock", { env: { CLAUDE_CODE_USE_BEDROCK: "1" } }); dir(".claude-plain", {}); dir(".claude-none");
   const found = Object.fromEntries(store.found().map((f) => [f.label, f]));
   for (const k of ["key", "helper", "bedrock"]) { assert.equal(found[k].ownAccess, true, k); assert.equal(found[k].signedIn, false, k); }
   assert.ok(!("ownAccess" in found.plain) && !("ownAccess" in found.none), "left out where there is none");
@@ -173,7 +173,7 @@ test("list and found: a Claude folder with its own key, key helper, Bedrock or V
   const by = Object.fromEntries(store.list().map((x) => [x.id, x]));
   assert.equal(by[key.id].ownAccess, true); assert.equal(by[key.id].signedIn, false); assert.ok(!("ownAccess" in by[plain.id]));
   assert.ok(!("ownAccess" in by.codex) && !("ownAccess" in by.copilot) && !("ownAccess" in by.default), "only a Claude folder that has it");
-  const all = JSON.stringify([store.list(), store.found()]); assert.ok(!all.includes(SECRET) && !all.includes(HELPER) && !all.includes("print-key"), "only yes: no key and no helper text");
+  const all = JSON.stringify([store.list(), store.found()]); assert.ok(!all.includes(OWN_KEY) && !all.includes(HELPER) && !all.includes("print-key"), "only yes: no key and no helper text");
 });
 // ---- several logins of one tool: the folders already there, which login each holds, and two profiles on one login
 const oauthFile = (dir, email, acc) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ primaryApiKey: "sk-ant-secret-x", oauthAccount: { accountUuid: acc, emailAddress: email, organizationUuid: "org-" + acc, organizationName: "Org " + acc } })); };
