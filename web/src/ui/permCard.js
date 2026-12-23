@@ -45,7 +45,7 @@ export function permCard(pv, { who, at, sent, why, onPick, onTerminal, onHover }
     why, ...bodyEls(pv),
     pv.buttons.length ? null : h("div", { class: "tneeds-m" }, pv.note || "The options could not be read from the screen. Answer it in the Terminal tab."),
     h("div", { class: "perm-b" + (pv.buttons.length > 2 ? " perm-b--many" : ""), onPointerenter: () => onHover && onHover(true), onPointerleave: () => onHover && onHover(false) },
-      ...pv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : "") + (b.label.length > SHORT ? " is-long" : ""), disabled: !!sent, dataset: { n: String(b.n) }, onClick: () => onPick(b) },
+      ...pv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : "") + (b.label.length > SHORT ? " is-long" : ""), disabled: !!sent, title: b.label !== b.raw && b.label.startsWith("Yes,") ? b.raw : null, dataset: { n: String(b.n) }, onClick: () => onPick(b) },
         h("span", { class: "perm-l" }, b.label), h("span", { class: "mono nkey" }, String(b.n)))),
       h("button", { type: "button", class: "linkbtn perm-term", disabled: pv.held && !!sent, onClick: onTerminal }, "Answer in the terminal")));
   if (sent && typeof sent === "number") card.append(h("div", { class: "tneeds-m" }, "Sent " + sent + ". Waiting for " + who + " to carry on."));

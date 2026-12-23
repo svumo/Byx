@@ -126,16 +126,24 @@ function action({ tool, input, raw, asked }, cwd) {
 }
 
 const PLAIN_YES = /^yes(,\s*proceed)?(\s*\([^)]*\))?$/i;
+// "Yes, and don't ask again for: <the whole command>" says the command a second time, and a long one fills a phone. When it is the very command the card shows, the button says so
+// instead; a rule that is any wider or different (node *) stays as the terminal words it. The answer goes back in the terminal's own words (raw) either way.
+const LONG_RULE = 40;
+function ruleLabel(raw, command) {
+  const m = /^(Yes, and don.t ask again for): ([\s\S]+)$/i.exec(raw), sq = (s) => s.replace(/\s+/g, "");
+  return m && m[2].length > LONG_RULE && sq(m[2]) === sq(command) ? m[1] + " this exact command" : raw;
+}
+
 /** The answers, in the dialog's order, words and numbers: whatever the terminal offers is a button. Colour is only a hint (the first plain yes is primary, a no is red).
  *  Before a held request's dialog has been read, the hook's own two safe answers are "Allow once" and "Deny", and its hand-back is the link, not a button. */
-function answers(needs) {
+function answers(needs, command = "") {
   const safe = needs.via === "hook" && !needs.screen;
   const buttons = [];
   let link = null, yes = false, deny = null;
   for (const o of Array.isArray(needs.options) ? needs.options : []) {
     const raw = str(o.label).trim(), isNo = o.choice === "deny" || /^no\b/i.test(raw);
     if (safe && !o.choice && /^answer in the terminal/i.test(raw)) { link = o.n; continue; }
-    const b = { n: o.n, label: raw, raw, primary: false, danger: isNo, outcome: isNo ? "denied" : /^yes\b/i.test(raw) || o.choice ? "allowed" : "sent" };
+    const b = { n: o.n, label: ruleLabel(raw, command), raw, primary: false, danger: isNo, outcome: isNo ? "denied" : /^yes\b/i.test(raw) || o.choice ? "allowed" : "sent" };
     if (!yes && PLAIN_YES.test(raw)) { yes = true; Object.assign(b, { primary: true, outcome: "once" }, safe ? { label: "Allow once" } : null); }
     else if (isNo && !deny) { deny = b; if (safe) b.label = "Deny"; }
     buttons.push(b);
@@ -151,7 +159,7 @@ export function permView({ needs, items = [], who = "Claude", cwd = "" }) {
   const src = source(needs, items);
   const a = src ? action(src, str(needs.cwd) || cwd) : { title: "", icon: "act-other", body: null };
   const title = a.title || str(needs.question).trim() || str(needs.message).trim() || who + " needs your permission";
-  return { title, icon: a.icon, body: a.body, cut: !!src && !src.asked && (src.raw != null ? !!src.raw : src.cut), held: needs.via === "hook", screen: needs.screen === true, sig: str(needs.sig), note: str(needs.note), ...answers(needs) };
+  return { title, icon: a.icon, body: a.body, cut: !!src && !src.asked && (src.raw != null ? !!src.raw : src.cut), held: needs.via === "hook", screen: needs.screen === true, sig: str(needs.sig), note: str(needs.note), ...answers(needs, a.body && a.body.type === "command" ? a.body.command : "") };
 }
 
 /** The one line the card folds into after an accepted answer. */

@@ -86,6 +86,17 @@ test("nothing a request asks for is left out: outside the sandbox, in the backgr
   assert.ok(w.text().includes("+1") && !w.text().includes("-0"), "a Write does not say that nothing is removed");
 });
 
+test("an answer that repeats the whole command says so in short; a wider or different rule keeps the terminal's words, and the terminal's words are sent", async (t) => {
+  const command = "timeout 20 ssh -o BatchMode=yes 'example-host' 'powershell -NoProfile -Command \"Get-ChildItem\"' 2>&1", rule = (r) => "Yes, and don’t ask again for: " + r;
+  const with_ = (r, cmd = command) => ({ kind: "permission", via: "hook", screen: true, sig: "s", tool: "Bash", input: { command: cmd }, at: 1, options: [{ n: 1, label: "Yes" }, { n: 2, label: rule(r) }, { n: 3, label: "No" }] });
+  const c = await card(t, with_(command.replace("-NoProfile", "- NoProfile")));      // the screen wraps it anywhere
+  assert.match(c.numbered()[1].textContent, /^Yes, and don’t ask again for this exact command/);
+  c.numbered()[1].click(); await tick(); assert.equal(c.sent[0].n, 2); assert.equal(c.sent[0].label, rule(command.replace("-NoProfile", "- NoProfile")));
+  for (const [r, cmd] of [["timeout 20 ssh -o BatchMode=yes 'example-host' *", command], [command + " | more", command], ["node *", "node a.js"], ["ls", "ls"]]) {
+    const d = await card(t, with_(r, cmd)); assert.ok(d.numbered()[1].textContent.startsWith(rule(r)), r);
+  }
+});
+
 test("lib/permView.js: Codex and Copilot names, argv commands and patches", async () => {
   const { permView } = await imp("lib/permView.js");
   const v = (tool, input) => permView({ needs: held({ tool, input }), items: [] });
