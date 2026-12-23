@@ -44,6 +44,7 @@ const HOLD_MAX_MS = 60 * 60000;      // waitReady: the longest a queued message 
 const SIGNIN_LAG_MS = 3000;          // waitReady: how long at least the signed-out mark may outlast the first-run sign-in screen (it is read off the screen by a later poll)
 const SIGNIN_LAG_MAX_MS = 10000;     // waitReady: how long at most, while the screen has not been checked again since the first-run sign-in screen went
 const LOOK_MS = 5000;                 // how long to look for Claude Code's input box before saying it cannot be seen (half a redraw is over in a moment)
+const KEY_LAG_MS = 1000;              // a key pressed this shortly before a paste may be drawn after it
 const GONE_MS = 3000;                // the box is empty again after Byx's text was in it: how long to wait for the hook that says it was sent (the hook runs after the box empties)
 const LATE_MS = 15000;               // the longest wait for something that may never come: a paste that was never seen (a dialog came first), or an input box that cannot be read
 const SETTLED_KEEP_MS = 60 * 60000;  // how long what became of a held-back message is remembered for that same message when it is tried again
@@ -259,8 +260,8 @@ export function createInput(d: InputDeps) {
     const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12), reads = isClaude(t) && !!rowsOf(t);
     t.p.write("\x1b[200~" + clean + "\x1b[201~");
     const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0, asked = 0, was = "", wasAt = 0;
-    // The box was empty before the paste. While the person has pressed no key in the Terminal tab since, what is in it now is what Claude Code made of the paste, whatever it looks like.
-    const own = () => ((t.lastInputAt || 0) < started ? was : "");
+    // The box was empty before the paste. While the person has pressed no key in the Terminal tab since (or just before: it may not have been drawn yet), what is in it now is what Claude Code made of the paste, whatever it looks like.
+    const own = () => ((t.lastInputAt || 0) < started - KEY_LAG_MS ? was : "");
     while (t.p && Date.now() < end) {
       await sleep(50);
       asked = asks(t, clean) ? asked + 1 : 0; if (asked >= 2) holdBack(t, clean, mid, !!shownAt, QUESTION, own());      // the box is gone behind a dialog: the paste will not show
@@ -403,5 +404,10 @@ export function createInput(d: InputDeps) {
     t.typing = (t.typing || 0) + 1;      // (capacity.ts: a terminal being typed into is never closed to make room)
     try { if (mid && t.took && t.took.includes(mid)) return; await sendPrompt(t, text, mid); if (mid && !again) t.took = [...(t.took || []), mid].slice(-100); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
   }
-  return { typeLine, sendPrompt, waitReady, submit, blocked };
+  /** Is it already known what became of this message (it went in, or Byx cannot tell)? Then nothing is stopped for it ("Send now", bridge/ops.ts): the turn that runs may be its answer. */
+  function known(id: unknown, mid: string): boolean {
+    const t = get(id); if (!t || !mid) return false; if (t.p) d.pollEvents(t);
+    return !!(t.took && t.took.includes(mid)) || (t.settled || []).some((x) => x.mid === mid);
+  }
+  return { typeLine, sendPrompt, waitReady, submit, blocked, known };
 }

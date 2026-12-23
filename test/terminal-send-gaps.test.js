@@ -381,6 +381,16 @@ test("a message that went in is not typed again under the same id (the page's an
   assert.equal(await send(S, "hello", "q1"), "ok"); assert.deepEqual(got, ["hello"]); assert.equal(await send(S, "hello", "q2"), "ok"); assert.equal(got.length, 2);
   for (let i = 0; i < 2; i++) await S.m.submit(S.term.id, "note", { mid: "note:x", again: true }); assert.equal(got.length, 4);
 });
+test("known(): a held message that the person sent by hand is known to be with Claude, before it is tried again; another one is not", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S); await held(S); assert.equal(S.m.known(S.term.id, "m:" + MSG), false, "still waiting");
+  closeDialog(S.h); await sleep(60); S.m.write(S.term.id, "\r"); await sleep(120); assert.equal(got.length, 1);
+  assert.equal(S.m.known(S.term.id, "m:" + MSG), true); assert.equal(S.m.known(S.term.id, "m:other"), false); assert.equal(S.m.known(S.term.id, ""), false);
+  assert.equal(await send(S), "ok"); assert.equal(got.length, 1, "not typed again"); assert.equal(await send(S, "next one"), "ok"); assert.equal(S.m.known(S.term.id, "m:next one"), true);
+});
+test("a key pressed just before the paste and drawn after it is the person's: nothing is sent", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S); S.term.lastInputAt = Date.now(); S.h.onPaste = () => { S.h.box = "Q" + S.h.box; };
+  assert.equal(await send(S, "short msg"), "busy"); assert.deepEqual(got, []);
+});
 test("the text of a first message that was not sent stays until that message goes in", async (t) => {
   const S = setup(t); await ready(S); S.term.firstNote = { note: "not sent", text: "build the thing" }; await send(S, "something else"); await sleep(60); assert.ok(S.term.firstNote); S.ev({ hook_event_name: "Stop" }); await sleep(60);
   await send(S, "build the thing"); await sleep(60); assert.equal(S.term.firstNote, null); S.term.firstNote = { note: "waits" }; S.ev({ hook_event_name: "UserPromptSubmit", prompt: "x" }); await sleep(60); assert.equal(S.term.firstNote, null);

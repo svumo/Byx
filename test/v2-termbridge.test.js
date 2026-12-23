@@ -65,6 +65,7 @@ function rig(over = {}) {
     copyTranscript: (id, to) => { calls.copy.push([id, to]); return over.copyFails ? { ok: false, error: "no transcript yet" } : { ok: true, file: "x", sid: SID }; },
     waitReady: async (t) => { calls.ready.push(t.id); if (!t.p) throw Object.assign(new Error("exited"), { code: "exited" }); if (over.waitCode) throw Object.assign(new Error("not logged in"), { code: over.waitCode }); t.sessionStarted = true; },
     accounts: async () => ["default", "work", "spare"].map((name) => ({ name, loggedIn: true })),
+    ...(over.known ? { known: over.known } : {}),
   };
   const sent = [], pushed = [];
   const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: at("projects", "example-app") }, { name: "other", path: at("projects", "other") }], bcast: (o) => sent.push(o), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } },
@@ -247,6 +248,13 @@ test("send with force while Claude is working: Escape once, wait for idle, then 
   assert.equal(ack.interrupted, true); assert.equal(r.t1.status, "idle");
   assert.deepEqual(r.calls.write.filter(([, k]) => k === "\x1b" || k === "\x15"), [["t1", "\x1b"]], "one Escape: never two (a double Escape opens Claude Code's rewind)");
   assert.deepEqual(r.calls.submit.at(-1), ["t1", "do this instead"]);
+});
+
+test("send with force of a message that is already with Claude (sent by hand from the Terminal tab): the turn that answers it is not stopped", async () => {
+  const r = rig({ known: (id, mid) => id === "t1" && mid === "m1" }); r.t1.status = "busy"; r.sync();
+  const [ack] = await r.ask({ type: "v2_term_send", id: "t1", text: "do this", force: true, mid: "m1", rid: 1 }, "v2_term_ack");
+  assert.ok(!ack.interrupted); assert.equal(r.t1.status, "busy"); assert.equal(r.calls.write.filter(([, k]) => k === "\x1b").length, 0);
+  const [two] = await r.ask({ type: "v2_term_send", id: "t1", text: "do that", force: true, mid: "m2", rid: 2 }, "v2_term_ack"); assert.equal(two.interrupted, true, "another message still does");
 });
 
 test("send with force when Claude is already idle (the turn ended between the click and the send): no Escape, no clear, just the message", async () => {
