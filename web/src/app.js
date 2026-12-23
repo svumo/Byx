@@ -9,6 +9,7 @@ import { createStore } from "./lib/store.js";
 import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
+import { putList, forgetAsked } from "./lib/modelList.js";
 import { createTabsSync } from "./lib/tabsSync.js";
 import { loadAttach, loadTerminals } from "./lib/data.js";
 import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder, newChatHash } from "./lib/group.js";
@@ -107,7 +108,7 @@ export function start(root) {
 
   const ws = createSocket({
     onState: (conn) => { store.set({ conn, connLost: nextConnLost(store.get().connLost, conn) });      // connLost: the socket-lost banner over every screen (ui/connBar.js, spec 6.16)
-      if (conn === "open") { ws.send({ type: "v2_term_list" }); if (syncPrefs) syncPrefs.load(); loadLinkRequests(); } },
+      if (conn === "open") { forgetAsked(""); ws.send({ type: "v2_term_list" }); if (syncPrefs) syncPrefs.load(); loadLinkRequests(); } },
     onMessage(m) {
       if (typeof m.type === "string" && m.type.startsWith("v2_term_")) {
         const prev = store.get().v2terms, next = reduceTerms(prev, m);
@@ -117,6 +118,8 @@ export function start(root) {
         if (m.type === "v2_term_state" && !prev.some((t) => t.id === m.id)) ws.send({ type: "v2_term_list" });   // a terminal we have not heard of: fetch the full list
         bus.emit(m.type, m); return;
       }
+      if (m.type === "v2_denied") putList("", m);      // a refused Refresh of a model list
+      if (m.type === "v2_models") { putList("", m); return; }      // this computer's model lists: the pickers and chips listen (lib/modelList.js)
       if (m.type === "v2_link_requests") { if (Array.isArray(m.pending)) store.set({ linkRequests: m.pending }); return; }      // a Byx Desktop asked to link, or a request was answered (v2/security.js)
       if (m.type === "v2_sync_out") { if (syncPrefs) syncPrefs.apply(m.servers); return; }      // the engine's Sync state for each Linked Server
       if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.fresh.composer.hasContent() && !views.term.composer.hasContent() && !views.mux.hasContent() && !queuedAny()) location.reload(); } return; }

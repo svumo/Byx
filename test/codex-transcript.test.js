@@ -109,7 +109,7 @@ test("codex tool labels", () => {
 test("codex events: session start, model and mode, a turn's start and end, abort and failure become hook events", () => {
   const tr = createTranslator(), k = (line) => tr.push(line.trim()).map((e) => e.hook_event_name + (e.model ? ":" + e.model : "") + (e.permission_mode ? "@" + e.permission_mode : ""));
   const lines = SESSION.split("\n").filter(Boolean).map((l) => l + "\n"), out = lines.flatMap(k);
-  assert.deepEqual(out, ["SessionStart", "ModeChange@default", "ModelChange:gpt-5-codex@default", "UserPromptSubmit@default", "Stop@default"]);
+  assert.deepEqual(out, ["SessionStart", "ModeChange@default", "ModelRunning:gpt-5-codex@default", "UserPromptSubmit@default", "Stop@default"]);
   const stop = tr.push(ev("task_complete", { last_agent_message: "ok" }).trim())[0]; assert.equal(stop.last_assistant_message, "ok");
   assert.deepEqual(k(ev("turn_aborted", { reason: "interrupted" })), ["Abort@default"]);
   const fail = tr.push(ev("task_complete", { turn_id: "t3", error: { message: "usage limit reached" } }).trim())[0];

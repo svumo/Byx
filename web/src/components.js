@@ -1,5 +1,5 @@
 // Small building blocks used across the console. Each returns a DOM element (or a handle for menus and modals).
-import { h } from "./lib/dom.js";
+import { h, append } from "./lib/dom.js";
 import { icon } from "./lib/icons.js";
 import { meterLevel } from "./lib/group.js";
 import { createArms, ARM_MS } from "./lib/armed.js";
@@ -13,6 +13,17 @@ export function chip({ label, dot, dotTitle, title, onClick, disabled, on, mono 
   const props = { class: "chip" + (on ? " chip--on" : ""), title };
   if (onClick && !disabled) return h("button", { ...props, type: "button", onClick }, ...kids);
   return h("span", { ...props, "aria-disabled": disabled ? "true" : null }, ...kids);
+}
+
+/**
+ * A chip button that is drawn again and again as one element: a box opened from it keeps a live anchor (its place, "a second press closes it", focus back).
+ * -> draw({ label, title, onClick(el) }) gives the element.
+ */
+export function keptChip() {
+  let act = null;
+  const el = h("button", { type: "button", class: "chip" });
+  el.addEventListener("click", () => act && act(el));
+  return ({ label, title, onClick }) => { act = onClick; el.title = title; el.textContent = ""; append(el, [label]); return el; };
 }
 
 export function switchEl({ checked, onChange, label }) {

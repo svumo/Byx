@@ -10,13 +10,15 @@
 // Plan mode starts the terminal in plan mode. The model choices and the message shape live in lib/newChatModels.js.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, segmented, menu, topbar, tag, sec, card, pill } from "../components.js";
+import { chip, keptChip, segmented, menu, topbar, tag, sec, card, pill } from "../components.js";
 import { createComposer } from "./composer.js";
 import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { startableAccounts, accountColor, accountOrDefault, baseName, projectOf } from "../lib/group.js";
 import { modelKind } from "../lib/accounts.js";
 import { LOCAL_ID, whereOptions, machineOf, startRefusal, switchingAvailable } from "../lib/machines.js";
+import { listFor, askList, onLists, loadChoice, saveChoice } from "../lib/modelList.js";
+import { openModelMenu } from "./modelMenu.js";
 import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker, pickUpChats, contextChips, PICK_FIRST, openChatsTarget, pickUpBeside } from "../lib/newChatModels.js";
 import { transportMode } from "../lib/transport.js";
 import { postJson } from "../lib/socket.js";
@@ -26,7 +28,7 @@ import { createFirstRun } from "./firstRun.js";
 import { termRows, pendingFirst } from "../lib/termData.js";
 import { checkSlash, toolOfKind } from "../lib/slashData.js";
 import { modeItems, modeLabel, startMode } from "../lib/termControls.js";      // the Permissions chip: the same choices as a chat's mode chip
-import { remoteChoices, remoteAsk, remoteNote, remoteSave } from "../lib/remoteChoices.js";      // a Linked Server's own accounts, models and modes, and the picks kept per Server
+import { remoteChoices, remoteAsk, remoteNote, remoteSave, remoteSaveModel, linkOf } from "../lib/remoteChoices.js";      // a Linked Server's own accounts, models and modes, and the picks kept per Server
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
@@ -62,8 +64,10 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   let remoteProject = "";    // with a Linked Server picked: one of its projects by name ("" = its home folder). Its folders are its own, never this computer's
   const kind = () => modelKind(account);      // the model list follows the account's tool: Claude aliases, Copilot's models, Codex's own default
   const modelKey = () => modelStorageKey(kind());
-  const modelId = () => termModel(kind(), ls.get(modelKey(), ""));
-  const modelLabel = () => labelOf(kind(), modelId());
+  const localLink = { origin: "", send: (m) => ws.send(m) };
+  const modelListNow = () => listFor("", account);      // the account's own list, once the Server has sent it
+  const modelId = () => termModel(kind(), loadChoice(ls, account, modelKey()), modelListNow());
+  const modelLabel = () => labelOf(kind(), modelId(), modelListNow());
   const slashTool = () => (where === LOCAL_ID ? toolOfKind(kind()) : "claude");      // a Linked Server starts its own default, a Claude Code terminal
 
   const title = h("h1", { class: "hero-title" });
@@ -116,7 +120,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     account = pick();
     const b = tracker.begin({ text, images, files });
     if (b.busy) { flash("", "Still starting your chat, one moment…"); return; }
-    let out; try { out = newChatMessage({ text, images, files, name, account, kind: kind(), project, model: modelId(), plan: mode === "plan", permission: startPerm(), rid: b.rid }); } catch (e) { tracker.abort(); flash("err", e.message); return; }
+    let out; try { out = newChatMessage({ text, images, files, name, account, kind: kind(), list: modelListNow(), project, model: modelId(), plan: mode === "plan", permission: startPerm(), rid: b.rid }); } catch (e) { tracker.abort(); flash("err", e.message); return; }
     composer.setBusy(true); flash("", "Starting…"); startSpace = spaceNow(st);
     giveUp = setTimeout(() => { if (tracker.expire()) ended("The server did not answer. Check the sidebar before trying again: the chat may have been started."); }, 20500);
     if (!ws.send(out)) { tracker.abort(); ended("Not connected to the server. Try again in a moment."); }
@@ -136,6 +140,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     }, () => ended("Could not start the chat on " + m.name + "."));
   }
   // The server answers a create with v2_term_created (the app has already added the terminal to its list by now).
+  onLists(() => redraw());      // an account's model list arrived or was refreshed
   bus.on("v2_term_created", (m) => {
     const w = tracker.claim(m); if (!w) return;                         // not the answer to a start this screen is waiting for
     const id = m.terminal && m.terminal.id; if (!id) { ended("The server did not say which terminal it started"); return; }
@@ -148,15 +153,17 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   });
   bus.on("v2_term_error", (m) => { if (tracker.failure(m)) ended(m.error || "Could not start the chat"); });
 
+  const modelChip = keptChip();      // one element for good: the model menu hangs from it, and the chips are redrawn while it is open (a list arriving does)
   function drawChips() {
     const c = composer.chipsEl; clear(c);
     account = pick();
+    if (where === LOCAL_ID) askList(localLink, account); else { const s = sessionOf(where), c = remoteNow(getState()).c; if (c && c.state === "ready") askList(linkOf(s), c.account); }
     const accounts = startableAccounts();      // not a Copilot or Codex account whose CLI is not installed (Settings › Accounts says how to install it)
     if (where !== LOCAL_ID) { drawRemoteChips(c); return; }      // a Linked Server: its own accounts and models (this computer's are not that Server's)
     put(c,      // put, not append: append writes a null slot as the text "null"
       segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, onChange: (v) => { mode = v; } }),
       h("span", { class: "grow" }),
-      chip({ label: [modelLabel(), " ", icon("chevron", 12)], onClick: (e) => menu(e.currentTarget, modelsFor(kind()).map((m) => ({ label: m[1], value: m[0], selected: m[0] === modelId() })), (it) => { ls.set(modelKey(), it.value); redraw(); }), title: "Model" }),
+      modelChip({ label: [modelLabel(), " ", icon("chevron", 12)], onClick: (at) => openModelMenu(at, { link: localLink, account, fallback: modelsFor(kind()), current: modelId(), onPick: (v) => { saveChoice(ls, account, v); redraw(); } }), title: "Model" }),
       accounts.length > 1
         ? chip({ label: [account, " ", icon("chevron", 12)], dot: accountColor(account), title: "The login for this chat (a Claude, GitHub Copilot or OpenAI Codex account). It stays fixed for the whole chat.",
           onClick: (e) => menu(e.currentTarget, accounts.map((a) => ({ label: a.id, dot: a.color, selected: account === a.id, value: a.id, hint: a.who || "" })), (it) => { pref = it.value; ls.set("byx.v2.accountPref", pref); account = pick(); redraw(); }) })
@@ -186,7 +193,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     if (!p) { put(c, seg, grow, heldNow() ? noteChip(heldNote(st), heldWhy(st)) : null); return; }
     if (p.state !== "ready") { const n = remoteNote(p); put(c, seg, grow, noteChip(n.text, n.title)); return; }      // Waiting is only for a Server that is connecting; a dropped one says so
     put(c, seg, grow,
-      chip({ label: [labelOf(p.kind, p.model), " ", icon("chevron", 12)], title: "Model", onClick: (e) => menu(e.currentTarget, modelsFor(p.kind).map((x) => ({ label: x[1], value: x[0], selected: x[0] === p.model })), (it) => { remoteSave(m.baseUrl, { model: it.value }); redraw(); }) }),
+      modelChip({ label: [labelOf(p.kind, p.model, listFor(p.origin, p.account)), " ", icon("chevron", 12)], title: "Model", onClick: (at) => openModelMenu(at, { link: linkOf(sessionOf(where)), account: p.account, fallback: modelsFor(p.kind), current: p.model, onPick: (v) => { remoteSaveModel(p.origin, p.account, v); redraw(); } }) }),
       p.names.length > 1
         ? chip({ label: [p.account, " ", icon("chevron", 12)], dot: SERVER_DOT, title: "The login on " + p.name + " for this chat. It stays fixed for the whole chat.",
           onClick: (e) => menu(e.currentTarget, p.names.map((n) => ({ label: n, dot: SERVER_DOT, selected: n === p.account, value: n })), (it) => { remoteSave(m.baseUrl, { account: it.value }); redraw(); }) })
@@ -299,7 +306,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       const target = targetOf(st), rows = pickUpRows(st, target);
       const rn = remoteNow(st).c;      // a Linked Server's list arriving (or its accounts changing) redraws the chips
       const rsig = rn ? rn.state + ":" + (rn.state === "ready" ? rn.names.join(",") + ":" + rn.modes.map((x) => x.value).join(",") + ":" + rn.account + "/" + rn.model + "/" + rn.permission : "") : "";
-      const sig = [key, project, account, mode, modelId(), rsig, startableAccounts().length, st.projects.length, folderNeeded(transportMode(), store()), where, unlinkedNote, spaceNow(st), spacesOf(st).map((x) => x.id + ":" + x.name).join(","), remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
+      const sig = [modelLabel(), key, project, account, mode, modelId(), rsig, startableAccounts().length, st.projects.length, folderNeeded(transportMode(), store()), where, unlinkedNote, spaceNow(st), spacesOf(st).map((x) => x.id + ":" + x.name).join(","), remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
         firstRunNow(st), st.termsLoaded !== false, chatsOf(st).length > 0, target ? target.id + ":" + target.label : "", rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
       if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table; the cards turn into the short list once there is a chat
       if (sig === lastSig) return;               // nothing this screen shows changed: don't rebuild (keeps open menus anchored)

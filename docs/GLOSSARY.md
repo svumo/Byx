@@ -95,3 +95,11 @@ _Avoid_: Background tasks, jobs (a job is one kind of it)
 **Demo data**:
 The made-up projects, accounts and chats the fake server serves with `BYX_FAKE_DEMO=1` (`test/fixtures/v2-term/demo-data.js`), which the README pictures are taken from. It has no failures, usage or limit data, and only placeholder names.
 _Avoid_: Sample data, mock data (those are the fake server's other fixtures)
+
+**Picked model**:
+The model the person chose for a chat. A resume goes back to it.
+_Avoid_: selected model, default model
+
+**Running model**:
+The model that answered the chat last. The chat shows it, after "Auto · " when the picked model is Auto. When it differs from the picked model, the model menu ticks the picked one and marks this one "running now".
+_Avoid_: current model, active model

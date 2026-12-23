@@ -6,7 +6,7 @@ import type { AgentKind, Core, Lazy, Term } from "../types.ts";
 export interface Stats { input: number; output: number; cacheWrite: number; cacheRead: number; tokens: number; text: string }
 
 /** One launch, as the core prepares it: whether it resumes, and the account's own folder (null: the default login). */
-export interface Launch { resume: boolean; dir: string | null; resumeFile?: string | null; browserEnv?: Record<string, string> | null; remote?: boolean }
+export interface Launch { resume: boolean; dir: string | null; resumeFile?: string | null; browserEnv?: Record<string, string> | null; model?: string; remote?: boolean }
 
 export interface Agent {
   readonly kind: AgentKind;

@@ -136,7 +136,7 @@ const KINDS = process.env.BYX_FAKE_KINDS === "1" && !DEMO;
 if (KINDS) {
   const kb = { cwd: "C:\\Users\\you\\byx", project: "byx", source: "ui", status: "idle", needs: null, failure: null, live: true, turns: 1, createdAt: t0(40), lastActiveAt: t0(3), permissionMode: "default", items: [user("k1", t0(4), "hello"), asst("k2", t0(3), [{ type: "text", text: "Hi." }])] };
   Object.assign(T_, {
-    t31: { ...kb, id: "t31", name: "Copilot chat", title: "Copilot chat", account: "cop", model: "gpt-5", pid: 4131, sid: "k31" },
+    t31: { ...kb, id: "t31", name: "Copilot chat", title: "Copilot chat", account: "cop", picked: "auto", model: "gpt-6.2", pid: 4131, sid: "k31" },
     t32: { ...kb, id: "t32", name: "Routed chat", title: "Routed chat", account: "rt", model: "glm-5.3", pid: 4132, sid: "k32" },
     t33: { ...kb, id: "t33", name: "No Auto chat", title: "No Auto chat", account: "work", model: "claude-sonnet-5-5", pid: 4133, sid: "k33", noAuto: true },
   });
@@ -231,6 +231,17 @@ async function runTurn(t, text) {
   upsert(t, { type: "turn_end", id: "te" + id, at: Date.now(), durationMs: 3200 }); setStatus(t, "idle");
 }
 
+// BYX_FAKE_MODELS=1 (test/v2-model-menu-browser.test.js): every account has a long model list, answered as v2/index.js answers v2_models. GET /fake/models-push
+// sends the lists again (a newer one arriving while a picker is open) and, with ?id=&status=, a chat's change of state. Nothing changes without it.
+const MODELS = process.env.BYX_FAKE_MODELS === "1";
+// With BYX_FAKE_KINDS=1 the Copilot account "cop" answers with Auto and models by maker.
+const COPILOT_IDS = { Claude: ["claude-sonnet-5.5", "claude-opus-5.5", "claude-haiku-5.5", "claude-fable-5.1", "claude-sonnet-5", "claude-opus-5"], GPT: ["gpt-6.2", "gpt-6.2-sol", "gpt-6.1", "gpt-6", "gpt-6-mini", "gpt-5.6"], Gemini: ["gemini-4-pro", "gemini-4-flash", "gemini-3-pro"], Other: ["mai-code-1"] };
+const copilotList = (account) => ({ type: "v2_models", account, source: "tool", fetchedAt: now, defaults: [{ id: "auto", label: "Auto", section: "current" }],
+  models: Object.entries(COPILOT_IDS).flatMap(([group, ids]) => ids.map((id) => ({ id, label: id === "gpt-6.2" ? "GPT-6.2" : id, group, section: "current" }))) });
+const modelList = (account) => account === "cop" ? copilotList(account) : ({ type: "v2_models", account, source: "tool", fetchedAt: now,
+  defaults: [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.2"], ["opus", "Opus 5.6"], ["haiku", "Haiku 5.5"]].map(([id, label]) => ({ id, label, section: "current" })),
+  models: Array.from({ length: 24 }, (_, i) => ({ id: "claude-old-" + i, label: "Older model " + (i + 1), section: "older" })) });
+
 const ws = new WebSocketServer({ noServer: true });
 ws.on("connection", (c) => {
   clients.add(c); c.send(JSON.stringify({ type: "ver", v: "fake" }));
@@ -260,6 +271,7 @@ ws.on("connection", (c) => {
         out({ type: "v2_term_ack", id: t.id, op: "answer", n: o.n }); setStatus(t, "running"); await wait(1500);
         const last = t.items[t.items.length - 1]; if (last && last.blocks) upsert(t, { ...last, blocks: last.blocks.map((b) => (b.type === "tool_use" ? { ...b, status: o.choice === "deny" ? "error" : "done", result: { text: o.choice === "deny" ? "The user denied this tool call." : "built in 105ms", isError: o.choice === "deny", decision: o.choice === "deny" ? "denied" : o.choice === "allow_task" ? "session" : "once" } } : b)) });
         return setStatus(t, "idle"); }
+      case "v2_models": case "v2_models_refresh": if (MODELS) out(modelList(m.account)); return;
       case "v2_server_usage_sub": if (m.on === true) setTimeout(() => reply({ type: "v2_server_usage", snapshot: usageSnap(now + 5000, 12) }), 200); return;
       case "v2_term_mode": {      // stop, resume in the new --permission-mode, ack (v2/term-restarts.js mode()); a chat whose Claude Code has no Auto stays where it was and says so
         if (!t) return err("no such terminal", "no_such_terminal"); if (!MODES.includes(m.mode)) return err("mode must be one of " + MODES.join(", "), "bad_request");
@@ -286,6 +298,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === "/") { res.writeHead(302, { location: "/v2/" }); return res.end(); }
   if (LB.matchesAgent(p)) return LB.handleAgent(req, res, u, { sendJson: json });
+  if (MODELS && p === "/fake/models-push") {
+    const t = T_[u.searchParams.get("id")]; if (t) setStatus(t, u.searchParams.get("status") || t.status);
+    for (const a of ["default", "work", "spare"]) bcast(modelList(a));
+    return json(res, 200, { ok: true });
+  }
   if (p === "/fake/browser-key") return json(res, 200, { key: LB.keyFor(u.searchParams.get("id") || "t4") });      // so a driver can speak as that chat's MCP server
   // BYX_FAKE_DEMO=1: the README pictures (demo-data.js). Accounts, projects, the terminal list and the logins come from the demo set; there is no usage, limit or guard data anywhere.
   if (DEMO) {

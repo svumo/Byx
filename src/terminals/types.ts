@@ -39,6 +39,8 @@ export type HookEvent = Record<string, any>;
 export interface Term {
   // ---- persisted (session-store.ts)
   id: string; name: string; cwd: string; sid: string; model: string; permissionMode: string; account: string;
+  /** the model that answers, the version the pick ran on, and whether the pick is newer than the last answer (bridge/model.ts); model is the pick. oldPin: the pin was only read from history */
+  running?: string; pinned?: string; pickNewer?: boolean; waitLabel?: string; modelAt?: number; oldPin?: boolean; resumeNote?: string;
   allowedTools: string[]; disallowedTools: string[]; addDirs: string[]; source: string; createdAt: number; lastActiveAt: number | null; turns: number;
   /** when a sign-in terminal's login was found and the same chat went on as a normal chat on that account (index.ts loginDone): the web shows "You're set up" over it */
   signedInAt?: number | null;

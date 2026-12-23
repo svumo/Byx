@@ -85,7 +85,7 @@ test("codex: the session file is found after the first message (right folder, no
   const f = rollout(home, UUID, cwd, L("turn_context", { model: "gpt-5-codex", approval_policy: "on-request", sandbox_policy: { type: "workspace-write" } }) + L("event_msg", { type: "task_started", turn_id: "t1" }));
   t.cdx.nextLook = 0; m._poll();
   assert.equal(t.transcript, f); assert.equal(t.sid, UUID, "Codex picks the id: the terminal keeps the real one"); assert.equal(t.status, "busy");
-  const ev = fs.readFileSync(t.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l).hook_event_name); assert.deepEqual(ev, ["SessionStart", "ModeChange", "ModelChange", "UserPromptSubmit"]);
+  const ev = fs.readFileSync(t.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l).hook_event_name); assert.deepEqual(ev, ["SessionStart", "ModeChange", "ModelRunning", "UserPromptSubmit"]);
   fs.appendFileSync(f, L("event_msg", { type: "task_complete", turn_id: "t1", last_agent_message: "done" })); m._poll();
   assert.equal(t.status, "idle"); assert.equal(t.lastText, "done"); assert.equal(t.turns, 1);
   const t2 = m.create({ cwd, name: "d", account: "codex" }); t2.cdx.nextLook = 0; m._poll(); assert.equal(t2.transcript, null, "a file another terminal owns is not taken");
@@ -174,4 +174,18 @@ test("a Claude-only model alias is not passed to Copilot or Codex; their own mod
   m.create({ cwd, name: "c", account: "copilot", model: "claude-sonnet-5.5" }); assert.equal(spawned[2].args[spawned[2].args.indexOf("--model") + 1], "claude-sonnet-5.5");
   m.create({ cwd, name: "d", account: "codex", model: "gpt-5-codex" }); assert.equal(spawned[3].args[spawned[3].args.indexOf("--model") + 1], "gpt-5-codex");
   rm(dir, cwd);
+});
+
+test("codex: a /model typed before the first message of a run is a pick (the run was started with another --model); the same model, and an Auto chat, are not", () => {
+  const names = (model, first) => {
+    const dir = tmp(), cwd = tmp(), pty = fakePty(), m = mk(dir, {}, pty), home = path.join(dir, ".codex"), f = rollout(home, UUID, cwd), t = m.create({ cwd, name: "c", account: "codex", model });
+    t.sid = UUID; m.kill(t.id); t.p = null; m.resume(t.id); assert.equal(t.transcript, f); m._poll();
+    fs.appendFileSync(f, L("turn_context", { model: first, approval_policy: "on-request", sandbox_policy: { type: "workspace-write" } })); m._poll();
+    const got = fs.readFileSync(t.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => /^Model/.test(e.hook_event_name)).map((e) => e.hook_event_name + " " + e.model);
+    m.stop(); rm(dir, cwd); return got;
+  };
+  assert.deepEqual(names("gpt-a", "gpt-b"), ["ModelChange gpt-b", "ModelRunning gpt-b"]);
+  assert.deepEqual(names("gpt-a", "gpt-a"), ["ModelRunning gpt-a"]);
+  assert.deepEqual(names("auto", "gpt-b"), ["ModelRunning gpt-b"]); assert.deepEqual(names("", "gpt-b"), ["ModelRunning gpt-b"]);
+  assert.equal(OPS.checkModel("g".repeat(100), "codex").ok, true); assert.equal(OPS.checkModel("g".repeat(101), "codex").ok, false);
 });
