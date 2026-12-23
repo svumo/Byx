@@ -98,13 +98,6 @@ test("buildTimeline: consecutive tool calls fold into one group that keeps its k
   assert.equal(buildTimeline(items, { sidechain: true }).some((e) => e.kind === "text"), true);
 });
 
-test("pendingTool finds the newest tool call with no result: what a permission dialog is about", async () => {
-  const { pendingTool, inputPreview } = await lib("termData.js");
-  const items = [{ type: "message", id: "a", role: "assistant", blocks: [{ type: "tool_use", id: "x", name: "Bash", label: "npm test", input: { command: "npm test" }, status: "running", result: null }] }];
-  assert.equal(pendingTool(items).id, "x"); assert.equal(inputPreview(pendingTool(items)), "npm test");
-  assert.equal(pendingTool(realItems()), null);
-});
-
 test("needsView: every numbered screen line is a button that answers with its own number; Allow once is the primary action", async () => {
   const { needsView, answerMessage } = await lib("termData.js");
   const v = needsView({ kind: "permission", message: "Claude needs your permission", question: "Do you want to create probe.txt?", options: [

@@ -25,11 +25,62 @@ const pretty = (v) => { try { return typeof v === "string" ? v : JSON.stringify(
 function sessionSuggestions(list) {
   return (Array.isArray(list) ? list : []).filter((s) => s && typeof s === "object" && s.destination === "session").slice(0, 5);
 }
+// The structured copy of the input the card draws from: always valid JSON data, whatever was asked.
+const STR_MAX = 4000, ITEMS_MAX = 40, DEPTH_MAX = 4, JSON_MAX = 16000, KEY_MAX = 200;
+const KEY_FIELDS = ["command", "file_path", "path", "url"];      // they get their room first, so a long field cannot push them out
+/** -> { input, cut }: cut is true when anything was shortened or dropped. */
+function limitInput(value) {
+  let left = JSON_MAX, cut = false;
+  const size = (v) => JSON.stringify(v).length;
+  function walk(v, depth) {      // -> the copy, or undefined when nothing of it fits
+    if (typeof v === "string") {
+      let s = v.length > STR_MAX ? v.slice(0, STR_MAX) : v;
+      while (s && size(s) > left) s = s.slice(0, Math.floor((s.length * Math.max(0, left - 2)) / size(s)));
+      if (s.length < v.length) cut = true;
+      if (size(s) > left) return undefined;
+      left -= size(s); return s;
+    }
+    if (v === null || typeof v === "boolean" || typeof v === "number") { const n = size(v); if (n > left) { cut = true; return undefined; } left -= n; return v; }
+    if (typeof v !== "object" || depth > DEPTH_MAX || left < 2) { cut = true; return undefined; }
+    left -= 2;
+    const list = Array.isArray(v);
+    let keys = list ? v.map((_, i) => i) : Object.keys(v).filter((k) => k !== "__proto__");
+    if (!list && keys.length < Object.keys(v).length) cut = true;
+    if (!list) keys = [...KEY_FIELDS.filter((k) => keys.includes(k)), ...keys.filter((k) => !KEY_FIELDS.includes(k))];
+    if (keys.length > ITEMS_MAX) { keys = keys.slice(0, ITEMS_MAX); cut = true; }
+    const out = list ? [] : {};
+    for (const k of keys) {
+      const name = list ? "" : String(k).slice(0, KEY_MAX), cost = list ? 1 : size(name) + 2;      // the comma, and the key with its colon
+      if (name.length < String(list ? "" : k).length) cut = true;
+      if (cost >= left) { cut = true; break; }
+      left -= cost;
+      const x = walk(v[k], depth + 1);
+      if (x === undefined) { left += cost; continue; }
+      if (list) out.push(x); else out[name] = x;
+    }
+    if (list) return out;
+    // in the order the call has them: the dialog lists them so, and v2/about-request.js compares the two
+    const back = {}; for (const k of Object.keys(v)) { const name = k.slice(0, KEY_MAX); if (Object.hasOwn(out, name)) back[name] = out[name]; }
+    return back;
+  }
+  const input = walk(value, 1);
+  return { input: input === undefined ? {} : input, cut };
+}
+const plain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+/** The optional fields a request file may carry, only when present and well-shaped, with the limits applied again. */
+function inputFields(r) {
+  const out = {};
+  if (plain(r.input)) { const l = limitInput(r.input); out.input = l.input; if (l.cut || r.inputCut === true) out.inputCut = true; }
+  if (typeof r.cwd === "string" && r.cwd) out.cwd = r.cwd.slice(0, 400);
+  return out;
+}
+
 /** What the hook stores for the server: enough to draw the card, never the whole input (a Write call can carry megabytes). */
 function describe(input) {
   const j = input && typeof input === "object" ? input : {}, ti = j.tool_input && typeof j.tool_input === "object" ? j.tool_input : {};
   const first = ti.command || ti.file_path || ti.url || ti.path || ti.pattern || ti.query || "";
-  return { tool: trim(j.tool_name, 80), label: trim(first, 300), preview: trim(pretty(ti), PREVIEW_MAX), canAlways: sessionSuggestions(j.permission_suggestions).length > 0, agent: trim(j.agent_id, 80) };
+  const l = limitInput(ti);
+  return { input: l.input, inputCut: l.cut, ...(typeof j.cwd === "string" ? { cwd: j.cwd.slice(0, 400) } : {}), tool: trim(j.tool_name, 80), label: trim(first, 300), preview: trim(pretty(ti), PREVIEW_MAX), canAlways: sessionSuggestions(j.permission_suggestions).length > 0, agent: trim(j.agent_id, 80) };
 }
 /** The hook's stdout for an answer, or null when nothing should be printed (defer, or an answer that does not make sense). */
 function decisionOutput(res, suggestions) {
@@ -87,7 +138,7 @@ function createPermBroker({ dir, now = Date.now, alive = isAlive, log = () => {}
       if (fs.existsSync(path.join(dir, m[1] + ".res.json"))) continue;      // already answered: the hook is about to pick the answer up and remove both files
       if (!best || r.at < best.at) best = r;
     }
-    return best ? { rid: best.rid, at: Number(best.at) || now(), tool: trim(best.tool, 80), label: trim(best.label, 300), preview: trim(best.preview, PREVIEW_MAX), canAlways: !!best.canAlways, agent: trim(best.agent, 80) } : null;
+    return best ? { rid: best.rid, at: Number(best.at) || now(), tool: trim(best.tool, 80), label: trim(best.label, 300), preview: trim(best.preview, PREVIEW_MAX), canAlways: !!best.canAlways, agent: trim(best.agent, 80), ...inputFields(best) } : null;
   }
   /** Answer one request: behavior "allow" ("always": for this session), "deny" (with a message for Claude) or "defer" (let Claude Code ask). false when it is not pending. */
   function answer(rid, { behavior, message, always } = {}) {

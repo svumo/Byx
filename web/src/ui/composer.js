@@ -14,6 +14,7 @@ import { attachSlash } from "./slash.js";
 import { lightboxClick } from "./lightbox.js";
 import { FILE_MIME, atPath } from "../lib/filesView.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
+import { afterSent } from "../lib/sentText.js";
 import { MAX_FILES, LIMIT_WORDS, sizeWords, isPicture, fileProblem, filesOf, dragHasFiles, uploadFile, removeUpload } from "../lib/fileAttach.js";
 
 /** composer element -> its addFiles(list): a picture or file pasted on the page (outside any field) is handed to the chat on screen (app.js). */
@@ -25,21 +26,29 @@ export const hintText = (running) => (running ? "Alt+Enter queues" : "");
 let attachOpener = null;          // (session, tab, project) => opens the Attach sheet (ui/attachPicker.js); set once by app.js
 export const setAttachOpener = (fn) => { attachOpener = fn; };
 
+const MAX_NOTE = 2000;      // what the server keeps of a note sent with a denial
+const NO_FILES = "Files and pictures can't go with a denial. Answer the question first.";
+const NO_COMMANDS = "Commands can't go with a denial. Answer the question first.";
+
 /** A touch screen (a phone, a tablet): the Attach menu also offers the camera. */
 const touch = () => !!(globalThis.matchMedia && globalThis.matchMedia("(pointer: coarse)").matches);
 
 /**
- * opts: { placeholder, hero, onSend({text, images, files, followUp}), onFlash(kind, text), slashTool () => tool, attachTo () => { session?, project? } | null,
+ * opts: { placeholder, hero, onSend({text, images, files, followUp}), onFlash(kind, text) (kind "clear": take that text away if it still shows), slashTool () => tool, attachTo () => { session?, project? } | null,
  *   uploadTo () => "t<N>" | "new" | null, noFilesWhy () => string }
  * attachTo: what the Attach sheet attaches to (the chat, or on New chat the picked project); without it "+ Attach" offers pictures and files only.
  * uploadTo: where a file goes (the chat's id, "new" on New chat); null = files can't go here (a Linked Server), and noFilesWhy() says why in plain words.
  * onSend's files: the ids of the uploaded files (lib/fileAttach.js), in the order they were added.
+ * setReply(r): while a permission card with a Deny answer is open, this box is the note that goes with the denial. r: { key, who, busy, onSend(text) }, or null
+ * for the normal composer. Only text can go with a denial, so attaching and commands are off. A draft that was there when the card came is not sent by Enter,
+ * also with more written behind it: only the button sends it, or the person writes something else.
  * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, clear, dropFiles, dropOn, hasContent, insertText, menus }.
  */
 export function createComposer({ placeholder, hero, onSend, onFlash, slashTool = null, attachTo = null, atButton = false, uploadTo = null, noFilesWhy = null, net = undefined }) {      // net: where files upload (lib/net.js; a chat on a Linked Server uploads there)
   /** @type {{ key: number, name: string, size: number, state: "up" | "ok" | "err", pct: number, id: string, error: string, abort: () => void, el?: any, bar?: any, meta?: any }[]} */
   let files = [];
   let images = [], running = false, seq = 0;
+  let reply = null, said = "", heldDraft = null, basePlaceholder = placeholder;      // heldDraft: the text that was in the box when the card came; Enter does not send it, nor what is added to it
   const canFiles = () => !!(uploadTo && uploadTo());
   const whyNot = () => (noFilesWhy && noFilesWhy()) || "Files can't be attached here. Pictures can.";
   const flash = (k, t) => { if (onFlash) onFlash(k, t); };
@@ -49,8 +58,9 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   const chipsEl = h("div", { class: "chips" });
   const file = h("input", { type: "file", name: "files", multiple: true, hidden: true, tabindex: "-1", "aria-hidden": "true" });
   const cam = h("input", { type: "file", name: "photo", accept: "image/*", capture: "environment", hidden: true, tabindex: "-1", "aria-hidden": "true" });
+  const attachTitle = attachTo ? "Attach skills, memory, projects, photos or files" : "Attach photos or files (or paste or drop them)";
   const attach = h("button", { class: "btn ghost c-att", type: "button", "aria-label": "Attach", "aria-haspopup": "menu",
-    title: attachTo ? "Attach skills, memory, projects, photos or files" : "Attach photos or files (or paste or drop them)", onClick: (e) => openAttach(e.currentTarget) },
+    title: attachTitle, onClick: (e) => openAttach(e.currentTarget) },
     h("span", { "aria-hidden": "true" }, "+"), h("span", { class: "c-attl" }, " Attach"));
   const atBtn = slashTool || atButton ? h("button", { class: "btn ghost c-at", type: "button", "aria-label": "Mention a project, skill, host or agent", title: "Mention (@)", onClick: () => mention.open() }, "@") : null;      // the @ and / buttons are a chat's (concept); New chat asks for @ too (atButton, concept #new); typing @ opens the menu everywhere
   const slBtn = slashTool ? h("button", { class: "btn ghost c-sl", type: "button", "aria-label": "Commands", title: "Commands (/)", onClick: () => slash && slash.open() }, "/") : null;
@@ -131,6 +141,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   }
   async function addFiles(list) {
     const all = [...(list || [])].filter(Boolean); if (!all.length) return;
+    if (reply) return hintNote("err", NO_FILES);
     for (const f of all) {
       if (isPicture(f) && images.length < MAX_IMAGES) { try { images.push(await shrink(f)); continue; } catch { /* not readable as a picture here: it goes as a file */ } }
       if (isPicture(f) && !canFiles()) { flash("err", "Up to " + MAX_IMAGES + " pictures a message."); continue; }
@@ -140,24 +151,64 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   }
   const hasContent = () => !!(ta.value.trim() || images.length || files.some((f) => f.state === "ok"));
   const submit = () => {
+    if (reply) return submitReply();
     if (pending()) { flash("", "Wait for the upload to finish, then send."); return; }
     if (files.some((f) => f.state === "err")) { flash("err", "A file was not attached (marked in red). Remove it, then send."); return; }
     if (!hasContent()) return;
     onSend({ text: ta.value.trim(), images: images.map((p) => ({ data: p.data, mimeType: p.mimeType })), files: files.map((f) => f.id), followUp: running });
   };
 
-  ta.addEventListener("input", grow);
+  // The note that goes with a denial (setReply). What is said about it is about the card, so it goes when the card goes.
+  const hintNote = (k, t) => { said = t; flash(k, t); };
+  function submitReply() {
+    const text = ta.value.trim();
+    if (!text || reply.busy) return;
+    if (/^\/[a-z][\w:-]*(\s|$)/i.test(text)) return hintNote("err", NO_COMMANDS);
+    if (text.length > MAX_NOTE) return hintNote("err", "Shorten it: a note sent with a denial can be up to " + MAX_NOTE + " characters.");
+    reply.onSend(text);
+  }
+  function paintSend() {
+    const deny = !!reply, label = deny ? "Deny and send" : running ? "Queue as a follow-up" : "Send";
+    send.title = label; send.setAttribute("aria-label", label);
+    send.classList.toggle("send--deny", deny);
+    send.textContent = ""; send.append(deny ? h("span", null, label) : icon("send", 16));
+    send.disabled = deny && (reply.busy || !ta.value.trim());
+    el.classList.toggle("is-empty", deny && !ta.value.trim());      // a phone shows the button once there is text (chat.css)
+  }
+  function setReply(r) {
+    const was = reply;
+    if (!r && !was) return;
+    if (said && (!r || r.key !== was.key)) { flash("clear", said); said = ""; }
+    reply = r;
+    if (r && (!was || was.key !== r.key)) heldDraft = ta.value.trim() || null;
+    if (!r) heldDraft = null;
+    ta.placeholder = r ? "Or tell " + r.who + " what to do instead" : basePlaceholder;
+    ta.setAttribute("aria-label", r ? "Note to send to " + r.who + " with the denial" : "Message");
+    attach.disabled = !!r; attach.title = r ? NO_FILES : attachTitle;
+    if (slBtn) { slBtn.disabled = !!r; slBtn.title = r ? NO_COMMANDS : "Commands (/)"; if (r && slash) slash.close(); }
+    el.classList.toggle("is-reply", !!r);
+    for (const row of [previews, fileRow]) row.title = r ? "Not sent with a denial. Kept for your next message." : "";
+    paintSend();
+    if (!r || !was) grow();      // the box is another width now
+  }
+
+  const guarded = () => heldDraft !== null && ta.value.trimStart().startsWith(heldDraft);
+  ta.addEventListener("input", () => { if (!guarded()) heldDraft = null; if (reply) paintSend(); grow(); });
   ta.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    if (reply && e.repeat) return;
+    if (reply && guarded()) return hintNote("", "You started this before the question came up. Press Deny and send to use it as the note, or write something else.");
+    submit();
   });
   // A paste with files in it (a screenshot, a file copied in Explorer or Finder) attaches them; a paste of text stays text.
   ta.addEventListener("paste", (e) => { const f = filesOf(e.clipboardData); if (f.length) { e.preventDefault(); addFiles(f); } });
   // A row dragged out of the Files tab carries its relative path: it becomes @path in the text. Files dragged from the desktop are attached; the box lights up
   // while they are over it or over the chat around it (dropOn). Drag events give no "left for good", so the light goes out a moment after the last dragover.
-  const insertText = (t) => { const s = ta.selectionStart == null ? ta.value.length : ta.selectionStart, e2 = ta.selectionEnd == null ? s : ta.selectionEnd; ta.value = ta.value.slice(0, s) + t + ta.value.slice(e2); ta.selectionStart = ta.selectionEnd = s + t.length; grow(); ta.focus(); };
+  const insertText = (t) => { const s = ta.selectionStart == null ? ta.value.length : ta.selectionStart, e2 = ta.selectionEnd == null ? s : ta.selectionEnd; ta.value = ta.value.slice(0, s) + t + ta.value.slice(e2); ta.selectionStart = ta.selectionEnd = s + t.length; if (reply) paintSend(); grow(); ta.focus(); };
   let dropT = 0;
   const unlit = () => { clearTimeout(dropT); el.classList.remove("is-drop"); };
-  const lit = () => { el.classList.add("is-drop"); clearTimeout(dropT); dropT = setTimeout(unlit, 250); };
+  const lit = () => { if (reply) return; el.classList.add("is-drop"); clearTimeout(dropT); dropT = setTimeout(unlit, 250); };
   function dropOn(target) {
     target.addEventListener("dragover", (e) => {
       if (e.defaultPrevented) return;
@@ -178,20 +229,35 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   send.addEventListener("click", submit);
   previews.hidden = true; fileRow.hidden = true;
   const mention = attachMention(ta);   // the @ menu (Projects, Skills, SSH hosts, Agents, Prompts)
-  const slash = slashTool ? attachSlash(ta, slashTool) : null;   // the / menu of the commands and skills (a chat's composer and New chat's pass slashTool)
+  const slash = slashTool ? attachSlash(ta, () => (reply ? "" : slashTool())) : null;   // the / menu of the commands and skills (a chat's composer and New chat's pass slashTool)
   composerFiles.set(el, addFiles);
 
   return {
     el, chipsEl, addFiles, dropOn,
     focus: () => ta.focus(),
-    setPlaceholder: (t) => { ta.placeholder = t; },
-    getText: () => ta.value, setText(t) { ta.value = t || ""; grow(); },
+    setPlaceholder: (t) => { basePlaceholder = t; if (!reply) ta.placeholder = t; },
+    setReply,
+    getText: () => ta.value, setText(t) { ta.value = t || ""; if (reply) paintSend(); grow(); },
     hasContent, insertText,
     menus: { mention, slash },
     clear() { ta.value = ""; images = []; files = []; drawPreviews(); drawFiles(); grow(); },
+    /** A sent message's text leaves the box; what was written behind it stays, with the caret where it was. Other text, or an edited one, is left as it is. */
+    dropText(sent) {
+      const rest = afterSent(ta.value, sent); if (rest === null) return;
+      const held = guarded(), cut = ta.value.length - rest.length, a = ta.selectionStart, b = ta.selectionEnd;
+      ta.value = rest; if (held) heldDraft = rest.trim() || null;
+      if (rest && a != null) { ta.selectionStart = Math.max(0, a - cut); ta.selectionEnd = Math.max(0, b - cut); }
+      mention.close(); if (slash) slash.close();      // an open menu points at a place in the old text
+      if (reply) paintSend(); grow();
+    },
+    /** What a sent message carried leaves the box; pictures and files added since stay. images: as onSend gave them; ids: the uploaded files' ids. */
+    dropSent(sent, ids) {
+      const gone = new Set((sent || []).map((p) => p.data)), had = new Set(ids || []); if (!gone.size && !had.size) return;
+      images = images.filter((p) => !gone.has(p.data)); files = files.filter((f) => !had.has(f.id)); drawPreviews(); drawFiles();
+    },
     /** Another chat is opened in this box: files uploaded for the last one can't go to it, so their chips go (uploads stopped, copies deleted). */
     dropFiles() { for (const f of files.slice()) removeFile(f); },
     setBusy(b) { send.disabled = !!b; send.classList.toggle("is-busy", !!b); },      // a start is waiting for the server: the button is off, the text stays
-    setRunning(r) { running = !!r; send.title = running ? "Queue as a follow-up" : "Send"; send.setAttribute("aria-label", send.title); hint.textContent = pending() ? "Uploading…" : hintText(running); },
+    setRunning(r) { running = !!r; if (!reply) { send.title = running ? "Queue as a follow-up" : "Send"; send.setAttribute("aria-label", send.title); } hint.textContent = pending() ? "Uploading…" : hintText(running); },
   };
 }

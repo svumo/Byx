@@ -256,8 +256,6 @@ pre code { background: none; padding: 0; }
 .tneeds-m { font-size: 12.5px; color: var(--tx2); line-height: 1.45; }
 .tneeds-err { color: var(--err); font-weight: 600; overflow-wrap: anywhere; }
 .qf-stalled { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.tneeds-tool { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; }
-.tneeds-tool .lbl { font-weight: 600; }
 .tneeds-pre { margin: 0; max-height: 140px; overflow: auto; background: var(--bg1); }
 .tneeds-b { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .tneeds-b .btn { max-width: 100%; }
@@ -274,11 +272,64 @@ pre code { background: none; padding: 0; }
 .tneeds-ok { display: inline-flex; flex: none; color: var(--live); }
 .u .bub-state { margin-top: 4px; font-size: 11.5px; color: var(--tx3); }      /* the first message of a new chat, not in the transcript yet */
 .row.u.pending .bub { opacity: .75; }
-.tneeds-note-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.tneeds-note { flex: 1 1 220px; min-width: 0; height: 32px; padding: 0 10px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg0); color: var(--tx); font: inherit; font-size: 13px; }
-.tneeds-note:focus { outline: none; border-color: var(--acc); }
 .nkey { font: 600 11px var(--mono); color: var(--tx3); margin-right: 6px; }
 .btn--primary .nkey { color: inherit; opacity: .75; }
+/* The permission card (ui/permCard.js): one question, the action once, one row of answers. Everything here is under .tneeds.perm, so no other card changes. */
+.tneeds.perm { background: var(--bg1); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.tneeds.perm { max-height: none; min-height: 0; overflow: visible; container: permcard / inline-size; }      /* never clips: the buttons and the note are always whole; only the action box scrolls */
+.tneeds.perm > * { flex: none; }
+.tneeds.perm > .perm-boxw { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 44px; }
+.tneeds.perm .perm-boxw > .perm-box { flex: 0 1 auto; min-height: 44px; }
+.tneeds.perm .perm-more, .tneeds.perm .perm-termi { display: none; }           /* the box gives up its height first when the window is short */
+/* the way down to the card may shrink, after the transcript has given everything it has */
+.dock:has(.tneeds.perm), .dock-in:has(> .tneeds-host > .tneeds.perm), .tneeds-host:has(> .tneeds.perm) { display: flex; flex-direction: column; min-height: 0; }
+.dock:has(.tneeds.perm) { flex: 0 1 auto; }
+.dock-in:has(> .tneeds-host > .tneeds.perm) { flex: 0 1 auto; width: 100%; }
+.dock-in:has(> .tneeds-host > .tneeds.perm) > * { flex: none; }
+.dock-in:has(> .tneeds-host > .tneeds.perm) > .tneeds-host { flex: 0 1 auto; }
+.tneeds.perm .perm-ic { display: inline-flex; flex: none; color: var(--tx2); }
+.tneeds.perm .perm-ic--read { color: var(--c-read); }
+.tneeds.perm .perm-ic--edit { color: var(--c-edit); }
+.tneeds.perm .perm-ic--run { color: var(--c-run); }
+.tneeds.perm .perm-ic--web { color: var(--c-find); }
+.tneeds.perm .perm-ic--mcp { color: var(--c-mcp); }
+.tneeds.perm .perm-wait { display: inline-flex; flex: none; align-items: center; gap: 6px; font-size: 12px; color: var(--tx2); white-space: nowrap; }
+.tneeds.perm .perm-box { margin: 0; max-height: calc(6 * 1.5em + 16px); overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg0); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tneeds.perm .perm-box code { padding: 0; background: none; font-size: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tneeds.perm .perm-cmd { font-family: var(--mono); }
+.tneeds.perm .perm-dollar { color: var(--tx3); user-select: none; }
+.tneeds.perm .tdiff > div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tneeds.perm .perm-cwd { margin-top: -2px; font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tneeds.perm .perm-also { color: var(--tx); }
+.tneeds.perm .perm-folder { font-size: 11.5px; color: var(--tx2); overflow-wrap: anywhere; }
+.tneeds.perm .perm-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.tneeds.perm .perm-counts { display: inline-flex; gap: 6px; }
+.tneeds.perm .perm-add { color: var(--live); }
+.tneeds.perm .perm-del { color: var(--err); }
+.tneeds.perm .perm-row { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.tneeds.perm .perm-k { flex: 0 0 auto; min-width: 72px; color: var(--tx3); }
+.tneeds.perm .perm-v { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.tneeds.perm .perm-b { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.tneeds.perm .perm-b .btn { flex: none; max-width: 100%; height: auto; min-height: 36px; padding-top: 6px; padding-bottom: 6px; gap: 9px; line-height: 1.3; white-space: normal; }      /* an answer is never cut: more than fit wrap to a second row */
+.tneeds.perm .perm-l { min-width: 0; overflow-wrap: anywhere; }
+.tneeds.perm .perm-b .nkey { flex: none; margin: 0; padding: 1px 5px; border-radius: 5px; font-weight: 500; background: color-mix(in srgb, currentColor 14%, transparent); }
+.tneeds.perm .perm-term { flex: none; margin-left: auto; min-height: 36px; padding: 0 6px; font-size: 12.5px; color: var(--tx2); }
+.tneeds.perm.tneeds--done { flex-direction: row; align-items: center; }
+.tneeds.perm.tneeds--done > b { flex: 1 1 auto; min-width: 0; }
+.tneeds.perm .tneeds-no { display: inline-flex; flex: none; color: var(--err); }
+.mwin .tneeds.perm .perm-b .btn, .mwin .tneeds.perm .perm-term { min-height: 44px; }
+.mwin .tneeds.perm .perm-wait-t { display: none; }
+@media (max-width: 899px) {
+  .tneeds.perm .perm-b .btn, .tneeds.perm .perm-term { min-height: 44px; }
+  .tneeds.perm .perm-wait-t { display: none; }
+}
+/* a narrow card (a phone, a narrow split window): the answers wrap, two share the first row, three or more get a row each, the Terminal link its own line */
+@container permcard (max-width: 600px) {
+  .tneeds.perm .perm-b { flex-wrap: wrap; }
+  .tneeds.perm .perm-b .btn { flex: 1 1 0; max-width: 100%; justify-content: center; min-height: 44px; }
+  .tneeds.perm .perm-b--many .btn { flex: 1 1 100%; max-width: 100%; }
+  .tneeds.perm .perm-term { flex: 1 1 100%; margin-left: 0; min-height: 44px; text-align: center; justify-content: center; }
+}
 .tflash { margin: 0 0 8px; padding: 6px 12px; border-radius: var(--r-m); background: var(--bg2); color: var(--tx2); font-size: 13px; }
 .tflash.err { color: var(--err); }
 
@@ -371,8 +422,6 @@ pre code { background: none; padding: 0; }
   .qf-trust-b .btn { padding-inline: 10px; white-space: nowrap; }
   .qf-trust-b .grow { display: none; }
   .qf-trust-b .qf-trust-term { flex: 0 0 auto; }
-  .tneeds-note { height: 44px; font-size: 16px; }      /* 16px: iOS does not zoom the page on focus */
-  .tneeds-note-row .btn { min-height: 44px; flex: 1 1 auto; }
   .tqueue-h .btn, .tqueue-c, .tqueue-n { min-height: 44px; }
   .mtoast-row .btn { min-height: 44px; flex: 1 1 auto; }
   .tqueue-i { min-height: 52px; gap: 8px; }      /* 44px buttons with room between rows, so a tap lands on the row meant */
@@ -420,6 +469,9 @@ pre code { background: none; padding: 0; }
   .tchat .composer .sendbtn { order: 3; margin-left: 0; }
   .tchat .composer .chips { order: 4; grid-column: 1 / -1; flex-wrap: nowrap; overflow-x: auto; gap: 6px; scrollbar-width: none; padding: 0 2px; }
   .tchat .composer .chips::-webkit-scrollbar { display: none; }
+  /* the note that goes with a denial takes its own line, so its placeholder is whole; the chips keep the row of their own below, so "Deny and send" never cuts one off */
+  .tchat .composer.is-reply .ta { order: 0; grid-column: 1 / -1; }
+  .tchat .composer.is-reply .sendbtn { grid-column: 3; }
   .tchat .composer .chips .chip { flex: none; height: 34px; padding: 0 12px; }
 }
 @media (max-width: 899px) {
@@ -499,4 +551,24 @@ pre code { background: none; padding: 0; }
 /* 380 px and under (a 360 px phone): tighter gaps, so the title keeps room beside Stop, the switch and the ... menu */
 @media (max-width: 380px) {
   .tchat .chat-head.chd-phone { gap: 4px; padding-left: 6px; padding-right: 6px; }
+}
+
+/* a phone: the card and the message box leave most of the screen to the chat. Short answers share a row, long ones go under them (the reading order stays the terminal's), the way to the
+   terminal is an icon in the title row, and the model, permission and account chips are away until the card is answered. Every target is still 44px. */
+@media (max-width: 599px) {
+  .tneeds.perm:not(.tneeds--done) { gap: 6px; padding: 8px 10px; }
+  .tneeds.perm .perm-termi { display: inline-flex; width: 44px; height: 44px; margin: -8px -8px -8px -6px; }
+  .tneeds.perm > .perm-boxw, .tneeds.perm .perm-boxw > .perm-box { min-height: 32px; }
+  .tneeds.perm .perm-box { max-height: calc(5.5 * 1.5em + 8px); padding: 6px 10px; }      /* half a line shows, so a long one is seen to go on */
+  .tneeds.perm .is-more > .perm-more { position: absolute; inset: auto 1px 1px; display: flex; align-items: flex-end; justify-content: flex-end; gap: 4px; height: 34px; padding: 0 8px 3px; border-radius: 0 0 var(--r-m) var(--r-m); background: linear-gradient(to bottom, transparent, var(--bg0) 62%); color: var(--tx); font: 500 12px var(--font); pointer-events: none; }
+  .tneeds.perm .perm-b { gap: 6px; }
+  .tneeds.perm .perm-b .btn, .tneeds.perm .perm-b--many .btn { flex: 1 1 calc(50% - 3px); padding-inline: 10px; }
+  .tneeds.perm .perm-b .btn.is-long { order: 1; flex-basis: 100%; }
+  .tneeds.perm .perm-b .nkey, .tneeds.perm .perm-b .perm-term { display: none; }
+  .dock-in:has(> .tneeds-host > .tneeds.perm:not(.tneeds--done)) > .composer .chips { display: none; }
+  .dock-in:has(> .tneeds-host > .tneeds.perm:not(.tneeds--done)) > .composer { row-gap: 6px; padding: 4px 8px; }
+  .tchat .dock-in .composer.is-reply .ta { order: 2; grid-column: auto; }
+  .tchat .dock-in .composer.is-reply .sendbtn { grid-column: auto; }
+  .tchat .dock-in .composer.is-reply.is-empty .ta { grid-column: 2 / -1; }
+  .tchat .dock-in .composer.is-reply.is-empty .sendbtn { display: none; }
 }

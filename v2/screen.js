@@ -6,11 +6,11 @@ let Headless; try { Headless = require("@xterm/headless").Terminal; } catch { He
 // Library > Credentials: a redraw can put a loaded value together on the screen after its two halves went by separately in the stream, so the rows are masked here, where
 // every reader gets them. A line the emulator wrapped is masked as one and cut back into its rows at their old lengths (a label longer than the value runs over on the
 // last of them).
-function maskRows(rows, lines) {
+function maskRows(rows, lines, cols) {
   for (let i = 0, j; i < rows.length; i = j) {
     for (j = i + 1; j < rows.length && lines[j] && lines[j].isWrapped;) j++;
     const parts = rows.slice(i, j);
-    for (let k = 0; k < parts.length - 1; k++) parts[k] = lines[i + k].translateToString(false);      // a space at the wrap is part of the text
+    for (let k = 0; k < parts.length - 1; k++) parts[k] = lines[i + k].translateToString(false, 0, cols);      // a space at the wrap is part of the text
     const joined = parts.join(""), masked = MASK.maskTerminal(joined, { pad: true });
     if (masked === joined) continue;
     if (parts.length === 1) { rows[i] = masked.trimEnd(); continue; }
@@ -24,18 +24,25 @@ function maskRows(rows, lines) {
 function createScreen(cols = 120, rows = 36) {
   if (!Headless) return null;
   let term; try { term = new Headless({ cols, rows, scrollback: 0, allowProposedApi: true }); } catch { return null; }
-  let dead = false, cache = null;
-  const changed = () => { cache = null; };
+  let dead = false, cache = null, waiting = 0;
+  const changed = () => { cache = null; waiting--; };
+  const size = (c, r) => { cache = null; if (!dead) try { term.resize(c, r); } catch { /* ignore */ } };
   return {
-    write(data) { if (!dead) try { term.write(data, changed); } catch { /* a bad sequence must not stop the terminal */ } },      // (the emulator parses later: changed() runs once it has)
-    resize(c, r) { cache = null; if (!dead) try { term.resize(Math.max(2, c | 0), Math.max(2, r | 0)); } catch { /* ignore */ } },
-    /** the visible rows, trailing spaces removed (the screen's own blank rows stay as "") */
+    write(data) { if (!dead) try { waiting++; term.write(data, changed); } catch { waiting--; /* a bad sequence must not stop the terminal */ } },      // (the emulator parses later: changed() runs once it has)
+    /** Output that is still to be parsed was drawn for the old size, so the resize waits its turn behind it. */
+    resize(c, r) {
+      c = Math.max(2, c | 0); r = Math.max(2, r | 0);
+      if (dead || !waiting) { size(c, r); return; }
+      try { waiting++; term.write("", () => { waiting--; size(c, r); }); } catch { waiting--; size(c, r); }
+    },
+    /** The visible rows, trailing spaces removed (the screen's own blank rows stay as ""). Read up to the last column only: on the alternate screen the emulator keeps the
+     *  cells beyond it when the terminal gets narrower, and no redraw clears them, so a whole line would end in text of the old width. */
     lines() {
       if (dead) return [];
       if (cache) return cache;
       const b = term.buffer.active, out = [], got = [];
-      for (let i = 0; i < term.rows; i++) { const l = b.getLine(b.viewportY + i); got.push(l); out.push(l ? l.translateToString(true) : ""); }
-      if (MASK.active()) maskRows(out, got);
+      for (let i = 0; i < term.rows; i++) { const l = b.getLine(b.viewportY + i); got.push(l); out.push(l ? l.translateToString(true, 0, term.cols) : ""); }
+      if (MASK.active()) maskRows(out, got, term.cols);
       return (cache = Object.freeze(out));
     },
     dispose() { if (!dead) { dead = true; try { term.dispose(); } catch { /* ignore */ } } },

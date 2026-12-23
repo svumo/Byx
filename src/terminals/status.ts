@@ -3,6 +3,7 @@
 // and on an Esc that stops a turn (no hook fires for that). Other modules (the bridge) change a record only through the verbs here.
 import fs from "node:fs";
 import DIALOG from "../../v2/dialog.js";
+import ABOUT from "../../v2/about-request.js";
 import turnFailure from "../../server/turn-failure.js";
 import { settleNote } from "./bridge/model.ts";
 import type { Agent } from "./agents/types.ts";
@@ -20,11 +21,13 @@ export interface StatusDeps {
   log: (s: string) => void;
 }
 
+const OVER_MS = 1200;      // how long the screen must show the prompt is over before a held request is handed back
+
 export function createStatus(d: StatusDeps) {
   const { get, notify, info, persist, log } = d;
   const state = (t: Term): void => notify(t, { type: "state", info: info(t) });
   const touch = (t: Term): void => { t.lastActiveAt = Date.now(); persist(); };
-  const shownMemo = new WeakMap<Term, { rows: readonly string[]; shown: boolean }>();      // permPoll: was a dialog on these rows
+  const readMemo = new WeakMap<Term, { rows: readonly string[]; rid: string; is: "shown" | "over" | "unknown" }>();      // permPoll: what these rows say about the held request
 
   // An old event (replayed from the events file at start-up) may name a session file in a folder that is not on this machine: a row carried over from another computer
   // or OS. It does not replace a session file that is there. A live session's new file may not exist yet, but its folder does.
@@ -73,19 +76,28 @@ export function createStatus(d: StatusDeps) {
     t.perm.touch(o);
     let r = t.perm.poll(o);
     if (r && !r.agent && (Number(r.at) || 0) <= (t.permMarkAt || 0)) { settleHeld(t, r); r = null; }      // asked before the turn moved on: answered in the terminal, or the turn is over
-    if (r && (!t.permReq || t.permReq.rid !== r.rid || !t.needsInput)) {      // (!needsInput: a keystroke in the raw tab cleared it, but nothing is on that screen to answer: the hook is still holding)
+    const next = !!(r && t.permReq && t.permReq.rid !== r.rid);      // another request took its place: a new prompt, with its own time
+    if (r && (!t.permReq || next || !t.needsInput)) {      // (!needsInput: a keystroke in the raw tab cleared it, but nothing is on that screen to answer: the hook is still holding)
       t.permReq = t.permReq && t.permReq.rid === r.rid ? Object.assign(t.permReq, r) : r;      // (same request: keep what the screen watch has learned about it)
-      if (!t.needsInput || !t.needsInput.hook) { t.needsInput = { type: "permission_hook", hook: true, message: "Allow " + (r.tool || "this tool") + (r.label ? ": " + r.label : "") + "?", at: r.at }; state(t); }
+      if (next || !t.needsInput || !t.needsInput.hook) { t.needsInput = { type: "permission_hook", hook: true, message: "Allow " + (r.tool || "this tool") + (r.label ? ": " + r.label : "") + "?", at: r.at }; state(t); }
     } else if (!r && t.permReq) {
       t.permReq = null; if (t.needsInput && t.needsInput.hook) { t.needsInput = null; state(t); }
     }
-    // Claude Code shows its own dialog beside the hook, and an answer given THERE (the raw Terminal tab) does not stop the hook. So: once the dialog has been seen on the screen and
-    // is then gone for a moment, the question was answered elsewhere; hand the hook back (it prints nothing) and drop the card.
+    // Claude Code shows its own dialog beside the hook, and an answer given THERE (the raw Terminal tab) does not stop the hook. A read that misses the dialog proves
+    // nothing (a resize, a redraw, a tab switch): only a screen that clearly shows something else does, the input box or the working line, or another prompt's
+    // dialog, and only after this one was seen. Then the hook is handed back; should the dialog still be there, the card comes back from the screen.
     const p = t.permReq;
     if (p && t.screen) {
-      let shown = false; try { const rows = t.screen.lines(), m = shownMemo.get(t); shown = m && m.rows === rows ? m.shown : !!DIALOG.parseScreen(rows); shownMemo.set(t, { rows, shown }); } catch { /* no rows: unknown */ }      // an unchanged screen (v2/screen.js) is not parsed again
-      if (shown) { p.seen = true; p.gone = 0; }
-      else if (p.seen && (p.gone = (p.gone || 0) + 1) >= 4) { t.perm.answer(p.rid, { behavior: "defer" }); t.permReq = null; t.needsInput = null; state(t); }
+      let is: "shown" | "over" | "unknown" = "unknown";
+      try {
+        const rows = t.screen.lines(), m = readMemo.get(t);      // an unchanged screen (v2/screen.js) is not read again
+        if (m && m.rows === rows && m.rid === p.rid) is = m.is;
+        else { is = DIALOG.livePermission(rows) ? (ABOUT.matchRequest(p, rows) !== "no" ? "shown" : "over") : DIALOG.movedOn(rows) ? "over" : "unknown"; readMemo.set(t, { rows, rid: p.rid, is }); }
+      } catch { /* no rows: unknown */ }
+      if (is === "shown") p.seen = true;
+      if (is !== "over" || !p.seen) p.gone = 0;
+      else if (!p.gone) p.gone = Date.now();
+      else if (Date.now() - p.gone >= OVER_MS) { t.perm.answer(p.rid, { behavior: "defer" }); t.permReq = null; t.needsInput = null; state(t); }
     }
   }
   // A held request that is over (the turn moved on, or the transcript went past it): hand the hook back (it prints nothing, so if Claude Code were somehow still waiting
@@ -103,6 +115,12 @@ export function createStatus(d: StatusDeps) {
     if (p && !p.agent && (Number(p.at) || 0) < at) { settleHeld(t, p); return true; }
     if (!p && t.needsInput && !t.needsInput.hook && !/^screen_/.test(String(t.needsInput.type)) && (Number(t.needsInput.at) || 0) < at) { t.needsInput = null; state(t); return true; }
     return false;
+  }
+  /** The transcript says the person interrupted the turn that is still marked running: it is over. */
+  function settleInterrupted(id: unknown, at: number): boolean {
+    const t = get(id); if (!t || t.status !== "busy" || !(at > (t.turnStart || 0))) return false;
+    t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; state(t);
+    return true;
   }
   /** Answer the held permission request: via "allow" | "always" | "deny" | "defer". false when nothing is held. */
   function answerPermission(id: unknown, { via, message }: { via?: string; message?: string } = {}): boolean {
@@ -135,5 +153,5 @@ export function createStatus(d: StatusDeps) {
   }
   function interrupt(id: unknown, opts: { person?: boolean; settleMs?: number; onSettled?: () => void } = {}): boolean { const t = get(id); if (!t || !t.p) return false; pressEsc(t, opts); return true; }
 
-  return { onEvent, syncPid, permPoll, answerPermission, permRequest, settleNeeds, flagNeeds, clearNeeds, setChanging, takeInterrupted, interrupt };
+  return { onEvent, syncPid, permPoll, answerPermission, permRequest, settleNeeds, settleInterrupted, flagNeeds, clearNeeds, setChanging, takeInterrupted, interrupt };
 }

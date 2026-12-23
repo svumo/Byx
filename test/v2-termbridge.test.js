@@ -76,6 +76,21 @@ function rig(over = {}) {
 }
 const ev = (name, extra = {}) => ({ t: Date.now(), session_id: SID, hook_event_name: name, ...extra });
 
+// A numbered menu on a screen that answers keys as the CLIs do: arrows move the highlight (it stops at the ends), Enter closes the menu and the input box is back.
+const BOX_ROWS = ["─".repeat(40), "❯ ", "─".repeat(40)];
+function menu(base) {
+  let cur = 1, over = false;
+  const OPT = /^[\s❯›]*([1-9])\.\s/;
+  const start = () => base.map((l) => (OPT.exec(l) || [])[1]).lastIndexOf("1");
+  return {
+    rows: () => (over ? BOX_ROWS : base.map((l, i) => { const m = i >= start() && OPT.exec(l); if (!m) return l; const plain = l.replace(/[❯›] /, "  "); return +m[1] === cur ? plain.replace(/ {2}(?=[1-9]\.)/, "❯ ") : plain; })),
+    key(k) { const n = base.slice(start()).filter((l) => OPT.test(l)).length; if (k === "\x1b[B") cur = Math.min(n, cur + 1); else if (k === "\x1b[A") cur = Math.max(1, cur - 1); else if (k === "\r" || k === "\x1b") over = true; },
+    open() { cur = 1; over = false; },
+  };
+}
+const wire = (r, m) => { const write = r.terms.write; r.terms.write = (id, d, o) => { m.key(d); return write(id, d, o); }; return r; };
+const DOWN = "\x1b[B";
+
 // ---- the screen
 test("the real permission screen: question, numbered options, and what each one means", () => {
   const d = B.parseDialog(SCREEN);
@@ -113,7 +128,7 @@ test("status mapping: stopped, starting, idle, running, needs you (with the dial
   r.t1.status = "busy"; assert.equal(sum().status, "running");
   r.t1.buf = SCREEN; r.t1.outTotal = SCREEN.length; r.t1.needsInput = { type: "permission_prompt", message: "Claude needs your permission", at: 777 };
   const n = sum(); assert.equal(n.status, "needs_you"); assert.equal(n.needs.kind, "permission"); assert.equal(n.needs.at, 777); assert.equal(n.needs.question, "Do you want to create probe.txt?");
-  assert.deepEqual(n.needs.choices, ["allow_once", "allow_task", "deny"]); assert.equal(n.needs.options.length, 3); assert.equal(n.failure, null);
+  assert.deepEqual([n.needs.options, n.needs.terminalOnly], [[], true], "no emulator here: no answers to press"); assert.equal(n.failure, null);
   r.t1.needsInput = null; r.t1.status = "idle";
   r.append(r.eventsFile, ev("UserPromptSubmit", { prompt: "go" }), ev("StopFailure", { error: "rate_limit", error_details: "You've hit your limit", t: 4242 }));
   const f = sum(); assert.equal(f.status, "failed"); assert.deepEqual(f.failure, { kind: "rate_limit", message: "You've hit your limit", at: 4242 }); assert.equal(f.needs, null);
@@ -129,7 +144,7 @@ test("the compact v2_term_state goes to everyone only when something real change
   assert.deepEqual(r.pushed, [], "first look at a terminal does not notify"); const first = r.sent.length; r.sync(); r.sync(); assert.equal(r.sent.length, first, "an unchanged terminal is silent");
   r.t1.status = "busy"; r.sync(); assert.equal(r.sent.at(-1).status, "running");
   r.t1.buf = SCREEN; r.t1.needsInput = { type: "permission_prompt", message: "m", at: 100 }; r.sync(); r.sync();
-  const st = r.sent.at(-1); assert.deepEqual([st.type, st.id, st.status, st.name, st.project], ["v2_term_state", "t1", "needs_you", "probe", "probe"]); assert.equal(st.needs.options.length, 3); assert.equal(typeof st.turns, "number", "the turn count rides along: every page names a finish by it");
+  const st = r.sent.at(-1); assert.deepEqual([st.type, st.id, st.status, st.name, st.project], ["v2_term_state", "t1", "needs_you", "probe", "probe"]); assert.equal(st.needs.kind, "permission"); assert.equal(typeof st.turns, "number", "the turn count rides along: every page names a finish by it");
   assert.deepEqual(r.pushed.map((p) => [p.kind, p.body]), [["needs_you", "Needs your approval"]]); assert.equal(r.pushed[0].title, "probe (spare)"); assert.deepEqual(r.pushed.map((p) => p.url), ["/v2/#/sessions/t1"], "a notification opens its own chat, not the Tasks inbox"); assert.ok(!JSON.stringify(r.pushed).includes("probe.txt"), "no screen or transcript text in a notification");
   r.t1.needsInput = null; r.t1.status = "idle"; r.append(r.eventsFile, ev("StopFailure", { error: "rate_limit", t: 9 })); r.sync();
   assert.deepEqual(r.pushed.map((p) => p.kind), ["needs_you", "failed"]); assert.equal(r.pushed[1].body, "Hit its usage limit"); assert.equal(r.pushed[1].url, "/v2/#/sessions/t1");
@@ -182,19 +197,31 @@ test("send: text goes in as typed; images are saved and their paths put in front
   assert.equal(r.bridge.handleWs({ type: "v2_sync" }, r.ctx), false, "not ours"); assert.equal(r.bridge.handleWs({ type: "saved" }, r.ctx), false);
 });
 
-test("answer: the bridge presses the digit the open dialog assigns to the choice", async () => {
-  const r = rig(); r.t1.status = "busy"; r.t1.buf = SCREEN; r.t1.outTotal = 1; r.t1.needsInput = { type: "permission_prompt", message: "m", at: 1 };
-  const keys = () => r.calls.write.map((w) => w[1]);
-  const [a1] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "allow_once", rid: 1 }, "v2_term_ack"); assert.equal(a1.n, 1); assert.deepEqual(keys(), ["1"]);
-  r.t1.needsInput = { type: "permission_prompt", message: "m", at: 2 }; await r.ask({ type: "v2_term_answer", id: "t1", choice: "allow_task" }, "v2_term_ack"); assert.deepEqual(keys(), ["1", "2"]);
-  r.t1.needsInput = { type: "permission_prompt", message: "m", at: 3 }; await r.ask({ type: "v2_term_answer", id: "t1", choice: "deny" }, "v2_term_ack"); assert.deepEqual(keys(), ["1", "2", "3"]);
-  r.t1.needsInput = { type: "permission_prompt", message: "m", at: 4 }; await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 2 }, "v2_term_ack"); assert.deepEqual(keys(), ["1", "2", "3", "2"]);
-  const err = async (m, code) => { const [e] = await r.ask({ type: "v2_term_answer", id: "t1", ...m }, "v2_term_error"); assert.equal(e.code, code, JSON.stringify(e)); };
+test("no screen emulator: the card offers no answers and points at the terminal, except a held request's own, which go through the hook", async () => {
+  const r = rig(), needs = () => { r.sync(); return r.bridge.summaries().find((s) => s.id === "t1").needs; }; r.t1.status = "busy"; r.t1.buf = SCREEN; r.t1.outTotal = SCREEN.length;
   r.t1.needsInput = { type: "permission_prompt", message: "m", at: 5 };
-  await err({ choice: "option", n: 9 }, "not_offered"); await err({ choice: "maybe" }, "bad_request"); assert.equal(keys().length, 4, "nothing was typed for a refused answer");
-  r.t1.buf = "Allow this?\n❯ 1. Yes\n  2. No\n"; await err({ choice: "allow_task" }, "not_offered");
-  r.t1.buf = "nothing on screen"; await err({ choice: "allow_once" }, "no_prompt");
+  const n = needs(); assert.deepEqual([n.options, n.choices, n.terminalOnly], [[], [], true]); assert.match(n.note, /terminal/i); assert.equal(n.question, "Do you want to create probe.txt?");
+  const [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "allow_once" }, "v2_term_error"); assert.equal(e.code, "no_prompt"); assert.deepEqual(r.calls.write, []);
+  r.t1.permReq = { rid: "aaaaaa", at: 5, tool: "Bash", preview: "", canAlways: false };
+  assert.deepEqual(needs().options.map((o) => o.label), ["Yes", "No", "Answer in the terminal instead"]);
+  await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1, label: "Yes", sig: needs().sig }, "v2_term_ack"); assert.deepEqual(r.calls.perm, [["t1", { via: "allow" }]]);
+});
+test("answer: the bridge moves to the answer the open dialog has for the choice with the arrow keys, then presses Enter", async () => {
+  const three = menu(["─".repeat(40), " Do you want to create probe.txt?", " ❯ 1. Yes", "   2. Yes, and switch to accept edits", "   3. No", "", " Esc to cancel"]);
+  let rows = three.rows; const r = wire(rig({ screen: () => rows(), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200, listSettleMs: 0 } }), three); r.t1.status = "busy";
+  const keys = () => r.calls.write.map((w) => w[1]);
+  const answer = async (m, at) => { three.open(); r.t1.needsInput = { type: "permission_prompt", message: "m", at }; r.sync(); r.calls.write.length = 0; const [a] = await r.ask({ type: "v2_term_answer", id: "t1", ...m }, "v2_term_ack"); return a; };
+  assert.equal((await answer({ choice: "allow_once" }, 1)).n, 1); assert.deepEqual(keys(), ["\r"]);
+  await answer({ choice: "allow_task" }, 2); assert.deepEqual(keys(), [DOWN, "\r"]);
+  await answer({ choice: "deny" }, 3); assert.deepEqual(keys(), [DOWN, DOWN, "\r"]);
+  await answer({ choice: "option", n: 2 }, 4); assert.deepEqual(keys(), [DOWN, "\r"]);
+  const err = async (m, code) => { const [e] = await r.ask({ type: "v2_term_answer", id: "t1", ...m }, "v2_term_error"); assert.equal(e.code, code, JSON.stringify(e)); };
+  three.open(); r.calls.write.length = 0; r.t1.needsInput = { type: "permission_prompt", message: "m", at: 5 };
+  r.sync(); await err({ choice: "option", n: 9 }, "not_offered"); await err({ choice: "maybe" }, "bad_request");
+  rows = () => ["Allow this?", "❯ 1. Yes", "  2. No"]; await err({ choice: "allow_task" }, "not_offered");
+  rows = () => ["nothing on screen"]; await err({ choice: "allow_once" }, "no_prompt");
   r.t1.needsInput = null; await err({ choice: "allow_once" }, "no_prompt");
+  assert.deepEqual(keys(), [], "nothing was typed for a refused answer");
 });
 
 test("interrupt: Escape, then the terminal is idle (Claude fires no Stop hook for an interrupt)", async () => {
@@ -572,34 +599,34 @@ test("a form the server cannot read is not shown as a whole form (the page is, o
   const [ok] = await r2.ask({ type: "v2_term_answer", id: "t1", choice: "form", answers: [{ picks: [1] }] }, "v2_term_ack"); assert.equal(ok.submitted, true);
 });
 
-test("a hook permission prompt is read from the screen: a wrapped label stays one option, and a digit answers it", async () => {
-  const r = rig({ screen: () => screenRows("permission-plan-write-wrapped.txt"), formHoldMs: 0 });
+test("a hook permission prompt is read from the screen: a wrapped label stays one option, and arrows and Enter answer it", async () => {
+  const m = menu(screenRows("permission-plan-write-wrapped.txt")); const r = wire(rig({ screen: () => m.rows(), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200 } }), m);
   r.t1.needsInput = { type: "permission_prompt", message: "Claude needs your permission", at: 7 }; r.sync();
   const n = sumOf(r).needs; assert.equal(n.kind, "permission"); assert.equal(n.options.length, 3); assert.deepEqual(n.choices, ["allow_once", "allow_task", "deny"]);
   assert.match(n.options[1].label, /^Yes, and switch to accept edits/);
-  await r.ask({ type: "v2_term_answer", id: "t1", choice: "deny" }, "v2_term_ack"); assert.deepEqual(r.calls.write.at(-1), ["t1", "3"]);
+  await r.ask({ type: "v2_term_answer", id: "t1", choice: "deny" }, "v2_term_ack"); assert.deepEqual(r.calls.write.map((w) => w[1]), [DOWN, DOWN, "\r"]);
 });
 
-test("plan approval is found on the screen without a hook, shows the plan from ExitPlanMode, and the digit answers it", async () => {
-  const r = rig({ screen: () => screenRows("plan-exit-dialog.txt"), formHoldMs: 0 });
+test("plan approval is found on the screen without a hook, shows the plan from ExitPlanMode, and Enter answers it", async () => {
+  const m = menu(screenRows("plan-exit-dialog.txt")); const r = wire(rig({ screen: () => m.rows(), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200 } }), m);
   r.append(r.transcript, { type: "assistant", uuid: "u-plan", timestamp: new Date().toISOString(), message: { id: "msg_plan", role: "assistant", content: [{ type: "tool_use", id: "toolu_p", name: "ExitPlanMode", input: { plan: "# Plan\n1. do it" } }] } });
   await r.ask({ type: "v2_term_open", id: "t1" }, "v2_term_snapshot"); r.sync(); r.sync();
   const sum = sumOf(r); assert.equal(sum.status, "needs_you"); assert.equal(sum.needs.kind, "plan"); assert.equal(sum.needs.plan, "# Plan\n1. do it"); assert.deepEqual(sum.needs.options.map((o) => o.n), [1, 2]);
   assert.deepEqual(sum.needs.choices, ["allow_task", "deny"], "'Yes, and switch to default ... for this session' counts as for-this-task");
-  await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1 }, "v2_term_ack"); assert.deepEqual(r.calls.write.at(-1), ["t1", "1"]);
+  await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1 }, "v2_term_ack"); assert.deepEqual(r.calls.write.map((w) => w[1]), ["\r"]);
 });
 
-test("plan approval: 'Tell Claude what to change' with a note presses 3, waits for the cursor to reach the feedback field, types the text and presses Enter; a bare click only presses the digit", async () => {
-  const base = screenRows("plan-ready-to-code.txt"), at3 = base.map((l) => l.replace(/^(\s*)❯ 1\./, "$1  1.").replace(/^(\s*)3\./, "$1❯ 3."));
-  let r; r = rig({ screen: () => (r && r.calls.write.some((w) => w[1] === "3") ? at3 : base), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200, typeMs: 1 } });
+test("plan approval: 'Tell Claude what to change' with a note moves onto the feedback field with the arrows, types the text and presses Enter; no digit is ever typed", async () => {
+  const base = screenRows("plan-ready-to-code.txt"), opts = { formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 100, typeMs: 1 } };
+  const m = menu(base); const r = wire(rig({ screen: () => m.rows(), ...opts }), m);
   r.sync(); r.sync(); assert.equal(sumOf(r).needs.kind, "plan");
   const [ack] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3, note: "keep it to one file\nplease" }, "v2_term_ack"); assert.equal(ack.n, 3);
-  assert.deepEqual(r.calls.write.slice(-3).map((w) => w[1]), ["3", "keep it to one file please", "\r"]);
-  const r2 = rig({ screen: () => base, formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200, typeMs: 1 } }); r2.sync(); r2.sync();
-  await r2.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 2 }, "v2_term_ack"); assert.deepEqual(r2.calls.write.map((w) => w[1]), ["2"], "no note: just the digit");
-  const r3 = rig({ screen: () => base, formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 20, typeMs: 1 } }); r3.sync(); r3.sync();
+  assert.deepEqual(r.calls.write.map((w) => w[1]), [DOWN, DOWN, "keep it to one file please", "\r"]);
+  const m2 = menu(base); const r2 = wire(rig({ screen: () => m2.rows(), ...opts }), m2); r2.sync(); r2.sync();
+  await r2.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 2 }, "v2_term_ack"); assert.deepEqual(r2.calls.write.map((w) => w[1]), [DOWN, "\r"]);
+  const r3 = rig({ screen: () => base, ...opts }); r3.sync(); r3.sync();
   const [e] = await r3.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3, note: "x" }, "v2_term_error"); assert.equal(e.code, "no_prompt");
-  assert.deepEqual(r3.calls.write.map((w) => w[1]), ["3"], "the screen did not follow: nothing is typed");
+  assert.deepEqual(r3.calls.write.map((w) => w[1]), [DOWN], "the screen did not follow: nothing more is typed");
 });
 
 test("the multi-question review page is a card of its own, with the answers read back", () => {
@@ -607,23 +634,52 @@ test("the multi-question review page is a card of its own, with the answers read
   const n = sumOf(r).needs; assert.equal(n.kind, "review"); assert.deepEqual(n.review.answers.map((a) => a.answer), ["Red", "Large"]); assert.deepEqual(n.options.map((o) => o.choice), ["allow_once", "deny"]);
 });
 
-test("no emulator (terms.screenLines missing): a hook prompt is still read from the raw bytes, and no screen dialog is invented", async () => {
+test("no emulator (terms.screenLines missing): a hook prompt still gets its question from the raw bytes, without answers, and no screen dialog is invented", async () => {
   const r = rig(); r.t1.needsInput = { type: "permission_prompt", message: "m", at: 9 }; r.t1.buf = SCREEN; r.sync();
-  const n = sumOf(r).needs; assert.equal(n.kind, "permission"); assert.ok(n.options.length >= 2);
+  const n = sumOf(r).needs; assert.equal(n.kind, "permission"); assert.ok(n.question); assert.deepEqual(n.options, []);
   r.t1.needsInput = null; r.sync(); r.sync(); assert.equal(sumOf(r).status, "idle");
 });
 
+test("Deny picked by its number: a Copilot or Codex screen prompt is refused with Esc, a Claude one gets arrows and Enter", async () => {
+  for (const [account, sent] of [["copilot", ["\x1b"]], ["codex", ["\x1b"]], ["spare", [DOWN, DOWN, "\r"]]]) {
+    const rows = ["Do you want to create probe.txt?", "❯ 1. Yes", "  2. Yes, and don't ask again this session", "  3. No, and tell it what to do differently"];
+    const m = menu(rows); const r = wire(rig({ screen: () => m.rows(), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200 } }), m); r.t1.account = account; r.t1.status = "busy"; r.t1.needsInput = { type: "permission_prompt", message: "m", at: 5 }; r.sync(); r.sync();
+    await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3 }, "v2_term_ack");
+    assert.deepEqual(r.calls.write.map((w) => w[1]), sent, account);
+  }
+});
+
+test("a Copilot or Codex denial whose Esc does not close the menu is an error, and the card stays with the reason", async () => {
+  for (const account of ["copilot", "codex"]) {
+    const rows = ["Do you want to create probe.txt?", "❯ 1. Yes", "  2. No, and tell it what to do differently"];
+    const r = rig({ screen: () => rows, formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 40 } }); r.t1.account = account; r.t1.status = "busy"; r.t1.needsInput = { type: "permission_prompt", message: "m", at: 5 }; r.sync(); r.sync();
+    const n = sumOf(r).needs, [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 2, label: n.options[1].label, sig: n.sig }, "v2_term_error");
+    assert.equal(e.code, "no_prompt"); assert.match(e.error, /did not go through/); assert.deepEqual(r.calls.write.map((w) => w[1]), ["\x1b"], account);
+    assert.match(sumOf(r).needs.stalled, /Terminal tab/);
+  }
+});
+test("plan feedback: a second answer is refused until the first one's Enter is in, and an Enter that does not close the plan is an error", async () => {
+  const base = screenRows("plan-ready-to-code.txt"), m = menu(base), r = wire(rig({ screen: () => m.rows(), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 100, typeMs: 60 } }), m); r.sync(); r.sync();
+  const first = r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3, note: "keep it small", rid: 1 }, "v2_term_ack");
+  for (let i = 0; i < 200 && !r.calls.write.some((w) => w[1] === "keep it small"); i++) await new Promise((x) => setTimeout(x, 1));
+  const [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1, rid: 2 }, "v2_term_error"); assert.equal(e.code, "busy");
+  await first; assert.deepEqual(r.calls.write.map((w) => w[1]), [DOWN, DOWN, "keep it small", "\r"]);
+  const d = menu(base), key = d.key; d.key = (k) => { if (k !== "\r") key(k); };
+  const r2 = wire(rig({ screen: () => d.rows(), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 40, typeMs: 1 } }), d); r2.sync(); r2.sync();
+  const [e2] = await r2.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3, note: "x" }, "v2_term_error"); assert.match(e2.error, /did not go through/);
+});
 test("held permission (PermissionRequest hook): the card comes from the request, and the answer goes back through the hook, never as a keypress", async () => {
-  const r = rig(); r.t1.status = "busy";
+  const r = rig({ formOpts: { pollMs: 1, timeoutMs: 20, listSettleMs: 0 } }); r.t1.status = "busy";
   const hold = (canAlways, at) => { r.t1.permReq = { rid: "aaaaaa", at, tool: "Bash", label: "npm test", preview: '{"command":"npm test"}', canAlways }; r.t1.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash: npm test?", at }; };
   hold(true, 11);
   const n = (r.sync(), sumOf(r)).needs;
   assert.equal(n.kind, "permission"); assert.equal(n.via, "hook"); assert.equal(n.tool, "Bash"); assert.match(n.preview, /npm test/); assert.equal(n.question, "Allow Bash: npm test?");
   assert.deepEqual(n.options.map((o) => [o.n, o.choice]), [[1, "allow_once"], [2, "allow_task"], [3, "deny"], [4, null]]); assert.deepEqual(n.choices, ["allow_once", "allow_task", "deny"]);
   const ans = async (m) => (await r.ask({ type: "v2_term_answer", id: "t1", ...m }, "v2_term_ack"))[0];
-  assert.equal((await ans({ choice: "allow_task" })).n, 2); assert.deepEqual(r.calls.perm[0], ["t1", { via: "always", message: undefined }]);
-  hold(true, 12); await ans({ choice: "option", n: 3, note: "use the dev database" }); assert.deepEqual(r.calls.perm[1], ["t1", { via: "deny", message: "use the dev database" }], "a denial's note goes to Claude with it");
-  hold(true, 13); await ans({ choice: "option", n: 4 }); assert.equal(r.calls.perm[2][1].via, "defer", "'answer in the terminal' hands the dialog back to Claude Code");
+  assert.equal((await ans({ choice: "allow_task" })).n, 2); assert.deepEqual(r.calls.perm[0], ["t1", { via: "always" }]);
+  hold(true, 12); r.sync(); const noted = await ans({ choice: "option", n: 3, note: "use the dev database" }); assert.deepEqual(r.calls.perm[1], ["t1", { via: "deny", message: "use the dev database" }]);
+  assert.equal(noted.undelivered, undefined, "with no screen to say the prompt has closed, the note goes with the denial"); assert.deepEqual(r.calls.submit, []);
+  hold(true, 13); r.sync(); await ans({ choice: "option", n: 4 }); assert.equal(r.calls.perm[2][1].via, "defer", "'answer in the terminal' hands the dialog back to Claude Code");
   hold(false, 14); const none = (r.sync(), sumOf(r)).needs; assert.deepEqual(none.options.map((o) => o.choice), ["allow_once", "deny", null], "no 'for this session' when Claude offered nothing to remember");
   const [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "allow_task" }, "v2_term_error"); assert.equal(e.code, "not_offered");
   assert.deepEqual(r.calls.write, [], "nothing was typed into the terminal for any of it");
@@ -644,6 +700,14 @@ test("a held permission the transcript has gone past (answered in the terminal, 
   r.sync();
   assert.equal(r.calls.settle.at(-1)[0], "t1"); assert.equal(r.calls.settle.at(-1)[1], Date.parse(iso(at + 1500)));
   assert.notEqual(sumOf(r).status, "needs_you"); assert.equal(sumOf(r).needs, null); assert.equal(r.t1.permReq, null);
+});
+
+test("Esc in the Terminal tab fires no Stop hook: the transcript's interrupt line ends the running turn", () => {
+  const r = rig(), calls = []; r.terms.settleInterrupted = (id, at) => calls.push([id, at]);
+  r.t1.status = "busy"; r.bridge.snapshot("t1"); r.sync(); assert.deepEqual(calls, []);
+  const at = new Date().toISOString();
+  r.append(r.transcript, { type: "user", uuid: "u-stop", timestamp: at, message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
+  r.sync(); assert.deepEqual(calls.at(-1), ["t1", Date.parse(at)]);
 });
 
 // ---- image paste in the raw Terminal tab: the page shrinks the picture, the bridge saves it, and the page types "[image: <path>] " into the terminal itself

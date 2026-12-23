@@ -23,13 +23,15 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
   const q = (id) => { let x = Q.get(id); if (!x) { x = { items: [], paused: false, seq: 0 }; Q.set(id, x); } return x; };
   const drop = (id) => { const x = Q.get(id); if (x && !x.items.length) Q.delete(id); };     // an empty queue is no queue: it cannot stay paused
   return {
-    /** -> { ok: true, item } or { ok: false, error }. images: the composer's [{ data, mimeType }]; files: the ids of its uploaded files (lib/fileAttach.js). */
-    add(id, { text = "", images = [], files = [] } = {}) {
+    /** -> { ok: true, item } or { ok: false, error }. images: the composer's [{ data, mimeType }]; files: the ids of its uploaded files (lib/fileAttach.js).
+     *  first: it was written before the ones that wait (the server handed it back), so it goes ahead of them. */
+    add(id, { text = "", images = [], files = [], first = false } = {}) {
       text = String(text || "").trim(); images = Array.isArray(images) ? images : []; files = Array.isArray(files) ? files.filter((f) => typeof f === "string" && f) : [];
       if (!text && !images.length && !files.length) return { ok: false, error: "nothing to queue" };
       const x = q(id); if (x.items.length >= MAX_QUEUED) { drop(id); return { ok: false, error: "The queue is full (" + MAX_QUEUED + " messages). Cancel one first." }; }
       const item = { qid: id + "#" + ++x.seq + "-" + now().toString(36), text, images, files, at: now(), sending: false, error: "" };
-      x.items.push(item); return { ok: true, item };
+      if (first) x.items.splice(x.items[0] && x.items[0].sending ? 1 : 0, 0, item); else x.items.push(item);
+      return { ok: true, item };
     },
     list: (id) => (Q.has(id) ? Q.get(id).items.slice() : []),
     ids: () => [...Q.keys()],

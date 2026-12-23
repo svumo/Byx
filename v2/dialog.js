@@ -12,6 +12,7 @@
 const RULE = /^\s*[─━═╌╍┄┈\-]{6,}\s*$/;
 const OPT = /^(\s*)(?:[❯›>]\s*)?([1-9])\.\s+(\S.*?)\s*$/;
 const CURSOR = /^\s*[❯›>]\s/;
+const RULE_IN = /[─━═╌╍┄┈]{6,}/, TWO_ANSWERS = /[1-9]\.\s+\S.*?\s{2,}(?:[❯›>]\s*)?[1-9]\.\s+\S/;
 const FOOTER = /(Enter to (?:select|confirm)|Esc to cancel)/i;
 const TABBAR = /^\s*(?:←\s+)?[☐☒]\s+\S/;
 const BOX = /^\[([ ✔xX✓])\]\s+(.*)$/;
@@ -93,13 +94,16 @@ function menuDialog(L, footer) {
   let start = -1;
   for (let i = footer - 1; i >= 0; i--) { const m = OPT.exec(L[i]); if (m && m[2] === "1") { start = i; break; } }
   if (start < 0) return null;
-  const options = []; let cursor = null;
+  const options = [], column = L[start].search(/\d\./); let cursor = null, garbled = false, ruled = false;      // garbled: other screen text is mixed into the answers, so they are not a clean read
   for (let i = start; i < footer; i++) {
     const line = L[i]; if (!line.trim()) continue;
     if (options.length && MENU_END.test(line)) break;
     const m = OPT.exec(line);
+    if (RULE.test(line)) { ruled = true; continue; }
+    if (m && (ruled || TWO_ANSWERS.test(line) || (+m[2] !== options.length + 1 && line.search(/\d\./) === column))) garbled = true;      // a rule between two answers, two on one row, or a number out of turn
+    if (RULE_IN.test(line)) garbled = true;
     if (m && +m[2] === options.length + 1) { options.push({ n: options.length + 1, label: clean(m[3]), description: "" }); if (CURSOR.test(line)) cursor = options.length; }
-    else if (options.length && !RULE.test(line)) options[options.length - 1].label = clean(options[options.length - 1].label + " " + line);
+    else if (options.length) options[options.length - 1].label = clean(options[options.length - 1].label + " " + line);
   }
   let question = "", q = -1; for (let i = start - 1; i >= 0; i--) { const l = L[i].replace(/[│┃|]/g, "").trim(); if (l && !RULE.test(l) && !MORE.test(l)) { question = l.slice(0, 300); q = i; break; } }
   // OpenAI Codex asks "Would you like to run the following command?" and then shows the command (and a reason) between the question and the options: keep all of it, question first.
@@ -110,8 +114,10 @@ function menuDialog(L, footer) {
     }
   }
   if (options.length < 2) return null;
+  // A menu that buttons cannot stand for: ten or more answers (only 1-9 are keys; the rest were read as more text of the ninth) or rows with tick boxes.
+  const unsafe = garbled || options.length > 9 || options.some((o) => BOX.test(o.label) || /^type something/i.test(o.label)) || L.slice(start, footer).some((l) => /^\s*(?:[❯›>]\s*)?\d{2}\.\s/.test(l));
   const plan = PLAN_TEXT.test(question + " " + options.map((o) => o.label).join(" ")) || planTitleAbove(L, start);
-  return { kind: plan ? "plan" : "permission", question, options, cursor };
+  return { kind: plan ? "plan" : "permission", question, options, cursor, ...(unsafe ? { unsafe: true } : {}), ...(garbled ? { garbled: true } : {}) };
 }
 
 /**
@@ -198,4 +204,48 @@ function readRows(L) {
   return questionDialog(L, footer) || menuDialog(L, footer);
 }
 
-module.exports = { parseScreen, tabsOf };
+// ---- Is the menu a live prompt, and whose? While a permission dialog is up, Claude Code (and Copilot) take their input box away: a box below the text means the
+// numbered list above it is only text.
+const SOLID = /^\s*[─━]{6,}\s*$/;
+const INPUT = /^[❯>](?:\s|$)/;
+const inputBox = (L) => L.some((l, i) => i > 0 && INPUT.test(l) && !OPT.test(l) && SOLID.test(L[i - 1]) && L.slice(i + 1, i + 12).some((x) => SOLID.test(x)));
+const rowsText = (rows) => (rows || []).map((l) => String(l == null ? "" : l).replace(/\s+$/, ""));
+const BOX_TOP = /^\s*[╭┌]─/, CODEX_ASK = /^\s*(?:Would you like to|Do you want to approve)\b.*\?\s*$/i;
+const squash = (s) => String(s || "").replace(/[\s│┃|╌╭╮╰╯─━]+/g, "");
+
+/** The permission dialog the person can answer right now, or null: a numbered menu with the cursor on it and no input box on the screen. */
+function livePermission(rows, d = parseScreen(rows)) {
+  return d && d.kind === "permission" && d.cursor != null && !inputBox(rowsText(rows)) ? d : null;
+}
+/** Proof that a dialog which was up is over (not merely unread): no menu, and the input box or the working line is back. */
+function movedOn(rows) {
+  const L = rowsText(rows);
+  return !parseScreen(L) && (inputBox(L) || L.slice(-6).some((l) => /esc to interrupt/i.test(l)));
+}
+/** The rows of the dialog above its answers (the tool, the command, the question), without the rule on top. */
+function promptRows(rows) {
+  const L = rowsText(rows);
+  let at = -1; for (let i = L.length - 1; i >= 0; i--) { const m = OPT.exec(L[i].replace(/^\s*[│┃]/, "")); if (m && m[2] === "1") { at = i; break; } }
+  if (at < 0) return [];
+  // It starts under a rule, at the top of its box, or at Codex's question, which stands over the command. (Claude Code's question stands under it: with its rule off the
+  // screen, everything above the answers counts.)
+  let top = 0; for (let i = at - 1; i >= top; i--) if (SOLID.test(L[i]) || BOX_TOP.test(L[i])) { top = i + 1; break; } else if (CODEX_ASK.test(L[i])) { top = i; break; }
+  return L.slice(top, at);
+}
+/** The same as one text, with spaces and box lines dropped so another width reads the same. */
+const promptText = (rows) => squash(promptRows(rows).join("\n"));
+/** Claude Code's input box is on the screen with nothing typed in it (the dim hint of an empty box counts as nothing): a message can go in as it is. */
+function inputEmpty(rows) {
+  const L = rowsText(rows);
+  return !parseScreen(L) && L.some((l, i) => i > 0 && SOLID.test(L[i - 1]) && SOLID.test(L[i + 1] || "") && /^[❯>](?:\s*$|\s+Try ")/.test(l));
+}
+/** The dialog's own words above its question (the tool, the command), without its rules and blank lines: what the card shows when it has nothing better. */
+function promptLines(rows) {
+  const L = rowsText(rows);
+  let at = -1; for (let i = L.length - 1; i >= 0; i--) { const m = OPT.exec(L[i].replace(/^\s*[│┃]/, "")); if (m && m[2] === "1") { at = i; break; } }
+  let top = -1; for (let i = at - 1; i >= 0; i--) if (SOLID.test(L[i])) { top = i; break; }
+  if (top < 0) return "";      // no rule above: where the dialog starts is not known
+  const lines = L.slice(top + 1, at).map((l) => l.replace(/^\s*[│┃]\s?|\s*[│┃]\s*$/g, "").trim()).filter((l) => l && !/^[╌╭╮╰╯─━\s]+$/.test(l));
+  return lines.slice(0, -1).join("\n").slice(0, 2000);      // the last line is the question itself
+}
+module.exports = { parseScreen, tabsOf, livePermission, movedOn, inputEmpty, promptRows, promptText, promptLines, squash };

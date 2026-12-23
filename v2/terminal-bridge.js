@@ -29,7 +29,7 @@ const { loadPrices } = require("../server/prices");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
 const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type
-const { readTail, scanTitle, movedOnAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
+const { readTail, scanTitle, movedOnAt, interruptedAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
 const { followActivity, total: workTotal } = require("../src/terminals/bridge/activity.ts");     // sub-agents, background jobs and monitors still running (every running chat, open in a page or not)
 const { statusOf, createSummaries } = require("../src/terminals/bridge/status.ts");         // the status and summary the page shows, and web push
 const { createOps } = require("../src/terminals/bridge/ops.ts");                            // send, attach a picture, stop a turn, answer, resume, stop
@@ -141,6 +141,8 @@ function createBridge(o) {
   // A "needs you" card the transcript has gone past (Claude wrote more after it was asked, a prompt went in, the turn ended) is over: the person answered in the
   // terminal, or the CLI moved on by itself. terminals.js hands a held request back and drops the flag (status.ts settleNeeds), so every client agrees.
   function settleFromTranscript(w, t) {
+    // stopped with a key in the Terminal tab (Esc, or "No" on a prompt): no Stop hook comes, so the chat would say "Thinking" and hold the queue for ever
+    if (t.status === "busy" && w.norm && typeof terms.settleInterrupted === "function") { const stopped = interruptedAt(w.norm.items()); if (stopped) terms.settleInterrupted(t.id, stopped); }
     if (!t.needsInput || !w.norm || typeof terms.settleNeeds !== "function") return;
     const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
     const since = Number(held ? held.at : t.needsInput.at) || 0, at = movedOnAt(w.norm.items(), since, held ? String(held.tool || "") : "");
@@ -172,7 +174,7 @@ function createBridge(o) {
     if (json === w.last) return;
     const prev = w.last ? JSON.parse(w.last) : null; w.last = json;
     toSubs(w, { type: "v2_term_status", id: w.id, summary: s });
-    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || JSON.stringify(prev.activity || null) !== JSON.stringify(s.activity || null) || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
+    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || JSON.stringify(prev.activity || null) !== JSON.stringify(s.activity || null) || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.needs && prev.needs.sig) !== (s.needs && s.needs.sig) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
       bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project, activity: s.activity || null });
     if (prev) pushFor(w, prev, s);
   }
