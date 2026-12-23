@@ -8,13 +8,15 @@ import { button, armedButton, segmented, card, item, acct } from "../components.
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
-import { TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, routeText, adoptBody, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
+import { signInWait, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, routeText, adoptBody, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/logins";
 
 /** ws, bus: the console's socket and event bus (to open the sign-in chat). nav(hash): go to a screen. onChanged(): the account table was reloaded. */
 export function createLogins({ ws = null, bus = null, nav = (hash) => { location.hash = hash; }, onChanged = () => {} } = {}) {
-  let data = null, form = null, note = "", noteBad = false, busy = false, loadedAt = 0, fresh = null, rid = 0, waiting = null, renaming = null;
+  let data = null, form = null, note = "", noteBad = false, busy = false, loadedAt = 0, fresh = null, renaming = null;
+  // one sign-in is waited for at a time; an answer that never comes (a dropped connection) gives the buttons back after 20 s
+  const wait = signInWait({ onTimeout: () => say("No answer from the server. Try again.", true) });
   const names = new Map();      // a found folder -> the name typed for it before Add
   const el = h("div", { class: "grp lg" });
 
@@ -53,13 +55,14 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   // Open a sign-in terminal for the account (the tool's own sign-in command in its folder), at its Terminal tab.
   function signIn(a) {
     if (!ws || !bus) { say("Not connected to the server. Try again in a moment.", true); return; }
-    waiting = { id: a.id, rid: "signin-" + (++rid) + "-" + Date.now() };
+    const rid = wait.begin(a.id);
     say("Starting the sign-in for " + a.label + "…");
-    if (!ws.send(signInMessage({ id: a.id, kind: modelKind(a.id) || a.kind, label: a.label, rid: waiting.rid }))) { waiting = null; say("Not connected to the server. Try again in a moment.", true); }
+    if (!ws.send(signInMessage({ id: a.id, kind: modelKind(a.id) || a.kind, label: a.label, rid }))) { wait.cancel(); say("Not connected to the server. Try again in a moment.", true); }
   }
   if (bus) {
-    bus.on("v2_term_created", (m) => { if (!waiting || !m || m.rid !== waiting.rid) return; const id = m.terminal && m.terminal.id; waiting = null; loadedAt = 0; if (id) { note = ""; nav(signInHash(id)); } else say("The server did not say which terminal it opened.", true); });
-    bus.on("v2_term_error", (m) => { if (!waiting || !m || m.rid !== waiting.rid) return; waiting = null; say(m.error || "Could not start the sign-in.", true); });
+    bus.on("v2_term_created", (m) => { if (!m || !wait.take(m.rid)) return; const id = m.terminal && m.terminal.id; loadedAt = 0; if (id) { note = ""; nav(signInHash(id)); } else say("The server did not say which terminal it opened.", true); });
+    bus.on("v2_term_error", (m) => { if (!m || !wait.take(m.rid)) return; say(m.error || "Could not start the sign-in.", true); });
+    bus.on("v2_accounts_changed", () => { loadedAt = 0; if (el.isConnected) load(true); });      // an account signed in, or the table changed on another page: Sign in / Sign in again follow
   }
 
   const field = (label, input, hint) => h("label", { class: "prov-f" }, h("span", null, label), input, hint ? h("small", null, hint) : null);
@@ -91,7 +94,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
       h("div", { class: "acc-h" }, badge(a), h("b", null, a.label + " is added. One more step: sign in."), h("span", { class: "grow" }), button("Not now", { variant: "ghost", onClick: () => { fresh = null; draw(); } })),
       h("p", { class: "set-p" }, ...byxText((a.signedIn ? "This folder is already signed in. " : "Byx made an empty folder for this " + toolName(a.kind) + " login (" + (a.folder || "its own folder") + "). ") + "Sign in once, in the tool itself, as the account you want for " + a.label + ", and the login stays in that folder. Byx never sees it.")),
       h("ol", { class: "lg-steps" }, ...signInSteps(a.kind, a.label).map((s) => h("li", null, s))),
-      h("div", { class: "prov-btns" }, button("Sign in now", { variant: "primary", onClick: () => signIn(a), disabled: !!waiting })));
+      h("div", { class: "prov-btns" }, button("Sign in now", { variant: "primary", onClick: () => signIn(a), disabled: wait.busy() })));
   }
 
   // One row per account (concept: the account chip, the tool and its login folder in mono, Sign in again); Rename and Remove for the ones added here.
@@ -107,7 +110,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
         same ? h("small", { class: "lg-same", role: "status" }, same) : null,
         a.installed === false ? h("small", { class: "lg-who lg-who--off" }, toolName(a.kind) + " is not installed on this computer: install it (its row below), then sign in.") : null),
       h("div", { class: "lg-acts" },
-        via ? null : a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: a.signedIn === false || same ? "primary" : undefined, onClick: () => signIn(a), disabled: !!waiting, title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
+        via ? null : a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: a.signedIn === false || same ? "primary" : undefined, onClick: () => signIn(a), disabled: wait.busy(), title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
         a.removable ? (edit ? button("Save name", { variant: "primary", onClick: (e) => rename(a, e.currentTarget.closest(".lg-row").querySelector("input").value) }) : button("Rename", { variant: "ghost", onClick: () => { renaming = a.id; draw(); } })) : null,
         a.removable ? armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => remove(a) }) : null));
   }

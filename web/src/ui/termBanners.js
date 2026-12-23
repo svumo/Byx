@@ -9,7 +9,7 @@ import { h, clear } from "../lib/dom.js";
 import { accountKind, accountLabel } from "../lib/accounts.js";
 import { termBanners } from "../lib/termData.js";
 import { memWarnText } from "../lib/fleet.js";
-import { signInMessage, signInHash, signInBanner, signInResult, signInReady, signInReadyIdle, readyHidden, hideReady } from "../lib/loginsData.js";
+import { signInMessage, signInHash, signInAgain, signInBanner, signInResult, signInReady, signInReadyIdle, readyHidden, hideReady } from "../lib/loginsData.js";
 import { getJson } from "../lib/socket.js";
 import { banner } from "../components.js";
 
@@ -35,11 +35,13 @@ export function createTermBanners(v, { banners }) {
   }
   function recheck() { result.tries = 0; if (last) checkLogin(last, true); }
   // Start chat: Resume, which turns a sign-in chat on a good login into a chat on that account and starts it (src/terminals/index.ts convertLogin), or starts a converted one.
-  // An ended sign-in chat on a good login is asked once by itself, so it never waits on a button that is not needed.
-  const asked = new Set();
-  function start(id) { asked.add(id); v.call({ type: "v2_term_resume", id }, "Starting the chat…"); }
+  // Only on a press: the engine starts the chat itself when a sign-in ends well, and an old sign-in row that is opened later must not start a CLI nobody asked for.
+  function start(id) { v.call({ type: "v2_term_resume", id }, "Starting the chat…"); }
   // "Sign in again": the same as Settings › Accounts › Sign in: a sign-in terminal for this account (the CLI's own sign-in command in its folder), opened at its Terminal tab.
-  async function signIn(acct) {
+  // again: the chat the button is on, when it is an ended sign-in chat with no usable login: its own sign-in runs again (Resume), so no second sign-in chat is made.
+  async function signIn(acct, again = null) {
+    const re = signInAgain(again);
+    if (re) { v.call(re, "Starting the sign-in…"); if (typeof v.setTab === "function") v.setTab("term"); return; }
     if (signing || !acct || !v.ws) return;
     signing = true;
     const r = await v.ws.call(signInMessage({ id: acct, kind: accountKind(acct), label: accountLabel(acct), rid: "" }), 20000);
@@ -53,7 +55,6 @@ export function createTermBanners(v, { banners }) {
     if (s.live) { const b = signInBanner(label, kind); return [{ key: "signin", kind: "need", title: b.title, text: b.text, action: onTerm ? "" : "terminal" }]; }
     checkLogin(s);
     const b = signInResult(result.row, label, { failed: result.failed, retrying: result.retrying });
-    if (b.action === "start" && !asked.has(s.id)) setTimeout(() => { if (!asked.has(s.id) && last && last.id === s.id && last.source === "login" && !last.live) start(s.id); }, 0);
     return [b];
   }
   // the "You're set up" banner over a chat that began as a sign-in, until Hide; the email comes from GET /api/v2/logins (read once)
@@ -74,7 +75,7 @@ export function createTermBanners(v, { banners }) {
     for (const b of login ? loginBanners(s) : [...(ready ? [ready] : []), ...rest]) {
       const act = b.action === "resume" ? h("button", { class: "btn btn--primary", type: "button", onClick: () => v.call({ type: "v2_term_resume", id: v.id() }, "Resuming…") }, "Resume")
         : b.action === "terminal" ? h("button", { class: "btn btn--primary", type: "button", onClick: () => v.setTab("term") }, "Open Terminal")
-        : b.action === "signin" && acct ? h("button", { class: "btn" + (b.kind === "e" ? " btn--primary" : ""), type: "button", title: "Opens a terminal that runs this account's own sign-in, in its own folder", onClick: () => signIn(acct) }, "Sign in again")
+        : b.action === "signin" && acct ? h("button", { class: "btn" + (b.kind === "e" ? " btn--primary" : ""), type: "button", title: "Opens a terminal that runs this account's own sign-in, in its own folder", onClick: () => signIn(acct, s) }, "Sign in again")
         : b.action === "start" || b.action === "start-hide" ? [h("button", { class: "btn btn--primary", type: "button", onClick: () => start(s.id) }, "Start chat"),
           b.action === "start-hide" ? h("button", { class: "btn", type: "button", onClick: () => hide(s.id) }, "Hide") : h("button", { class: "linkbtn", type: "button", title: "Opens a terminal that runs this account's own sign-in again, in its own folder", onClick: () => signIn(acct) }, "Wrong account? Sign in again")]
         : b.action === "recheck" ? h("button", { class: "btn", type: "button", onClick: recheck }, "Check again")

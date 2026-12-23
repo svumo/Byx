@@ -83,7 +83,7 @@ export function sameAsText(a) {
 /**
  * The banner over a sign-in terminal once it has ended, from the account's row in GET /api/v2/logins (null while it is being read).
  * { key, kind, title, text, action } like lib/termData.js termBanners (kind "e" error, "need", "i" done, "n" waiting); action "signin" offers Sign in again (only when the
- * folder really holds no login, or the same login as another account), "start" Start chat, "recheck" Check again.
+ * folder really holds no login, or the same login as another account), "start" Start chat (a button: the page never starts the CLI by itself), "recheck" Check again.
  * failed: the list could not be read or has no row for the account: not known, so it is checked again, never a reason to sign in again.
  */
 export function signInResult(row, label, { failed = false, retrying = false } = {}) {
@@ -95,7 +95,8 @@ export function signInResult(row, label, { failed = false, retrying = false } = 
   if (others.length) return { key: "signin", kind: "e", title: "This is the same login as " + others.join(" and ") + ".",
     text: (row.who ? "Both are signed in as " + row.who + ", so they" : "They") + " share one account and its limits. Sign in again and pick a different account for " + who + ".", action: "signin" };
   if (row.signedIn === false) return { key: "signin", kind: "need", title: who + " is not signed in.", text: "The sign-in ended before it finished. Sign in again to try once more.", action: "signin" };
-  // a clean login: the engine turns this chat into a normal chat on the account (src/terminals/index.ts convertLogin; the page asks it with Resume); Start chat if it has not
+  // a clean login: the engine turns this chat into a normal chat on the account when the sign-in ends (src/terminals/index.ts convertLogin). One it did not (signed in later, or
+  // somewhere else) says so and offers Start chat
   return { ...signInReady(who, row.who), action: "start" };
 }
 
@@ -144,4 +145,18 @@ export function signInMessage({ id, kind, label, rid }) {
   return { type: "v2_term_create", signIn: true, account: id, model: termModel(kind, ""), permissionMode: "default", name: ("Sign in: " + String(label || id)).slice(0, 40), project: "~", rid };
 }
 /** Where that chat opens: its Terminal tab. */
+/** "Sign in again" on a chat: an ended sign-in chat runs its sign-in again in the same chat (Resume: src/terminals/index.ts resume), so no second one is made. null: open the
+ *  account's sign-in terminal (signInMessage; the engine opens the one that still runs when there is one). */
+export const signInAgain = (s) => (s && s.source === "login" && !s.live && s.id ? { type: "v2_term_resume", id: s.id } : null);
+export const SIGNIN_WAIT_MS = 20000;
+/** The one sign-in a page waits for: begin(id) -> its rid; take(rid) -> the account id when it is the answer waited for, else ""; no answer in ms: onTimeout(id), and Sign in can be pressed again. */
+export function signInWait({ ms = SIGNIN_WAIT_MS, onTimeout = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now } = {}) {
+  let cur = null, n = 0;
+  const end = () => { if (cur) clearTimer(cur.timer); cur = null; };
+  return {
+    begin(id) { end(); const rid = "signin-" + (++n) + "-" + now(); cur = { id, rid, timer: setTimer(() => { if (cur && cur.rid === rid) { cur = null; onTimeout(id); } }, ms) }; return rid; },
+    take(rid) { if (!cur || cur.rid !== rid) return ""; const id = cur.id; end(); return id; },
+    cancel: end, busy: () => !!cur,
+  };
+}
 export const signInHash = (terminalId) => "#/sessions/" + encodeURIComponent(terminalId) + "?tab=term";

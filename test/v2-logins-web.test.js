@@ -50,7 +50,7 @@ test("the sign-in result once the terminal ends: checking, signed in, not signed
   const { signInResult } = await import("../web/src/lib/loginsData.js");
   assert.deepEqual(signInResult(null, "Work"), { key: "signin", kind: "n", title: "Checking which login Work signed in to…", text: "", action: "" });
   const ok = signInResult({ id: "work", signedIn: true, who: "w@example.com", sameAs: [] }, "Work");
-  assert.equal(ok.kind, "i"); assert.equal(ok.title, "You're set up: Work is signed in as w@example.com."); assert.equal(ok.action, "start", "a clean login: Start chat (asked by itself once), never Sign in again");
+  assert.equal(ok.kind, "i"); assert.equal(ok.title, "You're set up: Work is signed in as w@example.com."); assert.equal(ok.action, "start", "a clean login: Start chat, never Sign in again");
   const dup = signInResult({ id: "play", signedIn: true, who: "w@example.com", sameAs: [{ id: "work", label: "Work" }] }, "Play");
   assert.equal(dup.kind, "e"); assert.equal(dup.title, "This is the same login as Work."); assert.equal(dup.text, "Both are signed in as w@example.com, so they share one account and its limits. Sign in again and pick a different account for Play."); assert.equal(dup.action, "signin");
   const off = signInResult({ id: "work", signedIn: false, sameAs: [] }, "Work"); assert.equal(off.kind, "need"); assert.match(off.title, /Work is not signed in/);
@@ -158,4 +158,56 @@ test("a routed folder: its provider in place of Claude Code, its models, a key i
   assert.deepEqual(M.modelsFor(A.modelKind("bare")).map((m) => m[0]), ["default"], "no models in its settings: Claude Code's own default for that folder");
   assert.deepEqual(M.modelsFor(A.modelKind("default")).map((m) => m[0]), ["sonnet", "fable", "opus", "haiku"]);
   A.setAccounts([]);
+});
+
+test("Sign in again on an ended sign-in chat runs that chat's sign-in again; anywhere else it opens the account's sign-in terminal", async () => {
+  const D = await import("../web/src/lib/loginsData.js");
+  assert.deepEqual(D.signInAgain({ id: "t7", source: "login", live: false }), { type: "v2_term_resume", id: "t7" });
+  assert.equal(D.signInAgain({ id: "t7", source: "login", live: true }), null, "still running: nothing to start again");
+  assert.equal(D.signInAgain({ id: "t8", source: "ui", live: false }), null, "an ordinary chat is never turned into a sign-in");
+  assert.equal(D.signInAgain(null), null);
+  const ui = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "termBanners.js"), "utf8");
+  assert.match(ui, /b\.action === "signin" && acct[^\n]*onClick: \(\) => signIn\(acct, s\) \}, "Sign in again"\)/, "the banner's button passes its chat");
+  assert.equal((ui.match(/\bstart\(s\.id\)/g) || []).length, 1, "Start chat is a button only: an ended sign-in chat on a signed-in account starts nothing by itself");
+  assert.doesNotMatch(ui, /setTimeout\([^\n]*start\(/);
+  const ok = D.signInResult({ id: "work", signedIn: true, who: "w@example.com", sameAs: [] }, "Work");
+  assert.match(ok.title, /Work is signed in as w@example\.com/, "it says the account is signed in"); assert.equal(ok.action, "start");
+});
+
+test("the wait for a sign-in terminal ends with its answer, or after 20 seconds without one", async () => {
+  const D = await import("../web/src/lib/loginsData.js");
+  const timers = [], out = [];
+  const w = D.signInWait({ onTimeout: (id) => out.push(id), setTimer: (fn, ms) => { timers.push({ fn, ms, on: true }); return timers.length - 1; }, clearTimer: (i) => { if (timers[i]) timers[i].on = false; }, now: () => 5 });
+  assert.equal(w.busy(), false);
+  const rid = w.begin("work"); assert.equal(rid, "signin-1-5"); assert.equal(w.busy(), true); assert.equal(timers[0].ms, 20000); assert.equal(D.SIGNIN_WAIT_MS, 20000);
+  assert.equal(w.take("other"), "", "somebody else's answer"); assert.equal(w.busy(), true);
+  assert.equal(w.take(rid), "work"); assert.equal(w.busy(), false); assert.equal(timers[0].on, false); assert.equal(w.take(rid), "", "once");
+  const lost = w.begin("play"); timers[1].fn();
+  assert.deepEqual(out, ["play"]); assert.equal(w.busy(), false, "the reply was lost: Sign in can be pressed again"); assert.equal(w.take(lost), "", "a late answer is not waited for any more");
+  w.begin("a"); w.cancel(); assert.equal(w.busy(), false); timers[0].fn(); assert.deepEqual(out, ["play"], "an old timer says nothing");
+  const ui = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "logins.js"), "utf8");
+  assert.equal((ui.match(/disabled: wait\.busy\(\)/g) || []).length, 2, "both Sign in buttons follow the wait");
+});
+
+test("New chat's account menu says Not signed in for a Claude account with no login, and who for the others", async () => {
+  const A = await import("../web/src/lib/accounts.js");
+  try {
+    A.setAccounts([{ id: "default", kind: "claude", who: "a@example.com" }, { id: "work", kind: "claude", signedIn: false }, { id: "old", kind: "claude" }, { id: "codex", kind: "codex", signedIn: false }, { id: "both", kind: "claude", who: "b@example.com", signedIn: false }]);
+    assert.deepEqual(A.accountList().map((a) => [a.id, A.accountHint(a)]), [["default", "a@example.com"], ["work", "Not signed in"], ["old", ""], ["codex", ""], ["both", "b@example.com"]]);
+    assert.equal(A.accountList().length, 5, "none is hidden");
+  } finally { A.setAccounts([]); }
+  for (const f of ["newChat.js", "quickNew.js"]) assert.match(require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", f), "utf8"), /hint: accountHint\(a\)/, f);
+});
+
+test("a changed account table is read again by every page, and a Linked Server's lists are asked for again", async () => {
+  const L = await import("../web/src/lib/modelList.js"), sent = [], link = (origin) => ({ origin, send: (m) => { sent.push(origin + ":" + m.account); } });
+  try {
+    L.askList(link(""), "work"); L.askList(link("https://s.example"), "work"); L.askList(link(""), "work"); assert.equal(sent.length, 2);
+    L.relist("https://s.example"); L.askList(link(""), "work"); L.askList(link("https://s.example"), "work");
+    assert.deepEqual(sent.slice(2), ["https://s.example:work"], "only that Server's");
+    L.relist(); L.askList(link(""), "work"); assert.equal(sent.length, 4);
+  } finally { L.forgetLists(); }
+  const read = (f) => require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", f), "utf8");
+  assert.match(read("app.js"), /m\.type === "v2_accounts_changed"\) loadAccounts\(\)[^\n]*accountsAt/);
+  assert.match(read("lib/linkedServers.js"), /m\.type === "v2_accounts_changed"\) \{ relist\(origin\)/);
 });
