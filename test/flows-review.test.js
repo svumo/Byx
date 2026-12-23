@@ -396,7 +396,7 @@ test("Windows: quitting ends every run with one taskkill and one listing", (t) =
 // Round 4: managed settings, the init line's sign-in, a claude that dies early, and the gate on quit.
 
 const CHOSEN = [
-  { apiKeyHelper: "/usr/local/bin/key" }, { policyHelper: { path: "/usr/local/bin/policy" } }, { forceLoginMethod: "claudeai" }, { forceLoginOrgUUID: "00000000-0000-0000-0000-000000000000" },
+  { apiKeyHelper: "/usr/local/bin/key" }, { policyHelper: { path: "/usr/local/bin/policy" } }, { enforceAnthropicSignIn: true }, { allowedProviders: ["anthropic"] }, { inferenceIdpOidc: {} }, { customHeadersHelper: "/usr/local/bin/headers" }, { forceLoginMethod: "claudeai" }, { forceLoginOrgUUID: "00000000-0000-0000-0000-000000000000" },
   ...["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_UNIX_SOCKET", "anthropic_base_url",
     "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_API_BASE_URL"].map((name) => ({ env: { [name]: "x" } })),
 ];
@@ -473,4 +473,38 @@ test("quitting during a step removes its temp folder at once", async (t) => {
   assert.ok(fs.existsSync(dir));
   s.runner.stopAll();
   assert.ok(!fs.existsSync(dir), "nothing waits for the step to end");
+});
+
+// Round 5: what a leftover process can plant, and a clean-up that fails while Byx stops.
+
+test("a step's settings hold every variable that decides the sign-in or the way there; a proxy address goes in a file, never on the command line", (t) => {
+  const dir = tmp(t), settingsFile = path.join(dir, "settings.json");
+  const args = (base) => { const env = STEP.stepEnv({ base, configDir: dir }); const a = STEP.stepArgs({ sessionId: "s", mode: "default", env, settingsFile, keyHelper: "helper" }); return { a, value: a[a.indexOf("--settings") + 1] }; };
+  const plain = args({ PATH: "x", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_USE_BEDROCK: "1", HTTPS_PROXY: "http://127.0.0.1:9" });
+  const none = Object.fromEntries(["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED"].map((n) => [n, ""]));
+  assert.deepEqual(JSON.parse(plain.value).env, { ANTHROPIC_BASE_URL: "https://api." + "anthropic.com", ...none }, "a local proxy stays dropped");
+  assert.ok(!fs.existsSync(settingsFile));
+  const proxy = "http://user:" + "proxy-pass@proxy.example.com:3128";
+  const own = args({ PATH: "x", https_proxy: proxy, NODE_EXTRA_CA_CERTS: "/etc/company.pem" });
+  assert.equal(own.value, settingsFile);
+  assert.ok(!own.a.join(" ").includes("proxy-pass"));
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsFile, "utf8")).env, { ANTHROPIC_BASE_URL: "https://api." + "anthropic.com", ...none, https_proxy: proxy, HTTPS_PROXY: proxy, NODE_EXTRA_CA_CERTS: "/etc/company.pem" });
+  if (process.platform !== "win32") assert.equal(fs.statSync(settingsFile).mode & 0o777, 0o600);
+});
+
+test("a temp folder that cannot be removed while Byx stops keeps no other run going", async (t) => {
+  const said = [], s = setup(t, { deps: { log: (x) => said.push(x) } });
+  const other = path.join(s.root, "proj2"); fs.mkdirSync(other);
+  const runs = [await s.start([ai(s.key, "HANG")]), await s.start([ai(s.key, "HANG")], { project: other })];
+  assert.ok(await waitFor(() => s.starts().length === 2, 10000));
+  const rm = fs.rmSync, dirs = [];
+  const mock = t.mock.method(fs, "rmSync", (p, o) => { if (path.basename(p).startsWith("byx-f-")) { dirs.push(p); throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); } return rm(p, o); });
+  s.runner.stopAll();
+  const states = runs.map((r) => s.store.runs.get(r.id).state);
+  assert.ok(await waitFor(() => s.starts().every((x) => !alive(x.pid)), 10000), "both processes ended");
+  await sleep(300);
+  mock.mock.restore(); for (const d of new Set(dirs)) drop(d);
+  assert.deepEqual(states, ["interrupted", "interrupted"]);
+  assert.deepEqual(runs.map((r) => s.store.runs.get(r.id).state), states, "the late clean-up changes nothing");
+  assert.equal(said.filter((x) => /temp folder could not be removed.*EBUSY/.test(x)).length, 2);
 });

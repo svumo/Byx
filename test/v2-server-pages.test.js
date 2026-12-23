@@ -139,14 +139,23 @@ test("createServerPages asks only a switched-on, connected Server that offers th
 
 // ---- the screens, in the gate cases (test/helpers/private-gate.js): the Desktop's own gate is the public one; the cases are the Linked Server's
 const CASES = { unlinked: { machines: [], on: true }, publicServer: { machines: [machine({ features: ["pairing", "sync"] })], on: true }, switchOff: { machines: [machine()], on: false }, privateOn: { machines: [machine()], on: true } };
-async function navFor(c, sessions = []) {
+async function navFor(c, sessions = [], more = {}) {
   const P = await imp("lib/serverPages.js"), F = await imp("lib/features.js"), { createSidebarNav } = await imp("ui/sidebarNav.js");
   const s = storage(c.on ? { [F.SERVER_SWITCH_KEY]: JSON.stringify([ORIGIN]) } : {});
   const got = c.machines.some((m) => F.offersPrivate(m.features)) ? { [ORIGIN]: P.readPages(ANSWER) } : {};
   domExtras(); const n = createSidebarNav({});
-  n.draw({ sessions, gate: gate.CTX.publicDesktop, serverNav: P.serverNav(c.machines, got, s) }, { dest: "srv", id: "home", sub: "tasks" });
+  n.draw({ ...more, sessions, gate: gate.CTX.publicDesktop, serverNav: P.serverNav(c.machines, got, s) }, { dest: "srv", id: "home", sub: "tasks" });
   return n.navEl;
 }
+
+test("sidebar: this computer's own Workflows and a Linked Server's show apart, in all four combinations", async () => {
+  for (const own of [false, true]) for (const server of [false, true]) {
+    const r = await gate.render(() => navFor(server ? CASES.privateOn : CASES.switchOff, [], { flowsOn: own }), gate.CTX.publicDesktop);
+    const links = r.el.querySelectorAll("a").map((a) => a.getAttribute("href")), at = "own " + own + ", Server " + server;
+    assert.equal(links.includes("#/flows"), own, at); assert.equal(links.includes("#/srv/home/workflows"), server, at);
+    if (server) assert.match(r.el.querySelectorAll(".nav-item--srv")[1].getAttribute("aria-label"), /^Workflows \(home\)/, "the Server's carries its name, " + at);
+  }
+});
 
 test("sidebar (ui/sidebarNav.js): no trace when unlinked, linked to a public Server or the switch is off; the Server's pages with its badge when on", async () => {
   for (const [name, c] of Object.entries(CASES)) {

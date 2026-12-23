@@ -107,10 +107,26 @@ function projectRules(cwd, configDir) {
   return file;
 }
 
-function stepArgs({ sessionId, resume, mode, model, baseUrl, budgetUsd, mcpConfig, rulesFile, keyHelper }) {
-  // The address is in --settings too: there it wins over a .claude.json that something left running writes into the config folder after it was emptied.
-  const settings = { disableAllHooks: true, apiKeyHelper: keyHelper, env: { ANTHROPIC_BASE_URL: baseUrl || ANTHROPIC } };
-  const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--settings", JSON.stringify(settings), "--strict-mcp-config", resume ? "--resume" : "--session-id", sessionId, "--permission-mode", "default"];
+// What decides where a request goes, on which sign-in, and who can read it. A list of names: a new Claude Code variable of this kind has to be added.
+const PINNED = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED"];
+const PROXIES = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"];
+
+/** The variables a step's --settings hold, each with the step's own value or "": there they win over a .claude.json that something left running writes into the
+ *  config folder after it was emptied. env: the step's (stepEnv), so a proxy that was dropped stays dropped. */
+function pinnedEnv(env, baseUrl) {
+  const out = { ANTHROPIC_BASE_URL: baseUrl || ANTHROPIC };
+  for (const name of PINNED) out[name] = env[name] || "";
+  // Both spellings get the one that is set: Windows does not tell them apart, and elsewhere some programs take an empty one for "no proxy".
+  for (const name of PROXIES) out[name] = env[name] || env[name.toUpperCase()] || env[name.toLowerCase()] || "";
+  return out;
+}
+
+/** settingsFile: where the settings go when they name a proxy, whose address can hold a password: a file in the gate's owner-only folder, not the command line. */
+function stepArgs({ sessionId, resume, mode, model, baseUrl, env, settingsFile, budgetUsd, mcpConfig, rulesFile, keyHelper }) {
+  const pinned = pinnedEnv(env, baseUrl);
+  let settings = JSON.stringify({ disableAllHooks: true, apiKeyHelper: keyHelper, env: pinned });
+  if (PROXIES.some((name) => pinned[name])) { writeSecretFile(settingsFile, settings); settings = settingsFile; }
+  const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--settings", settings, "--strict-mcp-config", resume ? "--resume" : "--session-id", sessionId, "--permission-mode", "default"];
   const { allow, deny } = toolsFor(mode);
   if (allow.length) args.push("--allowedTools", allow.join(","));
   if (deny.length) args.push("--disallowedTools", deny.join(","));

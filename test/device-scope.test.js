@@ -105,6 +105,14 @@ test("Full control does everything a console can; Read only is refused on every 
   const upOk = await up("full"); assert.equal(upOk.status, 200, upOk.body); assert.equal(upOk.json.ok, true);
   // any other change over HTTP, too (a terminal action)
   assert.equal((await as("read")("POST", "/api/terminals/kill", { ...auth.read, ...J, origin: APP }, JSON.stringify({ id: term }))).json.code, "read_only");
+  // Workflows: Read only looks, and every press is refused before it reaches them (no id is needed for that)
+  const flow = (k, body) => as(k)("POST", "/api/v2/flows", { ...auth[k], ...J, origin: APP }, JSON.stringify(body));
+  for (const op of ["enable", "save", "start", "approve", "refuse", "allow", "deny", "continue", "sendBack", "addMore", "stop", "addKey", "testKey", "removeKey", "price", "removeWorktree", "deleteRun"]) {
+    const no = await flow("read", { op, on: true, id: "r-abcdefgh" }); assert.deepEqual([no.status, no.json.code], [403, "read_only"], op + " refused for Read only");
+  }
+  assert.equal((await flow("full", { op: "enable", on: true })).json.enabled, true);
+  const seen = await as("read")("GET", "/api/v2/flows", auth.read); assert.equal(seen.status, 200, seen.body); assert.equal(seen.json.defs.length, 1, "Read only still reads the list");
+  assert.equal((await as("read")("GET", "/api/v2/flows/run?id=r-abcdefgh", auth.read)).status, 404, "and may ask for a run");
   // reads over HTTP stay open for Read only
   assert.equal((await as("read")("GET", "/api/v2/term/" + term + "/transcript?limit=10", auth.read)).status, 200);
 

@@ -27,6 +27,8 @@ async function messagesServer(reply = () => ({ type: "text", text: "hello from t
       res.end();
     });
   });
+  // asked to be a proxy: noted and refused
+  server.on("connect", (req, sock) => { got.push({ url: "CONNECT " + req.url, headers: req.headers, body: {}, raw: "" }); sock.on("error", () => {}); sock.end("HTTP/1.1 502 Bad Gateway\r\n\r\n"); });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   return { url: "http://127.0.0.1:" + server.address().port, got, messages: () => got.filter((x) => /\/v1\/messages(\?|$)/.test(x.url)), close() { server.closeAllConnections(); server.close(); } };
 }

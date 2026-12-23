@@ -62,7 +62,9 @@ async function page(cdp, origin, w = 1280, h = 1000) {
     else { await S("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await S("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await sleep(150); }
     return opts;
   };
-  await S("Page.navigate", { url: origin + "/v2/" }); await sleep(2500);
+  await S("Page.navigate", { url: origin + "/v2/" });
+  // drawn, and past the console's own choice of its first page, which would replace the one a test goes to
+  if (!(await until("location.hash.length > 2 && !!document.querySelector('nav.sb-nav a[data-dest=fleet]')", 60000))) throw new Error("the console was not drawn: " + (await text()).slice(0, 600));
   return { ev, until, click, fill, go, text, pick, size, S };
 }
 const has = (s) => "document.body.innerText.includes(" + JSON.stringify(s) + ")";
@@ -78,7 +80,7 @@ async function journey() {
   const base = await p.text();
   ok("the console opened", base.length > 50, base);
   ok("off: no Workflows in the sidebar", !(await p.ev("!!document.querySelector('a[href=\"#/flows\"]')")));
-  await p.go("#/flows"); ok("off: the page says it is off", await p.until(has("Workflows are off"), 5000));
+  await p.go("#/flows"); ok("off: the page says it is off", await p.until(has("Workflows are off")));
   await p.go("#/settings/flows"); await p.until(has("Workflows are billed per use"));
   ok("settings: billed per use note", await p.ev(has("Workflows are billed per use")));
   await p.click(".flw-set [role=switch], .flw-set input[type=checkbox], .flw-set .sw");

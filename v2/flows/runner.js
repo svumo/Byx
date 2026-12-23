@@ -70,11 +70,11 @@ function openGate(onAsk, key = "") {
   });
   server.on("error", () => {});
   server.listen(address);
-  const secretFile = path.join(dir, "gate.json"), mcpConfig = path.join(dir, "mcp.json");
+  const secretFile = path.join(dir, "gate.json"), mcpConfig = path.join(dir, "mcp.json"), settingsFile = path.join(dir, "settings.json");
   writeSecretFile(secretFile, JSON.stringify({ address, secret }));
   writeSecretFile(mcpConfig, JSON.stringify({ mcpServers: { byx: { command: process.execPath, args: [MCP, secretFile] } } }));
   const keyHelper = [process.execPath, KEY_HELPER, secretFile].map(shellWord).join(" ");
-  return { mcpConfig, keyHelper, keyGiven: () => given, close() { for (const s of socks) s.destroy(); try { server.close(); } catch { /* closed */ } fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { mcpConfig, settingsFile, keyHelper, keyGiven: () => given, close() { for (const s of socks) s.destroy(); try { server.close(); } catch { /* closed */ } fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 function createRunner({ store, keys, accounts, lookup, allowBypass = () => false, enabled = () => true, worktreeRoot, env = process.env, managed = () => MANAGED.problem({ env }), onChange = () => {}, notify = () => {}, log = () => {} }) {
@@ -229,7 +229,7 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
     try {
       const own = rule.kind === "key" ? {} : { baseUrl: rule.row.terminal.baseUrl, models: rule.row.terminal.models };
       const stepEnv = STEP.stepEnv({ base: env, configDir, secrets: secrets(), ...own });
-      const args = STEP.stepArgs({ sessionId, resume, mode: step.mode, model: step.model, baseUrl: own.baseUrl, budgetUsd: rule.kind === "key" ? left : null, mcpConfig: gate.mcpConfig, keyHelper: gate.keyHelper, rulesFile: STEP.projectRules(run.cwd, configDir) });
+      const args = STEP.stepArgs({ sessionId, resume, mode: step.mode, model: step.model, baseUrl: own.baseUrl, env: stepEnv, settingsFile: gate.settingsFile, budgetUsd: rule.kind === "key" ? left : null, mcpConfig: gate.mcpConfig, keyHelper: gate.keyHelper, rulesFile: STEP.projectRules(run.cwd, configDir) });
       if (!priced) run.unpriced = true;
       save(run);
       const before = { usd: run.spentUsd, tokens: run.spentTokens }, extra = now.extra || { usd: 0, tokens: 0 }, open = new Map();
@@ -395,8 +395,16 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
     /** Byx is quitting or access was cut: every process ends now; those runs show Continue. A start in progress does not go on. */
     stopAll({ quitting = true } = {}) {
       halts++;
-      // the gate is closed here: on quit nothing waits for the step to end, and its temp folder would stay
-      PROCS.together(() => { for (const id of [...live.keys()]) { const entry = live.get(id); halt(id, quitting); if (entry.close) entry.close(); const r = store.runs.get(id); if (r) interrupt(r); } });
+      const ending = [...live];
+      // one run that throws never keeps another from ending
+      const each = (what, fn) => { for (const [id, entry] of ending) { try { fn(id, entry); } catch (e) { log("flows: " + what + ": " + clip(MASK.mask(String(e && e.message)), 200)); } } };
+      // On Windows the processes are ended together as this returns, which can take most of the time Byx Desktop gives a quit: the records and folders go first.
+      PROCS.together(() => {
+        each("a run could not be stopped", (id) => halt(id, quitting));
+        each("a run could not be marked interrupted", (id) => { const r = store.runs.get(id); if (r) interrupt(r); });
+        // the gate is closed here: on quit nothing waits for the step to end, and its temp folder would stay
+        each("a step's temp folder could not be removed", (id, entry) => { if (entry.close) entry.close(); });
+      });
     },
     /** At start: a run that was working is interrupted (nothing spends until the person presses Continue); one waiting on the person keeps waiting. A process
      *  left over from a Byx that was killed is ended first, only when both its number and its start time are the saved ones. */

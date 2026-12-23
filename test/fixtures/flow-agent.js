@@ -9,6 +9,7 @@ const fs = require("fs"), cp = require("child_process"), path = require("path"),
 const args = process.argv.slice(2);
 if (args.includes("--help")) { process.stdout.write("--setting-sources --settings --strict-mcp-config --max-budget-usd --output-format --include-partial-messages --session-id --permission-mode --allowedTools --disallowedTools --resume\n"); process.exit(0); }
 const arg = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
+const settings = () => { const s = arg("--settings"); return JSON.parse(s.startsWith("{") ? s : fs.readFileSync(s, "utf8")); };      // text or a file, as claude takes it
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const MODEL = "claude-sonnet-5-6";
 let prompt = "";
@@ -17,7 +18,7 @@ process.stdin.on("end", async () => {
   if (process.env.FLOW_AGENT_LOG) fs.appendFileSync(process.env.FLOW_AGENT_LOG, JSON.stringify({ pid: process.pid, args, env: Object.keys(process.env).sort(), cwd: process.cwd(), prompt }) + "\n");
   if (prompt.includes("NOSPACE")) { process.stderr.write("ENOSPC: no space left on device\n"); process.exitCode = 1; return; }
   let key = "";
-  if (!prompt.includes("NOKEY")) try { key = cp.execSync(JSON.parse(arg("--settings")).apiKeyHelper, { encoding: "utf8" }); } catch { /* the helper failed */ }
+  if (!prompt.includes("NOKEY")) try { key = cp.execSync(settings().apiKeyHelper, { encoding: "utf8" }); } catch { /* the helper failed */ }
   const id = arg("--resume") || arg("--session-id");
   const dir = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "stand-in"), file = path.join(dir, id + ".jsonl");
   const zero = { input_tokens: 0, output_tokens: 0 };

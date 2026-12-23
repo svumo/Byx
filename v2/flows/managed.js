@@ -2,7 +2,8 @@
 // Managed Claude Code settings belong to the computer's administrator, and no flag switches them off (--setting-sources "" does not). They can add a plan
 // token to a step's requests, or send the key to another address, so a computer whose managed settings choose the sign-in is refused, before a run and before
 // every AI step. Read here: managed-settings.json and managed-settings.d/*.json, on Windows the policy value in the registry, on macOS the managed
-// preferences. Not read: settings an organisation serves from Anthropic, and the Windows policy seen from inside WSL (.github/SECURITY.md).
+// preferences. Not read: settings an organisation serves from Anthropic (Claude Code does not fetch those for a key from an
+// apiKeyHelper), and the Windows policy seen from inside WSL (.github/SECURITY.md).
 const fs = require("fs"), path = require("path"), os = require("os"), cp = require("child_process");
 
 const CHOOSES = "This computer's managed Claude Code settings choose the sign-in, so Workflows cannot promise that only the API key is used.";
@@ -13,9 +14,12 @@ const HARMLESS = /^ANTHROPIC_(LOG$|((DEFAULT_[A-Z]+|SMALL_FAST|CUSTOM)_)?MODEL)|
 const SIGN_IN = /^(ANTHROPIC_|CLAUDE_CODE_(OAUTH_|USE_|API_KEY_FILE|API_BASE_URL))/i;
 const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** Does one managed settings object choose how a step signs in or where its requests go? policyHelper is a program that writes such settings. */
+// policyHelper is a program that writes such settings.
+const KEYS = ["apiKeyHelper", "policyHelper", "enforceAnthropicSignIn", "allowedProviders", "inferenceIdpOidc", "customHeadersHelper"];
+
+/** Does one managed settings object choose how a step signs in or where its requests go? */
 function chooses(settings) {
-  if (Object.keys(settings).some((k) => k === "apiKeyHelper" || k === "policyHelper" || k.startsWith("forceLogin"))) return true;
+  if (Object.keys(settings).some((k) => KEYS.includes(k) || k.startsWith("forceLogin"))) return true;
   return Object.keys(isObject(settings.env) ? settings.env : {}).some((name) => SIGN_IN.test(name) && !HARMLESS.test(name));
 }
 function judge(text) {
@@ -24,9 +28,9 @@ function judge(text) {
   return chooses(settings) ? CHOOSES : "";
 }
 
-/** The folders Claude Code keeps managed settings in. The ProgramData one is the older Windows place. */
+/** The folders Claude Code reads managed settings from. */
 function defaultDirs(platform, env) {
-  if (platform === "win32") return [path.join(env.ProgramW6432 || env.ProgramFiles || "C:\\Program Files", "ClaudeCode"), path.join(env.ProgramData || "C:\\ProgramData", "ClaudeCode")];
+  if (platform === "win32") return [path.join(env.ProgramW6432 || env.ProgramFiles || "C:\\Program Files", "ClaudeCode")];
   return [platform === "darwin" ? "/Library/Application Support/ClaudeCode" : "/etc/claude-code"];
 }
 
