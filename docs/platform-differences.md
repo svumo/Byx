@@ -162,4 +162,5 @@ Some things the scripts pin so that the runs can be compared:
 - **Checks** run in `cmd.exe` on Windows and `/bin/sh` on Linux and macOS.
 - **Permission questions** travel over a named pipe on Windows and a local socket elsewhere.
 - **Bypass** is refused for root on Linux and macOS.
+- **Managed Claude Code settings** that choose the sign-in refuse Workflows. They are read from `/etc/claude-code` (Linux), `/Library/Application Support/ClaudeCode` and the managed preferences (macOS), or `Program Files\ClaudeCode`, `ProgramData\ClaudeCode` and the policy value `SOFTWARE\Policies\ClaudeCode` in the registry (Windows).
 - **Stop** ends the whole process tree (taskkill on Windows, the process group elsewhere).

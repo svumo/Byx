@@ -4,7 +4,7 @@
 // count (output_tokens 1) until message_delta, final figures in the result line (usage for this go; modelUsage and total_cost_usd for the whole session), and
 // --resume of a session that never began fails. It records each start and the NAMES of the variables it received in FLOW_AGENT_LOG, one JSON line each.
 // Like claude it gets its key from the apiKeyHelper of --settings, unless the prompt says NOKEY.
-// Words in the prompt choose what it does: ECHO_KEY, BADKEY, NOCREDIT, SPEND, HANG, EARLYHANG, DENIED, ASK, LONGASK.
+// Words in the prompt choose what it does: ECHO_KEY, BADKEY, NOCREDIT, SPEND, HANG, EARLYHANG, DENIED, ASK, LONGASK, NOSPACE, OTHERKEY.
 const fs = require("fs"), cp = require("child_process"), path = require("path"), crypto = require("crypto");
 const args = process.argv.slice(2);
 if (args.includes("--help")) { process.stdout.write("--setting-sources --settings --strict-mcp-config --max-budget-usd --output-format --include-partial-messages --session-id --permission-mode --allowedTools --disallowedTools --resume\n"); process.exit(0); }
@@ -15,6 +15,7 @@ let prompt = "";
 process.stdin.on("data", (d) => { prompt += d; });
 process.stdin.on("end", async () => {
   if (process.env.FLOW_AGENT_LOG) fs.appendFileSync(process.env.FLOW_AGENT_LOG, JSON.stringify({ pid: process.pid, args, env: Object.keys(process.env).sort(), cwd: process.cwd(), prompt }) + "\n");
+  if (prompt.includes("NOSPACE")) { process.stderr.write("ENOSPC: no space left on device\n"); process.exitCode = 1; return; }
   let key = "";
   if (!prompt.includes("NOKEY")) try { key = cp.execSync(JSON.parse(arg("--settings")).apiKeyHelper, { encoding: "utf8" }); } catch { /* the helper failed */ }
   const id = arg("--resume") || arg("--session-id");
@@ -25,7 +26,7 @@ process.stdin.on("end", async () => {
   fs.mkdirSync(dir, { recursive: true });
   const totals = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { input: 0, output: 0 };
   fs.writeFileSync(file, JSON.stringify(totals));
-  out({ type: "system", subtype: "init", session_id: id, permissionMode: "default" });
+  out({ type: "system", subtype: "init", session_id: id, permissionMode: "default", apiKeySource: prompt.includes("OTHERKEY") ? "ANTHROPIC_API_KEY" : "apiKeyHelper" });
   const used = { input_tokens: 0, output_tokens: 0 };
   /** one answer of the model: its opening count, its text, then the true count */
   const spend = (tokens, finished = true) => {

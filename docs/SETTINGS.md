@@ -174,4 +174,5 @@ Settings > Workflows. Off by default. Turn it on, add a Claude API key (pasted, 
 - A run that has ended can be deleted. Remove its worktree first.
 - Each run has a limit (5 US dollars by default). For a custom provider, type its prices to get a dollar limit; without them the cost shows as unknown and a token limit applies (2,000,000 by default).
 - A run works in its own git worktree and branch unless you turn that off. Nothing is merged or pushed.
+- On a computer whose managed Claude Code settings (set by an administrator) choose the sign-in, no run or AI step starts.
 - One switch per computer. In Byx Desktop, a Linked Server's own pages are separate.

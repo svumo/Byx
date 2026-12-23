@@ -12,6 +12,7 @@ const { newId } = require("./store");
 const { isPlanToken, PLAN_TOKEN } = require("./plan-token");
 
 const HOST = "api.anthropic.com";
+const ANTHROPIC = "https://" + HOST;      // where a step on a workflow key goes
 const KEY = /^[\x21-\x7e]{8,400}$/;
 const bad = (m) => Object.assign(new Error(m), { code: "bad_request" });
 
@@ -92,4 +93,4 @@ function createKeys({ file, credentials = null, resolve = CRED.resolveOneAsync, 
   };
 }
 
-module.exports = { createKeys };
+module.exports = { createKeys, ANTHROPIC };

@@ -8,6 +8,7 @@ const { cleanEnv } = require("../../src/terminals/env.ts");
 const { writeSecretFile, lockDownDir } = require("../../server/secure-file");
 const MASK = require("../../server/credential-mask");
 const STEP = require("./claude-step");
+const MANAGED = require("./managed");
 const RULE = require("./accounts-rule");
 const TEMPLATE = require("./template");
 const WORKTREE = require("./worktree");
@@ -31,6 +32,7 @@ const CHECK_HOMES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "GH_CONF
 
 const KEY_REFUSED = "The API key was not accepted. Check the key in Settings > Workflows.";
 const NO_KEY = "Claude Code did not ask Byx for the API key, so the step was stopped. Update Claude Code, then try again.";
+const OTHER_KEY = "Claude Code started this step on another sign-in than the API key from Byx, so Byx stopped it.";
 
 /** One plain sentence for a key or provider that will not work, or "" when the failure is something else. */
 function keyProblem(text) {
@@ -75,7 +77,7 @@ function openGate(onAsk, key = "") {
   return { mcpConfig, keyHelper, keyGiven: () => given, close() { for (const s of socks) s.destroy(); try { server.close(); } catch { /* closed */ } fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
-function createRunner({ store, keys, accounts, lookup, allowBypass = () => false, enabled = () => true, worktreeRoot, env = process.env, onChange = () => {}, notify = () => {}, log = () => {} }) {
+function createRunner({ store, keys, accounts, lookup, allowBypass = () => false, enabled = () => true, worktreeRoot, env = process.env, managed = () => MANAGED.problem({ env }), onChange = () => {}, notify = () => {}, log = () => {} }) {
   const live = new Map();      // run id -> { stop(), asks: [], halted } while a process of the run is alive
   const starting = new Set();  // starts that have not registered their run yet: a second press is refused
   let halts = 0;               // counts stopAll: a start that was in progress then does not go on
@@ -188,6 +190,9 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
     const ready = await STEP.preflight(env);
     if (live.get(id) !== entry) return;
     if (!ready.ok) return stopRun(id, ready.why);
+    const forced = await managed();      // before every step: an administrator's settings can change under a waiting run
+    if (live.get(id) !== entry) return;
+    if (forced) return stopRun(id, forced);
 
     run = load(id);
     const price = rule.kind === "provider" ? priceFor(step.account) : null;
@@ -220,10 +225,11 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
       entry.asks.push(ask);
       if (entry.asks.length === 1) showAsk(id, entry);
     }, rule.key);
+    entry.close = () => gate.close();
     try {
       const own = rule.kind === "key" ? {} : { baseUrl: rule.row.terminal.baseUrl, models: rule.row.terminal.models };
       const stepEnv = STEP.stepEnv({ base: env, configDir, secrets: secrets(), ...own });
-      const args = STEP.stepArgs({ sessionId, resume, mode: step.mode, model: step.model, budgetUsd: rule.kind === "key" ? left : null, mcpConfig: gate.mcpConfig, keyHelper: gate.keyHelper, rulesFile: STEP.projectRules(run.cwd, configDir) });
+      const args = STEP.stepArgs({ sessionId, resume, mode: step.mode, model: step.model, baseUrl: own.baseUrl, budgetUsd: rule.kind === "key" ? left : null, mcpConfig: gate.mcpConfig, keyHelper: gate.keyHelper, rulesFile: STEP.projectRules(run.cwd, configDir) });
       if (!priced) run.unpriced = true;
       save(run);
       const before = { usd: run.spentUsd, tokens: run.spentTokens }, extra = now.extra || { usd: 0, tokens: 0 }, open = new Map();
@@ -239,6 +245,7 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
         const r = load(id), s = r.steps[r.at];
         if (ev.type === "system" && ev.subtype === "init") {
           if (ev.permissionMode && ev.permissionMode !== "default") return end1("Claude Code started this step with other permissions than the ones chosen, so Byx stopped it.");
+          if (ev.apiKeySource !== undefined && ev.apiKeySource !== "apiKeyHelper") return end1(OTHER_KEY);
           s.begun = true; s.feedback = ""; save(r); return;
         }
         // Claude Code asks again after a rejected key, and the helper has nothing left to give
@@ -278,7 +285,9 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
       if (end.code !== 0 || result.is_error || !end.result) {
         const text = [result.result, (result.errors || []).join(" "), end.stderr].filter(Boolean).join(" ");
         if (resume && /No conversation found/i.test(text)) { s.begun = false; return advance(run); }      // claude kept no such session: nothing was spent
-        return fail(run, s, (!gate.keyGiven() && NO_KEY) || keyProblem(text) || "The step stopped with an error: " + (clip(text.trim(), 300) || "exit " + end.code));
+        // claude's own words are kept when it died before asking: the cause is often something else (a full disk)
+        const unasked = !gate.keyGiven() && NO_KEY + (end.code !== 0 && text.trim() ? " Claude Code said: " + clip(text.trim(), 300) : "");
+        return fail(run, s, unasked || keyProblem(text) || "The step stopped with an error: " + (clip(text.trim(), 300) || "exit " + end.code));
       }
       if (!gate.keyGiven()) return fail(run, s, NO_KEY);
       s.output = clip(result.result, 30000);
@@ -324,7 +333,10 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
           const r = await RULE.check(s.account, deps()); still(); if (!r.ok) throw bad(s.name + ": " + r.why);
           if (s.mode === "bypassPermissions" && bypassProblem()) throw bad(bypassProblem());
         }
-        if (def.steps.some((s) => s.kind === "ai")) { const ready = await STEP.preflight(env); still(); if (!ready.ok) throw bad(ready.why); }
+        if (def.steps.some((s) => s.kind === "ai")) {
+          const ready = await STEP.preflight(env); still(); if (!ready.ok) throw bad(ready.why);
+          const forced = await managed(); still(); if (forced) throw bad(forced);
+        }
         if (!def.worktree && sameFolder(dir)) throw bad(BUSY_FOLDER);
         const id = newId("r");
         // the repository's own hooks run when a worktree is made: no key for them
@@ -383,7 +395,8 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
     /** Byx is quitting or access was cut: every process ends now; those runs show Continue. A start in progress does not go on. */
     stopAll({ quitting = true } = {}) {
       halts++;
-      PROCS.together(() => { for (const id of [...live.keys()]) { halt(id, quitting); const r = store.runs.get(id); if (r) interrupt(r); } });
+      // the gate is closed here: on quit nothing waits for the step to end, and its temp folder would stay
+      PROCS.together(() => { for (const id of [...live.keys()]) { const entry = live.get(id); halt(id, quitting); if (entry.close) entry.close(); const r = store.runs.get(id); if (r) interrupt(r); } });
     },
     /** At start: a run that was working is interrupted (nothing spends until the person presses Continue); one waiting on the person keeps waiting. A process
      *  left over from a Byx that was killed is ended first, only when both its number and its start time are the saved ones. */

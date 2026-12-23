@@ -3,7 +3,8 @@
 // The prompt goes in on stdin, never on a command line. The key is in neither the arguments nor the environment: claude asks Byx for it through an apiKeyHelper,
 // which answers once (runner.js openGate, key-helper.js), so the commands a step runs do not find it. No settings file is read at all (--setting-sources "" and
 // no hooks, in a config folder that is emptied before every step), so neither a repository nor something an earlier step or Check wrote can send the key
-// elsewhere or approve a tool. The project's CLAUDE.md still applies.
+// elsewhere or approve a tool. The project's CLAUDE.md still applies. The computer's managed settings are read all the same, which is why managed.js refuses
+// a computer whose managed settings choose the sign-in.
 //
 // Claude Code always runs in its "default" permission mode, and each of Byx's modes is given its meaning with explicit tool lists here (and, for Bypass, the
 // runner answering the remaining questions).
@@ -13,6 +14,7 @@ const { cleanEnv } = require("../../src/terminals/env.ts");
 const MASK = require("../../server/credential-mask");
 const { writeSecretFile } = require("../../server/secure-file");
 const { dropKeys, dropLocalProxy, dropLoginDirs } = require("./env");
+const { ANTHROPIC } = require("./keys");
 const PROCS = require("./procs");
 
 const NEEDED = ["--setting-sources", "--settings", "--strict-mcp-config", "--max-budget-usd", "--output-format", "--include-partial-messages", "--session-id", "--permission-mode", "--allowedTools", "--disallowedTools"];
@@ -105,8 +107,10 @@ function projectRules(cwd, configDir) {
   return file;
 }
 
-function stepArgs({ sessionId, resume, mode, model, budgetUsd, mcpConfig, rulesFile, keyHelper }) {
-  const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--settings", JSON.stringify({ disableAllHooks: true, apiKeyHelper: keyHelper }), "--strict-mcp-config", resume ? "--resume" : "--session-id", sessionId, "--permission-mode", "default"];
+function stepArgs({ sessionId, resume, mode, model, baseUrl, budgetUsd, mcpConfig, rulesFile, keyHelper }) {
+  // The address is in --settings too: there it wins over a .claude.json that something left running writes into the config folder after it was emptied.
+  const settings = { disableAllHooks: true, apiKeyHelper: keyHelper, env: { ANTHROPIC_BASE_URL: baseUrl || ANTHROPIC } };
+  const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--settings", JSON.stringify(settings), "--strict-mcp-config", resume ? "--resume" : "--session-id", sessionId, "--permission-mode", "default"];
   const { allow, deny } = toolsFor(mode);
   if (allow.length) args.push("--allowedTools", allow.join(","));
   if (deny.length) args.push("--disallowedTools", deny.join(","));

@@ -4,7 +4,7 @@
 //   GET  /api/v2/flows/run?id=<id>    one run
 //   POST /api/v2/flows { op, ... }    every change (needPost: a Read only device can watch and nothing else)
 // The modules: store.js, template.js, runner.js, keys.js, accounts-rule.js, claude-step.js, key-helper.js, permission-mcp.js, ask-view.js, check-command.js, env.js, mask.js,
-// procs.js, plan-token.js, worktree.js, cost.js.
+// procs.js, plan-token.js, managed.js, worktree.js, cost.js.
 const fs = require("fs"), path = require("path");
 const { createRoutes, readBody } = require("../../server/http-kit");
 const { createStore, newId } = require("./store");

@@ -10,6 +10,7 @@ const STEP = require("../v2/flows/claude-step");
 const PROCS = require("../v2/flows/procs");
 const WORKTREE = require("../v2/flows/worktree");
 const CHECK = require("../v2/flows/check-command");
+const MANAGED = require("../v2/flows/managed");
 const { dropKeys, dropLocalProxy } = require("../v2/flows/env");
 const { askView } = require("../v2/flows/ask-view");
 const { isPlanToken } = require("../v2/flows/plan-token");
@@ -32,13 +33,17 @@ function setup(t, over = {}) {
   const credentials = { get: (n) => (n === "mine" ? { name: "mine", manager: "env", ref: "MY_FLOW_KEY" } : null) };
   const keys = createKeys({ file: path.join(root, "data", "flow-keys.json"), credentials, env });
   const key = "key:" + keys.add({ label: "k", key: KEY }).id;
-  runner = createRunner({ store, keys, accounts: { get: () => null }, env, worktreeRoot: path.join(root, "wt"), ...over.deps });
+  // managed settings come from a folder of the test's own, never from this computer's
+  const etc = path.join(root, "etc");
+  fs.mkdirSync(etc);
+  const managed = () => MANAGED.problem({ platform: "linux", dirs: [etc] });
+  runner = createRunner({ store, keys, accounts: { get: () => null }, env, managed, worktreeRoot: path.join(root, "wt"), ...over.deps });
   starts = () => { try { return fs.readFileSync(env.FLOW_AGENT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
   let n = 0;
   const define = (steps, extra = {}) => store.defs.put({ id: "d-test00000" + ++n, createdAt: 1, ...TEMPLATE.cleanDef({ name: "T", project, worktree: false, steps, ...extra }) });
   const start = (steps, extra) => runner.start({ defId: define(steps, extra).id });
   const until = async (id, ok) => (await waitFor(() => { const r = store.runs.get(id); return r && ok(r) ? r : null; }, 15000)) || assert.fail("never: " + JSON.stringify(store.runs.get(id)));
-  return { root, project, env, store, keys, key, runner, starts, define, start, until };
+  return { root, etc, project, env, store, keys, key, runner, starts, define, start, until };
 }
 const waiting = (kind) => (r) => r.state === "waiting" && r.wait.kind === kind;
 
@@ -386,4 +391,86 @@ test("Windows: quitting ends every run with one taskkill and one listing", (t) =
   assert.deepEqual(w.calls.map((c) => c[0]), ["taskkill", "list"]);
   assert.deepEqual(w.calls[0][1], ["/PID", "900001", "/PID", "900002", "/T", "/F"]);
   assert.deepEqual(w.ended, [501, 601]);
+});
+
+// Round 4: managed settings, the init line's sign-in, a claude that dies early, and the gate on quit.
+
+const CHOSEN = [
+  { apiKeyHelper: "/usr/local/bin/key" }, { policyHelper: { path: "/usr/local/bin/policy" } }, { forceLoginMethod: "claudeai" }, { forceLoginOrgUUID: "00000000-0000-0000-0000-000000000000" },
+  ...["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_UNIX_SOCKET", "anthropic_base_url",
+    "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_API_BASE_URL"].map((name) => ({ env: { [name]: "x" } })),
+];
+const HARMLESS = { permissions: { deny: ["Read(./.env)"] }, env: { HTTPS_PROXY: "http://proxy.example.com:3128", ANTHROPIC_MODEL: "m", ANTHROPIC_DEFAULT_OPUS_MODEL: "m", ANTHROPIC_LOG: "debug", CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" } };
+
+test("managed settings that choose the sign-in are refused, as is a file that cannot be read; others are not", async (t) => {
+  const etc = tmp(t), main = path.join(etc, "managed-settings.json"), parts = path.join(etc, "managed-settings.d");
+  const look = () => MANAGED.problem({ platform: "linux", dirs: [etc] });
+  assert.equal(await look(), "", "no managed settings");
+  fs.writeFileSync(main, "\uFEFF" + JSON.stringify(HARMLESS));
+  assert.equal(await look(), "");
+  for (const settings of CHOSEN) { fs.writeFileSync(main, JSON.stringify(settings)); assert.equal(await look(), MANAGED.CHOOSES, JSON.stringify(settings)); }
+  for (const text of ["{ not json", "", "[]", "{\"env\":\"x\"}"]) { fs.writeFileSync(main, text); assert.equal(await look(), MANAGED.UNREADABLE, text); }
+  fs.rmSync(main); fs.mkdirSync(main);
+  assert.equal(await look(), MANAGED.UNREADABLE, "something that is there and cannot be read");
+  fs.rmdirSync(main); fs.mkdirSync(parts);
+  fs.writeFileSync(path.join(parts, "10-fine.json"), JSON.stringify(HARMLESS)); fs.writeFileSync(path.join(parts, "notes.txt"), "x"); fs.writeFileSync(path.join(parts, ".hidden.json"), "x");
+  assert.equal(await look(), "");
+  fs.writeFileSync(path.join(parts, "20-key.json"), JSON.stringify(CHOSEN[0]));
+  assert.equal(await look(), MANAGED.CHOOSES);
+});
+
+test("the Windows policy value and the macOS managed preferences are read the same way", async (t) => {
+  const root = tmp(t), chosen = JSON.stringify(CHOSEN[0]);
+  const reg = (answer) => MANAGED.problem({ platform: "win32", dirs: [], env: {}, exec: async (file, args) => answer(args[1]) });
+  const value = (text) => ({ error: null, stdout: "\r\nHKEY\r\n    Settings    REG_SZ    " + text + "\r\n\r\n" });
+  const absent = { error: Object.assign(new Error("not found"), { code: 1 }), stdout: "" };
+  assert.equal(await reg(() => absent), "");
+  assert.equal(await reg(() => value(JSON.stringify(HARMLESS))), "");
+  for (const hive of ["HKLM", "HKCU"]) assert.equal(await reg((key) => (key.startsWith(hive) ? value(chosen) : absent)), MANAGED.CHOOSES, hive);
+  assert.equal(await reg(() => value("{ not json")), MANAGED.UNREADABLE);
+  assert.equal(await reg(() => ({ error: Object.assign(new Error("timed out"), { code: null }), stdout: "" })), MANAGED.UNREADABLE);
+  const plist = (answer) => MANAGED.problem({ platform: "darwin", dirs: [], prefs: root, exec: async () => answer });
+  assert.equal(await plist({ error: new Error("not run") }), "", "no managed preferences");
+  fs.writeFileSync(path.join(root, "com.anthropic.claudecode.plist"), "made up");
+  assert.equal(await plist({ error: null, stdout: chosen }), MANAGED.CHOOSES);
+  assert.equal(await plist({ error: null, stdout: JSON.stringify(HARMLESS) }), "");
+  assert.equal(await plist({ error: new Error("bad plist"), stdout: "" }), MANAGED.UNREADABLE);
+});
+
+test("a computer whose managed settings choose the sign-in starts no run, and no later step", async (t) => {
+  const s = setup(t), file = path.join(s.etc, "managed-settings.json");
+  const steps = [ai(s.key), { kind: "approval" }, ai(s.key)];
+  fs.writeFileSync(file, JSON.stringify(CHOSEN[4]));
+  await assert.rejects(s.start(steps), /managed Claude Code settings choose the sign-in/);
+  assert.deepEqual([s.starts(), s.store.runs.list()], [[], []]);
+  fs.rmSync(file);
+  const run = await s.start(steps);
+  const held = await s.until(run.id, waiting("approval"));
+  fs.writeFileSync(file, JSON.stringify(CHOSEN[4]));
+  s.runner.approve(run.id, held.wait.ask);
+  const end = await s.until(run.id, (r) => r.state !== "running");
+  assert.equal(end.state, "stopped"); assert.equal(end.error, MANAGED.CHOOSES);
+  assert.equal(s.starts().length, 1);
+});
+
+test("a step claude reports on another sign-in ends at once, and the run fails", async (t) => {
+  const s = setup(t);
+  const run = await s.start([ai(s.key, "OTHERKEY HANG"), { kind: "approval" }]);
+  assert.match((await s.until(run.id, (r) => r.state === "failed")).error, /another sign-in than the API key/);
+});
+
+test("when claude dies before asking for the key, its own error is shown too", async (t) => {
+  const s = setup(t);
+  const run = await s.start([ai(s.key, "NOSPACE")]);
+  assert.match((await s.until(run.id, (r) => r.state === "failed")).error, /did not ask Byx for the API key.*Claude Code said: ENOSPC: no space left on device/);
+});
+
+test("quitting during a step removes its temp folder at once", async (t) => {
+  const s = setup(t);
+  await s.start([ai(s.key, "HANG")]);
+  await waitFor(() => s.starts().length === 1, 10000);
+  const args = s.starts()[0].args, dir = path.dirname(args[args.indexOf("--mcp-config") + 1]);
+  assert.ok(fs.existsSync(dir));
+  s.runner.stopAll();
+  assert.ok(!fs.existsSync(dir), "nothing waits for the step to end");
 });
