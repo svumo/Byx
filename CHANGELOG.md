@@ -10,7 +10,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - A Copilot chat on Auto is started with `--model auto`, so Copilot picks the model, not the default in your Copilot settings. An existing chat set to Auto does the same from its next restart.
 
 ### Changed
-- Permission prompts in the chat: one plain question, the command, file change or tool details shown once, and the terminal's own answers (same words, order and numbers; a number in the chat presses nothing), the chat's own message box to deny with a reason ("Deny and send"), an "Answer in the terminal" link, and one line once answered. Deny on a Copilot or Codex prompt now sends Esc.
+- Permission prompts in the chat: one plain question, the command, file change or tool details shown once, and the terminal's own answers (same words and numbers, in the terminal's order; on a phone the short answers come first and the long ones under them; a number in the chat presses nothing), the chat's own message box to deny with a reason ("Deny and send"), an "Answer in the terminal" link, and one line once answered. Deny on a Copilot or Codex prompt now sends Esc.
 - On a phone the permission card leaves most of the screen to the chat: short answers share a row, the note is one line with its button beside it, long commands scroll inside the card, and the way to the terminal is an icon in the title row.
 - A web search asks "Search the web?" with the query, and a page "Open this page?" with its address.
 - Protocol level 12: `undelivered` on the answer to a denial with a note, `needs.notes` on a permission card, and `label` and `sig` on the answer to one.

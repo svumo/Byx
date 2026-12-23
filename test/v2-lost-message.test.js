@@ -74,6 +74,14 @@ test("the answer to a send keeps the caret in place, and leaves a box whose sent
   assert.deepEqual([s.text(), s.ta.selectionStart, s.ta.selectionEnd], ["and then lint", 4, 8]);
   for (const edited of ["run the unit tests", FIRST + "uite", "please " + FIRST]) { const e = await chat(t); e.type(FIRST); await e.enter(); e.type(edited); await e.ack(); assert.equal(e.text(), edited); }
 });
+test("a follow-up behind a first message that failed waits for Retry, or for the first to go", async (t) => {
+  let ok = false; const reply = () => (ok ? { type: "v2_term_ack", ok: true } : { type: "v2_term_error", code: "failed", error: "no" }), pump = async (s) => { s.now += 5000; s.box.pump(); await tick(); };
+  const start = async () => { ok = false; const s = await chat(t, { reply }); s.type(FIRST); await s.enter(); s.append(" " + NEXT); await s.enter(); await s.ack(); await pump(s); return s; };
+  const a = await start(); assert.deepEqual([a.texts(), a.queued(), a.text()], [[FIRST], [NEXT], FIRST], "nothing goes ahead of the first");
+  ok = true; const retry = a.view.el.querySelectorAll("button").find((b) => b.textContent === "Retry"); assert.ok(retry, "with a Retry"); retry.click(); await pump(a); assert.deepEqual(a.texts(), [FIRST, NEXT]);
+  const b = await start(); ok = true; await b.enter(); assert.deepEqual(b.texts(), [FIRST, FIRST], "the first can be sent again, ahead of it"); await b.ack(); b.status("running"); b.box.pump(); b.status("idle"); await pump(b); assert.deepEqual(b.texts(), [FIRST, FIRST, NEXT]);
+  const c = await start(); await c.enter(); await c.ack(); await pump(c); assert.deepEqual([c.texts(), c.queued()], [[FIRST, FIRST], [NEXT]], "failed again: still waiting");
+});
 test("a stored draft of another chat loses only the sent text", async (t) => {
   const s = await chat(t); s.type(FIRST); await s.enter(); s.append("\n" + NEXT); s.show("t2"); await s.ack(); s.show("t1"); assert.equal(s.text(), NEXT);
 });

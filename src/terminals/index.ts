@@ -109,8 +109,8 @@ export interface TerminalsOpts {
   memSampleMs?: number;
 }
 
-// What a terminal view sends by itself (focus in and out, device and cursor reports, colour answers, mouse moves): not the person answering anything.
-const AUTO_REPLY = /^(?:\x1b\[[IO]|\x1b\[[?>]?[\d;]*[Rcn]|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/;
+// What a terminal view sends by itself (focus in and out, device and cursor reports, colour answers, mouse moves: button numbers 32 to 63): not the person answering anything. A click or the wheel is the person's.
+const AUTO_REPLY = /^(?:\x1b\[[IO]|\x1b\[[?>]?[\d;]*[Rcn]|\x1b\[<(?:3[2-9]|[45]\d|6[0-3]);\d+;\d+[Mm]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/;
 
 /** The log line when tmux was asked for (BYX_TMUX=1 or the server profile) and is not used: terminals run directly, and what to install. */
 export function fallbackText(why: string, bin: string | null, platform: string): string {

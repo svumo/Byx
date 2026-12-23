@@ -299,10 +299,10 @@ test("needs flag verbs: flagNeeds only sets an empty flag, clearNeeds({screenOnl
   assert.equal(S.m.flagNeeds("t99", { type: "x" }), false); assert.equal(S.m.clearNeeds("t99"), false);
   S.m.stop();
 });
-test("what a terminal view sends by itself (focus, cursor and device reports, colours, mouse moves) is not an answer: the flag stays; a person's key clears it", () => {
+test("what a terminal view sends by itself (focus, cursor and device reports, colours, mouse moves) is not an answer: the flag stays; a person's key, click or wheel clears it", () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd }), flag = { type: "permission_prompt", message: "m", at: 3 };
-  for (const s of ["\x1b[I", "\x1b[O", "\x1b[12;40R", "\x1b[?1;2c", "\x1b[0n", "\x1b[<35;10;5M", "\x1b]11;rgb:0000/0000/0000\x07"]) { t.needsInput = flag; S.m.write(t.id, s); assert.equal(t.needsInput, flag, JSON.stringify(s)); }
-  for (const s of ["1", "\r", "\x1b", "\x1b[A", "\x1b[I1"]) { t.needsInput = flag; S.m.write(t.id, s); assert.equal(t.needsInput, null, JSON.stringify(s)); }
+  for (const s of ["\x1b[I", "\x1b[O", "\x1b[12;40R", "\x1b[?1;2c", "\x1b[0n", "\x1b[<35;10;5M", "\x1b[<32;10;5M", "\x1b[<51;10;5M\x1b[<51;11;5M", "\x1b]11;rgb:0000/0000/0000\x07"]) { t.needsInput = flag; S.m.write(t.id, s); assert.equal(t.needsInput, flag, JSON.stringify(s)); }
+  for (const s of ["1", "\r", "\x1b", "\x1b[A", "\x1b[I1", "\x1b[<0;10;5M", "\x1b[<0;10;5m", "\x1b[<2;10;5M", "\x1b[<64;10;5M", "\x1b[<65;10;5M", "\x1b[<35;10;5M\x1b[<0;10;5M"]) { t.needsInput = flag; S.m.write(t.id, s); assert.equal(t.needsInput, null, JSON.stringify(s)); }
   S.m.stop();
 });
 test("settleInterrupted: an interrupt later than the turn's start ends it; an older one, or a chat that is not working, changes nothing", async () => {
