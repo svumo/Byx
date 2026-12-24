@@ -290,7 +290,7 @@ test("Settings > Accounts asks for browsers only on a press, and shows a browser
   assert.ok(view.el.textContent.includes("<img src=x>")); assert.equal(view.el.querySelectorAll("img").length, 0);
 });
 
-test("a browser check that ends while a name is being typed leaves the box alone, and shows once it closes", async (t) => {
+test("a browser check that ends while a name is being typed leaves the box alone, and shows its answer and the button at once", async (t) => {
   const mini = require("./helpers/mini-dom"), restore = mini.install(), realFetch = globalThis.fetch;
   t.after(() => { restore(); globalThis.fetch = realFetch; });
   const reply = (j) => ({ ok: true, status: 200, json: async () => j });
@@ -314,20 +314,22 @@ test("a browser check that ends while a name is being typed leaves the box alone
   answer(); await wait();
   assert.equal(view.el.querySelector("input"), input, "the box is not rebuilt");
   assert.equal(input.value, "half typ");
+  assert.ok(view.el.textContent.includes("No connected browser found."), "the answer is there");
+  const find = btn("Find Chrome browsers");
+  assert.ok(find && !find.disabled && !find.hasAttribute("aria-busy"), "and the spinner has stopped");
   mini.key(input, "Escape"); await wait();
-  assert.ok(view.el.textContent.includes("No connected browser found."), "shown once the box closes");
-  assert.ok(btn("Find Chrome browsers"), "and the button is back");
+  assert.equal(view.el.textContent.split("No connected browser found.").length, 2, "still there once the box closes");
 });
 
 // Settings > Accounts with one account to rename, a browser check that answers when told to, and an account-change message to send.
-async function chromePage(t) {
+async function chromePage(t, { found = [] } = {}) {
   const mini = require("./helpers/mini-dom"), restore = mini.install(), realFetch = globalThis.fetch;
   t.after(() => { restore(); globalThis.fetch = realFetch; });
   const reply = (j) => ({ ok: true, status: 200, json: async () => j });
   const page = { mini };
   globalThis.fetch = async (url) => {
     if (String(url).endsWith("/chrome-browsers")) return new Promise((r) => { page.answer = () => r(reply({ ok: true, accounts: [{ id: "work", state: "none", browsers: [] }] })); });
-    if (String(url).endsWith("/api/v2/logins")) return reply({ ok: true, accounts: [{ id: "work", kind: "claude", label: "Work", color: "#8b7bff", signedIn: true, sameAs: [], removable: true }], found: [], tools: { claude: { found: true } } });
+    if (String(url).endsWith("/api/v2/logins")) return reply({ ok: true, accounts: [{ id: "work", kind: "claude", label: "Work", color: "#8b7bff", signedIn: true, sameAs: [], removable: true }], found, tools: { claude: { found: true } } });
     return reply({ ok: true, csrf: "x", accounts: [] });
   };
   const { createLogins } = await import("../web/src/ui/logins.js");
@@ -340,6 +342,34 @@ async function chromePage(t) {
   return page;
 }
 const type = (input, text) => { input.value = text; input.dispatchEvent({ type: "input", target: input }); };
+
+test("a name box being typed in stays the same box, with the focus, at the press and at the answer: Rename and Found on this computer", async (t) => {
+  const folder = { name: ".claude-other", folder: "~/.claude-other", kind: "claude", label: "Other", signedIn: true, sameAs: [] };
+  for (const which of ["New name", "Name for .claude-other"]) {
+    const p = await chromePage(t, { found: [folder] }), box = () => p.view.el.querySelectorAll("input").find((i) => i.getAttribute("aria-label") === which);
+    if (which === "New name") { p.btn("Rename").click(); await p.wait(); }
+    const input = box(); input.focus(); type(input, "half typ");
+    p.btn("Find Chrome browsers").click(); await p.wait();
+    assert.equal(box(), input, which + ": not rebuilt at the press, so the cursor stays");
+    p.answer(); await p.wait();
+    assert.equal(box(), input, which + ": nor at the answer");
+    assert.equal(document.activeElement, input, which);
+    assert.equal(input.value, "half typ");
+  }
+});
+
+test("after a keyboard press the focus is back on the button when the check ends, unless it went elsewhere", async (t) => {
+  const p = await chromePage(t), find = () => p.btn("Find Chrome browsers");
+  const press = async () => { const b = find(); b.focus(); b.click(); b.blur(); await p.wait(); };      // a browser takes the focus from a button that is disabled
+  await press(); p.answer(); await p.wait();
+  assert.equal(document.activeElement, find());
+  await press(); p.view.update(); p.emit("v2_accounts_changed"); await p.wait(); p.answer(); await p.wait();
+  assert.equal(document.activeElement, find(), "also when the list was redrawn meanwhile");
+  await press(); p.btn("Rename").focus(); p.answer(); await p.wait();
+  assert.equal(document.activeElement, p.btn("Rename"));
+  document.activeElement.blur(); find().click(); await p.wait(); p.answer(); await p.wait();
+  assert.equal(document.activeElement, document.body, "a press that did not have the focus does not take it");
+});
 
 test("pressing Find Chrome browsers keeps the text typed in an open rename box, until Rename is left", async (t) => {
   const p = await chromePage(t), box = () => p.view.el.querySelector("input");

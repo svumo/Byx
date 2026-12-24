@@ -19,7 +19,6 @@ const until = async (ok, ms = 10000) => { for (const end = Date.now() + ms; !ok(
 // accounts: { id: { mode, browsers } plus row fields }. The first one is the default login (no folder of its own).
 function world(t, accounts, o = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "byx-chrome-")), logFile = path.join(home, "log.jsonl"), data = path.join(home, "data");
-  t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
   fs.mkdirSync(data);
   const dirs = {}, rows = [];
   Object.entries(accounts).forEach(([id, a], n) => {
@@ -31,10 +30,19 @@ function world(t, accounts, o = {}) {
   delete env.CLAUDE_CONFIG_DIR;
   const spawned = [];
   const chrome = load().createChromeBrowsers({ accounts: () => rows, find: () => STAND_IN, env, dirOf: (id) => dirs[id], cwd: data,
-    spawn: (program, args, opts) => { spawned.push({ program, args, opts }); return cp.spawn(process.execPath, [program, ...args], opts); }, ...o });
-  t.after(() => chrome.stop());
+    spawn: (program, args, opts) => { const child = cp.spawn(process.execPath, [program, ...args], opts); spawned.push({ program, args, opts, child }); return child; }, ...o });
   const log = () => { try { return fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
-  return { home, data, dirs, rows, env, chrome, spawned, log };
+  const leftovers = new Set();      // pids a test expects to outlive its check, besides the helpers in the log
+  // One hook, in this order: everything that runs in the folder is gone before the folder is removed. Windows refuses to remove a folder a process still works in.
+  t.after(async () => {
+    chrome.stop();
+    for (const l of log()) if (l.helper) leftovers.add(l.helper);
+    const pids = [...leftovers], started = spawned.map((s) => s.child);
+    for (const p of pids) try { process.kill(p, "SIGKILL"); } catch { /* gone */ }
+    assert.ok(await until(() => pids.every((p) => !alive(p)) && started.every((c) => !c.pid || c.exitCode !== null || c.signalCode !== null)), "every process of this test is gone");
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  });
+  return { home, data, dirs, rows, env, chrome, spawned, log, leftovers };
 }
 const byId = (rows) => Object.fromEntries(rows.map((r) => [r.id, r]));
 const goneAll = (w) => { for (const l of w.log()) if (l.start) assert.equal(alive(l.pid), false, "no process is left"); if (process.platform !== "win32") assert.deepEqual(pidsWith(STAND_IN, "--claude-in-chrome-mcp").filter((p) => w.log().some((l) => l.pid === p)), []); };
@@ -137,13 +145,9 @@ test("Windows: a .cmd starts from a path with spaces, and a path with a percent 
 
 test("a claude that exits and leaves a helper holding its output settles at once, not after the limit", async (t) => {
   const w = world(t, { default: { mode: "orphan" }, away: { mode: "orphan-away" } }, { limits: { ms: 8000 } });
-  let pids = [];      // kept here: the folder with the log is removed before this test's own cleanup runs
-  const helpers = () => (pids = w.log().filter((l) => l.helper).map((l) => l.helper));
-  t.after(() => { for (const p of pids) try { process.kill(p, "SIGKILL"); } catch { /* gone */ } });
   const got = byId(await w.chrome.check());
-  helpers();
   assert.deepEqual([got.default.state, got.away.state], ["unsupported", "unsupported"]);
-  assert.equal(helpers().length, 2);
+  assert.equal(w.log().filter((l) => l.helper).length, 2);      // world() ends them
   // the one still in claude's process group goes with it (one that left the group, and any on Windows, is out of reach)
   if (!WIN) { const own = w.log().find((l) => l.start && !l.configDir).pid; assert.ok(await until(() => !alive(w.log().find((l) => l.pid === own && l.helper).helper), 3000), "the helper is gone"); }
 });
@@ -160,9 +164,8 @@ chrome.check();
 const read = () => { try { return fs.readFileSync(logFile, "utf8"); } catch { return ""; } };
 setInterval(() => { if (read().includes('"tools/call"') || (read().includes('"got"') && process.env.STUBBORN)) setTimeout(() => { chrome.stop(); process.exit(0); }, 100); }, 20);`;
     const r = cp.spawnSync(process.execPath, ["-e", script, path.join(__dirname, "..", "src", "accounts", "chrome-browsers.ts"), STAND_IN, w.data, w.env.FAKE_CHROME_LOG], { env: { ...w.env, STUBBORN: mode === "stubborn" ? "1" : "" }, timeout: 15000 });
+    const pid = w.log().find((l) => l.start)?.pid; if (pid) w.leftovers.add(pid);
     assert.equal(r.status, 0, String(r.stderr));
-    const pid = w.log().find((l) => l.start).pid;
-    t.after(() => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
     assert.ok(await until(() => !alive(pid), 2000), mode);
   }
 });
@@ -248,8 +251,11 @@ test("ending the real server during a check leaves no stand-in running", async (
   s.req("POST", URL_, JSON_H, "{}").catch(() => { /* the server goes away first */ });
   assert.ok(await until(() => log().some((l) => l.got)), "the check started");
   const pid = log().find((l) => l.start).pid;
-  t.after(() => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
-  const exited = new Promise((r) => s.proc.once("exit", r));
-  s.proc.kill("SIGTERM"); await exited;
-  assert.ok(await until(() => !alive(pid), 5000), "the stand-in is gone");
+  try {
+    const exited = new Promise((r) => s.proc.once("exit", r));
+    s.proc.kill("SIGTERM"); await exited;
+    assert.ok(await until(() => !alive(pid), 5000), "the stand-in is gone");
+  } finally {      // before startServer's own cleanup removes the folder it runs in
+    if (alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } await until(() => !alive(pid), 5000); }
+  }
 });

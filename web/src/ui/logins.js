@@ -3,7 +3,7 @@
 // "Found on this computer" and added as they are. Signing in is done in the tool itself: "Sign in" opens a terminal already running the tool's own sign-in command in that
 // account's folder. Each row shows the email (or user name) its folder is signed in to, read from the tool's own settings file on the engine's machine, and warns when two
 // profiles hold the same login. No token or password is ever read, copied or sent. Server side: v2/account-store.js. Everything the server sends goes in as text.
-import { h, clear } from "../lib/dom.js";
+import { h, clear, put } from "../lib/dom.js";
 import { button, armedButton, segmented, card, item, acct } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
@@ -22,15 +22,30 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   const forgetChrome = () => { chrome = null; chromeProblem = ""; round++; };
   async function findChrome() {
     if (checking) return;
-    forgetChrome(); const mine = round; checking = true; draw();
+    const pressed = document.activeElement === findBtn;
+    forgetChrome(); const mine = round; checking = true; showChrome();
     const r = await postJson(CHROME_URL, {}); checking = false;
     if (mine !== round) chromeProblem = CHROME_CHANGED;
     else if (r && r.ok && Array.isArray(r.accounts)) chrome = new Map(r.accounts.map((a) => [a.id, a]));
     else chromeProblem = CHROME_FAILED;
-    chromeDraw.ask();
+    showChrome();
+    // a disabled button loses the focus: it gets it back, unless the focus went somewhere else meanwhile
+    const at = document.activeElement;
+    if (pressed && (!at || at === document.body || at === findBtn)) findBtn.focus({ preventScroll: true });
   }
-  // the check can take a while: its redraw waits while a rename box or the add form is open (the typed text and the focus would be lost)
-  const chromeDraw = deferWhile(() => !!renaming || !!form, () => draw());
+  // The button, the answers and the problem line, changed in place at the press and at the answer: a redraw would take the focus and the cursor from a name being typed.
+  let findBtn = null, findBox = null;
+  const rowTexts = new Map();      // account id -> the text part of its row
+  function showChrome() {
+    findBtn.textContent = checking ? "Checking..." : CHROME_BUTTON; findBtn.disabled = checking;
+    if (checking) findBtn.setAttribute("aria-busy", "true"); else findBtn.removeAttribute("aria-busy");      // a spinner (settings.css): a cold start of claude can take over 10 s
+    for (const old of findBox.querySelectorAll(".prov-note")) old.remove();
+    if (chromeProblem) findBox.append(h("div", { class: "prov-note prov-note--bad", role: "status" }, ...byxText(chromeProblem)));
+    for (const [id, text] of rowTexts) {
+      for (const old of text.querySelectorAll(".lg-chrome-line")) old.remove();
+      put(text, chromeLines(chrome && chrome.get(id)).map((line) => h("small", { class: "lg-who lg-chrome-line" }, ...byxText(line))));
+    }
+  }
   const names = new Map();      // a found folder -> the name typed for it before Add
   // a reload asked for by another page's change waits while a rename box or the add form is open (it would be rebuilt mid-typing), and runs when they close
   const reload = deferWhile(() => !!renaming || !!form || busy, () => { loadedAt = 0; load(true); });
@@ -121,13 +136,13 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     const name = edit ? (() => { const i = h("input", { class: "field", type: "text", maxlength: "40", "aria-label": "New name" }); i.value = renameText; i.addEventListener("input", () => { renameText = i.value; }); i.addEventListener("keydown", (e) => { if (e.key === "Enter") rename(a, i.value); if (e.key === "Escape") { renaming = null; draw(); } }); setTimeout(() => i.focus(), 0); return i; })() : acct(a.label, a.color);
     // A routed folder (its settings.json sends Claude Code to Z.ai's GLM or another endpoint): named as that provider, with its models, and no Sign in (there is no Claude login to make)
     const who = identityText(a), same = sameAsText(a), via = routeText(a);
-    return h("div", { class: "li lg-row" + (same ? " lg-row--same" : "") },
-      h("div", { class: "li-t" }, name, h("small", null, (via ? via.tool : a.kind === "claude" || !a.kind ? "Claude Code" : toolName(a.kind)) + " · ", h("span", { class: "mono" }, a.folder || "the tool's own folder"), a.source && SOURCE[a.source] ? " · " + SOURCE[a.source] : ""),
+    const text = h("div", { class: "li-t" }, name, h("small", null, (via ? via.tool : a.kind === "claude" || !a.kind ? "Claude Code" : toolName(a.kind)) + " · ", h("span", { class: "mono" }, a.folder || "the tool's own folder"), a.source && SOURCE[a.source] ? " · " + SOURCE[a.source] : ""),
         who ? h("small", { class: "lg-who" + (notSignedIn(a) ? " lg-who--off" : "") }, who) : null,
         via && via.models ? h("small", { class: "lg-who" }, via.models) : null,
         same ? h("small", { class: "lg-same", role: "status" }, same) : null,
-        a.installed === false ? h("small", { class: "lg-who lg-who--off" }, toolName(a.kind) + " is not installed on this computer: install it (its row below), then sign in.") : null,
-        ...chromeLines(chrome && chrome.get(a.id)).map((line) => h("small", { class: "lg-who lg-chrome-line" }, ...byxText(line)))),
+        a.installed === false ? h("small", { class: "lg-who lg-who--off" }, toolName(a.kind) + " is not installed on this computer: install it (its row below), then sign in.") : null);
+    rowTexts.set(a.id, text);      // showChrome() adds what Find Chrome browsers found
+    return h("div", { class: "li lg-row" + (same ? " lg-row--same" : "") }, text,
       h("div", { class: "lg-acts" },
         via ? null : a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: notSignedIn(a) || same ? "primary" : undefined, onClick: () => signIn(a), disabled: wait.busy(), title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
         a.removable ? (edit ? button("Save name", { variant: "primary", onClick: (e) => rename(a, e.currentTarget.closest(".lg-row").querySelector("input").value) }) : button("Rename", { variant: "ghost", onClick: () => { renaming = a.id; renameText = a.label; draw(); } })) : null,
@@ -179,16 +194,15 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     el.append(h("h3", null, "Accounts"),
       h("p", { class: "d" }, ...byxText("Each account is one login of Claude Code, GitHub Copilot or OpenAI Codex, kept in a folder of its own. A chat stays on the account it started on, and Byx never switches it to another. Byx never sees, stores or sends your login: to tell the accounts apart it shows the email each folder is signed in to, read on this machine from the tool's own settings file and kept nowhere.")));
     if (!data) { el.append(h("p", { class: "d" }, "Loading…")); return; }
+    rowTexts.clear();
     if (data.failed) el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the accounts from the server."));
     const split = splitAccounts(data.accounts, data.tools), kinds = new Set(data.accounts.map((a) => a.kind));
     const notAdded = TOOLS.filter((t) => t.kind !== "claude" && !kinds.has(t.kind) && !split.missing.includes(t.kind));
     if (split.rows.length || notAdded.length || split.missing.length) el.append(card([...split.rows.map(row), ...split.missing.map(missingRow), ...notAdded.map(toolRow)], { list: true }));
-    const find = button(checking ? "Checking..." : CHROME_BUTTON, { onClick: findChrome, disabled: checking });
-    if (checking) find.setAttribute("aria-busy", "true");      // a spinner (settings.css): a cold start of claude can take over 10 s
-    if (canFindChrome(data.accounts, data.tools)) el.append(h("div", { class: "lg-chrome" },
-      find,
-      h("small", null, CHROME_HINT),
-      chromeProblem ? h("div", { class: "prov-note prov-note--bad", role: "status" }, ...byxText(chromeProblem)) : null));
+    findBtn = button(CHROME_BUTTON, { onClick: findChrome });
+    findBox = h("div", { class: "lg-chrome" }, findBtn, h("small", null, CHROME_HINT));
+    if (canFindChrome(data.accounts, data.tools)) el.append(findBox);
+    showChrome();
     const found = Array.isArray(data.found) ? data.found : [];
     if (found.length) el.append(h("h4", { class: "lg-h4" }, "Found on this computer"),
       h("p", { class: "d" }, "Login folders of these tools that are already here and not added yet. Add one to use it as it is: nothing inside it is copied, moved or changed."),
@@ -199,7 +213,6 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
       el.append(h("div", { class: "prov-btns" }, button("Add an account", { icon: "plus", variant: "primary", onClick: () => openForm("claude") })));
       if (note) el.append(h("div", { class: "prov-note" + (noteBad ? " prov-note--bad" : ""), role: "status" }, note));
     }
-    chromeDraw.closed();
     reload.closed();
   }
   draw();
