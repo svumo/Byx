@@ -13,7 +13,7 @@
 //                                                                          (the terminal bridge: src/terminals/bridge/create.ts opContinueSynced). Pressed by the person; never by itself.
 // Behind the identity and step-up gates like every v2 route, and console-only: a device's access token never reaches these (gate.js DEVICE_NEVER). Deletes are audited.
 const fs = require("fs");
-const { createRoutes } = require("../server/http-kit");
+const { answerShort } = require("../server/http-kit");
 const { sniff } = require("../server/images");
 const CLAUDE = require("./transcript"), CODEX = require("./codex-transcript"), COPILOT = require("./copilot-transcript");
 
@@ -53,7 +53,7 @@ function messagesOf(items, { has = () => false } = {}) {
   return out;
 }
 
-function createSynced({ store, accept = null, pairing = null, sendJson, needPost, readJson, loginOf = () => "", audit = () => {}, bridge = () => null, log = () => {} }) {
+function createSynced({ store, accept = null, pairing = null, audit = () => {}, bridge = () => null, log = () => {} }) {
   const paired = (id) => !!(pairing && pairing.has && pairing.has(id));
   const pairedName = (id) => { const d = pairing && pairing.get ? pairing.get(id) : null; return (d && d.name) || ""; };
   const nameOf = (id, fallback) => pairedName(id) || fallback || "Unknown device";
@@ -71,51 +71,51 @@ function createSynced({ store, accept = null, pairing = null, sendJson, needPost
   const status = (r) => (r.ok ? 200 : r.status || (r.code === "not_found" ? 404 : r.code === "bad_request" ? 400 : 500));
   const strip = (r) => { const { status: _s, ...rest } = r; return rest; };
 
-  const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => sendJson(res, /bad json|too large/.test(String(e && e.message)) ? 400 : 500, { ok: false, error: String((e && e.message) || e).slice(0, 160) }) });
-  api.get("/api/v2/synced", (req, res) => {
-    const l = store.list();
-    return sendJson(res, 200, { ok: true, ...l, devices: l.devices.map((d) => ({ ...d, name: nameOf(d.id, d.name), paired: paired(d.id) })), ...(accept ? { accept: accept.view() } : {}) });
-  });
-  api.post("/api/v2/synced/accept", async (req, res) => {
-    const j = await readJson(req, 512);
-    if (!accept) return sendJson(res, 501, { ok: false, error: "Sync is not available on this server" });
-    if (!j || typeof j.on !== "boolean") return sendJson(res, 400, { ok: false, error: "on must be true or false" });
-    const r = accept.set(j.on, loginOf(req) || "you");
-    return sendJson(res, status(r), { ...strip(r), accept: accept.view() });
-  });
-  api.get("/api/v2/synced/record", (req, res, url) => {
-    const q = url.searchParams, r = readChat(q.get("device"), q.get("cli"), q.get("sid"), { messages: +q.get("limit") || MAX_MESSAGES });
-    return sendJson(res, status(r), strip(r));
-  });
-  api.get("/api/v2/synced/image", (req, res, url) => {
-    const q = url.searchParams, img = store.image(String(q.get("device") || ""), String(q.get("sha") || ""));
-    res.setHeader("Cache-Control", "no-store");
-    if (!img) return sendJson(res, 404, { ok: false, error: "no such picture" });
-    let buf; try { buf = fs.readFileSync(img.file); } catch { return sendJson(res, 404, { ok: false, error: "no such picture" }); }
-    const type = sniff(buf);
-    if (!type || type !== img.type || !SHOWN_TYPES.includes(type)) { log("synced: a stored picture is not the type it was stored as; not shown"); return sendJson(res, 415, { ok: false, error: "not a picture this console shows" }); }
-    res.statusCode = 200; res.setHeader("Content-Type", type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'");      // no-store (set above): a deleted picture is gone from the browser too
-    return res.end(buf);
-  });
-  api.post("/api/v2/synced/delete", async (req, res) => {
-    const { deviceId, cli, sid } = bodyIds(await readJson(req, 2048));
-    const r = store.remove(deviceId, cli, sid, { by: loginOf(req) || "you", device: pairedName(deviceId) });
-    return sendJson(res, status(r), strip(r));
-  });
-  api.post("/api/v2/synced/delete-device", async (req, res) => {
-    const { deviceId } = bodyIds(await readJson(req, 2048));
-    const r = store.removeDevice(deviceId, { by: loginOf(req) || "you", keepTombstones: paired(deviceId), device: pairedName(deviceId) });
-    return sendJson(res, status(r), strip(r));
-  });
-  api.post("/api/v2/synced/continue", async (req, res) => {
-    const j = await readJson(req, 2048), b = j && typeof j === "object" ? j : {}, br = bridge();
-    if (!br || typeof br.continueSynced !== "function") return sendJson(res, 501, { ok: false, error: "chats cannot be started on this server" });
-    try { const out = await br.continueSynced({ ...bodyIds(b), account: typeof b.account === "string" ? b.account : "", rid: typeof b.rid === "string" ? b.rid.slice(0, 80) : "" }); return sendJson(res, 200, { ok: true, ...out }); }
-    catch (e) { return sendJson(res, e && e.code === "bad_request" ? 400 : 409, { ok: false, error: String((e && e.message) || e).slice(0, 300), code: (e && e.code) || "failed" }); }
-  });
-  const matches = (p) => p === "/api/v2/synced" || p.startsWith("/api/v2/synced/");
-  async function handleApi(req, res, url) { if (await api.handle(req, res, url)) return; return sendJson(res, 404, { ok: false, error: "not found" }); }
-  return { matches, handleApi, readChat };
+  const routes = (table) => {
+    const api = table.with({ onError: answerShort() });
+    api.get("/api/v2/synced", { readOnly: "refused" }, (c) => {
+      const l = store.list();
+      return c.send(200, { ok: true, ...l, devices: l.devices.map((d) => ({ ...d, name: nameOf(d.id, d.name), paired: paired(d.id) })), ...(accept ? { accept: accept.view() } : {}) });
+    });
+    api.post("/api/v2/synced/accept", async (c) => {
+      const j = await c.body(512);
+      if (!accept) return c.send(501, { ok: false, error: "Sync is not available on this server" });
+      if (!j || typeof j.on !== "boolean") return c.send(400, { ok: false, error: "on must be true or false" });
+      const r = accept.set(j.on, c.login || "you");
+      return c.send(status(r), { ...strip(r), accept: accept.view() });
+    });
+    api.get("/api/v2/synced/record", { readOnly: "refused" }, (c) => {
+      const q = c.url.searchParams, r = readChat(q.get("device"), q.get("cli"), q.get("sid"), { messages: +q.get("limit") || MAX_MESSAGES });
+      return c.send(status(r), strip(r));
+    });
+    api.get("/api/v2/synced/image", { readOnly: "refused" }, (c) => {
+      const { res } = c, q = c.url.searchParams, img = store.image(String(q.get("device") || ""), String(q.get("sha") || ""));
+      res.setHeader("Cache-Control", "no-store");
+      if (!img) return c.send(404, { ok: false, error: "no such picture" });
+      let buf; try { buf = fs.readFileSync(img.file); } catch { return c.send(404, { ok: false, error: "no such picture" }); }
+      const type = sniff(buf);
+      if (!type || type !== img.type || !SHOWN_TYPES.includes(type)) { log("synced: a stored picture is not the type it was stored as; not shown"); return c.send(415, { ok: false, error: "not a picture this console shows" }); }
+      res.statusCode = 200; res.setHeader("Content-Type", type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'");      // no-store (set above): a deleted picture is gone from the browser too
+      return res.end(buf);
+    });
+    api.post("/api/v2/synced/delete", async (c) => {
+      const { deviceId, cli, sid } = bodyIds(await c.body(2048));
+      const r = store.remove(deviceId, cli, sid, { by: c.login || "you", device: pairedName(deviceId) });
+      return c.send(status(r), strip(r));
+    });
+    api.post("/api/v2/synced/delete-device", async (c) => {
+      const { deviceId } = bodyIds(await c.body(2048));
+      const r = store.removeDevice(deviceId, { by: c.login || "you", keepTombstones: paired(deviceId), device: pairedName(deviceId) });
+      return c.send(status(r), strip(r));
+    });
+    api.post("/api/v2/synced/continue", async (c) => {
+      const j = await c.body(2048), b = j && typeof j === "object" ? j : {}, br = bridge();
+      if (!br || typeof br.continueSynced !== "function") return c.send(501, { ok: false, error: "chats cannot be started on this server" });
+      try { const out = await br.continueSynced({ ...bodyIds(b), account: typeof b.account === "string" ? b.account : "", rid: typeof b.rid === "string" ? b.rid.slice(0, 80) : "" }); return c.send(200, { ok: true, ...out }); }
+      catch (e) { return c.send(e && e.code === "bad_request" ? 400 : 409, { ok: false, error: String((e && e.message) || e).slice(0, 300), code: (e && e.code) || "failed" }); }
+    });
+  };
+  return { routes, readChat };
 }
 
 module.exports = { createSynced, messagesOf };

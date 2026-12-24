@@ -14,16 +14,16 @@ function table(extra = {}) {
   const seen = [];
   const h = (name) => (req, res) => { seen.push(name); res.end(name); };
   const route = createRouter([
-    { path: "/ver", handler: h("ver") },
-    { prefix: "/api/v2/", handler: h("v2") },
-    { path: "/list", methods: ["GET"], wrongMethod: "empty", handler: h("list") },
+    { path: "/ver", readOnly: "same", handler: h("ver") },
+    { prefix: "/api/v2/", readOnly: "by-route", handler: h("v2") },
+    { path: "/list", methods: ["GET"], wrongMethod: "empty", readOnly: "same", handler: h("list") },
     { path: "/new", write: true, handler: h("new") },
-    { prefix: "/api/t", handler: h("t") },
-    { path: "/srv", methods: ["GET"], wrongMethod: "next", handler: h("srv") },
-    { path: "/detail", methods: ["GET"], handler: h("detail") },
-    { path: "/both", methods: ["GET", "POST"], handler: h("both") },
-    { match: /^\/v2\/?$/, handler: h("redirect") },
-    ...(extra.noCatchAll ? [] : [{ prefix: "/", handler: h("static") }]),
+    { prefix: "/api/t", readOnly: "same", handler: h("t") },
+    { path: "/srv", methods: ["GET"], wrongMethod: "next", readOnly: "same", handler: h("srv") },
+    { path: "/detail", methods: ["GET"], readOnly: "same", handler: h("detail") },
+    { path: "/both", methods: ["GET", "POST"], readOnly: "same", handler: h("both") },
+    { match: /^\/v2\/?$/, readOnly: "same", handler: h("redirect") },
+    ...(extra.noCatchAll ? [] : [{ prefix: "/", readOnly: "same", handler: h("static") }]),
   ], { send, needPost: (req, res) => { seen.push("needPost"); if (req.method !== "POST") { send(res, 405, { ok: false, error: "POST only" }); return false; } if (extra.deny) { send(res, 403, { ok: false, error: "forbidden" }); return false; } return true; } });
   return { route, seen };
 }
@@ -71,6 +71,8 @@ test("router: a malformed table stops at startup", () => {
     [{ prefix: "a", handler: h }, /start with \//], [{ match: "/a", handler: h }, /RegExp/], [{ path: "/a" }, /handler/], [{ path: "/a", methods: ["get"], handler: h }, /upper-case/],
     [{ path: "/a", methods: [], handler: h }, /upper-case/], [{ path: "/a", wrongMethod: "next", handler: h }, /wrongMethod needs methods/], [{ path: "/a", methods: ["GET"], wrongMethod: "skip", handler: h }, /json, empty or next/],
     [{ path: "/a", write: true, methods: ["POST"], handler: h }, /leave methods out/],
+    [{ path: "/a", handler: h }, /what a Read only device gets/], [{ path: "/a", methods: ["GET", "POST"], handler: h }, /what a Read only device gets/], [{ prefix: "/a", readOnly: "all", handler: h }, /what a Read only device gets/],
+    [{ path: "/a", write: true, readOnly: "same", handler: h }, /no other entry does/], [{ path: "/a", methods: ["POST"], readOnly: "same", handler: h }, /no other entry does/],
   ]) assert.throws(() => createRouter([bad], { send, needPost: () => true }), why, JSON.stringify(bad));
   assert.throws(() => createRouter([{ path: "/a", write: true, handler: h }], { send }), /needPost/);
 });

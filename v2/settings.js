@@ -141,4 +141,16 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
 /** The terminal chats in a login's Archived list ("t:<id>" keys; earlier chats' "p:" keys stay out): what a linked Byx Desktop leaves out of its mirror of Chats. @param {any} settings */
 const archivedTerms = (settings) => ((settings && settings.sidebar && Array.isArray(settings.sidebar.archived)) ? settings.sidebar.archived : []).filter((k) => typeof k === "string" && /^t:t\d{1,8}$/.test(k));
 
-module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, PANEL_TAB_IDS, validate, loginKey, archivedTerms, createSettings };
+/** GET, POST /api/v2/settings: the login's own. bcastLogin(login, message): to that login's open sockets. */
+const settingsRoutes = ({ settings, bcastLogin }) => (api) => {
+  api.get("/api/v2/settings", { readOnly: "same" }, (c) => c.send(200, { ok: true, settings: settings.get(c.login) }));
+  api.post("/api/v2/settings", async (c) => {
+    const patch = await c.body(65536), r = settings.set(c.login, patch);
+    // the archived chats changed: that login's other sockets are told at once (a Byx Desktop linked here mirrors this console's Chats, web/src/lib/linkedServers.js)
+    if (r.ok && patch && patch.sidebar && Array.isArray(patch.sidebar.archived)) bcastLogin(c.login, { type: "v2_sidebar_archived", archived: archivedTerms(r.settings) });
+    if (r.ok && patch && patch.tabs) bcastLogin(c.login, { type: "v2_tabs", tabs: r.settings.tabs });      // the open chat tabs changed on one device: the others follow (web/src/app.js)
+    return c.send(r.ok ? 200 : 400, r);
+  });
+};
+
+module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, PANEL_TAB_IDS, validate, loginKey, archivedTerms, createSettings, settingsRoutes };

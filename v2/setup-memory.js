@@ -153,34 +153,25 @@ function createSetupMemory({ home, dataDir, accounts = () => [], memoryDir, cons
     return { ok: true, undone: { id: op.id, removed: r.removed, kept: r.kept, lines: r.lines, alias: r.alias } };
   });
 
-  function routes(api, { readJson, sendJson, loginOf = () => "", deviceScope = () => "" }) {
+  function routes(table) {
     const P = "/api/v2/setup/memory";
-    const refuse = (res, e) => {
-      if (e && e.setup) return sendJson(res, e.status, { ok: false, error: e.message, code: e.code });
-      if (e && e.code === "too_large") return sendJson(res, 413, { ok: false, error: "too large", code: "bad" });
-      if (e && e.code === "bad_json") return sendJson(res, 400, { ok: false, error: "bad JSON", code: "bad" });
+    const api = table.with({ onError: (c, e) => {
+      if (e && e.setup) return c.send(e.status, { ok: false, error: e.message, code: e.code });
+      if (e && e.code === "too_large") return c.send(413, { ok: false, error: "too large", code: "bad" });
+      if (e && e.code === "bad_json") return c.send(400, { ok: false, error: "bad JSON", code: "bad" });
       log("setup memory: " + ((e && e.stack) || e));
-      return sendJson(res, 500, { ok: false, error: "internal error", code: "internal" });
-    };
-    api.get(P, (req, res) => {
-      try {
-        const v = view(), scope = deviceScope(req);
-        if (scope === "read") return sendJson(res, 200, { ok: true, device: true, access: "read", available: v.available, counts: { aliases: Object.keys(v.aliases).length, history: v.history.length } });
-        return sendJson(res, 200, { ...v, ...(scope ? { device: true, access: scope } : {}) });
-      } catch (e) { return refuse(res, e); }
+      return c.send(500, { ok: false, error: "internal error", code: "internal" });
+    } });
+    const readOnly = (c) => { const v = view(); return c.send(200, { ok: true, device: true, access: "read", available: v.available, counts: { aliases: Object.keys(v.aliases).length, history: v.history.length } }); };
+    api.get(P, { readOnly }, (c) => { const v = view(), { scope } = c; return c.send(200, { ...v, ...(scope ? { device: true, access: scope } : {}) }); });
+    api.post(P, { readOnly: () => { throw fail(403, "read-only", SAY.read); } }, async (c) => {
+      const b = (await c.body(65536)) || {}, who = c.login, op = str(b.op);
+      if (op === "adopt") { const [r] = await adopt([{ account: b.account, slug: b.slug, hub: b.hub }], who); if (!r.ok) return c.send(r.status, { ok: false, error: r.error, code: r.code }); return c.send(200, r); }
+      if (op === "adopt-all") return c.send(200, { ok: true, results: (await adopt(b.entries, who)).map(({ status, ...r }) => r) });
+      if (op === "alias") return c.send(200, await setAlias(b.slug, b.hub, who));
+      if (op === "undo") return c.send(200, await undo(b.id, who));
+      throw fail(400, "bad", SAY.op);
     });
-    api.post(P, async (req, res) => {
-      try {
-        if (deviceScope(req) === "read") throw fail(403, "read-only", SAY.read);
-        const b = (await readJson(req, 65536)) || {}, who = loginOf(req), op = str(b.op);
-        if (op === "adopt") { const [r] = await adopt([{ account: b.account, slug: b.slug, hub: b.hub }], who); if (!r.ok) return sendJson(res, r.status, { ok: false, error: r.error, code: r.code }); return sendJson(res, 200, r); }
-        if (op === "adopt-all") return sendJson(res, 200, { ok: true, results: (await adopt(b.entries, who)).map(({ status, ...r }) => r) });
-        if (op === "alias") return sendJson(res, 200, await setAlias(b.slug, b.hub, who));
-        if (op === "undo") return sendJson(res, 200, await undo(b.id, who));
-        throw fail(400, "bad", SAY.op);
-      } catch (e) { return refuse(res, e); }
-    });
-    return api;
   }
 
   return { view, adopt, setAlias, undo, routes };

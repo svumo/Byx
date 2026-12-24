@@ -91,7 +91,7 @@ test("a permission question waits on the person: allow, refuse, and a late answe
 
 test("a notification is tagged with its own question, so a second one within a minute is not dropped as a repeat", async (t) => {
   const s = setup(t), sent = [];
-  const flows = createFlows({ dataDir: path.join(s.root, "data2"), sendJson() {}, needPost() {}, accounts: s.deps.accounts, env: s.env, worktreeRoot: s.deps.worktreeRoot, push: { notify: (n) => { sent.push(n); } } });
+  const flows = createFlows({ dataDir: path.join(s.root, "data2"), accounts: s.deps.accounts, env: s.env, worktreeRoot: s.deps.worktreeRoot, push: { notify: (n) => { sent.push(n); } } });
   s.also(() => flows.stop());
   flows._store.settings.set({ enabled: true });
   const key = "key:" + flows._keys.add({ label: "k", key: KEY }).id;

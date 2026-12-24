@@ -6,28 +6,28 @@
 //                          { op: "resume", origin }                          try again after a pause
 //                          { op: "forget", id }                              "Also delete the copy on my Servers" for one Local session (a terminal id)
 // State changes also go to every console as { type: "v2_sync_out", servers } (server.js). Behind the desktop gate like every v2 route (launch secret, Origin).
-const { createRoutes } = require("../server/http-kit");
+const { answerShort } = require("../server/http-kit");
 
-function createSyncOutRoutes({ out, recordOf, sendJson, needPost, readJson }) {
-  const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => sendJson(res, e && e.code === "bad_request" ? 400 : /bad json|too large/.test(String(e && e.message)) ? 400 : 500, { ok: false, error: String((e && e.message) || e).slice(0, 160) }) });
-  api.get("/api/v2/sync-out", (req, res) => sendJson(res, 200, { ok: true, servers: out.status() }));
-  api.post("/api/v2/sync-out", async (req, res) => {
-    const j = await readJson(req, 4096), b = j && typeof j === "object" && !Array.isArray(j) ? j : {};
-    const origin = typeof b.origin === "string" ? b.origin : "";
-    const flag = (k) => (typeof b[k] === "boolean" ? b[k] : undefined);
-    if (b.op === "set") { out.set(origin, { on: flag("on"), images: flag("images"), backfill: flag("backfill") }); return sendJson(res, 200, { ok: true, servers: out.status() }); }
-    if (b.op === "drop") { out.drop(origin); return sendJson(res, 200, { ok: true, servers: out.status() }); }
-    if (b.op === "resume") { out.resume(origin); return sendJson(res, 200, { ok: true, servers: out.status() }); }
-    if (b.op === "forget") {
-      const rec = recordOf(String(b.id || ""));
-      if (!rec) return sendJson(res, 404, { ok: false, error: "no session record for that chat (yet)" });
-      return sendJson(res, 200, { ok: true, ...out.forget(rec.cli, rec.sid), servers: out.status() });
-    }
-    return sendJson(res, 400, { ok: false, error: "bad op: must be set, drop, resume or forget" });
-  });
-  const matches = (p) => p === "/api/v2/sync-out";
-  async function handleApi(req, res, url) { if (await api.handle(req, res, url)) return; return sendJson(res, 404, { ok: false, error: "not found" }); }
-  return { matches, handleApi };
+function createSyncOutRoutes({ out, recordOf }) {
+  const routes = (table) => {
+    const api = table.with({ onError: answerShort("bad_request") });
+    api.get("/api/v2/sync-out", { readOnly: "same" }, (c) => c.send(200, { ok: true, servers: out.status() }));
+    api.post("/api/v2/sync-out", async (c) => {
+      const j = await c.body(4096), b = j && typeof j === "object" && !Array.isArray(j) ? j : {};
+      const origin = typeof b.origin === "string" ? b.origin : "";
+      const flag = (k) => (typeof b[k] === "boolean" ? b[k] : undefined);
+      if (b.op === "set") { out.set(origin, { on: flag("on"), images: flag("images"), backfill: flag("backfill") }); return c.send(200, { ok: true, servers: out.status() }); }
+      if (b.op === "drop") { out.drop(origin); return c.send(200, { ok: true, servers: out.status() }); }
+      if (b.op === "resume") { out.resume(origin); return c.send(200, { ok: true, servers: out.status() }); }
+      if (b.op === "forget") {
+        const rec = recordOf(String(b.id || ""));
+        if (!rec) return c.send(404, { ok: false, error: "no session record for that chat (yet)" });
+        return c.send(200, { ok: true, ...out.forget(rec.cli, rec.sid), servers: out.status() });
+      }
+      return c.send(400, { ok: false, error: "bad op: must be set, drop, resume or forget" });
+    });
+  };
+  return { routes };
 }
 
 module.exports = { createSyncOutRoutes };

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
 const { createSetupAdopt, chosenStore, contentHash, parseItem } = require("../v2/setup-adopt");
 const { createSharedSetup } = require("../v2/shared-setup");
-const { createRoutes } = require("../server/http-kit");
+const { routesOf } = require("./helpers/routes");
 
 const tmp = (p = "sad-") => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const DECOY = tmp("sad-decoy-");
@@ -570,10 +570,8 @@ test("use-store is refused: BYX_SHARED set, the store already holds items, the f
 
 // ---- routes, through the same route table v2/index.js uses
 function http(r, { write = true, scope = "" } = {}) {
-  const sent = (res) => (code, o) => { res.code = code; res.body = JSON.parse(JSON.stringify(o)); };
-  const sendJson = (res, code, o) => sent(res)(code, o);
-  const api = createRoutes({ send: sendJson, needPost: (req, res) => { if (req.method !== "POST") { sendJson(res, 405, { ok: false, error: "POST only" }); return false; } if (!write) { sendJson(res, 403, { ok: false, error: "forbidden" }); return false; } return true; } });
-  r.s.routes(api, { readJson: async (req) => { if (req.tooLarge) throw Object.assign(new Error("too large"), { code: "too_large" }); return req.body || {}; }, sendJson, loginOf: () => "you@example.com", deviceScope: () => scope });
+  const send = (res, code, o) => { res.code = code; res.body = JSON.parse(JSON.stringify(o)); };
+  const { table: api } = routesOf(r.s.routes, { send, write, scope, read: async (req) => { if (req.tooLarge) throw Object.assign(new Error("too large"), { code: "too_large" }); return req.body || {}; } });
   return async (method, url, body, extra = {}) => { const res = {}, u = new URL(url, "http://127.0.0.1"); const hit = await api.handle({ method, body, headers: {}, ...extra }, res, u); return { hit, code: res.code, body: res.body }; };
 }
 
@@ -636,8 +634,8 @@ test("an interrupted change is put right when Byx starts again (routes), and ado
     delete r.faults.afterBackup;
     assert.equal(fs.existsSync(path.join(r.A, "CLAUDE.md")), false, "the kill left the account without its file");
     assert.doesNotMatch(fs.readFileSync(path.join(r.dataDir, "setup", "adopt.json"), "utf8"), /MARKER-instructions-text/);
-    const s2 = r.again(), api = createRoutes({});
-    s2.routes(api, { readJson: async () => ({}), sendJson: () => {} });
+    const s2 = r.again();
+    routesOf(s2.routes);
     for (let i = 0; i < 200 && r.journal().ops[0].status === "started"; i++) await new Promise((res) => setTimeout(res, 10));
     assert.equal(r.journal().ops[0].status, "rolled-back");
     assert.equal(shape(r.A), b2); assert.notEqual(b2, before);

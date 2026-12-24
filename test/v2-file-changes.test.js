@@ -5,6 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
 const F = require("../v2/files.js"), C = require("../v2/file-changes.js");
+const { routesOf } = require("./helpers/routes");
 
 const FAKE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "byx-changes-home-")); process.env.USERPROFILE = FAKE_HOME; process.env.HOME = FAKE_HOME;
 const hasGit = (() => { try { cp.execFileSync("git", ["--version"], { stdio: "ignore" }); return true; } catch { return false; } })();
@@ -20,7 +21,7 @@ function repo() {
 function call(files, p, query = "") {
   const url = new URL("http://x" + p + (query ? "?" + query : "")), res = { headers: {}, status: 0, body: null, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.body = b; } };
   const sendJson = (r, status, obj) => { r.status = status; r.body = JSON.stringify(obj); };
-  return Promise.resolve(files.handleApi({ method: "GET" }, res, url, { sendJson })).then(() => ({ status: res.status, json: JSON.parse(res.body) }));
+  return Promise.resolve(routesOf(files.routes, { send: sendJson })({ method: "GET" }, res, url)).then(() => ({ status: res.status, json: JSON.parse(res.body) }));
 }
 
 test("parsers: numstat and name-status with -z, binary counts as null", () => {
@@ -51,7 +52,7 @@ test("HTTP changes and diff: the folder is the server's record, a diff only for 
   const d = repo(); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
   w(path.join(d, "app", "a.js"), "one\nTWO\nthree\n"); w(path.join(d, "new.txt"), "hello\n"); w(path.join(d, ".env"), "SECRET=1");
   const files = F.createFiles({ rootOf: (id) => (id === "t1" ? d : id === "t2" ? os.homedir() : null) });
-  assert.equal(files.matches("/api/v2/term/t1/changes"), true); assert.equal(files.matches("/api/v2/term/t1/diff"), true);
+  assert.equal(routesOf(files.routes).has("/api/v2/term/t1/changes"), true); assert.equal(routesOf(files.routes).has("/api/v2/term/t1/diff"), true);
   const c = await call(files, "/api/v2/term/t1/changes"); assert.equal(c.status, 200);
   assert.deepEqual(c.json.files, [{ path: "app/a.js", status: "M", add: 1, del: 1 }, { path: "new.txt", status: "A", add: 1, del: 0 }]);
   assert.ok(!JSON.stringify(c.json).includes(d.replace(/\\/g, "\\\\")), "no absolute path");

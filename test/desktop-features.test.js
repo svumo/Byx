@@ -10,6 +10,7 @@ const P = require("../v2/push");
 const { createSecurity } = require("../v2/security");
 const { createV2 } = require("../v2");
 const { startServer, startDesktop, request } = require("./helpers/server");
+const { routesOf } = require("./helpers/routes");
 
 const ROOT = path.join(__dirname, "..");
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
@@ -115,14 +116,15 @@ test("server.js wires the desktop profile's pushSender to a v2_notify for the sh
 
 test("security, audit only: GET is the audit log and when this process started, nothing about unlock, panic or the tailnet checklist; lock and panic are 404", async (t) => {
   const dir = tmp(t), calls = [];
-  const S = createSecurity({ dataDir: dir, stepUp: null, auditOnly: true, panic: async () => { calls.push("panic"); return []; }, sendJson: (res, code, b) => { res.code = code; res.body = b; return res; }, needPost: () => true, readJson: async () => ({ confirm: "cut off access", code: "123456" }), now: () => 5000, uptime: () => 2 });
+  const S = createSecurity({ dataDir: dir, stepUp: null, auditOnly: true, panic: async () => { calls.push("panic"); return []; }, now: () => 5000, uptime: () => 2 });
+  const handle = routesOf(S.routes, { send: (res, code, b) => { res.code = code; res.body = b; return res; }, read: async () => ({ confirm: "cut off access", code: "123456" }) });
   S.record({ kind: "access", what: "Connection refused: not from one of our pages (wrong or missing Origin)", who: "local", res: "blocked" });
-  const call = async (method, p) => { const req = new EventEmitter(); req.method = method; req.headers = { "x-byx": "1" }; const res = { setHeader() { throw new Error("no cookie is ever set"); } }; await S.handleApi(req, res, new URL(p, "http://x")); return res; };
+  const call = async (method, p) => { const req = new EventEmitter(); req.method = method; req.headers = { "x-byx": "1" }; const res = { setHeader() { throw new Error("no cookie is ever set"); } }; await handle(req, res, new URL(p, "http://x")); return res; };
   const g = await call("GET", "/api/v2/security");
   assert.equal(g.code, 200); assert.deepEqual(Object.keys(g.body).sort(), ["about", "audit", "ok", "profile"]); assert.equal(g.body.profile, "desktop"); assert.equal(g.body.audit[0].res, "blocked"); assert.deepEqual(g.body.about, { startedAt: 3000 });
   for (const p of ["/api/v2/security/lock", "/api/v2/security/panic", "/api/v2/security/nope"]) assert.equal((await call("POST", p)).code, 404, p);
   assert.deepEqual(calls, [], "the panic function is never reached");
-  assert.ok(S.matches("/api/v2/security/panic"), "still claimed here, so nothing further down answers it");
+  assert.deepEqual(handle.table.list().map((r) => r.pattern), ["/api/v2/security"], "the audit log is the one route the desktop profile has here");
 });
 
 test("a running engine: the desktop profile's Security answer is the audit log only and push is gone, and it never loads stepup.js or passkeys.js; a Server with no profile is unchanged", async (t) => {

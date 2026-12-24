@@ -359,4 +359,21 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
   return { view, set, recheck, saveInstructions, importInstructions, mcpFlags, linkMemory, merge, idle: () => pending, state: () => ({ ...state, items: { ...state.items } }), dir: sharedDir, ITEMS };
 }
 
-module.exports = { createSharedSetup, ITEMS, projectRoot };
+/** GET, POST /api/v2/shared over a createSharedSetup() object. The body never carries a path: the server builds every one from the account table and fixed names. */
+const sharedSetupRoutes = (sharedSetup) => (api) => {
+  const SHARED_CODES = ["bad", "off", "missing", "exists", "failed"];
+  api.get("/api/v2/shared", { readOnly: "same" }, (c) => c.send(200, { ok: true, ...sharedSetup.view() }));
+  api.post("/api/v2/shared", async (c) => {
+    const m = await c.body(40000) || {}, who = c.login;
+    try {
+      if (m.op === "set") return c.send(200, { ok: true, ...sharedSetup.set({ enabled: m.enabled, items: m.items }, who) });
+      if (m.op === "recheck") return c.send(200, { ok: true, ...sharedSetup.recheck(who) });
+      if (m.op === "instructions") return c.send(200, { ok: true, ...sharedSetup.saveInstructions(m.text, who) });
+      if (m.op === "import") return c.send(200, { ok: true, ...sharedSetup.importInstructions(String(m.account || ""), { overwrite: m.overwrite === true }, who) });
+      if (m.op === "merge") return c.send(200, { ok: true, ...(await sharedSetup.merge(String(m.account || ""), who)) });      // Project memory: one account's own notes into the memory store
+      return c.send(400, { ok: false, error: "bad op: must be set, recheck, instructions, import or merge" });
+    } catch (e) { return c.send(e && e.code === "exists" ? 409 : e && e.code === "missing" ? 404 : 400, { ok: false, error: e && SHARED_CODES.includes(e.code) ? e.message : "could not change the shared setup", code: e && SHARED_CODES.includes(e.code) ? e.code : undefined }); }      // only shared-setup.js's own refusals are passed on: a file system error's text has paths in it
+  });
+};
+
+module.exports = { createSharedSetup, ITEMS, projectRoot, sharedSetupRoutes };

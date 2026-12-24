@@ -23,6 +23,7 @@ const { createGate } = require("../server/gate");
 const { createSecurity } = require("../v2/security");
 const { scrubEnv } = require("../server/child-env");
 const { createTerminals, cleanEnv } = require("../server/terminals");
+const { routesOf } = require("./helpers/routes");
 
 const ROOT = path.join(__dirname, "..");
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
@@ -465,7 +466,7 @@ test("SG-5: the audit log, the console output and the files never contain a secr
   for (const [label, v] of [["secret (base32)", seed], ["secret (raw)", SECRET.toString()], ["cookie", cookieVal], ["csrf token", s.csrf], ["good code", good], ["typed wrong code", bad[1]], ["typed wrong code", bad[2]], ["typed wrong code", bad[3]], ["wrong code at unlock", bad[0]], ["otpauth", "otpauth://"]]) assert.ok(!all.includes(v), label + " must not be in logs or audit files");
   assert.ok(all.length > 200, "the log is not empty, so the check means something");
   // redaction is the second line of defence: even if a caller hands the audit a secret by mistake it is removed
-  const dir = tmp(t, "sg5c-"); const S = createSecurity({ dataDir: dir, stepUp: { enabled: () => true, valid: () => true, expiryOf: () => 0, methods: () => ({}) }, sendJson() {}, needPost: () => true, readJson: async () => ({}), now: () => Date.now() });
+  const dir = tmp(t, "sg5c-"); const S = createSecurity({ dataDir: dir, stepUp: { enabled: () => true, valid: () => true, expiryOf: () => 0, methods: () => ({}) }, now: () => Date.now() });
   S.record({ kind: "x", what: "typed code=123456 token=abcdef byx_step=1234.zzz otpauth://totp/x?secret=JBSWY3DPEHPK3PXP key: JBSWY3DPEHPK3PXPJBSWY3DPEH csrf=abc " + "a1".repeat(20) + " 12345678", who: "secret=hunter2", res: "ok" });
   const row = S.list()[0]; const text = JSON.stringify(row);
   for (const v of ["123456", "abcdef", "1234.zzz", "JBSWY3DPEHPK3PXP", "hunter2", "a1a1a1a1a1a1a1a1", "12345678"]) assert.ok(!text.includes(v), "redacted: " + v + " in " + text);
@@ -1091,7 +1092,7 @@ test("SG-9: on a real folder: secrets are hidden from listings and unreadable, l
   // the same through the HTTP handler: a refusal carries a code and never the content
   const files = FILES.createFiles({ rootOf: (id) => (id === "t1" ? R : null), protect: () => protect, log: () => {} });
   return (async () => {
-    const call = (q, p = "/api/v2/term/t1/file") => new Promise((resolve) => { let status = 0, body = ""; const res = { statusCode: 200, setHeader() {}, end(b) { body = String(b || ""); resolve({ status: status || res.statusCode, body }); } }; files.handleApi({ method: "GET" }, res, new URL("http://x" + p + "?" + q), { sendJson: (r, s, o) => { status = s; body = JSON.stringify(o); resolve({ status: s, body }); } }); });
+    const call = (q, p = "/api/v2/term/t1/file") => new Promise((resolve) => { let status = 0, body = ""; const res = { statusCode: 200, setHeader() {}, end(b) { body = String(b || ""); resolve({ status: status || res.statusCode, body }); } }; routesOf(files.routes, { send: (r, s, o) => { status = s; body = JSON.stringify(o); resolve({ status: s, body }); } })({ method: "GET" }, res, new URL("http://x" + p + "?" + q)); });
     for (const q of ["path=.ENV", "path=data%2Faudit.jsonl", "path=.Ssh%2Fid_rsa", "path=id_ed25519"]) { const r = await call(q); assert.equal(r.status, 403, q); assert.ok(!/TOKEN=abc|KEY|"\{\}"/.test(r.body), "no content in a refusal"); }
     const ok = await call("path=README.md"); assert.equal(ok.status, 200); assert.match(ok.body, /# hi/);
   })();
@@ -1132,7 +1133,7 @@ test("SG-9: the explorer only reads: no write, rename, delete or create call in 
   assert.ok(!/\b(writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rm|rmSync|rmdir|rmdirSync|rename|renameSync|mkdir|mkdirSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|truncate|truncateSync|chmod|chmodSync|symlink|symlinkSync|link|linkSync|utimes|utimesSync)\(/.test(code), "no fs call that changes anything");
   assert.ok(!/openSync\([^)]*,\s*["'](?:[wa]|r\+)/.test(code), "files are only ever opened for reading"); assert.match(code, /openSync\(rt, "r"\)/);
   const files = FILES.createFiles({ rootOf: () => "x", log: () => {} });
-  for (const method of ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]) { let got = null; await files.handleApi({ method }, { setHeader() {}, end() {} }, new URL("http://x/api/v2/term/t1/file?path=a"), { sendJson: (r, s, o) => { got = [s, o.code]; } }); assert.deepEqual(got, [405, "method_not_allowed"], method); }
+  for (const method of ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]) { let got = null; await routesOf(files.routes, { send: (r, s, o) => { got = [s, o.code]; } })({ method }, { setHeader() {}, end() {} }, new URL("http://x/api/v2/term/t1/file?path=a")); assert.deepEqual(got, [405, "method_not_allowed"], method); }
   assert.match(read("v2/index.js"), /protect: protectDirs/, "the server hands the explorer its protected folders (data folder, browser profiles, home stores)");
   const idx = read("v2/index.js"); for (const must of ["protectedDirs({", "dataDir", "baseDir()", "env: process.env", "home })"]) assert.ok(idx.includes(must), "protected: " + must);      // the list itself is protectedDirs in v2/files.js
   const prot = FILES.protectedDirs({ dataDir: "/d", termsDir: "/t", chromeBase: "/cb", env: { BYX_TOTP: "/totp", BYX_PASSKEYS: "/pk" }, home: "/h" });      // the list itself (v2/files.js)
@@ -1178,7 +1179,7 @@ test("SG-10: the name is looked up on save and on Test, every answer must be pub
   const saved = await p.saveProviderChecked({ ...GOODP, id: "good", baseUrl: "https://good.example/anthropic", modelsUrl: "" }, "me"); assert.equal(saved.id, "good");
   const ok = await p.test({ ...GOODP, id: "good2", baseUrl: "https://good.example/anthropic", modelsUrl: "" }); assert.equal(ok.ok, true); assert.equal(fetched.length, 1);
   const init = fetched[0][1]; assert.ok(init.includes(GOODP.key), "the key goes to the provider's own endpoint"); assert.equal(fetched[0][0].startsWith("https://good.example/"), true);
-  const code = read("v2/custom-providers.js"); assert.match(code, /redirect: "error"/, "a redirect to another address is an error, not a hop"); assert.match(read("v2/index.js"), /saveProviderChecked\(m\.provider/, "the route saves through the DNS check");
+  const code = read("v2/custom-providers.js"); assert.match(code, /redirect: "error"/, "a redirect to another address is an error, not a hop"); assert.match(code, /saveProviderChecked\(m\.provider/, "the route saves through the DNS check");
 });
 
 test("SG-10: the key is stored owner-only through the ACL helper and the browser only ever learns 'set' or 'unset' (real files)", async (t) => {
