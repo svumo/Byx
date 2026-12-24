@@ -248,6 +248,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
       } catch (e) { return sendJson(res, e && e.code === "exists" ? 409 : e && e.code === "missing" ? 404 : 400, { ok: false, error: e && SHARED_CODES.includes(e.code) ? e.message : "could not change the shared setup", code: e && SHARED_CODES.includes(e.code) ? e.code : undefined }); }      // only shared-setup.js's own refusals are passed on: a file system error's text has paths in it
     });
   }
+  if (home && dataDir) require("./setup-adopt").createSetupAdopt({ home, dataDir, accounts: () => (accountStore ? accountStore.list() : []), defaultStore: () => (sharedSetup ? sharedSetup.dir() : ""), env: process.env, log, audit: (e) => security.record(e) }).routes(api, { readJson, sendJson, loginOf, deviceScope });      // the setup store and Adopt (v2/setup-adopt.js)
   api.get("/api/v2/earlier-chats", async (req, res) => sendJson(res, 200, { ok: true, chats: earlierHistory ? await earlierHistory.list() : [] }));
   api.get(/^\/api\/v2\/earlier-chats\/([^/]+)$/, async (req, res, url, pc) => {
     let id = ""; try { id = decodeURIComponent(pc[1]); } catch { return sendJson(res, 400, { ok: false, error: "bad id", code: "bad_id" }); }

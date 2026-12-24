@@ -170,7 +170,7 @@ const ACCOUNT_STORE = require("../v2/account-store").createAccountStore({ home: 
   audit, log: LOG.scoped("accounts") });
 // Settings > Accounts > Share my setup (v2/shared-setup.js): one set of instructions, skills and MCP servers for every account; links for named items, launch flags for MCP. Writes data/shared-setup.json.
 const SHARED = require("../v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
-  dir: process.env.BYX_SHARED || OWN.shared, mcpFile: () => MCP_FILE, memoryDir: require("../v2/claude-memory").memoryDirOf(HOME), audit, log: LOG.scoped("shared-setup") });
+  dir: () => process.env.BYX_SHARED || require("../v2/setup-adopt").chosenStore(DATA) || OWN.shared, mcpFile: () => MCP_FILE, memoryDir: require("../v2/claude-memory").memoryDirOf(HOME), audit, log: LOG.scoped("shared-setup") });
 built.shared = SHARED;
 const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
 // Shutdown, in one place: Ctrl+C or a service stop exits, and on exit every terminal is let go of, then V2 (once it is built). With tmux (src/terminals/tmux.ts) the

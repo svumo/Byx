@@ -61,7 +61,7 @@ function projectRoot(cwd) {
 }
 
 function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile = () => "", memoryDir = "", memoryGit = true, tmpDir = require("os").tmpdir(), env = process.env, dataDir = "", audit = () => {}, log = () => {}, onChange = () => {} } = {}) {
-  const sharedDir = () => dir || env.BYX_SHARED || (isDesktop(env) ? PLAT.defaultDirs(env).own.shared : path.join(home || require("os").homedir(), ".byx", "shared"));
+  const sharedDir = () => (typeof dir === "function" ? dir() : dir) || env.BYX_SHARED || (isDesktop(env) ? PLAT.defaultDirs(env).own.shared : path.join(home || require("os").homedir(), ".byx", "shared"));
   let state = { ...DEFAULTS, items: { ...DEFAULTS.items } };
   // Project memory: the links Byx made, account id -> { project slug: the link's text as written }. Only these are removed when the item is turned off.
   // A file from before the text was kept has a list of slugs: read as "" here, which stands for the hub's path in the store of now (textOf).
