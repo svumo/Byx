@@ -60,6 +60,7 @@ test("the Library, Memory and MCP docs are rewritten: no stale banner, listed as
 });
 
 test("the setup docs name what the code has: the routes, the consent rule's ADR, the glossary terms, and no sentence that a login folder is never read", () => {
+  const glossary0 = read("docs/GLOSSARY.md");
   const lib = read("docs/library.md"), mcp = read("docs/mcp.md"), mem = read("docs/memory.md"), adr = read("docs/adr/0006-setup-scan-reads-login-folders.md");
   // every setup route a module registers is named in the page that describes it
   for (const [doc, src, route] of [[lib, "v2/setup-scan.js", "/api/v2/setup"], [lib, "v2/setup-adopt.js", "/api/v2/setup/adopt"], [lib, "v2/setup-adopt.js", "/api/v2/setup/item"], [mcp, "v2/setup-mcp.js", "/api/v2/setup/mcp"], [mem, "v2/setup-memory.js", "/api/v2/setup/memory"]]) {
@@ -77,8 +78,20 @@ test("the setup docs name what the code has: the routes, the consent rule's ADR,
   assert.doesNotMatch(read("v2/setup-scan.js") + read("v2/shared-setup.js"), /adr 0005/);
   assert.doesNotMatch(read("docs/codex.md"), /never reads `auth\.json` or `config\.toml`/);
   assert.match(read("docs/accounts.md"), /only after you press \*\*Scan my setup\*\*, and never a login/);
+  // the promise names the two reads that need no yes, as long as the code still makes them (review of PR 88)
+  const skillsSrc = read("v2/skills.js");
+  assert.match(skillsSrc, /"SKILL\.md"/); assert.doesNotMatch(skillsSrc, /consent/i, "the skill list asks for no yes; if it does one day, drop the exception from the docs");
+  for (const [name, t] of [["accounts.md", read("docs/accounts.md")], ["adr 0006", adr], ["CHANGELOG", read("CHANGELOG.md").split(/^## \[/m)[1] || ""]]) {
+    assert.match(t, /Library's skill list/, name + " names the skill list exception");
+    assert.match(t, /Project memory/, name + " names the Project memory exception");
+  }
+  assert.doesNotMatch(read("CHANGELOG.md"), /Nothing inside a login folder is read until/);
+  assert.doesNotMatch(adr, /read nothing inside a login folder beyond a few named things \(/);
+  // a paragraph or a term right under a table row or another entry renders as part of it
+  assert.doesNotMatch(read("docs/SETTINGS.md"), /^\|[^\n]*\|\r?\n(?!\|)\S/m, "SETTINGS.md: a blank line follows every table");
+  assert.doesNotMatch(glossary0, /\S\r?\n\*\*[^*\n]+\*\*:\r?\n/, "GLOSSARY.md: a blank line stands before every term");
   const glossary = read("docs/GLOSSARY.md");
   for (const term of ["Store", "Scan", "Setup map", "Adopt"]) assert.match(glossary, new RegExp("^\\*\\*" + term + "\\*\\*:$", "m"), "the glossary has " + term);
-  // no secret-shaped example and no em dash in the new pages
+  // no em dash in the new pages
   for (const [name, t] of [["library", lib], ["mcp", mcp], ["memory", mem], ["adr 0006", adr]]) assert.ok(!t.includes("\u2014"), name + " has no em dash");
 });

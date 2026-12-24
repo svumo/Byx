@@ -39,6 +39,7 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_SESSIONS_DIR` | A folder of earlier chat transcripts (`.jsonl`) to list read-only. Nothing in Byx writes there | `~/.byx/sessions` |
 | `BYX_WT_ROOT` | Where git worktrees made for a chat would go (the Worktree option on the new-chat screen is switched off in this release) | `~/byx-worktrees` |
 | `BYX_CHANGELOG` | A `changelog.json` for the What's new page (written by `scripts/gen-changelog.js`); without one the page uses its built-in list | none |
+
 My setup (Library) has no variable of its own. Its state is in `<data>/setup/`: `consent.json` (whether you allowed the scan), `adopt.json` (the list of adopts, and the shared folder you chose as the store), `backups/` (the originals an adopt moved out of account folders, kept for Undo), `mcp.json` ("Use only Byx's MCP servers", the project servers you allowed, the adopted servers) and `memory.json` (the memory adopts). See [library.md](library.md#my-setup).
 
 ## Credentials

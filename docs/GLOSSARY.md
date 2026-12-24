@@ -103,6 +103,7 @@ _Avoid_: selected model, default model
 **Running model**:
 The model that answered the chat last. The chat shows it, after "Auto · " when the picked model is Auto. When it differs from the picked model, the model menu ticks the picked one and marks this one "running now".
 _Avoid_: current model, active model
+
 **Store**:
 The one folder every account reads its shared instructions, skills, commands and agents from, through links (`~/.byx/shared`, `BYX_SHARED`, or a shared folder the person chose). A git repository of its own: every adopt and edit is one commit.
 _Avoid_: Shared folder (that is a folder of the person's that accounts already link into, which can become the store), library (the Library is the page), vault

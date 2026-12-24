@@ -2,7 +2,14 @@
 
 ## Decision
 
-Until now Byx read nothing inside a login folder beyond a few named things (the signed-in email, session files of a chat, and `lstat` and `readlink` of the items Share my setup links). The setup scan relaxes that, in one bounded way.
+Until now Byx read nothing inside a login folder beyond a few named things:
+
+- the signed-in email
+- session files of a chat
+- `lstat` and `readlink` of the items Share my setup links
+- the Library's skill list: the first 8 KB of each `skills/*/SKILL.md`, for the name and description (`v2/skills.js`, no yes asked)
+- Project memory, once the person turned it on in Share my setup: the list of `projects/` and the memory notes there
+ The setup scan relaxes that, in one bounded way.
 
 After the person presses **Scan my setup**, and only then, Byx may read these files in each Claude Code and Codex account folder, and in tool folders it found that are not accounts yet:
 
@@ -33,7 +40,8 @@ Copilot folders, Codex custom prompts, Codex's memory database (seen by file nam
 
 ## Consequences
 
-- "Byx never reads inside a login folder" is no longer true as a blanket sentence. The docs now say: only after you press Scan my setup, and never a login.
+- "Byx never reads inside a login folder" is no longer true as a blanket sentence. The docs now say: only after you press Scan my setup, and never a login, and they name the two older reads that need no yes (the Library's skill list and Project memory).
+- The Library's skill list still reads the top of each `SKILL.md` without the yes. Putting it behind the yes would be a change in behaviour and is not part of this decision.
 - Share my setup itself is unchanged: it still only looks at the few names it links.
 - While "Use only Byx's MCP servers" is on, starting a Codex chat reads the server names from that account's `config.toml`, and only while the yes stands. Without it a Codex chat keeps the servers it had before the setting.
 - The spec called this ADR 0005. That number was taken by the Workflows ADR in the meantime, so it is 0006.
