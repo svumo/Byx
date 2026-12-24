@@ -262,9 +262,10 @@ const NAMED_REF = /^[A-Za-z][\w-]{0,60}[:=]\s*(Bearer\s+)?\$\{[A-Za-z_][A-Za-z0-
  * -> { count, line: [word | dots], helper: [word | dots] }. Never a value: a word that is asked about is dots here too.
  */
 function unclearWords(def) {
-  const judge = (list) => list.slice(0, 200).map((w, i) => (harmlessWord(w, i ? list[i - 1] : "") || NAMED_REF.test(String(w)) ? String(w).slice(0, 300) : DOTS));
+  // every word is judged, however long the line is; only what is handed back is cut short
+  const judge = (list) => list.map((w, i) => (harmlessWord(w, i ? list[i - 1] : "") || NAMED_REF.test(String(w)) ? String(w).slice(0, 300) : DOTS));
   const line = judge(argvOf(def)), helper = judge(def && typeof def.headersHelper === "string" ? words(def.headersHelper) : []);
-  return { count: line.concat(helper).filter((w) => w === DOTS).length, line, helper };
+  return { count: line.concat(helper).filter((w) => w === DOTS).length, line: line.slice(0, 200), helper: helper.slice(0, 200) };
 }
 /** The words of a definition's command line: the command (one typed as a whole line is split) and its arguments. */
 const argvOf = (def) => [...words(def && typeof def.command === "string" ? def.command : ""), ...(def && Array.isArray(def.args) ? def.args.filter((a) => typeof a === "string") : [])];
@@ -322,9 +323,10 @@ function adoptable(def) {
   const place = secretPlace(d);
   if (place) return { code: place === "secret-in-helper" ? "secret-in-args" : place, problem: PLACE_WHY[place] };
   // default-deny for the command line: a word that is not clearly harmless may be a plain password, and nothing there can be turned into a reference
-  if (!d.url && argvUnclear(d)) return { code: "secret-in-args", problem: "its command line has a value Byx cannot tell from a password, and nothing there can be turned into a reference. Add this one by hand." };
+  const web = typeof d.url === "string" && !!d.url;      // as toClaude reads it: an address is what gets copied, or else the command line is
+  if (!web && argvUnclear(d)) return { code: "secret-in-args", problem: "its command line has a value Byx cannot tell from a password, and nothing there can be turned into a reference. Add this one by hand." };
   // the headers helper is a command line too, so it goes through the same rule (it is copied for an address only: toClaude)
-  if (d.url && typeof d.headersHelper === "string" && argvShown(words(d.headersHelper)).includes(DOTS)) return { code: "secret-in-args", problem: "its headers helper command has a value Byx cannot tell from a password, and nothing there can be turned into a reference. Add this one by hand." };
+  if (web && typeof d.headersHelper === "string" && argvShown(words(d.headersHelper)).includes(DOTS)) return { code: "secret-in-args", problem: "its headers helper command has a value Byx cannot tell from a password, and nothing there can be turned into a reference. Add this one by hand." };
   for (const k of ["env", "headers"]) {
     if (!d[k] || typeof d[k] !== "object" || Array.isArray(d[k])) continue;
     for (const [name, val] of Object.entries(d[k])) {

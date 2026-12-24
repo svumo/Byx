@@ -42,6 +42,7 @@ const ADOPT_CAP = { files: 5000, bytes: 200 * 1024 * 1024 }, TOO_BIG = "it is to
 const GIT_LONG = 180000;      // adding and committing a big item takes longer than git's other jobs here
 const CAP = { files: 200, bytes: 2 << 20, text: 64 * 1024, list: 500, edit: 200 * 1024, body: 450 * 1024, ops: 500, entries: 500 };
 const UNMERGED = /^(DD|AU|UD|UA|DU|AA|UU)$/;
+const WRITES_INDEX = new Set(["add", "commit", "reset"]), LOCK_LEFT = new Map();      // LOCK_LEFT: store folder -> a stopped git's lock still to look at, once no git of Byx's is at work there
 const GIT_BUSY = new Map();    // store folder (as pathKey spells it) -> how many git processes of Byx's are at work in it now
 const CHAINS = new Map();      // journal file (as pathKey spells it) -> the tail of its write queue: one change at a time, whoever asks
 
@@ -120,15 +121,16 @@ function* contentHashG(p, cap = CAP) {
 }
 const contentHash = (p, cap) => drain(contentHashG(p, cap));
 /** How many files a folder holds, by name only (nothing is opened): for the store's list, where a big item is not hashed. Past adopt's own limit the count stops, with over: true. */
-function countFiles(p) {
+function* countFilesG(p) {
   let files = 0, dirs = 0, over = false;
-  const walk = (d, depth) => {
+  const walk = function* (d, depth) {
     if (over) return;
     if (depth > 12 || ++dirs > ADOPT_CAP.files) { over = true; return; }
     let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
-    for (const e of es) { if (over) return; if (e.isDirectory() && !e.isSymbolicLink()) walk(path.join(d, e.name), depth + 1); else if (++files > ADOPT_CAP.files) { files = ADOPT_CAP.files; over = true; } }
+    yield;
+    for (const e of es) { if (over) return; if (e.isDirectory() && !e.isSymbolicLink()) yield* walk(path.join(d, e.name), depth + 1); else if (++files > ADOPT_CAP.files) { files = ADOPT_CAP.files; over = true; } }
   };
-  walk(p, 0);
+  yield* walk(p, 0);
   return { files, over };
 }
 /** Remove a file or a whole folder, entry by entry. A link is removed as the link it is and never followed. Whatever stops the walk, the one call at the end finishes the job or says why. */
@@ -140,7 +142,8 @@ function* rmTreeG(p) {
       for (const e of fs.readdirSync(d, { withFileTypes: true })) {
         yield;
         const full = path.join(d, e.name);
-        if (e.isDirectory() && !e.isSymbolicLink()) yield* walk(full, depth + 1); else fs.rmSync(full, { recursive: true, force: true });
+        const st1 = lst(full);      // looked at again now, after the pause: a folder swapped for a link meanwhile is removed as a link, never walked into
+        if (st1 && st1.isDirectory()) yield* walk(full, depth + 1); else fs.rmSync(full, { recursive: true, force: true });
       }
       fs.rmdirSync(d);
     };
@@ -157,7 +160,7 @@ function* copyFileG(from, to) {
   try {
     const fst = fs.fstatSync(src);
     if (!fst.isFile()) throw Object.assign(new Error("not a plain file"), { code: "EODD" });
-    dst = fs.openSync(to, "wx", fst.mode & 0o777);
+    dst = fs.openSync(to, "wx", fst.mode & 0o777);      // made with the original's mode (what may run still may), as far as this computer's umask lets a new file have it
     const buf = Buffer.allocUnsafe(PIECE); let bytes = 0;
     for (;;) {
       const n = fs.readSync(src, buf, 0, buf.length, null); if (!n) break;
@@ -165,7 +168,6 @@ function* copyFileG(from, to) {
       for (let off = 0; off < n;) off += fs.writeSync(dst, buf, off, n - off);
       yield;
     }
-    try { fs.fchmodSync(dst, fst.mode & 0o777); } catch { /* the mode is as the system made it */ }
   } finally { for (const fd of [src, dst]) if (fd >= 0) { try { fs.closeSync(fd); } catch { /* closed */ } } }
 }
 
@@ -231,18 +233,23 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   const noConfig = path.join(setupDir, "git-empty.cfg");
   const gitEnv = () => { if (!lst(noConfig)) { fs.mkdirSync(setupDir, { recursive: true }); fs.writeFileSync(noConfig, ""); } return gitEnvOf(); };
   const gitEnvOf = () => ({ ...scrubEnv(env), GIT_CONFIG_GLOBAL: noConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined });
-  const exec = (args, cwd, buffer, ms = 15000) => new Promise((resolve) => {
+  // lockOf: the store whose index this call writes (add, commit, reset), and only when no index.lock was there as the call began: then a lock found after a
+  // time-out is this call's own. A call that only reads never takes the lock, so whatever lock is there after it is someone else's.
+  const exec = (args, cwd, buffer, ms = 15000, lockOf = "") => new Promise((resolve) => {
     const key = PLAT.pathKey(path.resolve(cwd)), began = Date.now(); GIT_BUSY.set(key, (GIT_BUSY.get(key) || 0) + 1);
+    const mine = !!lockOf && !lst(path.join(lockOf, ".git", "index.lock"));
     execFile("git", args, { cwd, timeout: ms, windowsHide: true, maxBuffer: 16 << 20, env: Object.fromEntries(Object.entries(gitEnv()).filter(([, v]) => v !== undefined)), encoding: buffer ? "buffer" : "utf8" }, (err, stdout, stderr) => {
       const left = (GIT_BUSY.get(key) || 1) - 1; if (left > 0) GIT_BUSY.set(key, left); else GIT_BUSY.delete(key);
       const timedOut = !!err && err.killed === true;      // stopped at its time limit (the callback comes once the process is gone)
-      if (timedOut) dropStaleLock(cwd, began);
+      if (timedOut && mine) LOCK_LEFT.set(key, { s: lockOf, began });
+      const due = LOCK_LEFT.get(key); if (due && !left) { LOCK_LEFT.delete(key); dropStaleLock(due.s, due.began); }      // also when another git of Byx's was still at work as the call was stopped: once the last one is done
       resolve({ ok: !err, out: stdout, text: String(stdout || "") + String(stderr || ""), err, timedOut });
     });
   });
   /** After a git of Byx's was stopped at its time limit: the index.lock it left would refuse every later change to the store. It is removed only when it is plainly
-   *  that git's own: a plain file in the store's own .git folder (a real folder, never a link and never a "gitdir:" file that names another place), made since that
-   *  call began, and no other git of Byx's is at work in this store. A lock someone else's git holds is older or is still held, and is left alone. -> removed or not */
+   *  that git's own: the stopped call was one that writes the index (add, commit, reset) and no lock was there as it began; the lock is a plain file in the store's
+   *  own .git folder (a real folder, never a link and never a "gitdir:" file that names another place), made since that call began; and no other git of Byx's is at
+   *  work in this store. A lock that was there before, or one left after a call that only reads, is someone else's and is left alone. -> removed or not */
   function dropStaleLock(s, began) {
     if (GIT_BUSY.get(PLAT.pathKey(path.resolve(s)))) return false;
     const gd = path.join(s, ".git"), gst = lst(gd); if (!gst || !gst.isDirectory()) return false;
@@ -254,8 +261,8 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   const hasGit = (s) => !!lst(path.join(s, ".git"));
   // A test's stand-in for a git stopped at its time limit (faults.gitTimeout names the git command, "add" or "commit"): what such a git leaves (its index.lock,
   // unless one is there already), and the answer of a stopped call. The clean-up after it is the real one.
-  const stoppedGit = (s) => { const began = Date.now(); try { fs.writeFileSync(path.join(s, ".git", "index.lock"), "", { flag: "wx" }); } catch { /* one is there already: not this git's */ } dropStaleLock(s, began); return Promise.resolve({ ok: false, out: "", text: "stopped at its time limit", err: Object.assign(new Error("timed out"), { killed: true }), timedOut: true }); };
-  const runGit = (s, args, buffer = false, ms = 15000) => (hasGit(s) && faults.gitTimeout && args[0] === faults.gitTimeout ? stoppedGit(s) : hasGit(s) ? exec(["--git-dir=" + path.join(s, ".git"), "--work-tree=" + s, "-c", "user.name=byx-setup", "-c", "user.email=byx-setup@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...args], s, buffer, ms) : Promise.resolve({ ok: false, out: "", text: "no repo", err: new Error("no repo") }));
+  const stoppedGit = (s) => { const began = Date.now(), mine = !lst(path.join(s, ".git", "index.lock")); try { fs.writeFileSync(path.join(s, ".git", "index.lock"), "", { flag: "wx" }); } catch { /* one is there already: not this git's */ } if (mine) dropStaleLock(s, began); return Promise.resolve({ ok: false, out: "", text: "stopped at its time limit", err: Object.assign(new Error("timed out"), { killed: true }), timedOut: true }); };
+  const runGit = (s, args, buffer = false, ms = 15000) => (hasGit(s) && faults.gitTimeout && args[0] === faults.gitTimeout ? stoppedGit(s) : hasGit(s) ? exec(["--git-dir=" + path.join(s, ".git"), "--work-tree=" + s, "-c", "user.name=byx-setup", "-c", "user.email=byx-setup@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...args], s, buffer, faults.gitMs || ms, WRITES_INDEX.has(args[0]) ? s : "") : Promise.resolve({ ok: false, out: "", text: "no repo", err: new Error("no repo") }));
   const headOf = async (s) => (git && hasGit(s) ? one((await runGit(s, ["rev-parse", "--short", "HEAD"])).out, 40) : "");
   const specOf = (rels) => { const u = [...new Set(rels)]; return u.length <= 40 ? u : [...new Set(u.map((r) => r.split("/")[0]))]; };      // many paths: their top names (a Windows command line is short)
   /** Stage exactly these store paths and commit them. -> { ok, sha, nothing }
@@ -356,6 +363,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
       if (depth > 12 || ++n > 2 * ADOPT_CAP.files) throw Object.assign(new Error("too deep or too many"), { code: "EBIG" });
       fs.mkdirSync(b, { mode: (fs.lstatSync(a).mode & 0o777) | 0o700 });      // refuses when something is there
       for (const e of fs.readdirSync(a, { withFileTypes: true })) {
+        yield;
         const x = path.join(a, e.name), y = path.join(b, e.name);
         if (e.isSymbolicLink()) { let dir = false; try { dir = fs.statSync(x).isDirectory(); } catch { /* a link to nothing: kept as it is */ } fs.symlinkSync(fs.readlinkSync(x), y, dir ? PLAT.dirLinkType : "file"); }
         else if (e.isDirectory()) yield* walk(x, y, depth + 1);
@@ -406,7 +414,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     }
     return out;
   }
-  function storeItems(s) {
+  function* storeItemsG(s) {
     const found = [], ls = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => SAFE.test(e.name) && !/^\.git$/i.test(e.name)).slice(0, CAP.list); } catch { return []; } };
     for (const e of ls(path.join(s, "skills"))) if (e.isDirectory()) found.push("skill:" + e.name);
     for (const e of ls(s)) if (e.isFile() && /^instructions(-[\w.~@-]{1,100})?\.md$/.test(e.name)) found.push("instructions:" + e.name.replace(/\.md$/, ""));
@@ -419,10 +427,10 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     const out = [];
     for (const it of its) {
       if (side.has(it.rel) && its.some((b) => b.id === side.get(it.rel))) continue;      // listed under its item, below
-      let h = { hash: "", files: 0 }; try { h = contentHash(inStore(s, it.rel)); } catch { /* gone meanwhile */ }
+      let h = { hash: "", files: 0 }; try { h = yield* contentHashG(inStore(s, it.rel)); } catch { /* gone meanwhile */ }
       const links = it.base ? linksOf(s, it, list) : [];
       // a big item is not hashed here, and the hash stops counting where it stops: its files are counted by name instead, so the list says how many there are
-      const n = h.big && it.def.dir ? countFiles(inStore(s, it.rel)) : null;
+      const n = h.big && it.def.dir ? yield* countFilesG(inStore(s, it.rel)) : null;
       out.push({ id: it.id, kind: it.kind, name: it.name, files: n ? n.files : h.files, ...(h.big ? { big: true } : {}), ...(n && n.over ? { over: true } : {}), hash: h.hash, variants: variantRels(s, it).filter((r) => r !== it.rel).map((r) => nameOfRel(it, r)), links: [...new Set(links.map((l) => l.account))], using: links.map((l) => ({ account: l.account, variant: nameOfRel(it, l.rel), folder: l.folder })) });
     }
     return out.slice(0, 2000);
@@ -473,9 +481,9 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
 
   async function view() {
     const s = store(), st = lst(s), rec = started()[0];
-    return { store: { dir: s, exists: !!st && st.isDirectory(), git: hasGit(s), head: await headOf(s), fixedByEnv: fixedByEnv(), chosen: !val(storeDir) && !fixedByEnv() && !!chosen() }, items: storeItems(s), history: history(), candidates: candidates(), recovery: rec ? { op: rec.op, what: rec.what || "" } : null };
+    return { store: { dir: s, exists: !!st && st.isDirectory(), git: hasGit(s), head: await headOf(s), fixedByEnv: fixedByEnv(), chosen: !val(storeDir) && !fixedByEnv() && !!chosen() }, items: await paced(storeItemsG(s)), history: history(), candidates: candidates(), recovery: rec ? { op: rec.op, what: rec.what || "" } : null };
   }
-  const counts = () => { const c = { skill: 0, instructions: 0, command: 0, agent: 0 }; for (const i of storeItems(store())) c[i.kind]++; return c; };
+  const counts = () => { const c = { skill: 0, instructions: 0, command: 0, agent: 0 }; for (const i of drain(storeItemsG(store()))) c[i.kind]++; return c; };
 
   // ---- reading one file of a store item (the editor)
   const isText = (p, size) => { if (size > CAP.edit) return false; try { const fd = fs.openSync(p, "r"); try { const b = Buffer.alloc(Math.min(size, 1024)); fs.readSync(fd, b, 0, b.length, 0); return !b.includes(0); } finally { fs.closeSync(fd); } } catch { return false; } };
@@ -826,4 +834,4 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   return { view, read, adopt, pick, save, undo, useStore, recover, storeDir: store, routes };
 }
 
-module.exports = { createSetupAdopt, chosenStore, contentHash, shaFile, parseItem, SAFE, ADOPT_CAP };
+module.exports = { createSetupAdopt, chosenStore, contentHash, shaFile, parseItem, SAFE, ADOPT_CAP, removeInSteps: rmTreeG };

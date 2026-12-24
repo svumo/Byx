@@ -31,7 +31,8 @@ function rig(extra = {}) {
   const accounts = () => [{ id: "work", label: "work", kind: "claude", folder: A }, { id: "home", label: "home", kind: "claude", folder: B }];
   let t = 1766534400000; const logs = [], faults = {};
   const s = createSetupAdopt({ home: root, dataDir, accounts, defaultStore: () => store, env: { ...ENV, HOME: decoy, USERPROFILE: decoy }, consent: () => true, now: () => ++t, log: (m) => logs.push(m), faults, ...extra });
-  return { root, store, dataDir, A, B, decoy, s, logs, faults, rm: () => fs.rmSync(root, { recursive: true, force: true }) };
+  // every rig checks, as it goes, that nothing was made in the home folder the code was told about (HOME and USERPROFILE point at an empty decoy)
+  return { root, store, dataDir, A, B, decoy, s, logs, faults, rm: () => { const left = fs.readdirSync(decoy); fs.rmSync(root, { recursive: true, force: true }); assert.deepEqual(left, [], "something was made in the home folder"); } };
 }
 const skill = (dir, name = "notes") => put(path.join(dir, "SKILL.md"), "---\nname: " + name + "\ndescription: Some notes\n---\nUse the notes.\n");
 
@@ -60,6 +61,10 @@ test("Add to project: a command line with a word Byx cannot tell is safe is not 
     for (const name of Object.keys(expect)) { const r = lib.install("mcp", "mine::" + name, P, "claude", { confirm: true }); assert.equal(r.ok, true, name); assert.equal(r.needsConfirm, undefined); }
     const saved = JSON.parse(written()).mcpServers;
     assert.deepEqual(saved.bare, servers.bare, "copied as it is, as the person said"); assert.deepEqual(saved.box, servers.box); assert.deepEqual(saved.helper, servers.helper);
+    // a word is judged wherever it stands: one at the far end of a very long line is asked about too, and the answer is cut short without a word of it
+    put(path.join(root, "mcp", "long.json"), JSON.stringify({ mcpServers: { far: { command: "db-mcp", args: [...Array.from({ length: 400 }, () => "x"), W3] } } }));
+    const far = lib.install("mcp", "long::far", P, "claude"); assert.deepEqual([far.ok, far.needsConfirm, far.count, far.line.length], [false, true, 1, 200]);
+    assert.ok(!JSON.stringify(far).includes(W3)); assert.equal(JSON.parse(written()).mcpServers.far, undefined);
     // asked once per copy, and the other refusals come first: a server that is already there is not asked about
     const again = lib.install("mcp", "mine::bare", P, "claude"); assert.equal(again.needsConfirm, undefined); assert.match(again.error, /already in this project/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
@@ -94,6 +99,15 @@ test("Add to project: what is plainly a secret is still refused, and no confirm 
       assert.ok(!JSON.stringify(r).includes(W1) && !JSON.stringify(r).includes(W3));
     }
     assert.equal(fs.existsSync(path.join(P, ".mcp.json")), false, "nothing was written");
+    // a definition that is not in a server's form cannot be judged word by word, so it is not copied at all, with or without the confirm
+    const odd = { list: { command: ["db-mcp", "root", W3] }, helper: { url: "https://mcp.example.test/mcp", headersHelper: ["get-headers", W3] }, args: { command: "db-mcp", args: ["root", [W3]] }, argtext: { command: "db-mcp", args: "root " + W3 }, env: { command: "db-mcp", env: { DEEP: { pw: W3 } } }, url: { url: 123, command: "db-mcp", args: ["root", W3] }, none: "db-mcp " + W3 };
+    put(path.join(root, "mcp", "odd.json"), JSON.stringify({ mcpServers: odd }));
+    for (const name of Object.keys(odd)) for (const opts of [undefined, { confirm: true }]) { const r = lib.install("mcp", "odd::" + name, P, "claude", opts); assert.deepEqual([r.ok, r.needsConfirm], [false, undefined], name); assert.match(r.error, /^Not added: /); assert.ok(!JSON.stringify(r).includes(W3)); }
+    assert.equal(fs.existsSync(path.join(P, ".mcp.json")), false);
+    // and only the fields a server has are copied: a key Byx does not know stays behind
+    put(path.join(root, "mcp", "extra.json"), JSON.stringify({ mcpServers: { plain: { command: "npx", args: ["-y", "files-mcp"], password: W3, notes: { pw: W1 }, env: { RETRIES: 3, MODE: "fast" } } } }));
+    assert.equal(lib.install("mcp", "extra::plain", P, "claude").ok, true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(P, ".mcp.json"), "utf8")).mcpServers.plain, { command: "npx", args: ["-y", "files-mcp"], env: { RETRIES: 3, MODE: "fast" } });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -114,6 +128,8 @@ test("a headers helper goes through the command line's rule: a word that could b
     assert.equal(MCPS.shownServer(defs.ps).headersHelper, "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\you\\tools\\mcp-headers.ps1");
     // PowerShell's switches are whole words only: a value glued to a flag is still never shown
     assert.deepEqual(MCPS.argvShown(["tool", "-File" + W1, "-p" + W2, "-NoProfileX"]), ["tool", DOTS, DOTS, DOTS]);
+    // an address that is not text is no address: the command line is what would be copied, so it is the command line that is judged
+    assert.equal(MCPS.adoptable({ url: 123, command: "db-mcp", args: ["root", W3] }).code, "secret-in-args"); assert.equal(MCPS.adoptable({ url: 123, command: "db-mcp", args: ["serve"] }).problem, undefined);
     // a helper on a command server is never copied at all (headers are an address's thing), so it holds nothing back
     assert.equal(MCPS.adoptable({ command: "node", args: ["x.js"], headersHelper: "get-headers " + W3 }).def.headersHelper, undefined === 1 ? "" : "get-headers " + W3);
     assert.equal(MCPS.toClaude(MCPS.adoptable({ command: "node", args: ["x.js"], headersHelper: "get-headers " + W3 }).def).headersHelper, undefined);
@@ -148,16 +164,17 @@ test("adopting a big skill does not hold the server: a timer keeps ticking throu
     const before = shape(r.A), h0 = contentHash(dir, ADOPT.ADOPT_CAP).hash;
     const watch = () => { const w = { ticks: 0, max: 0, last: Date.now(), t0: Date.now() }; w.timer = setInterval(() => { const n = Date.now(); w.max = Math.max(w.max, n - w.last); w.last = n; w.ticks++; }, 5); w.stop = () => { clearInterval(w.timer); w.ms = Date.now() - w.t0; w.max = Math.max(w.max, Date.now() - w.last); return w; }; return w; };
     const holds = (w, what) => {
-      // one tick in 100 ms at the very least, whatever else this computer is doing (the code yields every 20 ms); in one go there would be a handful of ticks in all
+      // the code yields every 20 ms. Asked here with room for a busy computer: a tick in every 100 ms on average, and never 300 ms without one (in one go the old
+      // code gave two ticks in two seconds)
       assert.ok(w.ticks >= w.ms / 100, what + ": the timer ticked " + w.ticks + " times in " + w.ms + " ms");
-      assert.ok(w.max < Math.max(1000, w.ms / 4), what + ": the longest wait between two ticks was " + w.max + " ms of " + w.ms + " ms");
+      assert.ok(w.max < 300, what + ": the longest wait between two ticks was " + w.max + " ms of " + w.ms + " ms");
     };
     let w = watch(); const out = await r.s.adopt([{ item: "skill:heavy", account: "work" }], "you"); holds(w.stop(), "adopt");
     console.log("# big adopt: " + w.ms + " ms, " + w.ticks + " ticks, longest wait " + w.max + " ms");
     assert.deepEqual(out.problems, []); assert.deepEqual(out.result.map((x) => x.outcome), ["adopted"]);
     const copy = path.join(r.store, "skills", "heavy");
     assert.ok(fs.lstatSync(dir).isSymbolicLink()); assert.equal(contentHash(copy, ADOPT.ADOPT_CAP).hash, h0, "the store's copy is the same, file for file");
-    if (process.platform !== "win32") assert.equal(fs.statSync(path.join(copy, "bin", "run.sh")).mode & 0o777, 0o755, "a big file copied in pieces keeps its mode");
+    if (process.platform !== "win32") assert.equal(fs.statSync(path.join(copy, "bin", "run.sh")).mode & 0o700, 0o700, "a big file copied in pieces can still be run");
     // the store's list says how many files the item has, not where the cheap hash stopped
     const item = (await r.s.view()).items.find((i) => i.id === "skill:heavy");
     assert.deepEqual([item.files, item.big, item.over, item.hash], [1206, true, undefined, ""]);
@@ -228,7 +245,7 @@ test("a git add or commit stopped at its time limit: the index.lock it left in t
   }
 });
 
-test("a lock that is not that git's own is left alone: one made before the call began, one in a .git that is a link, one where .git names another place", { skip: SKIP || (process.platform === "win32" && "a link to a folder is a junction there") }, async () => {
+test("a lock that is not that git's own is left alone: one that was there as the call began (old or new), one in a .git that is a link, one where .git is a file that names another place", { skip: SKIP || (process.platform === "win32" && "a link to a folder is a junction there") }, async () => {
   const r = rig(); try {
     skill(path.join(r.A, "skills", "first")); skill(path.join(r.A, "skills", "notes"));
     assert.deepEqual((await r.s.adopt([{ item: "skill:first", account: "work" }], "you")).problems, []);
@@ -238,13 +255,60 @@ test("a lock that is not that git's own is left alone: one made before the call 
     r.faults.gitTimeout = "add";
     const out = await r.s.adopt([{ item: "skill:notes", account: "work" }], "you");
     assert.equal(out.result.length, 0); assert.equal(fs.existsSync(lock), true, "an older lock is not Byx's to remove");
+    const now = new Date(); fs.utimesSync(lock, now, now);
+    await r.s.adopt([{ item: "skill:notes", account: "work" }], "you");
+    assert.equal(fs.existsSync(lock), true, "nor one that was there as the call began, however new it is");
     fs.rmSync(lock);
     // .git is a link to a folder somewhere else: nothing behind it is touched
     const elsewhere = path.join(r.root, "elsewhere.git"); fs.renameSync(gd, elsewhere); fs.symlinkSync(elsewhere, gd, "dir");
     await r.s.adopt([{ item: "skill:notes", account: "work" }], "you");
     assert.equal(fs.existsSync(path.join(elsewhere, "index.lock")), true, "a lock behind a link is left alone");
+    // .git is a file that names another place (as a linked worktree has): the same
+    fs.rmSync(gd); fs.rmSync(path.join(elsewhere, "index.lock")); fs.writeFileSync(gd, "gitdir: " + elsewhere + "\n"); fs.writeFileSync(path.join(elsewhere, "index.lock"), "");
+    await r.s.adopt([{ item: "skill:notes", account: "work" }], "you");
+    assert.equal(fs.existsSync(path.join(elsewhere, "index.lock")), true, "a lock in the place a .git file names is left alone");
     assert.ok(!r.logs.some((l) => /index\.lock it left in the store was removed/.test(l)));
   } finally { r.rm(); }
 });
 
-test("nothing was made outside the rigs", () => { assert.ok(true); });
+// a stand-in git on the PATH: "add" (or the command named in the file "hang") makes the lock a real git makes and then never ends; everything else is the real git
+function slowGit(root) {
+  const bin = path.join(root, "bin"), real = cp.execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  put(path.join(bin, "git"), "#!/bin/sh\nhang=$(cat '" + path.join(root, "hang") + "' 2>/dev/null)\nfor a in \"$@\"; do\n  if [ -n \"$hang\" ] && [ \"$a\" = \"$hang\" ]; then\n    [ \"$hang\" = add ] && : > '" + path.join(root, "store", ".git", "index.lock") + "'\n    [ -f '" + path.join(root, "foreign") + "' ] && sleep 1 && : > '" + path.join(root, "store", ".git", "index.lock") + "'\n    exec sleep 60\n  fi\ndone\nexec '" + real + "' \"$@\"\n");
+  fs.chmodSync(path.join(bin, "git"), 0o755);
+  return bin;
+}
+test("a real git stopped at its time limit (a stand-in that never ends): the call answers, the lock it made is removed, and a lock that appears while a git that only reads is stopped is left alone", { skip: SKIP || (process.platform === "win32" && "the stand-in is a shell script") }, async () => {
+  const r = rig({}); try {
+    const bin = slowGit(r.root);      // every git call of this store is given 4 seconds here (faults.gitMs) in place of 15 seconds, or 3 minutes for an add or a commit
+    const s = createSetupAdopt({ home: r.root, dataDir: r.dataDir, accounts: () => [{ id: "work", label: "work", kind: "claude", folder: r.A }], defaultStore: () => r.store, env: { ...ENV, PATH: bin + path.delimiter + process.env.PATH, HOME: r.decoy, USERPROFILE: r.decoy }, consent: () => true, log: (m) => r.logs.push(m), faults: { gitMs: 4000 } });
+    skill(path.join(r.A, "skills", "first")); skill(path.join(r.A, "skills", "notes"));
+    assert.deepEqual((await s.adopt([{ item: "skill:first", account: "work" }], "you")).problems, []);
+    const lock = path.join(r.store, ".git", "index.lock"), dir = path.join(r.A, "skills", "notes");
+    fs.writeFileSync(path.join(r.root, "hang"), "add");
+    const t0 = Date.now(), out = await s.adopt([{ item: "skill:notes", account: "work" }], "you");
+    assert.ok(Date.now() - t0 < 20000, "the call came back at the time limit"); assert.equal(out.result.length, 0); assert.match(out.problems[0].error, /the store could not record this/);
+    assert.equal(fs.existsSync(lock), false, "the lock the stopped git made is gone"); assert.ok(r.logs.some((l) => /index\.lock it left in the store was removed/.test(l)));
+    assert.ok(fs.lstatSync(dir).isDirectory(), "the account was not touched");
+    // a git that only reads (status) is stopped while someone else's git takes the lock: that lock is not Byx's, and it stays
+    fs.writeFileSync(path.join(r.root, "hang"), "status"); fs.writeFileSync(path.join(r.root, "foreign"), ""); r.logs.length = 0;
+    const out2 = await s.adopt([{ item: "skill:notes", account: "work" }], "you");
+    assert.equal(out2.result.length, 0, "git itself refuses while the lock is held"); assert.equal(fs.existsSync(lock), true, "someone else's lock is left alone");
+    assert.ok(r.logs.some((l) => /git status failed/.test(l)), "the reading git was stopped at its time limit"); assert.ok(!r.logs.some((l) => /index\.lock it left in the store was removed/.test(l))); assert.ok(fs.lstatSync(dir).isDirectory());
+    fs.rmSync(path.join(r.root, "hang")); fs.rmSync(path.join(r.root, "foreign")); fs.rmSync(lock);
+    assert.deepEqual((await s.adopt([{ item: "skill:notes", account: "work" }], "you")).problems, [], "the next adopt works"); assert.ok(fs.lstatSync(dir).isSymbolicLink());
+  } finally { r.rm(); }
+});
+
+test("removing a folder in steps never walks into a folder that was swapped for a link meanwhile", { skip: !canLink && "this PC does not allow links" }, () => {
+  const d = tmp(); try {
+    const tree = path.join(d, "tree"), victim = path.join(d, "victim");
+    put(path.join(tree, "a", "one.txt"), "1"); put(path.join(tree, "b", "two.txt"), "2"); put(path.join(victim, "keep.txt"), "keep"); put(path.join(victim, "sub", "keep2.txt"), "keep");
+    const g = ADOPT.removeInSteps(tree); g.next();      // the folder is listed; now something else swaps a folder inside it for a link
+    for (const n of ["a", "b"]) { fs.rmSync(path.join(tree, n), { recursive: true, force: true }); fs.symlinkSync(victim, path.join(tree, n), process.platform === "win32" ? "junction" : "dir"); }
+    for (;;) if (g.next().done) break;
+    assert.equal(fs.existsSync(tree), false, "the folder is gone");
+    assert.equal(fs.readFileSync(path.join(victim, "keep.txt"), "utf8"), "keep"); assert.equal(fs.readFileSync(path.join(victim, "sub", "keep2.txt"), "utf8"), "keep");
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+

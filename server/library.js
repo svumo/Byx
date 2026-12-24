@@ -11,7 +11,8 @@ const TARGETS = {
   byx: { skills: ".byx/skills", commands: ".byx/prompts", agents: ".byx/agents", mcp: ".byx/mcp.json" },
   claude: { skills: ".claude/skills", commands: ".claude/commands", agents: ".claude/agents", mcp: ".mcp.json" },
 };
-const { redactServer, portable: portableServer, safeHint, shownServer, unclearWords } = require("./mcp");      // what is shown of a server (one rule, the map's), and what becomes a ${VAR} reference when one is copied (mcp.js)
+const { redactServer, portable: portableServer, safeHint, shownServer, unclearWords } = require("./mcp");
+const FIELDS = ["type", "command", "args", "env", "url", "headers", "headersHelper"];      // the fields an MCP server has: the only ones "Add to project" copies      // what is shown of a server (one rule, the map's), and what becomes a ${VAR} reference when one is copied (mcp.js)
 
 // The front matter of a skill, prompt or agent file (src/lib/frontmatter.ts). This caller's reading: an indented line is added to the key above it, and a quote at either end comes off.
 const frontmatter = (text) => parseFrontmatter(text, { continuation: "append", quotes: "ends-raw" });
@@ -145,7 +146,12 @@ function createLibrary(root) {
       const sp = splitMcp(id); if (!sp || !SAFE.test(sp[0])) return { ok: false, error: "bad name" };
       const j = readJson(path.join(R, "mcp", sp[0] + ".json")); const def = j && j.mcpServers && j.mcpServers[sp[1]];
       if (!def) return { ok: false, error: "not found" };
-      const pj = portableServer(def); if (pj.problem) return { ok: false, error: "Not added: " + pj.problem };
+      // Only a definition in the form a server has is copied, and only the fields a server has: a command line that is not text cannot be judged word by word,
+      // and a key Byx does not know could hold anything.
+      const isMap = (m) => !!m && typeof m === "object" && !Array.isArray(m), plain = (v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+      const odd = !isMap(def) || FIELDS.some((k) => def[k] !== undefined && (k === "args" ? !Array.isArray(def[k]) || def[k].some((a) => typeof a !== "string") : k === "env" || k === "headers" ? !isMap(def[k]) || !Object.values(def[k]).every(plain) : typeof def[k] !== "string"));
+      if (odd) return { ok: false, error: "Not added: its settings are not in a form Byx can read. Add this one by hand." };
+      const pj = portableServer(Object.fromEntries(FIELDS.filter((k) => def[k] !== undefined).map((k) => [k, def[k]]))); if (pj.problem) return { ok: false, error: "Not added: " + pj.problem };
       const name = sp[1].replace(/[^A-Za-z0-9_-]/g, "_");
       const dest = path.join(P, T.mcp); if (!inside(P, dest)) return { ok: false, error: "bad destination" };
       let cfg = {}; if (fs.existsSync(dest)) { cfg = readJson(dest); if (!cfg || typeof cfg !== "object") return { ok: false, error: rel(dest) + " is not valid JSON; fix it first" }; }
