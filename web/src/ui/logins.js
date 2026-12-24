@@ -181,8 +181,10 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     const split = splitAccounts(data.accounts, data.tools), kinds = new Set(data.accounts.map((a) => a.kind));
     const notAdded = TOOLS.filter((t) => t.kind !== "claude" && !kinds.has(t.kind) && !split.missing.includes(t.kind));
     if (split.rows.length || notAdded.length || split.missing.length) el.append(card([...split.rows.map(row), ...split.missing.map(missingRow), ...notAdded.map(toolRow)], { list: true }));
+    const find = button(checking ? "Checking..." : CHROME_BUTTON, { onClick: findChrome, disabled: checking });
+    if (checking) find.setAttribute("aria-busy", "true");      // a spinner (settings.css): a cold start of claude can take over 10 s
     if (canFindChrome(data.accounts, data.tools)) el.append(h("div", { class: "lg-chrome" },
-      button(checking ? "Checking..." : CHROME_BUTTON, { onClick: findChrome, disabled: checking }),
+      find,
       h("small", null, CHROME_HINT),
       chromeBad ? h("div", { class: "prov-note prov-note--bad", role: "status" }, CHROME_FAILED) : null));
     const found = Array.isArray(data.found) ? data.found : [];

@@ -306,6 +306,8 @@ test("a browser check that ends while a name is being typed leaves the box alone
   view.update(); await wait();
   const btn = (text) => view.el.querySelectorAll("button").find((b) => b.textContent === text);
   btn("Find Chrome browsers").click(); await wait();
+  assert.equal(btn("Checking...").getAttribute("aria-busy"), "true", "the button shows it is working");
+  assert.ok(btn("Checking...").disabled);
   btn("Rename").click(); await wait();
   const input = view.el.querySelector("input");
   input.value = "half typ";

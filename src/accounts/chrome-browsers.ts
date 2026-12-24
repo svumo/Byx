@@ -33,9 +33,10 @@ export interface Options {
 
 const FLAG = "--claude-in-chrome-mcp";
 const TOOL = "list_connected_browsers";
-const LIMITS: Limits = { ms: 10000, bytes: 256 * 1024, browsers: 20, atOnce: 4, exitMs: 2000, retries: 3, retryMs: 1000 };
-// What claude's Chrome server says instead of a list when it cannot get to Chrome (wording read from Claude Code 2.1.358, not captured from a run). It may still be
-// connecting right after its start, so the same call is made again a few times.
+// ms is per account: a cold start of claude.exe on Windows has taken 14 s, later ones under 1 s
+export const LIMITS: Limits = { ms: 25000, bytes: 256 * 1024, browsers: 20, atOnce: 4, exitMs: 2000, retries: 3, retryMs: 1000 };
+// What claude's Chrome server says instead of a list when it cannot get to Chrome (Claude Code 2.1.358). It may still be connecting right after its start, even with a
+// browser connected, so the same call is made again a few times, within the account's time limit.
 const UNREACHABLE = /^(Browser extension is not connected\b|Authentication error occurred\b)/i;
 
 // Text from another program: no control or direction characters, and a length cap.
@@ -75,7 +76,7 @@ function listOf(result: any): unknown[] | null {
 // Copied field by field, so nothing else in claude's answer (the device id, "in use") can pass.
 function browserOf(b: any): ChromeBrowser | null {
   if (!b || typeof b !== "object" || (typeof b.name !== "string" && typeof b.deviceId !== "string")) return null;
-  // onThisComputer is claude's own answer about this computer; isLocal only compares the operating system, so it can rule this computer out but not in
+  // onThisComputer is claude's own answer about this computer (2.1.358 does not send it); isLocal only compares the operating system, so it can rule this computer out but not in
   const local = typeof b.onThisComputer === "boolean" ? b.onThisComputer : b.isLocal === false ? false : null;
   return { name: clean(b.name, 80), os: clean(b.osPlatform ?? b.os, 40), local, connectedAt: isoTime(b.connectedAt) };
 }

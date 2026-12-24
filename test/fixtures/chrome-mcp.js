@@ -1,4 +1,5 @@
-// A stand-in for `claude --claude-in-chrome-mcp` (test/chrome-browsers.test.js): newline-delimited JSON-RPC on stdin/stdout. No real Claude Code reply is in here: the names are made up.
+// A stand-in for `claude --claude-in-chrome-mcp` (test/chrome-browsers.test.js): newline-delimited JSON-RPC on stdin/stdout. The list and empty-list replies have the shape of Claude
+// Code 2.1.358's (a JSON array in one text item, "[]" when there is none); every value in them is made up.
 // What it does comes from stand-in.json in the folder it was started for (CLAUDE_CONFIG_DIR, else ~/.claude): { mode, browsers }. Every message it gets, the names of its variables,
 // its folder and its pid are written to the file in FAKE_CHROME_LOG, one JSON object per line.
 "use strict";
@@ -29,7 +30,6 @@ process.stdin.on("data", (d) => {
     } else if (m.method === "tools/call") {
       const list = (cfg.browsers || []).map((b, n) => ({ deviceId: "secret-device-id-" + n, inUse: true, ...b }));
       const content = [{ type: "text", text: mode === "shape" ? JSON.stringify({ devices: 3 }) : JSON.stringify(list) }];
-      if (list.length > 1) content.push({ type: "text", text: list.length + " browsers are connected and none is selected for this session." });
       calls++;
       if (mode === "not-connected" || (mode === "late" && calls === 1)) { send({ jsonrpc: "2.0", id: m.id, result: NOT_CONNECTED }); continue; }
       if (mode === "empty-sentence") { send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "No browsers are connected. Open Chrome with the Claude extension." }] } }); continue; }

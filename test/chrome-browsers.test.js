@@ -8,8 +8,8 @@ const { startServer, request, ID } = require("./helpers/server");
 
 const STAND_IN = path.join(__dirname, "fixtures", "chrome-mcp.js");
 const load = () => require("../src/accounts/chrome-browsers.ts");
-const BROWSER = { name: "device-a", osPlatform: "Windows", isLocal: true, onThisComputer: true, connectedAt: Date.UTC(2026, 0, 2, 3, 4, 5) };
-const SHOWN = { name: "device-a", os: "Windows", local: true, connectedAt: "2026-01-02T03:04:05.000Z" };
+const BROWSER = { name: "device-a", osPlatform: "Windows", isLocal: true, connectedAt: Date.UTC(2026, 0, 2, 3, 4, 5) };
+const SHOWN = { name: "device-a", os: "Windows", local: null, connectedAt: "2026-01-02T03:04:05.000Z" };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 // accounts: { id: { mode, browsers } plus row fields }. The first one is the default login (no folder of its own).
@@ -56,21 +56,32 @@ test("two signed-in accounts: one lists its browser with only name, os, local an
 });
 
 test("local is left out when claude does not say, and several browsers keep their places", async (t) => {
-  const w = world(t, { default: { browsers: [{ name: "a\u0007\u202e<b>", osPlatform: "Linux", isLocal: true }, { name: "b", osPlatform: "macOS", isLocal: false }, { name: "c", onThisComputer: false }] } });
+  const w = world(t, { default: { browsers: [{ name: "a\u0007\u202e<b>", osPlatform: "Linux", isLocal: true }, { name: "b", osPlatform: "macOS", isLocal: false }, { name: "c", onThisComputer: false }, { name: "d", isLocal: true, onThisComputer: true }] } });
   const [r] = await w.chrome.check();
-  assert.deepEqual(r.browsers.map((b) => [b.name, b.local, b.connectedAt]), [["a<b>", null, ""], ["b", false, ""], ["c", false, ""]]);
+  assert.deepEqual(r.browsers.map((b) => [b.name, b.local, b.connectedAt]), [["a<b>", null, ""], ["b", false, ""], ["c", false, ""], ["d", true, ""]]);
   assert.ok(!JSON.stringify(r).includes("secret-device-id") && !JSON.stringify(r).includes("inUse"));
 });
 
 test("a bad answer is timeout or unsupported for that account only, never none, and leaves no process", async (t) => {
-  const bad = { garbage: "unsupported", shape: "unsupported", error: "unsupported", hang: "timeout", exit: "unsupported", "unknown-flag": "unsupported", flood: "unsupported", "bad-init": "unsupported" };
-  const w = world(t, { default: { browsers: [BROWSER] }, ...Object.fromEntries(Object.keys(bad).map((m) => [m, { mode: m, browsers: [BROWSER] }])) }, { limits: { ms: 4000 } });
+  const bad = { garbage: "unsupported", shape: "unsupported", error: "unsupported", exit: "unsupported", "unknown-flag": "unsupported", flood: "unsupported", "bad-init": "unsupported" };
+  const w = world(t, { default: { browsers: [BROWSER] }, ...Object.fromEntries(Object.keys(bad).map((m) => [m, { mode: m, browsers: [BROWSER] }])) });
   const got = byId(await w.chrome.check());
   assert.equal(got.default.state, "ok");
   for (const [m, state] of Object.entries(bad)) assert.deepEqual(got[m], { id: m, state, browsers: [] }, m);
   const initPid = w.log().find((l) => l.start && l.configDir === w.dirs["bad-init"]).pid;
   assert.deepEqual(w.log().filter((l) => l.pid === initPid && l.got).map((l) => l.got.method), ["initialize"], "nothing more after a bad initialize");
   goneAll(w);
+});
+
+// a check of its own: only the account that never answers gets a short limit, so a slow computer cannot turn the other answers into "timeout"
+test("an account that never answers is timeout, and leaves no process", async (t) => {
+  const w = world(t, { default: { mode: "hang", browsers: [BROWSER] } }, { limits: { ms: 2000 } });
+  assert.deepEqual(await w.chrome.check(), [{ id: "default", state: "timeout", browsers: [] }]);
+  goneAll(w);
+});
+
+test("each account gets 25 seconds: a cold start of claude can take over 10", () => {
+  assert.equal(load().LIMITS.ms, 25000);
 });
 
 test("Chrome not reached yet: the same call is made again; still not reached is unreachable, never unsupported; a sentence for an empty list is none", async (t) => {
