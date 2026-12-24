@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-24
+
 ### Added
 - Workflows (off by default, Settings > Workflows): a short chain of AI steps, approvals and checks that you start by hand on a Claude API key or a custom provider, with a spending limit. Plan logins are refused.
 

@@ -60,7 +60,9 @@ const OWN_WORKFLOWS = new Set(["features.js", "flowsView.js", "settingsNav.js"].
 const TEXT_RULES = [
   // the console: no private copy, and no kind of thing named after a private feature (lib/features.js alone knows the capability names)
   ["private copy in the console", (f) => /^web\/src\//.test(f), /Workflow memory|workflows have learned|task is ready for review/i],
-  ["a private-named kind in the console", (f) => /^web\/src\//.test(f) && !OWN_WORKFLOWS.has(f), /workflow/i],
+  ["a private-named kind in the console", (f) => /^web\/src\//.test(f) && !OWN_WORKFLOWS.has(f) && f !== "web/src/lib/changelog.js", /workflow/i],
+  // the changelog may name this computer's own Workflows in the line of the version that brought them, and nowhere else
+  ["a private-named kind in the changelog", (f) => f === "web/src/lib/changelog.js", /^(?!.*"Version 2\.6\.0: Workflows,).*workflow/i],
   ["an account usage card in the console", (f) => /^web\/src\//.test(f), /["'`] usage["'`]|key: "usage"/],
   ["a private attachment type", (f) => f === "v2/attachments.js" || f === "v2/term-attach.js", /workflow/i],
   ["a private chat field in the protocol", (f) => f === "src/protocol.ts" || f === "src/terminals/bridge/status.ts", /\bworkflow\??\s*:/],
