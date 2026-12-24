@@ -21,7 +21,7 @@
 // Consent ("Scan my setup") is needed for adopt only: it reads inside a login folder. Pick, save, undo and recover only lstat and readlink there, as Byx always did.
 // No path ever comes from a request: a request names an item id, an account id, a variant name or a candidate key. What the page is told is a fixed sentence with
 // a code; the file system's own words go to the log.
-const fs = require("fs"), path = require("path"), crypto = require("crypto"), os = require("os");
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { execFile } = require("child_process");
 const { scrubEnv } = require("../server/child-env");
 const { writeSecretFile } = require("../server/secure-file");
@@ -52,18 +52,18 @@ const whyOf = (e) => { const c = e && e.code; return c === "EEXIST" ? "something
 const readFlag = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")).granted === true; } catch { return false; } };      // the consent contract: on only when the file says granted: true
 
 /** The content hash. A file: SHA-256 of its bytes, upper hex. A folder: SHA-256 over the sorted lines "relative/posix/path\0<file sha>\n"; a link inside counts as "path\0link:<text>".
- *  -> { hash, files, bytes, dir, big, odd }   big: over the cap (hash ""); odd: holds something that is neither a file, a folder nor a link. */
+ *  -> { hash, files, bytes, dir, big, odd, links }   big: over the cap (hash ""); odd: holds something that is neither a file, a folder nor a link; links: how many links a folder holds. */
 function contentHash(p, cap = CAP) {
   const st = fs.lstatSync(p);
   if (st.isSymbolicLink() || (!st.isFile() && !st.isDirectory())) return { hash: "", files: 0, bytes: 0, dir: false, big: false, odd: true };
   if (st.isFile()) return st.size > cap.bytes ? { hash: "", files: 1, bytes: st.size, dir: false, big: true, odd: false } : { hash: sha(fs.readFileSync(p)), files: 1, bytes: st.size, dir: false, big: false, odd: false };
-  const lines = []; let files = 0, bytes = 0, big = false, odd = false;
+  const lines = []; let files = 0, bytes = 0, big = false, odd = false, links = 0;
   const walk = (d, rel, depth) => {
     if (big) return;
     if (depth > 12) { big = true; return; }
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const full = path.join(d, e.name), r = rel ? rel + "/" + e.name : e.name;
-      if (e.isSymbolicLink()) { files++; lines.push(r + "\0link:" + fs.readlinkSync(full) + "\n"); }
+      if (e.isSymbolicLink()) { files++; links++; lines.push(r + "\0link:" + fs.readlinkSync(full) + "\n"); }
       else if (e.isDirectory()) walk(full, r, depth + 1);
       else if (e.isFile()) { const s = fs.statSync(full); files++; bytes += s.size; if (files > cap.files || bytes > cap.bytes) { big = true; return; } lines.push(r + "\0" + sha(fs.readFileSync(full)) + "\n"); }
       else odd = true;
@@ -71,7 +71,7 @@ function contentHash(p, cap = CAP) {
     }
   };
   walk(p, "", 0);
-  return { hash: big ? "" : sha(Buffer.from(lines.sort().join(""), "utf8")), files, bytes, dir: true, big, odd };
+  return { hash: big ? "" : sha(Buffer.from(lines.sort().join(""), "utf8")), files, bytes, dir: true, big, odd, links };
 }
 
 /** An item id (<kind>:<name>) as what it is in the store. Throws 400 for anything else. A side-by-side copy is an item of its own name (skill:notes-home, instructions:instructions-home). */
@@ -99,7 +99,7 @@ function chosenStore(dataDir) {
   } catch { return ""; }
 }
 
-function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", defaultStore = () => "", env = {}, consent = null, git = true, log = () => {}, audit = () => {}, now = Date.now, faults = {} } = {}) {
+function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", defaultStore = () => "", env = {}, consent = null, git = true, log = () => {}, audit = () => {}, now = Date.now, faults = {}, platform = process.platform } = {}) {
   if (!home || !dataDir) throw new Error("createSetupAdopt needs home and dataDir");      // never os.homedir(): a test (or a caller that forgot) must not reach the real home
   const setupDir = path.join(dataDir, "setup"), jfile = path.join(setupDir, "adopt.json"), backups = path.join(setupDir, "backups"), queueKey = PLAT.pathKey(path.resolve(jfile));
   const granted = consent || (() => readFlag(path.join(setupDir, "consent.json")));
@@ -130,7 +130,11 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   const suffixOf = (id) => String(id).replace(/[^\w.-]/g, "_").slice(0, 60) || "account";
 
   // ---- git, on the store's own repo only: --git-dir is spelled out, so a store without a .git can never write into a repo of a parent folder
-  const gitEnv = () => ({ ...scrubEnv(env), GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined });
+  // The person's own git settings (signing, hooks, ignore files, line ends) must not shape the store's commits: git reads an empty file of Byx's as the global config.
+  // (An empty file and not the null device: Git for Windows cannot open that one.)
+  const noConfig = path.join(setupDir, "git-empty.cfg");
+  const gitEnv = () => { if (!lst(noConfig)) { fs.mkdirSync(setupDir, { recursive: true }); fs.writeFileSync(noConfig, ""); } return gitEnvOf(); };
+  const gitEnvOf = () => ({ ...scrubEnv(env), GIT_CONFIG_GLOBAL: noConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined });
   const exec = (args, cwd, buffer) => new Promise((resolve) => execFile("git", args, { cwd, timeout: 15000, windowsHide: true, maxBuffer: 16 << 20, env: Object.fromEntries(Object.entries(gitEnv()).filter(([, v]) => v !== undefined)), encoding: buffer ? "buffer" : "utf8" },
     (err, stdout, stderr) => resolve({ ok: !err, out: stdout, text: String(stdout || "") + String(stderr || ""), err })));
   const hasGit = (s) => !!lst(path.join(s, ".git"));
@@ -181,7 +185,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   // ---- links (the rules of shared-setup.js link()): a folder gets a junction on Windows or a symbolic link; a file a symbolic link, or a hard link where Windows refuses those. Nothing is ever copied.
   function link(target, dest, isDir, what = "a link could not be made") {
     if (faults.linkFails) return "Windows did not allow a link here (turn on Developer Mode, or run Byx as administrator once)";
-    try { fs.symlinkSync(target, dest, isDir ? PLAT.dirLinkType : "file"); return null; }
+    try { if (faults.noFileSymlink && !isDir) throw Object.assign(new Error("EPERM"), { code: "EPERM" }); fs.symlinkSync(target, dest, isDir ? PLAT.dirLinkType : "file"); return null; }
     catch (e) {
       if (!isDir && (e.code === "EPERM" || e.code === "EACCES" || e.code === "UNKNOWN")) { try { fs.linkSync(target, dest); return null; } catch (e2) { if (e2.code === "EXDEV") return "this account is on another drive, so a file cannot be shared with it (turn on Windows Developer Mode and try again)"; } }
       return (e.code === "EPERM" || e.code === "EACCES") && process.platform === "win32" ? "Windows did not allow a link here (turn on Developer Mode, or run Byx as administrator once)" : sentence(what, e);
@@ -201,7 +205,25 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   /** The store path an account's path reads, as a store-relative posix path: "" when it does not read the store. */
   const intoStore = (s, dest) => { const rs = real(s), rp = real(dest); return rs && rp && rp !== rs && inside(rs, rp) ? posix(path.relative(rs, rp)) : ""; };
   // Moving between an account folder and the backups: a rename, and across drives copy, check the hash, then remove.
-  const copyTree = (from, to, isDir) => { fs.mkdirSync(path.dirname(to), { recursive: true }); if (isDir) fs.cpSync(from, to, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true, preserveTimestamps: true }); else fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); };
+  // A copy that never writes over anything and never follows a link: a link inside is made again as a link with the same text. Not fs.cpSync: on Windows it walks
+  // into a junction, and one that points at a folder above it never ends.
+  function copyTree(from, to, isDir) {
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    if (!isDir) { fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); return; }
+    let n = 0;
+    const walk = (a, b, depth) => {
+      if (depth > 12 || ++n > 4 * CAP.files) throw Object.assign(new Error("too deep or too many"), { code: "EBIG" });
+      fs.mkdirSync(b, { mode: (fs.lstatSync(a).mode & 0o777) | 0o700 });      // refuses when something is there
+      for (const e of fs.readdirSync(a, { withFileTypes: true })) {
+        const x = path.join(a, e.name), y = path.join(b, e.name);
+        if (e.isSymbolicLink()) { let dir = false; try { dir = fs.statSync(x).isDirectory(); } catch { /* a link to nothing: kept as it is */ } fs.symlinkSync(fs.readlinkSync(x), y, dir ? PLAT.dirLinkType : "file"); }
+        else if (e.isDirectory()) walk(x, y, depth + 1);
+        else if (e.isFile()) { fs.copyFileSync(x, y, fs.constants.COPYFILE_EXCL); try { const st = fs.statSync(x); fs.utimesSync(y, st.atime, st.mtime); } catch { /* the times are a nicety */ } }
+        else throw Object.assign(new Error("not a file, folder or link"), { code: "EODD" });
+      }
+    };
+    walk(from, to, 0);
+  }
   function move(from, to, isDir, h0) {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     try { if (faults.exdev) throw Object.assign(new Error("EXDEV"), { code: "EXDEV" }); fs.renameSync(from, to); return; } catch (e) { if (e.code !== "EXDEV") throw e; }
@@ -347,6 +369,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     let h; try { h = contentHash(dest); } catch (err) { return { error: sentence("the " + label + " could not be read", err) }; }
     if (h.odd) return { error: "it holds something that is not a file or a folder" };
     if (h.big || (!it.def.dir && h.bytes > CAP.text)) return { error: it.def.dir ? "it is too big to adopt (over 200 files or 2 MB)" : "it is too big to adopt (over 64 KB)" };
+    if (h.links && platform === "win32") return { error: "it holds a link, and on Windows the store's history would follow it, so Byx leaves it alone" };      // git for Windows walks into a junction: what is behind it must never end up in the store
     if (it.def.dir) { if (lst(path.join(dest, ".git"))) return { error: "it is a git repository of its own" }; const sk = lst(path.join(dest, "SKILL.md")); if (!sk || !sk.isFile()) return { error: "it has no SKILL.md, so it is not a skill" }; }
     const at = (rel) => (planned.has(rel) ? planned.get(rel) : hashOf(inStore(s, rel)));
     const suffix = suffixOf(a.id), cands = [it.rel, relWith(it, suffix), ...Array.from({ length: 19 }, (_, i) => relWith(it, suffix + "-" + (i + 2)))];

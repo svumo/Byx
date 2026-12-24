@@ -13,6 +13,7 @@ const hasGit = (() => { try { cp.execFileSync("git", ["--version"], { stdio: "ig
 const canLink = (() => { const d = tmp(); try { fs.mkdirSync(path.join(d, "a")); fs.symlinkSync(path.join(d, "a"), path.join(d, "l"), process.platform === "win32" ? "junction" : "dir"); fs.writeFileSync(path.join(d, "x"), "1"); try { fs.symlinkSync(path.join(d, "x"), path.join(d, "f"), "file"); } catch { fs.linkSync(path.join(d, "x"), path.join(d, "f")); } return true; } catch { return false; } finally { fs.rmSync(d, { recursive: true, force: true }); } })();
 const SKIP = !canLink ? "this PC does not allow links" : !hasGit ? "git is not installed here" : false;
 const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^BYX_/i.test(k) && !/^GIT_/i.test(k)));
+const NOCFG = path.join(tmp("sad-cfg-"), "empty.cfg"); fs.writeFileSync(NOCFG, "");      // the tests' own git calls read no global config either (Git for Windows cannot open the null device)
 const put = (p, text) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
 const hash = (p) => contentHash(p).hash;
 const isLink = (p) => { const st = fs.lstatSync(p); return st.isSymbolicLink() || (st.isFile() && st.nlink > 1); };
@@ -39,7 +40,7 @@ function rig(extra = {}) {
   let t = 1766534400000;
   const opts = { home: root, dataDir, accounts: () => accounts, defaultStore: () => store, env: { ...ENV, HOME: DECOY, USERPROFILE: DECOY }, consent: () => state.consent, log: (m) => logs.push(m), audit: (e) => audits.push(e), now: () => ++t, faults, ...extra };
   const make = () => createSetupAdopt(opts);
-  const git = (...args) => cp.execFileSync("git", ["-C", store, ...args], { encoding: "utf8", env: { ...ENV, GIT_CONFIG_GLOBAL: os.devNull } }).trim();
+  const git = (...args) => cp.execFileSync("git", ["-C", store, ...args], { encoding: "utf8", env: { ...ENV, GIT_CONFIG_GLOBAL: NOCFG } }).trim();
   return { root, store, dataDir, accounts, A, B, CX, state, audits, logs, faults, s: make(), again: make, git, commits: () => Number(git("rev-list", "--count", "HEAD")), journal: () => JSON.parse(fs.readFileSync(path.join(dataDir, "setup", "adopt.json"), "utf8")), rm: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 const SK = "skill:release-notes";
@@ -247,7 +248,8 @@ test("recovery when a kill came between the copy and the remove of a cross-drive
     await assert.rejects(r.s.adopt([{ item: SK, account: "work" }]), /crash/);
     delete r.faults.afterBackup;
     const st = r.journal().ops[0].steps[0];
-    fs.cpSync(st.backup, st.dest, { recursive: true });      // as if the original had not been removed yet
+    const cpTree = (a, b) => { fs.mkdirSync(b); for (const e of fs.readdirSync(a, { withFileTypes: true })) { if (e.isDirectory()) cpTree(path.join(a, e.name), path.join(b, e.name)); else fs.copyFileSync(path.join(a, e.name), path.join(b, e.name)); } };
+    cpTree(st.backup, st.dest);      // as if the original had not been removed yet
     await r.again().recover();
     assert.equal(shape(r.A), before); assert.equal(fs.existsSync(st.backup), false, "the spare copy went, because it was the same");
   } finally { r.rm(); }
@@ -363,16 +365,63 @@ test("save writes in place: an account file that is a hard link to the store's f
   } finally { r.rm(); }
 });
 
+test("where Windows refuses a symbolic link for a file, the account gets a hard link: adopt, already, save, pick, recovery and undo all know it", { skip: SKIP }, async () => {
+  const r = rig(); r.faults.noFileSymlink = true; try {
+    const before = shape(r.A), dest = path.join(r.A, "CLAUDE.md"), inStore = path.join(r.store, "instructions.md");
+    put(path.join(r.B, "CLAUDE.md"), "be long\n");
+    const a = await r.s.adopt([{ item: "instructions:instructions", account: "work" }, { item: SK, account: "work" }], "", { all: true });
+    assert.deepEqual(a.problems, []);
+    const st = fs.lstatSync(dest);
+    assert.ok(st.isFile() && !st.isSymbolicLink() && st.nlink === 2 && st.ino === fs.statSync(inStore).ino, "the same file under two names");
+    assert.ok(fs.lstatSync(path.join(r.A, "skills", "release-notes")).isSymbolicLink(), "a folder still gets a folder link");
+    assert.deepEqual(r.journal().ops[0].steps[0].made, { hard: true });
+    assert.equal((await r.s.adopt([{ item: "instructions:instructions", account: "work" }])).result[0].outcome, "already");
+    const cur = r.s.read("instructions:instructions"), sv = await r.s.save("instructions:instructions", "", "be very brief\n", cur.hash);
+    assert.equal(fs.readFileSync(dest, "utf8"), "be very brief\n", "the account reads the edit: the save was in place");
+    await r.s.undo(sv.op);
+    assert.equal(fs.readFileSync(dest, "utf8"), "be brief\n");
+    const b = await r.s.adopt([{ item: "instructions:instructions", account: "home" }]);
+    assert.equal(b.result[0].outcome, "side-by-side");
+    const p = await r.s.pick("instructions:instructions", "instructions-home");
+    assert.deepEqual(p.result.map((x) => x.account), ["work"]); assert.equal(fs.readFileSync(dest, "utf8"), "be long\n");
+    assert.equal(fs.statSync(dest).ino, fs.statSync(path.join(r.store, "instructions-home.md")).ino);
+    assert.equal(fs.readFileSync(inStore, "utf8"), "be brief\n", "the copy it left is untouched");
+    await r.s.undo(p.op);
+    assert.equal(fs.statSync(dest).ino, fs.statSync(inStore).ino);
+    await r.s.undo(b.op);
+    assert.equal(fs.readFileSync(path.join(r.B, "CLAUDE.md"), "utf8"), "be long\n"); assert.equal(fs.statSync(path.join(r.B, "CLAUDE.md")).nlink, 1);
+    await r.s.undo(a.op);
+    assert.equal(shape(r.A), before); assert.equal(fs.statSync(dest).nlink, 1); assert.equal(fs.existsSync(inStore), false);
+    // a kill right after the hard link was made: recovery sees the same file under both names and finishes
+    r.faults.afterLink = "crash";
+    await assert.rejects(r.s.adopt([{ item: "agent:reviewer.md", account: "work" }]), /crash/);
+    delete r.faults.afterLink;
+    const s2 = r.again(); await s2.recover();
+    const op = r.journal().ops.at(-1); assert.equal(op.status, "done"); assert.deepEqual(op.steps[0].made, { hard: true });
+    await s2.undo(op.op); assert.equal(shape(r.A), before);
+    // and when the account is on another drive, no link can be made at all: the original is put back and the sentence says why
+    const lk = fs.linkSync; fs.linkSync = () => { throw Object.assign(new Error("EXDEV"), { code: "EXDEV" }); };
+    try { const x = await s2.adopt([{ item: "agent:reviewer.md", account: "work" }]); assert.match(x.problems[0].error, /on another drive, so a file cannot be shared with it/); } finally { fs.linkSync = lk; }
+    assert.equal(shape(r.A), before);
+  } finally { r.rm(); }
+});
+
 test("read and save reach only files of a store item: no traversal, no link followed, nothing outside the store", { skip: SKIP }, async () => {
   const r = rig(); try {
     put(path.join(r.root, "secret.txt"), "MARKER-outside\n");
-    fs.symlinkSync(path.join(r.root, "secret.txt"), path.join(r.A, "skills", "release-notes", "leak.md"), "file");
+    let fileLinks = true; try { fs.symlinkSync(path.join(r.root, "secret.txt"), path.join(r.A, "skills", "release-notes", "leak.md"), "file"); } catch { fileLinks = false; }      // Windows without Developer Mode makes none: nothing to leak through then
     fs.symlinkSync(r.root, path.join(r.A, "skills", "release-notes", "up"), process.platform === "win32" ? "junction" : "dir");
+    const before = shape(r.A);
+    const win = createSetupAdopt({ home: r.root, dataDir: path.join(r.root, "d-win"), accounts: () => r.accounts, storeDir: path.join(r.root, "store-win"), env: ENV, consent: () => true, platform: "win32" });
+    assert.match((await win.adopt([{ item: SK, account: "work" }])).problems[0].error, /it holds a link, and on Windows/);
+    assert.equal(shape(r.A), before, "refused on Windows, where git would walk into the link: nothing changed");
+    if (process.platform === "win32") return;
     const out = await r.s.adopt([{ item: SK, account: "work" }]);
     assert.deepEqual(out.problems, [], "links inside a skill are copied as links");
-    assert.ok(fs.lstatSync(path.join(r.store, "skills", "release-notes", "leak.md")).isSymbolicLink());
+    if (fileLinks) assert.ok(fs.lstatSync(path.join(r.store, "skills", "release-notes", "leak.md")).isSymbolicLink());
+    assert.ok(fs.lstatSync(path.join(r.store, "skills", "release-notes", "up")).isSymbolicLink(), "a folder link that points above the skill is copied as a link, not walked into");
     for (const f of ["../../secret.txt", "..", "lib/../../x", "/etc/passwd", "lib\\fmt.txt", ".git/config", "C:/x", "a/b/c/d/e/f/g/h/i"]) assert.throws(() => r.s.read(SK, f), (e) => e.status === 400 && e.code === "bad", f);
-    for (const f of ["leak.md", "up/secret.txt", "nope.md", "lib"]) assert.throws(() => r.s.read(SK, f), (e) => e.status === 404 && e.code === "missing", f);
+    for (const f of [...(fileLinks ? ["leak.md"] : []), "up/secret.txt", "nope.md", "lib"]) assert.throws(() => r.s.read(SK, f), (e) => e.status === 404 && e.code === "missing", f);
     await rejects(r.s.save(SK, "leak.md", "x", "y"), 404, "missing");
     await rejects(r.s.save(SK, "up/secret.txt", "x", "y"), 404, "missing");
     assert.equal(fs.readFileSync(path.join(r.root, "secret.txt"), "utf8"), "MARKER-outside\n");
@@ -419,7 +468,7 @@ test("refusals change nothing: consent off, an account that is not in the table,
 test("the store's own repo only: a store inside another git repo gets its own .git, and the outer repo sees no commit", { skip: SKIP }, async () => {
   const r = rig(); try {
     const outer = path.join(r.root, "outer"), store = path.join(outer, "nested", "store"); fs.mkdirSync(outer);
-    const g = (...a) => cp.execFileSync("git", ["-C", outer, ...a], { encoding: "utf8", env: { ...ENV, GIT_CONFIG_GLOBAL: os.devNull } }).trim();
+    const g = (...a) => cp.execFileSync("git", ["-C", outer, ...a], { encoding: "utf8", env: { ...ENV, GIT_CONFIG_GLOBAL: NOCFG } }).trim();
     g("init", "-q"); put(path.join(outer, "f"), "1"); g("add", "f"); g("-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "-m", "one");
     const s = createSetupAdopt({ home: r.root, dataDir: r.dataDir, accounts: () => r.accounts, storeDir: store, env: { ...ENV, HOME: DECOY }, consent: () => true });
     assert.equal(s.storeDir(), store);
@@ -429,10 +478,10 @@ test("the store's own repo only: a store inside another git repo gets its own .g
     assert.doesNotMatch(g("status", "--porcelain", "--", "f"), /./);
     // a hook in the store's repo is never run, and what a person staged there is not swept into a commit
     put(path.join(store, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n"); fs.chmodSync(path.join(store, ".git", "hooks", "pre-commit"), 0o755);
-    put(path.join(store, "notes.txt"), "mine"); cp.execFileSync("git", ["-C", store, "add", "notes.txt"], { env: { ...ENV, GIT_CONFIG_GLOBAL: os.devNull } });
+    put(path.join(store, "notes.txt"), "mine"); cp.execFileSync("git", ["-C", store, "add", "notes.txt"], { env: { ...ENV, GIT_CONFIG_GLOBAL: NOCFG } });
     const out = await s.adopt([{ item: "agent:reviewer.md", account: "work" }]);
     assert.deepEqual(out.problems, []);
-    assert.match(cp.execFileSync("git", ["-C", store, "status", "--porcelain"], { encoding: "utf8", env: { ...ENV, GIT_CONFIG_GLOBAL: os.devNull } }), /^A  notes\.txt\n$/, "only the managed names are committed");
+    assert.match(cp.execFileSync("git", ["-C", store, "status", "--porcelain"], { encoding: "utf8", env: { ...ENV, GIT_CONFIG_GLOBAL: NOCFG } }), /^A  notes\.txt\n$/, "only the managed names are committed");
     // a store that is a login folder, or holds one, is refused
     const bad = createSetupAdopt({ home: r.root, dataDir: path.join(r.root, "d2"), accounts: () => r.accounts, storeDir: path.join(r.A, "shared"), env: ENV, consent: () => true });
     await rejects(bad.adopt([{ item: "agent:reviewer.md", account: "home" }]), 400, "bad");
@@ -466,7 +515,7 @@ test("use an existing shared folder as the store: offered, chosen, read by Share
     const out = await r.s.useStore(c.key, "you");
     assert.equal(out.store.dir, dot); assert.equal(out.store.git, true);
     assert.equal(r.journal().storeDir, dot); assert.equal(chosenStore(r.dataDir), dot); assert.equal(r.s.storeDir(), dot);
-    const g = (...a) => cp.execFileSync("git", ["-C", dot, ...a], { encoding: "utf8", env: { ...ENV, GIT_CONFIG_GLOBAL: os.devNull } });
+    const g = (...a) => cp.execFileSync("git", ["-C", dot, ...a], { encoding: "utf8", env: { ...ENV, GIT_CONFIG_GLOBAL: NOCFG } });
     assert.deepEqual(g("ls-files").trim().split("\n").sort(), ["commands/c.md", "skills/x/SKILL.md"], "the first commit holds the managed names only");
     // Share my setup takes the folder from a function now, and reads the accounts' existing links as shared
     const shared = createSharedSetup({ file: path.join(r.root, "data", "shared-setup.json"), dir: () => chosenStore(r.dataDir) || r.store, home: r.root, accounts: () => r.accounts, env: {}, dataDir: path.join(r.root, "terms") });
