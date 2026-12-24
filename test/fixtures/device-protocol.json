@@ -1,0 +1,19 @@
+{
+ "about": "The device routes and the proof text, as they go over the wire. Read by test/device-protocol.test.js (the Server) and by the tests of desktop/src-tauri/src/device.rs and linked.rs (the shell of Byx Desktop). An installed Byx Desktop keeps using these, so a change here breaks its links.",
+ "routes": {
+  "pairStart": "/api/devices/pair/start",
+  "pairStatus": "/api/devices/pair/status",
+  "challenge": "/api/devices/challenge",
+  "token": "/api/devices/token",
+  "reconfirm": "/api/devices/reconfirm",
+  "wsTicket": "/api/devices/ws-ticket"
+ },
+ "consoleOnly": [
+  "wsTicket"
+ ],
+ "proof": "byx-device-proof v1\n{purpose}\n{deviceId}\n{challenge}",
+ "purposes": [
+  "token",
+  "reconfirm"
+ ]
+}

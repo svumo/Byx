@@ -34,6 +34,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const { writeSecretFile } = require("./secure-file");
+const { deviceProof } = require("../src/protocol.ts");      // the text a device signs
 
 const MAX_DEVICES = 10;
 const PENDING_MS = 10 * 60 * 1000, ANSWERED_MS = 10 * 60 * 1000, MAX_PENDING = 5;
@@ -86,7 +87,6 @@ function windowLimit(max, windowMs, now, keys = 200) {
 // (a device paired before scopes existed), is "full".
 const SCOPES = Object.freeze({ full: "Full control", read: "Read only" });
 const scopeOf = (d) => (d && d.scope === "read" ? "read" : "full");
-const proofText = (purpose, deviceId, challenge) => "byx-device-proof v1\n" + purpose + "\n" + deviceId + "\n" + challenge;      // the same as src/protocol.ts deviceProof (a test checks they agree)
 
 function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => {}, log = () => {}, maxDevices = MAX_DEVICES } = {}) {
   if (!file) throw new Error("devices: a file is needed");
@@ -231,7 +231,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     if (!ch || ch.expiresAt <= now() || ch.deviceId !== d.id || !who || ch.login !== who.login || ch.tailnetDevice !== who.device) { noteFail(who); return refuse("bad_proof", "the challenge is unknown, used or expired: ask for a new one", ev); }
     if (who.login !== d.login || who.device !== d.tailnetDevice) { noteFail(who); return refuse("wrong_machine", "this device was paired from another tailnet machine", ev); }
     let good = false;
-    try { const sig = Buffer.from(String(signature || ""), "base64url"); good = sig.length === 64 && crypto.verify(null, Buffer.from(proofText(purpose, d.id, c)), publicKeyOf(d.publicKey).key, sig); } catch { good = false; }
+    try { const sig = Buffer.from(String(signature || ""), "base64url"); good = sig.length === 64 && crypto.verify(null, Buffer.from(deviceProof(purpose, d.id, c)), publicKeyOf(d.publicKey).key, sig); } catch { good = false; }
     if (!good) { noteFail(who); return refuse("bad_proof", "the signature does not match this device's key", ev); }
     return { ok: true, device: d };
   }
@@ -377,4 +377,4 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
   return { handle };
 }
 
-module.exports = { SCOPES, scopeOf, createDeviceApi, createPairing, windowLimit, publicKeyOf, proofText, shortCode, OS_NAMES, MAX_DEVICES, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS };
+module.exports = { SCOPES, scopeOf, createDeviceApi, createPairing, windowLimit, publicKeyOf, shortCode, OS_NAMES, MAX_DEVICES, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS };

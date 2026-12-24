@@ -1,5 +1,5 @@
-// The WebSocket protocol (src/protocol.ts) against the code that speaks it: the list of client types is the list the server handles, gate.js's
-// read-only list is exactly the protocol's (and the same five types as before: SG-3 is not loosened), the validator, and what the server answers now that it applies it.
+// The WebSocket protocol (src/protocol.ts) against the code that speaks it: the list of client types is the list the server handles, what the access gate lets each
+// caller send (SG-3 and the Read only scope), the validator, and what the server answers now that it applies it.
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
@@ -7,8 +7,11 @@ const { pathToFileURL } = require("url");
 const P = require("../src/protocol.ts");
 const { createGate } = require("../server/gate");
 const { b32encode } = require("../server/stepup");
+const { createPairing } = require("../server/devices");
+const { createLocalAuth } = require("../server/local-auth");
 const { createTermWs } = require("../v2/term-ws");
 const { startServer, wsConnect } = require("./helpers/server");
+const { newDevice } = require("./helpers/device-client");
 
 const ROOT = path.join(__dirname, "..");
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
@@ -28,24 +31,52 @@ test("the client types are the ones the server handles: the bridge's handler map
   const srv = read("server/server.js"); assert.match(srv, /const wss = new WebSocketServer\(\{ noServer: true, maxPayload: 12 << 20 \}\)/); assert.match(srv, /const tws = new WebSocketServer\(\{ noServer: true, maxPayload: 128 << 10 \}\)/);
 });
 
-test("SG-3 against the protocol: every client type either only reads (gate.js WS_READ_ONLY) or needs the CSRF token, and the read-only set is the same six types as before (plus the protocol hello and reading a model list)", (t) => {
-  assert.deepEqual([...P.WS_READ_ONLY_TYPES].sort(), ["hello", "v2_models", "v2_server_usage_sub", "v2_sync", "v2_term_close", "v2_term_list", "v2_term_open", "v2_web_sub"], "nothing moved into the read-only list (v2_server_usage_sub only subscribes to Server usage; hello only says the client's level)");
+// SG-3: the /ws types approved to go without the CSRF token, and from a Read only device. The gate reads its list from src/protocol.ts, so this one is written out on purpose:
+// a type marked readOnly there fails the tests below until somebody adds it here too. Add one only when it changes nothing on the Server.
+const APPROVED = ["hello", "v2_models", "v2_server_usage_sub", "v2_sync", "v2_term_close", "v2_term_list", "v2_term_open", "v2_web_sub"];
+const EVERY = [...P.WS_CLIENT_TYPES, "v2_anything_new"];      // and a v2_ type nobody knows yet
+
+// A Server's gate with an unlocked browser's /ws and one paired device's sockets, and Byx Desktop's gate.
+function gates(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-wsp-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const totpFile = path.join(dir, "totp"); fs.writeFileSync(totpFile, b32encode(Buffer.from("ws-proto-secret-0123456")) + "\n");
-  const gate = createGate({ logins: ["me@example.com"], devices: [], whois: () => ({ login: "me@example.com", device: "pc" }), tokenFile: path.join(dir, "token"), totpFile, passkeysFile: path.join(dir, "pk.json"), log: () => {}, now: () => Date.now() });
-  const req = (cookie = "") => ({ method: "GET", url: "/ws", socket: { remoteAddress: "127.0.0.1" }, headers: { host: "127.0.0.1:8601", "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.1.1.1", cookie } });
-  const cookie = /byx_step=[^;]+/.exec(gate.step.issue(req(), false))[0], r = req(cookie), tok = gate.csrfToken(r);
-  const readOnly = new Set(P.WS_READ_ONLY_TYPES);
-  for (const type of P.WS_CLIENT_TYPES) {
-    const free = gate.wsAllowed(r, { type, id: "t1" }, "ws");
-    assert.equal(free, readOnly.has(type), type + (readOnly.has(type) ? " only reads: no token needed" : " changes something: it needs the token"));
-    assert.equal(gate.wsAllowed(r, { type, id: "t1", csrf: tok }, "ws"), true, type + " with the token");
+  const paired = createPairing({ file: path.join(dir, "devices.json"), log: () => {} }), events = [];
+  const gate = createGate({ logins: ["me@example.com"], devices: [], whois: () => ({ login: "me@example.com", device: "pc" }), totpFile, passkeysFile: path.join(dir, "pk.json"), log: () => {}, paired });
+  gate.audit.attach((e) => events.push(e));
+  const req = (url = "/ws", headers = {}) => ({ method: "GET", url, socket: { remoteAddress: "127.0.0.1" }, headers: { host: "127.0.0.1:8601", "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.1.1.1", ...headers } });
+  const browser = req("/ws", { cookie: /byx_step=[^;]+/.exec(gate.step.issue(req(), false))[0] });
+  const device = (scope, kind) => {
+    const s = paired.start({ name: scope, os: "linux", publicKey: newDevice().publicKey }, { login: "me@example.com", device: "pc" }), id = paired.approve(s.requestId, "me", { scope }).device.id;
+    const r = req("/" + kind + "?id=t1&ticket=" + paired.issueTicket(id, paired.issue(id).expiresAt).ticket, { origin: "tauri://localhost" });
+    assert.equal(gate.checkUpgrade(r).type, "allow"); return r;
+  };
+  const local = createGate({ local: createLocalAuth({ secret: "ab".repeat(32), port: () => 47123, origins: ["tauri://localhost"] }) });
+  return { gate, browser, device, local, events };
+}
+
+test("SG-3: without the CSRF token exactly the approved types go through, on a Server (a browser, a paired device) and on Byx Desktop; with it, every type does", (t) => {
+  const g = gates(t);
+  assert.deepEqual([...P.WS_READ_ONLY_TYPES].sort(), APPROVED);
+  for (const [who, gate, r] of [["browser", g.gate, g.browser], ["device", g.gate, g.device("full", "ws")], ["Byx Desktop", g.local, g.browser]]) {
+    assert.deepEqual(EVERY.filter((type) => gate.wsAllowed(r, { type, id: "t1" }, "ws")).sort(), APPROVED, who);
+    const csrf = gate.csrfToken(r); assert.ok(csrf, who);
+    for (const type of EVERY) assert.equal(gate.wsAllowed(r, { type, id: "t1", csrf }, "ws"), true, who + ": " + type + " with the token");
+    assert.equal(gate.wsAllowed(r, { type: "in", data: "x" }, "term-ws"), false, who); assert.equal(gate.wsAllowed(r, { type: "in", data: "x", csrf }, "term-ws"), true, who);
+    assert.equal(gate.wsAllowed(r, { type: "resize", cols: 80, rows: 24 }, "term-ws"), true, who + ": a resize needs no token");
   }
-  const src = read("server/gate.js"), lit = /const WS_READ_ONLY = new Set\(\[([^\]]*)\]\)/.exec(src);
-  assert.ok(lit, "gate.js keeps its own literal list");
-  assert.deepEqual(JSON.parse("[" + lit[1] + "]").sort(), [...P.WS_READ_ONLY_TYPES].sort(), "gate.js's list is the protocol's");
-  assert.equal(gate.wsAllowed(r, { type: "v2_anything_new" }, "ws"), false, "a v2_ type nobody knows yet needs the token too");
-  assert.equal(gate.wsAllowed(r, { type: "in", data: "x" }, "term-ws"), false); assert.equal(gate.wsAllowed(r, { type: "resize", cols: 80, rows: 24 }, "term-ws"), true);
+});
+
+test("a Read only device: exactly the approved types go through, and nothing on /term-ws (a resize needs no token, but it changes the terminal); Full control sends every type, and each change is audited", (t) => {
+  const g = gates(t), refused = (r, type, kind) => { const d = g.gate.deviceWs(r, { type, id: "t1" }, kind); if (d) assert.equal(d.code, "read_only"); return !!d; };
+  const read = g.device("read", "ws"), readTerm = g.device("read", "term-ws");
+  assert.deepEqual(EVERY.filter((type) => !refused(read, type, "ws")).sort(), APPROVED);
+  assert.deepEqual(P.TERM_WS_CLIENT_TYPES.filter((type) => !refused(readTerm, type, "term-ws")), []);
+  const full = g.device("full", "ws"), fullTerm = g.device("full", "term-ws");
+  g.events.length = 0;
+  assert.deepEqual(EVERY.filter((type) => refused(full, type, "ws")), []);
+  assert.deepEqual(g.events.map((e) => e.what), EVERY.filter((type) => !APPROVED.includes(type)).map((type) => type + " t1"), "one line for each change, none for a read");
+  assert.deepEqual(P.TERM_WS_CLIENT_TYPES.filter((type) => refused(fullTerm, type, "term-ws")), []);
+  assert.equal(g.gate.deviceWs(g.browser, { type: "v2_term_send", id: "t1" }, "ws"), null, "a browser is not a device");
 });
 
 test("the validator: an object with a string type, the fields a known type reads in their right kinds; absent and null fields pass; unknown types are reported", () => {
