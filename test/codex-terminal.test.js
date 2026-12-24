@@ -240,3 +240,26 @@ test("codex: ready only once the screen has been still, and a sign-in screen tha
   m._poll(); assert.equal(told.length, 2, "told once"); assert.equal(told[1][0], "starting");
   rows.v = []; m.stop(); rm(dir, cwd);
 });
+
+test("codex: a chat that has its session file stays started when the sign-in screen shows (only a chat with none had not started after all)", () => {
+  const dir = tmp(), cwd = tmp(), pty = fakePty(), m = mk(dir, {}, pty), home = path.join(dir, ".codex"), t = m.create({ cwd, name: "c", account: "codex" });
+  rollout(home, UUID, cwd); t.cdx.nextLook = 0; m._poll(); assert.equal(t.sid, UUID, "the session file is found");
+  rows.v = fixture("idle.txt"); t.lastOutAt = Date.now() - 2000; m._poll(); assert.equal(t.status, "idle");
+  rows.v = fixture("signin.txt"); t.lastOutAt = Date.now() - 1900; m._poll();
+  assert.deepEqual([t.status, t.sessionStarted, t.needsLogin], ["idle", true, true]);
+  rows.v = []; m.stop(); rm(dir, cwd);
+});
+
+test("status machine: what an adapter read off the screen changes only what it should (ready never ends a turn, a sign-in screen never un-starts a working chat)", () => {
+  const { createStatus } = require("../src/terminals/status.ts");
+  const told = [], S = createStatus({ get: () => null, agentOf: () => null, notify: (t, m) => told.push(m.type), info: () => ({}), persist() {}, log() {} });
+  const T = (o) => ({ status: "starting", sessionStarted: false, needsLogin: false, ...o });
+  let t = T(); S.screenReady(t); assert.deepEqual([t.status, t.sessionStarted, told.length], ["idle", true, 1], "a starting terminal is ready");
+  t = T({ status: "busy" }); S.screenReady(t); assert.deepEqual([t.status, t.sessionStarted, told.length], ["busy", true, 1], "a turn already runs (its events came first): it stays busy, nothing is told");
+  for (const status of ["stopped", "exited"]) { t = T({ status }); S.screenReady(t); assert.equal(t.status, status); }
+  t = T({ status: "idle", sessionStarted: true }); S.signedOut(t, true, { unstarted: true }); assert.deepEqual([t.status, t.sessionStarted, t.needsLogin, told.length], ["starting", false, true, 2]);
+  S.signedOut(t, true, { unstarted: true }); assert.equal(told.length, 2, "no change: nothing told");
+  t = T({ status: "busy", sessionStarted: true }); S.signedOut(t, true, { unstarted: true }); assert.deepEqual([t.status, t.sessionStarted, t.needsLogin], ["busy", false, true], "a busy terminal is not set back to starting");
+  t = T({ status: "idle", sessionStarted: true }); S.signedOut(t, true); assert.deepEqual([t.status, t.sessionStarted, t.needsLogin], ["idle", true, true], "not unstarted: only the mark");
+  S.signedOut(t, false); assert.equal(t.needsLogin, false); assert.equal(told.length, 5);
+});

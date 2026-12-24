@@ -210,6 +210,20 @@ test("a stopped chat saved by an earlier Byx: its FIRST resume is on the version
   } finally { r.end(); }
 });
 
+test("a stopped chat saved by an earlier Byx whose session file is not known yet: it is looked for in its account's own folder, and in the home folder's .claude for the default login", () => {
+  const own = fs.mkdtempSync(path.join(os.tmpdir(), "byx-cm-acct-")), r = live({ accountDir: (name) => (name === "work" ? own : null), accountKnown: () => true });
+  const first = (account, base) => {
+    const t = r.create({ model: "opus", account }), f = path.join(base, "projects", t.cwd.replace(/[^A-Za-z0-9]/g, "-"), t.sid + ".jsonl");
+    fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, answer("claude-opus-5-5", ts(Date.now() - HOUR)));
+    r.terms.kill(t.id); Object.assign(t, { p: null, transcript: null, running: "", pinned: "", pickNewer: false, waitLabel: "", modelAt: 0, oldPin: false, launchedAt: 0 });
+    const n = r.spawned.length; r.terms.resume(t.id); const got = r.flag(n, "--model"); r.terms.kill(t.id); t.p = null; return got;
+  };
+  try {
+    assert.equal(first("default", path.join(r.dir, ".claude")), "claude-opus-5-5", "the default login: this Byx's home folder, not the process's");
+    assert.equal(first("work", own), "claude-opus-5-5", "an account with a folder of its own");
+  } finally { r.end(); fs.rmSync(own, { recursive: true, force: true }); }
+});
+
 test("states, the server's half: pick (alias, exact id, Auto, 1M, unmapped name, none) x running (none yet, same, different) -> what the chat shows, its pick, does picking it again move it, what a resume passes", () => {
   const list = { source: "tool", defaults: [{ id: "opus", label: "Opus 5.6", resolves: "claude-opus-5-6" }], models: [] };
   // the resume column is resumeChoice; an unmapped name passes nothing (tested above on the real path). Live or stopped, the record is the same.
