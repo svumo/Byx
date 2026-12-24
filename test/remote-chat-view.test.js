@@ -134,3 +134,20 @@ test("answers that come once another Server's chat with the same id is on screen
   calls[0].ok({ type: "v2_term_ack", ok: true }); pages[0]({ ok: true, items: [{ type: "message", id: "u0", role: "user", at: 1, blocks: [{ type: "text", text: "older words of the first Server" }] }], truncatedBefore: 0 }); await wait();
   assert.equal(rc.el.querySelector(".tneeds--done"), null, "no answered card"); assert.doesNotMatch(text(rc.el), /older words of the first Server/);
 });
+
+test("each Server's own: a note about a failed send waits for its chat while another Server is on screen; an answered card stays when another Server's answer comes; a note taken back leaves the queue it was put in", async (t) => {
+  withDom(t); const { createRemoteChat } = await imp("ui/remoteChat.js"), { createOutbox, createOutboxes } = await imp("lib/outbox.js"), wait = () => new Promise((r) => setTimeout(r, 5));
+  const realTimeout = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...a) => { const x = realTimeout(f, ms, ...a); if (ms > 100) x.unref(); return x; }; t.after(() => { globalThis.setTimeout = realTimeout; });
+  const PERM = (at) => ({ status: "needs_you", needs: { kind: "permission", at, message: "Claude needs your permission", question: "Go on?", options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "No", choice: "deny" }] } });
+  const start = (x) => {
+    const calls = [], S = {}, m = (id) => ({ id, name: id, status: "connected", lastSeen: 1, chats: [{ id: id + "~t1", term: "t1", name: "Chat", status: "idle", cwd: "/home/demo/app", project: "" }] });
+    for (const id of ["s1", "s2"]) S[id] = fake({ terms: [{ id: "t1", name: "Chat", title: "", status: "idle", needs: null, cwd: "/home/demo/app", project: "", account: "", createdAt: 1, lastActiveAt: 2, ...x[id] }], call: (q) => new Promise((ok) => calls.push({ id, q, ok })), extra: { id, origin: "https://" + id + ".example.ts.net", name: id, access: () => "full", net: deadNet() } });
+    const boxes = createOutboxes((id) => createOutbox({ session: S[id].session, now: () => 1, setTimer: () => 1, clearTimer: () => {} })); let st = { route: { id: "" }, machines: [m("s1"), m("s2")], projects: [] };
+    const rc = createRemoteChat({ getState: () => st, sessionOf: (id) => S[id].session, outboxFor: (id) => boxes.for(id) }), show = (id) => { st = { ...st, route: { id: id + "~t1" } }; rc.update(st); };
+    return { rc, calls, boxes, show, send: async (text) => { const ta = rc.el.querySelector("textarea"); ta.value = text; ta.dispatchEvent(dom.makeEvent("input")); dom.key(ta, "Enter"); await wait(); }, yes: async () => { rc.el.querySelectorAll("button").find((b) => /^\W*1?\s*Yes/.test(text(b))).click(); await wait(); } };
+  };
+  { const p = start({}); p.show("s1"); await p.send("hello"); p.show("s2"); p.calls[0].ok({ type: "v2_term_error", code: "failed", error: "no room" }); await wait(); p.show("s2"); p.show("s1"); assert.equal(p.rc.el.querySelector(".tflash").textContent, "no room"); }
+  { const p = start({ s1: PERM(5), s2: PERM(6) }); p.show("s1"); await p.yes(); p.show("s2"); await p.yes(); assert.deepEqual(p.calls.map((c) => c.id), ["s1", "s2"]);
+    p.calls[1].ok({ type: "v2_term_ack", ok: true }); await wait(); assert.ok(p.rc.el.querySelector(".tneeds--done")); p.calls[0].ok({ type: "v2_term_ack", ok: true }); await wait(); p.show("s2"); assert.ok(p.rc.el.querySelector(".tneeds--done"), "still the second's answer"); }
+  { const p = start({ s1: PERM(5) }), q = (id) => p.boxes.for(id).queue; p.show("s1"); q("s2").add("t1", { text: "theirs" }); await p.send("not that"); assert.equal(q("s1").size("t1"), 1); p.show("s2"); p.calls[0].ok({ type: "v2_term_error", code: "failed", error: "no" }); await wait(); assert.deepEqual([q("s1").size("t1"), q("s2").list("t1").map((i) => i.text)], [0, ["theirs"]]); }
+});

@@ -47,7 +47,7 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
       x.items.splice(i, 1); drop(id); return true;
     },
     clear(id) { const x = Q.get(id); if (!x) return 0; const keep = x.items.filter((it) => it.sending), n = x.items.length - keep.length; x.items = keep; x.paused = false; drop(id); return n; },
-    pause(id) { const x = Q.get(id); if (x && x.items.length) x.paused = true; },     // only a queue with something in it can be paused
+    pause(id) { const x = Q.get(id); if (x && x.items.length) { x.paused = true; x.items.forEach((it) => { if (it.error) it.mid = newMid(); }); } },     // only a queue with something in it can be paused. One that failed may have gone in and was stopped now: Retry sends it as a new message (lib/sendMessage.js stopped)
     /** only: end the pause, but clear just the errors that read like this (the others still wait for the person's Retry). */
     resume(id, only = "") { const x = Q.get(id); if (x) { x.paused = false; x.items.forEach((it) => { if (!only || it.error === only) it.error = ""; }); drop(id); } },
     isPaused: (id) => !!(Q.get(id) && Q.get(id).paused),

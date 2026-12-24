@@ -113,7 +113,8 @@ export function createTermNeeds(v, { needsHost, composer }) {
       if (answering.has(at)) return;
       const b = pv.buttons.find((x) => x.n === pv.denyN);
       if (!pv.held && !s.needs.notes) {      // an older linked server types no note after a screen denial: it goes into the queue, and comes out again if the denial fails
-        const queue = v.queue, q = queue.add(id, { text, images: [] });      // (another Server's chat may be on screen by the time the answer comes) if (!q.ok) return v.flash("err", q.error);
+        const queue = v.queue, q = queue.add(id, { text, images: [] });      // (queue: another Server's chat may be on screen by the time the answer comes)
+        if (!q.ok) return v.flash("err", q.error);
         v.drawQueue();
         if (await pickDigit(b.n, "", fold(b), seen(b))) v.dropDraft(chat, text); else { queue.cancel(id, q.item.qid); v.drawQueue(); }
         return;

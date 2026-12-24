@@ -21,8 +21,8 @@ async function chat(t, { reply = () => ({ type: "v2_term_ack", ok: true }) } = {
   const one = (id, status, needs = null) => ({ id, name: "Chat " + id, title: "", status, needs, cwd: "/home/demo/app", project: "", account: "", createdAt: 1, lastActiveAt: 1 });
   s.list = [one("t1", "idle"), one("t2", "idle")];
   const call = (m) => (m.type !== "v2_term_send" ? Promise.resolve({ type: "v2_term_ack", ok: true }) : new Promise((r) => { s.sent.push(m); s.waiting.push(() => r(reply(m))); }));
-  const st = () => ({ route: s.route }), { session } = fakeSession({ terms: () => s.list, call });
-  s.box = createOutbox({ session, now: () => s.now, setTimer: () => 1, clearTimer: () => {} });
+  const st = () => ({ route: s.route }), eng = fakeSession({ terms: () => s.list, call }), { session } = eng; s.eng = eng; s.told = [];
+  s.box = createOutbox({ session, onFail: (...x) => s.told.push(x), now: () => s.now, setTimer: () => 1, clearTimer: () => {} });
   s.view = createTermView({ session, getState: st, compact: true, outbox: () => s.box });
   document.body.append(s.view.el);
   const ta = s.view.el.querySelector("textarea");
@@ -196,4 +196,38 @@ test("a send whose answer was lost, sent again unchanged from the box, has the s
   const s = await chat(t, { reply: () => ({ ok: false, error: "the server did not answer", timeout: true }) }), mids = () => s.sent.map((m) => m.mid);
   s.type("continue"); await s.enter(); await s.ack(); s.show("t2"); s.show("t1"); await s.enter(); await s.ack(); assert.equal(mids()[1], mids()[0], "also after a look at another chat");
   s.type(""); s.type("continue"); await s.enter(); assert.notEqual(mids()[2], mids()[0]);
+});
+
+test("a send that fails while the chat's Terminal tab is open is said by the app: the chat's own line is out of sight", async (t) => {
+  const s = await chat(t, { reply: () => FAIL }); s.type("hello"); await s.enter(); document.querySelector ||= () => null; document.head ||= { appendChild() {} }; s.view.el.querySelectorAll('[role="tab"]').find((b) => /Terminal/.test(b.textContent)).click(); const n = s.told.length; await s.ack();
+  assert.deepEqual(s.told.slice(n), [["t1", "no room", false]]);
+});
+test("the app is told whether a message that was not sent waits in the queue (sent from there, or its chat was closed) or is still in the box", async (t) => {
+  const s = await chat(t, { reply: () => FAIL }); s.type("hello"); await s.enter(); s.show("t2"); await s.ack(); assert.deepEqual(s.told, [["t1", "no room", false]]);
+  s.box.queue.add("t1", { text: "queued" }); s.box.queue.resume("t1"); s.now += 9000; s.box.pump(); await s.ack(); assert.deepEqual(s.told[1], ["t1", "no room", true]); s.list = [s.list[1]]; s.box.pump(); assert.equal(s.told[2][2], true);
+});
+test("two views of one chat: a message queued in the one shows Retry there at once when the other's, which it waited for, is refused", async (t) => {
+  const s = await chat(t, { reply: () => FAIL }), { createTermView } = await imp("ui/termView.js"), there = createTermView({ session: s.eng.session, getState: () => ({ route: { id: "t1" } }), compact: true, outbox: () => s.box });
+  document.body.append(there.el); there.update({ route: { id: "t1" } }); const ta = there.el.querySelector("textarea"), box = (v) => v.el.querySelector(".tqueue-host").textContent;
+  s.type("first"); await s.enter(); ta.value = "second"; ta.dispatchEvent(dom.makeEvent("input")); dom.key(ta, "Enter"); await tick(); assert.match(box(there), /Queued \(1\)/); assert.match(box(s.view), /second/, "the first view shows it too");
+  await s.ack(); assert.match(box(there), /Retry/); assert.match(box(there), /did not go through/);
+});
+test("the chat view's Stop pauses what is queued, and a failed message sent again unchanged after it is a new one", async (t) => {
+  {
+    const s = await chat(t, { reply: () => FAIL }); s.type("hello"); await s.enter(); await s.ack(); s.status("running"); s.box.queue.add("t1", { text: "waits" }); s.show();
+    s.view.el.querySelectorAll("button").find((b) => b.getAttribute("aria-label") === "Stop").click();
+    assert.equal(s.box.queue.isPaused("t1"), true); assert.equal(s.eng.calls.filter((m) => m.type === "v2_term_interrupt").length, 1);
+    s.box.queue.clear("t1"); s.status("idle"); s.type("hello"); await s.enter(); assert.equal(s.sent.length, 2); assert.notEqual(s.sent[1].mid, s.sent[0].mid);
+  }
+});
+test("a chat closed for good takes what was kept for it along, so another chat that gets its id starts empty; one that is only offline or not listed yet keeps it", async (t) => {
+  const PIC = { data: "AAAA", mimeType: "image/png" }, holds = (s) => [s.text(), s.view.composer.pictures().length], born = (s, id, at) => { s.list = s.list.map((x) => (x.id === id ? { ...x, createdAt: at } : x)); };
+  const draft = async (o) => { const s = await chat(t, o); s.show("t2"); s.type("old words"); s.view.composer.setPictures([PIC]); return s; };
+  { const s = await draft(); s.show("t1"); const all = s.list; s.list = [all[0]]; s.show(); s.list = all; s.show("t2"); assert.deepEqual(holds(s), ["", 0], "gone from the list"); }
+  { const s = await draft(); s.show("t1"); born(s, "t2", 2); s.show("t2"); assert.deepEqual(holds(s), ["", 0], "another chat has the id, seen only now"); }
+  { const s = await draft(); s.view.hide(); born(s, "t2", 2); s.show("t2"); assert.deepEqual(holds(s), ["", 0], "closed from another page"); }
+  { const s = await draft(); born(s, "t2", 2); s.show(); assert.deepEqual(holds(s), ["", 0], "while it was on screen"); }
+  { const s = await draft(); const all = s.list; s.list = [all[0]]; s.show(); s.list = all; s.show(); assert.deepEqual(holds(s), ["old words", 1], "on screen it stays until the chat is left"); }
+  for (const away of [{ open: false }, { listed: false }]) { const s = await draft(), all = s.list; s.show("t1"); s.eng.set(away); s.list = []; s.show(); s.eng.set({ open: true, listed: true }); s.list = all; s.show("t2"); assert.deepEqual(holds(s), ["old words", 1], JSON.stringify(away)); }
+  { const s = await chat(t, { reply: () => FAIL }); s.show("t2"); s.type("hello"); await s.enter(); await s.ack(); s.show("t1"); born(s, "t2", 2); s.show("t2"); s.type("hello"); await s.enter(); assert.equal(s.sent.length, 2); assert.notEqual(s.sent[1].mid, s.sent[0].mid, "and the id of its failed message"); }
 });

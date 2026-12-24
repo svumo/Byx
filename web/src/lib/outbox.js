@@ -99,6 +99,8 @@ export function createOutbox({ session, errText = plain, onFail = () => {}, now 
     queue, deliver, pump, arm,
     /** A message sent straight from the box of a chat that is no longer on screen was not sent: the app says so. */
     unsent(/** @type {string} */ id, /** @type {string} */ why) { onFail(id, why, false); },
+    /** The chat view changed this chat's queue: every view that shows the chat draws it again. */
+    changed(/** @type {string} */ id) { tell(id, { type: "changed" }); },
     /** fn(id, event) for each change; it returns true when it shows that chat. */
     watch(/** @type {(id: string, e: { type: string, why?: string }) => boolean | void} */ fn) { views.add(fn); },
     /** The engine is gone (its Server was unlinked): every queued message is dropped and the pump stops. Returns how many were dropped. */

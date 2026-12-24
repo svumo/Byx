@@ -8,7 +8,8 @@ const fs = require("fs"), path = require("path"), { pathToFileURL } = require("u
 const P = require("./helpers");
 const imp = (f) => import(pathToFileURL(path.join(__dirname, "..", "..", "web", "src", "lib", f)).href);
 
-test("a connection cut mid-send: the message sent again unchanged reaches the agent once; an edited one, and the same words on purpose, are new", { timeout: 150000 }, async (t) => {
+/** The page's send rules over a real /ws to a real server, with one chat. enter(text): Enter in its box; cut(), connect(): the connection; given(): what the agent was given. */
+async function page(t) {
   const { createEngineSession } = await imp("engineSession.js"), { createOutbox } = await imp("outbox.js"), { createSendMessage } = await imp("sendMessage.js");
   const s = await P.boot(t, { prefix: "byx-par-retry-" });
   let c = null, last = null;
@@ -27,6 +28,11 @@ test("a connection cut mid-send: the message sent again unchanged reaches the ag
   // the Engine may still be typing the first try: it answers "busy" and the page's outbox sends the message again, with its id, a moment later
   const gone = async () => { session.send({ type: "v2_term_list" }); await P.until(() => { box.pump(); return !box.queue.size(id); }, 30000, "the outbox to be empty"); };
 
+  return { s, id, box, enter, cut, connect, given, arrives, gone, ask: (m, type = "v2_term_ack") => c.ask({ id, ...m }, type), idle: () => P.termWhere(s, id, (x) => x.live && x.status === "idle", 30000, "the agent at rest") };
+}
+
+test("a connection cut mid-send: the message sent again unchanged reaches the agent once; an edited one, and the same words on purpose, are new", { timeout: 150000 }, async (t) => {
+  const { enter, cut, connect, given, arrives, gone } = await page(t);
   // cut as soon as it has left the page (the Engine still has to type it), and cut once the agent has it
   let n = 0;
   for (const [text, wait] of [["cut at once", () => P.sleep(60)], ["cut once it is there", () => arrives(n + 1)]]) {
@@ -40,4 +46,16 @@ test("a connection cut mid-send: the message sent again unchanged reaches the ag
   // changed before it was sent again: another message
   const e = enter("one more"); await arrives(++n); cut(); await e.done; await connect(); assert.equal((await enter("one more thing").done).kind, "sent"); await arrives(++n);
   assert.deepEqual(given(), ["cut at once", "cut once it is there", "cut at once", "one more", "one more thing"]);
+});
+
+// The stand-in agent works on "busy" until Esc. The page that sends again was not the one that stopped it, so it still sends the id the Engine knows: the Engine must not take the message for done.
+for (const [how, stop] of [
+  ["Stop from another page or device", async (p) => { assert.equal((await p.ask({ type: "v2_term_interrupt" })).op, "interrupt"); }],
+  ["Stop pressed twice", async (p) => { await p.ask({ type: "v2_term_interrupt" }); await p.ask({ type: "v2_term_interrupt" }); }],
+  ["Esc in the Terminal tab", async (p, t) => { const tw = await P.termWs(p.s, p.id); t.after(() => tw.close()); tw.type("\x1b"); }],
+  ["the chat stopped and resumed", async (p) => { assert.equal((await p.ask({ type: "v2_term_stop" })).op, "stop"); await P.termWhere(p.s, p.id, (x) => !x.live, 20000, "the chat to stop"); assert.equal((await p.ask({ type: "v2_term_resume" })).op, "resume"); }],
+]) test("a message that was taken, its answer lost, and then cut off (" + how + "): sent again unchanged it reaches the agent", { timeout: 120000 }, async (t) => {
+  const p = await page(t), a = p.enter("busy"); await p.arrives(1); p.cut(); assert.equal((await a.done).kind, "failed"); await p.connect(); await P.sleep(1500);      // (the Engine has it by now)
+  await stop(p, t); await p.idle(); await P.sleep(300);
+  const b = p.enter("busy"); assert.equal(b.mid, a.mid, "this page did not see it"); assert.match((await b.done).kind, /^(sent|queued)$/); await p.gone(); await p.arrives(2); assert.deepEqual(p.given(), ["busy", "busy"]);
 });

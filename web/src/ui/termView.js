@@ -156,6 +156,27 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   }
 
   composer.el.addEventListener("input", () => { if (curId) sendMessage.edited(curId, composer.getText()); });
+  /** Stop means stop: queued follow-ups wait for "Send now" (or Clear). The header's button and Esc. */
+  function stop() {
+    const b = box(); if (b.queue.size(curId)) b.queue.pause(curId);
+    sendMessage.stopped(curId); b.changed(curId);
+    return call({ type: "v2_term_interrupt", id: curId });
+  }
+  // What this view keeps about a chat goes when the chat is closed for good: its id may be another chat's next. That is when its Engine is connected and lists its chats without this one,
+  // or lists another chat under the id (createdAt). A chat that is only offline, or not listed yet, keeps everything; so does the one on screen until it is left.
+  const known = new Map();      // chat key -> its createdAt (0: not known yet), for each chat that was opened here
+  function forgetClosed() {
+    if (!session.listed()) return;
+    const of = chatKey(""), born = new Map((session.terms() || []).map((t) => [chatKey(t.id), t.createdAt || 0]));
+    for (const [key, was] of [...known]) {
+      if (!key.startsWith(of)) continue;
+      const now = born.get(key), gone = now === undefined && session.open() && key !== keyNow();
+      if (!gone && !(was && now && was !== now)) { if (!was && now) known.set(key, now); continue; }
+      known.delete(key); drafts.delete(key); chips.forget(key);
+      const id = key.slice(of.length); sendMessage.forget(id); if (!of) attachNotes.delete(id);
+      if (key === boxKey) { composer.setText(""); composer.setPictures([]); composer.dropFiles(); if (key === keyNow()) known.set(key, now || 0); else boxKey = ""; }
+    }
+  }
 
   // The header, the banners, the chips under the composer, the question card and the queued follow-ups are their own modules (termHead.js,
   // termBanners.js, termChips.js, termNeeds.js, termFollowUps.js), each given this view's state and actions.
@@ -207,7 +228,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   // Each part is given what it uses of this view's state and actions, and no more. queue is asked for each time (a Linked Server's view moves between Servers).
   const chatId = () => curId, redraw = () => draw(), rawStatus = () => ((session.terms() || []).find((t) => t.id === curId) || {}).status || "";
   const carry = createCarryOn({ id: chatId, session, accounts, nav, flash });              // "Carry on in a new chat": the header's account chip (desktop) or the composer's (phone, split window)
-  const header = createTermHead({ id: chatId, key: keyNow, who, summary, doc: () => doc, changed, narrow, phone, call, carry, zoomTab, zoomLevel: () => zoom[zoomTab()], doZoom, get queue() { return box().queue; } },
+  const header = createTermHead({ id: chatId, key: keyNow, who, summary, doc: () => doc, changed, narrow, phone, call, stop, carry, zoomTab, zoomLevel: () => zoom[zoomTab()], doZoom },
     { head, tabs, tabsBar, onTogglePanel, onSplit, compact, panelOpen });
   const bannerView = createTermBanners({ id: chatId, key: keyNow, who, tab: () => tab, setTab, getState, session, nav, changed, call, flash }, { banners });
   const chips = createTermChips({ id: chatId, key: keyNow, who, session, accounts, modelLink, narrow, compact, changed, call, flash, carry }, { composer });      // modelLink: where this chat's model lists are asked; null on a Linked Server below level 12
@@ -290,9 +311,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     if (e.key !== "Escape" || e.defaultPrevented || e.repeat || !curId || tab !== "chat" || !el.isConnected || openLayers()) return;
     if (el.closest("[hidden]") || document.querySelector(".app--sheet, .app--drawer")) return;
     const s = summary(); if (!s || s.status !== "running") return;
-    e.preventDefault();
-    const queue = box().queue; if (queue.size(curId)) queue.pause(curId);
-    call({ type: "v2_term_interrupt", id: curId });
+    e.preventDefault(); stop();
   });
   // Esc on the plan card's feedback step goes back to the three buttons (the page's one listener, addPlanEsc above).
   addPlanEsc(document, (e) => {
@@ -306,6 +325,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     el, composer,
     update(st) {
       const id = st.route.id;
+      forgetClosed();
       if (id !== curId) {
         if (curId) close();
         for (const k of Object.keys(sigs)) delete sigs[k];
@@ -317,6 +337,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
           boxKey = keyNow(); const d = drafts.get(boxKey) || { text: "", images: [] }; drafts.delete(boxKey);
           composer.setText(d.text); composer.setPictures(d.images);
         } else composer.refit();
+        if (id && !known.has(keyNow())) known.set(keyNow(), createdAtOf());
         tab = "chat"; tabs.setValue("chat"); opened = false;
         wantTerm = (st.route && st.route.tab) === "term";
         loadZoom(createdAtOf());      // a chat opens at the levels it was left at (100% when new)

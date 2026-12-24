@@ -112,6 +112,12 @@ function lineHolds(rows: readonly string[], l: Left): boolean {
   return /^\[Pasted/i.test(line) || (l.raw.length < 12 ? line === l.raw : line.includes(l.head));
 }
 
+/** The turn was cut off, or what the tool was given is gone (Stop, Esc in the Terminal tab, a failed turn, /clear, the CLI started again): a message that went in before may never be
+ *  answered. The same message sent again after that is meant, so it is typed: rather twice than taken for done and lost. */
+export function forgetTaken(t: Term): void {
+  t.cuts = (t.cuts || 0) + 1; t.took = []; t.settled = (t.settled || []).filter((x) => !x.sure);
+}
+
 export function createInput(d: InputDeps) {
   const { get, core } = d, log = core.log;
   const readsBox = (t: Term): boolean => d.agentOf(t).readsBox;      // Claude Code: its input box is read off the screen (agents/types.ts)
@@ -402,7 +408,7 @@ export function createInput(d: InputDeps) {
   async function submit(id: unknown, text: unknown, { mid = "", again = false }: { mid?: string; again?: boolean } = {}): Promise<void> {
     const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); if (!String(text).trim()) throw fail("empty message"); if (String(text).length > 100000) throw fail("message too large");
     t.typing = (t.typing || 0) + 1;      // (capacity.ts: a terminal being typed into is never closed to make room)
-    try { if (mid && t.took && t.took.includes(mid)) return; await sendPrompt(t, text, mid); if (mid && !again) t.took = [...(t.took || []), mid].slice(-100); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
+    try { if (mid && t.took && t.took.includes(mid)) return; const cuts = t.cuts; await sendPrompt(t, text, mid); if (mid && !again && t.cuts === cuts) t.took = [...(t.took || []), mid].slice(-100); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
   }
   /** Is it already known what became of this message (it went in, or Byx cannot tell)? Then nothing is stopped for it ("Send now", bridge/ops.ts): the turn that runs may be its answer. */
   function known(id: unknown, mid: string): boolean {

@@ -225,6 +225,17 @@ test("needs-you toasts are the toast() card: Open / Open beside, newest on top, 
   noTrace(mt.el, "toasts");
 });
 
+test("a message that was not sent: the notice says which kind, which chat and where; it goes when that chat is opened, not when it is already on screen", async (t) => {
+  withDom(t); const { createMachineToasts } = await imp("ui/machineToasts.js"), mt = createMachineToasts({ open() {}, beside() {} }), cards = () => mt.el.querySelectorAll(".mtoast--note").map((c) => [c.querySelector(".grow"), c.querySelector(".mtoast-t"), c.querySelector(".mtoast-p")].map((x) => (x ? x.textContent : "")));
+  mt.notSent({ chat: "t1", name: "Tidy up", why: "no room", queued: false }); assert.deepEqual(cards(), [["Message", "A message was not sent: Tidy up", "no room"]]);
+  mt.notSent({ chat: "t1", why: "no room", queued: true }); assert.deepEqual(cards(), [["Queued message", "A queued message was not sent", "no room"]], "one card a chat");
+  mt.notSent({ chat: "s1~t1", server: "Your Server", name: "Copy", why: "busy", queued: true }); assert.deepEqual(cards()[0], ["Your Server", "A queued message was not sent: Copy", "busy"]);
+  mt.notice({ key: "start", from: "Your Server", title: "Can't start", text: "" }); mt.clear();
+  mt.notSent({ chat: "t1", why: "a", queued: false }); mt.opened(["t2", "s1~t1"]); assert.equal(cards().length, 1); mt.opened(["t2", "t1"]); assert.equal(cards().length, 0, "opened");
+  mt.notSent({ chat: "t1", why: "a", queued: false, here: true }); mt.opened(["t1"]); assert.equal(cards().length, 1, "its Terminal tab is on screen"); mt.opened([]); mt.opened(["t1"]); assert.equal(cards().length, 0, "left and opened again");
+  mt.notice({ key: "start", from: "Your Server", title: "Can't start", text: "" }); mt.opened(["t1"]); assert.equal(cards().length, 1, "a notice about no chat stays");
+});
+
 test("chat states stylesheet: only tokens for colours, 44 px targets at 899 px and below, and the rchat rules live in chat.css", () => {
   const css = src("chat.css");
   const mob = css.slice(css.indexOf("@media (max-width: 899px)"));

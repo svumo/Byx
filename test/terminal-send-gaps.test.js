@@ -518,3 +518,25 @@ test("the first message of a new chat that met a dialog is typed again once it i
   for (let i = 0; i < 60 && !sent.length; i++) await sleep(50);
   assert.deepEqual(sent, ["hello"]); assert.deepEqual(logs, []);
 });
+
+test("a message is known by its id until the turn is cut off: after a turn that ended it is not typed again, after one that was stopped, failed or cleared it is", async (t) => {
+  const TEXT = "please run the tests", types = (h) => h.written.filter((w) => w.includes(TEXT)).length;
+  for (const [name, cut, again] of [
+    ["the turn ended", (S) => S.ev({ hook_event_name: "Stop" }), 1],
+    ["nothing happened yet", () => {}, 1],
+    ["compacted", (S) => S.ev({ hook_event_name: "SessionStart", source: "compact" }), 1],
+    ["arrow keys in the Terminal tab", (S) => S.m.write(S.term.id, "\x1b[A", { person: true }), 1],
+    ["Stop", (S) => S.m.interrupt(S.term.id, { person: true, settleMs: 50 }), 2],
+    ["Esc in the Terminal tab", (S) => S.m.write(S.term.id, "\x1b", { person: true }), 2],
+    ["Ctrl+C in the Terminal tab", (S) => S.m.write(S.term.id, "\x03", { person: true }), 2],
+    ["the transcript says it was interrupted", (S) => S.m.settleInterrupted(S.term.id, Date.now() + 5), 2],
+    ["the turn failed", (S) => S.ev({ hook_event_name: "StopFailure", error: "rate_limit" }), 2],
+    ["the CLI says it was aborted", (S) => S.ev({ hook_event_name: "Abort" }), 2],
+    ["/clear", (S) => S.ev({ hook_event_name: "SessionStart", source: "clear" }), 2],
+  ]) {
+    const S = setup(t); S.h.draw(); S.ev({ hook_event_name: "SessionStart" }); await sleep(200);
+    await S.m.submit(S.term.id, TEXT, { mid: "m1" }); await sleep(60); cut(S); await sleep(120); await S.m.submit(S.term.id, TEXT, { mid: "m1" }); assert.equal(types(S.h), again, name);
+  }
+  const S = setup(t); S.h.draw(); S.ev({ hook_event_name: "SessionStart" }); await sleep(200);
+  const going = S.m.submit(S.term.id, TEXT, { mid: "m1" }); await sleep(60); S.m.interrupt(S.term.id, { settleMs: 50 }); await going.catch(() => {}); await sleep(200); await S.m.submit(S.term.id, TEXT, { mid: "m1" }); assert.equal(types(S.h), 2, "stopped while it was being typed");
+});

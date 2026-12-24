@@ -71,5 +71,5 @@ export function createTermChips(v, { composer }) {
     });
   }
 
-  return { draw };
+  return { draw, forget: (/** @type {string} */ key) => { lastAgent.delete(key); } };
 }

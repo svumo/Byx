@@ -25,7 +25,7 @@ async function setup() {
     const out = []; const done = sendMessage({ text, images, files }, { id: "t1", status: "idle", who: "Claude", tool: "claude", readOnly: "", feedback: null, ...chat }, (o) => { log.push(o.kind); out.push(o); });
     return { out, done };
   };
-  s.edited = (id, text) => sendMessage.edited(id, text);
+  s.edited = (id, text) => sendMessage.edited(id, text); s.stopped = (id) => sendMessage.stopped(id); s.forget = (id) => sendMessage.forget(id);
   s.answer = async (r) => { waiting.shift().ok(r); await new Promise((f) => setImmediate(f)); };
   s.queued = (id = "t1") => s.box.queue.list(id).map((i) => i.text);
   s.add = (text, error = "") => { const q = s.box.queue, it = q.add("t1", { text }).item; if (error) { q.begin("t1", it.qid); q.fail("t1", it.qid, error); } return it; };
@@ -342,4 +342,28 @@ test("the chat view: a permission card the transcript has gone past does not ref
   const s = await chatView(t, { t1: { status: "needs_you", needs: { kind: "permission", at: 5, message: "Claude needs your permission", question: "Go on?", options: [{ n: 1, label: "Yes", choice: "allow_once" }] } } });
   await s.enter("hello"); assert.equal(s.waiting.length, 0, "the card is up");
   s.eng.emit({ type: "v2_term_snapshot", id: "t1", items: [{ type: "turn_end", id: "e1", at: 9 }], truncatedBefore: 0 }); await s.enter("hello"); assert.equal(s.waiting.length, 1); assert.equal(s.waiting[0].m.text, "hello");
+});
+
+test("the id of a failed message: kept over a refusal, behind another view's message and for a picture alone; gone once the chat was stopped (from any view, also while it was on its way) or closed", async () => {
+  const { createSendMessage } = await imp("lib/sendMessage.js"), { MAX_QUEUED } = await imp("lib/termQueue.js"), RUN = { chat: { status: "running" } };
+  const failed = async (text = "hello", o = {}) => { const s = await setup(); s.send(text, o); const mid = s.waiting[0].m.mid; await s.answer(FAILED); return { s, mid }; };
+  const view = (s) => createSendMessage({ session: s.eng.session, outbox: () => s.use }), CHAT = { id: "t1", status: "idle", who: "Claude", tool: "claude", readOnly: "", feedback: null };
+  { const { s, mid } = await failed(); for (let i = 0; i < MAX_QUEUED; i++) s.add("m" + i); assert.equal(kindOf(s.send("hello", RUN)), "refused"); assert.equal(kindOf(s.send("hello", { chat: { status: "needs_you" } })), "refused"); s.box.queue.clear("t1"); s.send("hello"); assert.equal(s.waiting[0].m.mid, mid, "after a refusal"); }
+  { const { s, mid } = await failed(); view(s)({ text: "from there" }, CHAT, () => {}); assert.equal(kindOf(s.send("hello")), "behind"); assert.equal(s.box.queue.list("t1")[0].mid, mid, "behind another view's"); }
+  { const { s, mid } = await failed("", { images: [PIC("A")] }); s.edited("t1", ""); s.send("", { images: [PIC("A")] }); assert.equal(s.waiting[0].m.mid, mid, "a picture alone: the box has no text to empty"); }
+  { const { s, mid } = await failed(); s.stopped("t2"); s.forget("t2"); s.send("hello"); assert.equal(s.waiting[0].m.mid, mid, "another chat's Stop"); }
+  { const { s, mid } = await failed(); s.stopped("t1"); s.send("hello"); assert.notEqual(s.waiting[0].m.mid, mid, "stopped"); const second = s.waiting[0].m.mid; await s.answer(FAILED); s.send("hello"); assert.equal(s.waiting[0].m.mid, second, "and its next try is one message again"); }
+  { const { s, mid } = await failed(); view(s).stopped("t1"); s.send("hello"); assert.notEqual(s.waiting[0].m.mid, mid, "stopped from another view"); }
+  { const s = await setup(); s.send("hello"); const { mid } = s.waiting[0].m; s.stopped("t1"); await s.answer(FAILED); s.send("hello"); assert.notEqual(s.waiting[0].m.mid, mid, "stopped while it was on its way"); }
+  { const { s, mid } = await failed(); s.forget("t1"); s.send("hello"); assert.notEqual(s.waiting[0].m.mid, mid, "closed"); }
+  { const s = await setup(), bad = s.add("lost", "the server did not answer"), ok = s.add("waits"), was = [bad.mid, ok.mid]; s.box.queue.pause("t1"); const now = s.box.queue.list("t1").map((i) => i.mid); assert.notEqual(now[0], was[0], "a queued one that failed, then Stop: Retry is a new message"); assert.equal(now[1], was[1]); }
+});
+test("each view of a chat is told when a message changed its queue, and no other chat's", async () => {
+  const s = await setup(), told = []; s.box.watch((id, e) => { told.push([id, e.type]); }); s.send("first"); assert.deepEqual(told, []); s.send("second"); assert.deepEqual(told, [["t1", "changed"]]); await s.answer(FAILED); assert.deepEqual(told, [["t1", "changed"], ["t1", "changed"]]);
+});
+
+test("the chat view, an older Linked Server's permission card: a note with Deny while the queue is full denies nothing and stays in the box; a denial that fails takes the note back out", async (t) => {
+  const s = await chatView(t, { t1: { status: "needs_you", needs: { kind: "permission", at: 5, message: "Claude needs your permission", question: "Go on?", options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "No", choice: "deny" }] } } });
+  for (let i = 0; i < 10; i++) s.add("m" + i); s.show(); await s.enter("not that file"); assert.equal(s.waiting.length, 0, "no denial"); assert.match(s.flash(), /The queue is full/); assert.equal(s.ta.value, "not that file"); assert.equal(s.queued().length, 10);
+  s.box.queue.clear("t1"); s.show(); await s.enter("not that file"); assert.equal(s.waiting[0].m.type, "v2_term_answer"); assert.deepEqual(s.queued(), ["not that file"]); await s.answer(FAILED); assert.deepEqual([s.queued(), s.ta.value], [[], "not that file"]);
 });
