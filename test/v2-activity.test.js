@@ -201,6 +201,30 @@ test("an Agent started from a REPL call whose launch result is written after its
   assert.deepEqual(c3(L.counts({ now: AT(7) })), [0, 0, 0], "the launch came after its end: nothing opens");
 });
 
+test("a Claude Code Workflow (called directly or from a REPL call) runs until its note: the launch answers at once, and its agents write to files of their own", (t) => {
+  const L = A.createActivity(), launch = (id, task, virt) => J({ type: "assistant", ...virt, timestamp: T(1), message: { content: [{ type: "tool_use", id, name: "Workflow", input: { script: "export const meta = {}" } }] } })
+    + J({ type: "user", ...virt, timestamp: T(1), message: { content: [{ type: "tool_result", tool_use_id: id, content: virt ? "" : "Workflow launched in background. Task ID: " + task }] },
+      toolUseResult: { status: "async_launched", taskId: task, taskType: "local_workflow", workflowName: "setup", runId: "wf_1" } });
+  L.push(launch("repl_wf1", "wflow1", { isVirtual: true })); L.push(launch("toolu_wf2", "wflow2"));
+  assert.deepEqual(L.counts({ now: AT(400) }), { subagents: 0, background: 2, monitors: 0 }, "hours later both still run, each one background job");
+  assert.equal(A.total(L.counts({ now: AT(400) })), 2, "it holds the chat open like other work");
+  assert.deepEqual(L.counts({ now: AT(400), since: AT(5) }), { subagents: 0, background: 0, monitors: 0 }, "it died with an older process");
+  const note = (task, status) => J({ type: "queue-operation", operation: "enqueue", timestamp: T(9), content: "<task-notification>\n<task-id>" + task + "</task-id>\n" + (status ? "<status>" + status + "</status>\n" : "") + "</task-notification>" });
+  L.push(note("wflow1", "")); assert.equal(L.counts({ now: AT(10) }).background, 2, "a note with no status is progress");
+  L.push(note("wflow1", "completed")); assert.equal(L.counts({ now: AT(10) }).background, 1);
+  L.push(J({ type: "assistant", timestamp: T(11), message: { content: [{ type: "tool_use", id: "toolu_stop", name: "TaskStop", input: { task_id: "wflow2" } }] } }) + J({ type: "user", timestamp: T(11), message: { content: [{ type: "tool_result", tool_use_id: "toolu_stop", content: "ok" }] } }));
+  assert.deepEqual(L.counts({ now: AT(12) }), { subagents: 0, background: 0, monitors: 0 }); assert.equal(L.size, 0);
+  L.push(J({ type: "assistant", timestamp: T(13), message: { content: [{ type: "tool_use", id: "toolu_bad", name: "Workflow", input: {} }] } }) + J({ type: "user", timestamp: T(13), message: { content: [{ type: "tool_result", tool_use_id: "toolu_bad", is_error: true, content: "Task ID: nope" }] } }));
+  assert.equal(L.size, 0, "a failed launch opens nothing");
+  // the footer guard: Claude Code draws a running workflow as a row under the footer; once the row is gone (killed from /tasks, no note written) the count goes too
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "actwf-")), f = path.join(dir, "s.jsonl"), B = "\u2500".repeat(40); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(f, launch("toolu_wf3", "wflow3"));
+  const w = {}, o = { now: AT(20), since: 0, live: true, calm: true, quietMs: 1000 }, foot = [B, "\u276F ", B, "  \u23F5\u23F5 bypass permissions on (alt+m to cycle)", ""];
+  assert.equal(A.followActivity(w, f, { ...o, rows: [...foot, "  \u25EF byx-unified-setup  \u25B0\u25B0\u25B1  \u2193 5.0m"] }).background, 1);
+  assert.equal(A.followActivity(w, f, { ...o, rows: foot }).background, 1, "quiet starts");
+  assert.equal(A.followActivity(w, f, { ...o, now: AT(20) + 1500, rows: foot }), null);
+});
+
 test("a person who pastes a task-notification into a message ends nothing; Claude Code's own note (origin task-notification) does", () => {
   const L = A.createActivity();
   L.push(J({ type: "assistant", timestamp: T(1), message: { content: [{ type: "tool_use", id: "toolu_b", name: "Bash", input: { command: "sleep 600", run_in_background: true } }] } }));
