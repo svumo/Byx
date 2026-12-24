@@ -280,6 +280,7 @@ test("after a Byx restart, old work that ended with no note (a kill from /tasks)
   at(ms += 10, none); assert.deepEqual(at(ms + 1500, none), { subagents: 0, background: 1, monitors: 0 }, "the footer was never seen naming work: only the old one goes");
   r.t.launchedAt = t0; r.t.transcript = path.join(path.dirname(r.t.transcript), "big.jsonl"); fs.writeFileSync(r.t.transcript, go(1, "old") + pad);
   r.bridge.tick(); assert.deepEqual(r.work.pop(), ["t1", 1], "still reading: held open"); assert.equal(r.sum().activity, undefined, "but not said to run");
+  fs.rmSync(r.t.transcript); r.bridge.tick(); assert.deepEqual(r.work.pop(), ["t1", 0], "the file went away: not held for ever");
 });
 
 test("a person who pastes a task-notification into a message ends nothing; Claude Code's own note (origin task-notification) does", () => {

@@ -185,7 +185,7 @@ export function startOffset(file: string, size: number, since: number): number {
 export function followActivity(w: ActState, file: string | null, o: { now: number; since: number; live: boolean; calm?: boolean; rows?: readonly unknown[] | null; quietMs?: number; onText?: (text: string, start: boolean) => void }): Activity | null {
   if (!file) { w.act = null; w.actFile = null; w.actOff = 0; w.actBack = null; return null; }
   if (!o.live) { w.actQuiet = 0; return null; }
-  let st: fs.Stats; try { st = fs.statSync(file); } catch { return null; }
+  let st: fs.Stats; try { st = fs.statSync(file); } catch { w.actBack = null; return null; }      // the file is gone: no catch-up to wait for
   const fresh = !w.act || w.actFile !== file || st.size < (w.actOff || 0);
   if (!w.act || w.actFile !== file || st.size < (w.actOff || 0)) { w.act = createActivity(); w.actFile = file; w.actOff = st.size > START_BYTES ? st.size - START_BYTES : 0; w.actQuiet = 0; w.actBack = null; w.actOld = [];
     if (w.actOff && o.since > 0) { try { const from = startOffset(file, w.actOff, o.since); w.actBack = { act: createActivity(), off: from }; } catch { /* the tail alone */ } }
