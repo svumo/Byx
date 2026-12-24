@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.7.1] - 2026-12-24
+
 ### Changed
 - My setup: Byx's own folder is the store, said in one line under the summary. A folder your accounts already share is now a small link ("Use a folder you already share instead") that asks first, not a banner. "Stop scanning" is now "Turn off scanning", and the summary is no longer said twice after a scan.
 
