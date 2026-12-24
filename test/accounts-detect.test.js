@@ -18,7 +18,8 @@ test("ownKey: yes or no only, a key of any kind or a settings file that cannot b
   };
   assert.equal(D.ownKey(dir("plain"), { home }), false, "no settings.json");
   assert.equal(D.ownKey(dir("other", { env: { FOO: "1" } }, { oauthAccount: {} }), { home }), false);
-  for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"]) assert.equal(D.ownKey(dir(k, { env: { [k]: "1" } }), { home }), true, k);
+  for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) assert.equal(D.ownKey(dir(k, { env: { [k]: "1" } }), { home }), true, k);
+  for (const k of ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) assert.equal(D.ownKey(dir("off-" + k, { env: { [k]: "0" } }), { home }), false, k + " switched off");
   assert.equal(D.ownKey(dir("helper", { apiKeyHelper: "x" }), { home }), true);
   assert.equal(D.ownKey(dir("primary", {}, { primaryApiKey: HIDDEN }), { home }), true);
   assert.equal(D.ownKey(dir("broken", "{ not json"), { home }), true);

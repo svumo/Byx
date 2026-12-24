@@ -260,7 +260,7 @@ test("Find Chrome browsers: the words for every answer", async () => {
   assert.deepEqual(D.chromeLines({ state: "ok", browsers: [b] }), ["device-a · Windows · On the computer Byx runs on · Connected since " + new Date(at).toLocaleString()]);
   assert.equal(D.chromeBrowserText({ ...b, local: false, connectedAt: "" }), "device-a · Windows · On another computer");
   assert.equal(D.chromeBrowserText({ name: "", os: "", local: null, connectedAt: "" }), "Unnamed browser");
-  const said = { none: "No connected browser found. Check that Chrome is open and the Claude extension is signed in to this same account.", unreachable: "Claude Code could not reach Chrome. Check that Chrome is open and the Claude extension is signed in to this same account, then try again.", signed_out: "Not checked: no Claude sign-in found in this account's folder.", skipped: "Not checked: this account uses an API key or another service.", timeout: "Claude Code did not answer in time. Try again.", unsupported: "This Claude Code could not list browsers. Updating it may help.", not_installed: "Claude Code was not found on the computer Byx runs on." };
+  const said = { none: "No connected browser found. Check that Chrome is open and the Claude extension is signed in to this same account.", unreachable: "Claude Code could not reach Chrome. Check that Chrome is open and the Claude extension is signed in to this same account, then try again.", signed_out: "Not checked: no Claude sign-in found in this account's folder.", skipped: "Not checked: this account uses an API key or another service, or its settings could not be read.", timeout: "Claude Code did not answer in time. Try again.", unsupported: "This Claude Code could not list browsers. Updating it may help.", not_installed: "Claude Code was not found on the computer Byx runs on." };
   for (const [state, text] of Object.entries(said)) assert.deepEqual(D.chromeLines({ state, browsers: [] }), [text]);
   assert.deepEqual(D.chromeLines(undefined), []);
   assert.equal(D.canFindChrome([{ kind: "claude" }], { claude: { found: true } }), true);
@@ -317,4 +317,62 @@ test("a browser check that ends while a name is being typed leaves the box alone
   mini.key(input, "Escape"); await wait();
   assert.ok(view.el.textContent.includes("No connected browser found."), "shown once the box closes");
   assert.ok(btn("Find Chrome browsers"), "and the button is back");
+});
+
+// Settings > Accounts with one account to rename, a browser check that answers when told to, and an account-change message to send.
+async function chromePage(t) {
+  const mini = require("./helpers/mini-dom"), restore = mini.install(), realFetch = globalThis.fetch;
+  t.after(() => { restore(); globalThis.fetch = realFetch; });
+  const reply = (j) => ({ ok: true, status: 200, json: async () => j });
+  const page = { mini };
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/chrome-browsers")) return new Promise((r) => { page.answer = () => r(reply({ ok: true, accounts: [{ id: "work", state: "none", browsers: [] }] })); });
+    if (String(url).endsWith("/api/v2/logins")) return reply({ ok: true, accounts: [{ id: "work", kind: "claude", label: "Work", color: "#8b7bff", signedIn: true, sameAs: [], removable: true }], found: [], tools: { claude: { found: true } } });
+    return reply({ ok: true, csrf: "x", accounts: [] });
+  };
+  const { createLogins } = await import("../web/src/ui/logins.js");
+  const handlers = {};
+  const view = createLogins({ bus: { on: (name, f) => { handlers[name] = f; } } });
+  page.view = view; page.emit = (name) => handlers[name]({});
+  page.wait = () => new Promise((r) => setTimeout(r, 50));
+  page.btn = (text) => view.el.querySelectorAll("button").find((b) => b.textContent === text);
+  view.update(); await page.wait();
+  return page;
+}
+const type = (input, text) => { input.value = text; input.dispatchEvent({ type: "input", target: input }); };
+
+test("pressing Find Chrome browsers keeps the text typed in an open rename box, until Rename is left", async (t) => {
+  const p = await chromePage(t), box = () => p.view.el.querySelector("input");
+  p.btn("Rename").click(); await p.wait();
+  type(box(), "half typ");
+  p.btn("Find Chrome browsers").click(); await p.wait();
+  assert.equal(box().value, "half typ", "at the press");
+  p.answer(); await p.wait();
+  assert.equal(box().value, "half typ", "at the answer");
+  p.mini.key(box(), "Escape"); await p.wait();
+  p.btn("Rename").click(); await p.wait();
+  assert.equal(box().value, "Work", "a new rename starts from the name");
+});
+
+test("the add form keeps its typed text whether it is opened before or after the press", async (t) => {
+  for (const order of ["form first", "press first"]) {
+    const p = await chromePage(t), box = (name) => p.view.el.querySelector('input[name="' + name + '"]');
+    if (order === "press first") p.btn("Find Chrome browsers").click();
+    p.btn("Add an account").click(); await p.wait();
+    type(box("lg-name"), "Perso"); type(box("lg-dir"), "D:\\claude-p");
+    if (order === "form first") p.btn("Find Chrome browsers").click();
+    await p.wait(); p.answer(); await p.wait();
+    assert.deepEqual([box("lg-name").value, box("lg-dir").value], ["Perso", "D:\\claude-p"], order);
+  }
+});
+
+test("accounts that change during a check say so instead of dropping the answer in silence", async (t) => {
+  const p = await chromePage(t);
+  p.btn("Find Chrome browsers").click(); await p.wait();
+  p.emit("v2_accounts_changed");
+  p.answer(); await p.wait();
+  assert.ok(p.view.el.textContent.includes("The accounts changed during the check. Try again."));
+  assert.ok(!p.view.el.textContent.includes("No connected browser found."));
+  p.btn("Find Chrome browsers").click(); await p.wait();
+  assert.ok(!p.view.el.textContent.includes("The accounts changed during the check."), "gone at the next press");
 });

@@ -1,9 +1,10 @@
 // A stand-in for `claude --claude-in-chrome-mcp` (test/chrome-browsers.test.js): newline-delimited JSON-RPC on stdin/stdout. The list and empty-list replies have the shape of Claude
 // Code 2.1.358's (a JSON array in one text item, "[]" when there is none); every value in them is made up.
+// Modes "orphan" and "orphan-away" leave a helper that holds stdout (the second in a group of its own); "stubborn" never answers and "linger" answers, and both ignore SIGTERM and a closed input.
 // What it does comes from stand-in.json in the folder it was started for (CLAUDE_CONFIG_DIR, else ~/.claude): { mode, browsers }. Every message it gets, the names of its variables,
 // its folder and its pid are written to the file in FAKE_CHROME_LOG, one JSON object per line.
 "use strict";
-const fs = require("fs"), path = require("path");
+const fs = require("fs"), path = require("path"), cp = require("child_process");
 const dir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME || process.env.USERPROFILE || "", ".claude");
 let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(path.join(dir, "stand-in.json"), "utf8")); } catch { /* none: an empty list */ }
 const mode = cfg.mode || "ok";
@@ -13,6 +14,8 @@ const NOT_CONNECTED = { content: [{ type: "text", text: "Browser extension is no
 let calls = 0;
 log({ start: true, args: process.argv.slice(2), cwd: process.cwd(), configDir: process.env.CLAUDE_CONFIG_DIR || null, envNames: Object.keys(process.env) });
 if (mode === "unknown-flag") { process.stderr.write("error: unknown option '--claude-in-chrome-mcp'\n"); process.exit(1); }
+const stays = mode === "stubborn" || mode === "linger";
+if (stays) { process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); }
 const send = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 let buf = "";
 process.stdin.on("data", (d) => {
@@ -20,7 +23,13 @@ process.stdin.on("data", (d) => {
   for (let i; (i = buf.indexOf("\n")) >= 0;) {
     const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line.trim()) continue;
     const m = JSON.parse(line); log({ got: { method: m.method, params: m.params } });
-    if (mode === "hang") continue;
+    if (mode === "hang" || mode === "stubborn") continue;
+    if (mode === "orphan" || mode === "orphan-away") {
+      // a helper that outlives this process and keeps its stdout open
+      const helper = cp.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "ignore"], detached: mode === "orphan-away" });
+      log({ helper: helper.pid });
+      process.exit(0);
+    }
     if (mode === "garbage") { process.stdout.write("this is not JSON\n"); continue; }
     if (mode === "flood") { process.stdout.write("x".repeat(400 * 1024)); continue; }
     if (mode === "exit") process.exit(0);
@@ -37,5 +46,5 @@ process.stdin.on("data", (d) => {
     }
   }
 });
-process.stdin.on("end", () => process.exit(0));
+process.stdin.on("end", () => { if (!stays) process.exit(0); });
 if (mode === "hang") setInterval(() => {}, 1000);

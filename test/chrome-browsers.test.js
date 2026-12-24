@@ -5,6 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
 const { pidsWith } = require("./helpers/procs");
 const { startServer, request, ID } = require("./helpers/server");
+const { newDevice } = require("./helpers/device-client");
+const P = require("../src/protocol.ts");
 
 const STAND_IN = path.join(__dirname, "fixtures", "chrome-mcp.js");
 const load = () => require("../src/accounts/chrome-browsers.ts");
@@ -12,6 +14,8 @@ const BROWSER = { name: "device-a", osPlatform: "Windows", isLocal: true, connec
 const SHOWN = { name: "device-a", os: "Windows", local: null, connectedAt: "2026-01-02T03:04:05.000Z" };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
+const WIN = process.platform === "win32";
+const until = async (ok, ms = 10000) => { for (const end = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) return false; return true; };
 // accounts: { id: { mode, browsers } plus row fields }. The first one is the default login (no folder of its own).
 function world(t, accounts, o = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "byx-chrome-")), logFile = path.join(home, "log.jsonl"), data = path.join(home, "data");
@@ -30,7 +34,7 @@ function world(t, accounts, o = {}) {
     spawn: (program, args, opts) => { spawned.push({ program, args, opts }); return cp.spawn(process.execPath, [program, ...args], opts); }, ...o });
   t.after(() => chrome.stop());
   const log = () => { try { return fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
-  return { home, data, dirs, chrome, spawned, log };
+  return { home, data, dirs, rows, env, chrome, spawned, log };
 }
 const byId = (rows) => Object.fromEntries(rows.map((r) => [r.id, r]));
 const goneAll = (w) => { for (const l of w.log()) if (l.start) assert.equal(alive(l.pid), false, "no process is left"); if (process.platform !== "win32") assert.deepEqual(pidsWith(STAND_IN, "--claude-in-chrome-mcp").filter((p) => w.log().some((l) => l.pid === p)), []); };
@@ -131,24 +135,86 @@ test("Windows: a .cmd starts from a path with spaces, and a path with a percent 
   assert.equal((await make(path.join(w.home, "100%", "claude.cmd")).check())[0].state, "unsupported");
 });
 
-test("the route: asks, ignores the body, needs CSRF and write access, and audits without names", async (t) => {
+test("a claude that exits and leaves a helper holding its output settles at once, not after the limit", async (t) => {
+  const w = world(t, { default: { mode: "orphan" }, away: { mode: "orphan-away" } }, { limits: { ms: 8000 } });
+  let pids = [];      // kept here: the folder with the log is removed before this test's own cleanup runs
+  const helpers = () => (pids = w.log().filter((l) => l.helper).map((l) => l.helper));
+  t.after(() => { for (const p of pids) try { process.kill(p, "SIGKILL"); } catch { /* gone */ } });
+  const got = byId(await w.chrome.check());
+  helpers();
+  assert.deepEqual([got.default.state, got.away.state], ["unsupported", "unsupported"]);
+  assert.equal(helpers().length, 2);
+  // the one still in claude's process group goes with it (one that left the group, and any on Windows, is out of reach)
+  if (!WIN) { const own = w.log().find((l) => l.start && !l.configDir).pid; assert.ok(await until(() => !alive(w.log().find((l) => l.pid === own && l.helper).helper), 3000), "the helper is gone"); }
+});
+
+test("stop() kills the whole group before it returns, also a claude that already answered", { skip: WIN }, async (t) => {
+  for (const mode of ["stubborn", "linger"]) {
+    const w = world(t, { default: { mode, browsers: [BROWSER] } });
+    // a process of its own that exits right after stop(), as the server does: nothing asynchronous runs after it
+    const script = `const fs = require("fs"), cp = require("child_process");
+const [mod, standIn, data, logFile] = process.argv.slice(1);
+const chrome = require(mod).createChromeBrowsers({ accounts: () => [{ id: "default", kind: "claude", signedIn: true }], find: () => standIn, dirOf: () => null, cwd: data,
+  spawn: (program, args, opts) => cp.spawn(process.execPath, [program, ...args], opts) });
+chrome.check();
+const read = () => { try { return fs.readFileSync(logFile, "utf8"); } catch { return ""; } };
+setInterval(() => { if (read().includes('"tools/call"') || (read().includes('"got"') && process.env.STUBBORN)) setTimeout(() => { chrome.stop(); process.exit(0); }, 100); }, 20);`;
+    const r = cp.spawnSync(process.execPath, ["-e", script, path.join(__dirname, "..", "src", "accounts", "chrome-browsers.ts"), STAND_IN, w.data, w.env.FAKE_CHROME_LOG], { env: { ...w.env, STUBBORN: mode === "stubborn" ? "1" : "" }, timeout: 15000 });
+    assert.equal(r.status, 0, String(r.stderr));
+    const pid = w.log().find((l) => l.start).pid;
+    t.after(() => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
+    assert.ok(await until(() => !alive(pid), 2000), mode);
+  }
+});
+
+test("a check running for an older list of accounts is not shared with a caller after an account was added", async (t) => {
+  const w = world(t, { default: { browsers: [BROWSER] } });
+  const first = w.chrome.check();
+  w.dirs.work = path.join(w.home, ".claude-work"); fs.mkdirSync(w.dirs.work);
+  w.rows.push({ id: "work", kind: "claude", signedIn: true });
+  const second = w.chrome.check(), third = w.chrome.check();
+  assert.deepEqual((await second).map((r) => r.id), ["default", "work"]);
+  assert.deepEqual((await first).map((r) => r.id), ["default"]);
+  assert.deepEqual(await third, await second);
+  assert.equal(w.spawned.length, 3, "the same list shares one check");
+});
+
+test("under WSL, 'another operating system' does not mean another computer", async (t) => {
+  const browsers = [{ name: "a", isLocal: false }, { name: "b", onThisComputer: false }];
+  const w = world(t, { default: { browsers } }, { wsl: true });
+  assert.deepEqual((await w.chrome.check())[0].browsers.map((b) => b.local), [null, false]);
+  const { isWsl } = load();
+  assert.equal(isWsl({ WSL_DISTRO_NAME: "Ubuntu" }, "6.6.0", "linux"), true);
+  assert.equal(isWsl({}, "5.15.0-microsoft-standard-WSL2", "linux"), true);
+  assert.equal(isWsl({}, "6.12.0-amd64", "linux"), false);
+  assert.equal(isWsl({ WSL_DISTRO_NAME: "Ubuntu" }, "10.0.26100", "win32"), false);
+});
+
+const URL_ = "/api/v2/logins/chrome-browsers", JSON_H = { "content-type": "application/json", "x-byx": "1" };
+// The real server.js with one signed-in account and the stand-in as its claude.
+async function serve(t, { mode, devices } = {}) {
   let logFile = "";
   const s = await startServer(t, {
     env: (home) => {
-      const win = process.platform === "win32", bin = path.join(home, win ? "claude.cmd" : "claude");
       logFile = path.join(home, "log.jsonl");
-      return { BYX_CLAUDE_BIN: bin, FAKE_CHROME_LOG: logFile };
+      return { BYX_CLAUDE_BIN: path.join(home, WIN ? "claude.cmd" : "claude"), FAKE_CHROME_LOG: logFile };
     },
     setup: (home) => {
-      const win = process.platform === "win32", bin = path.join(home, win ? "claude.cmd" : "claude");
-      fs.writeFileSync(bin, win ? '@"' + process.execPath + '" "' + STAND_IN + '" %*\r\n' : "#!/bin/sh\nexec '" + process.execPath + "' '" + STAND_IN + "' \"$@\"\n", { mode: 0o755 });
+      const bin = path.join(home, WIN ? "claude.cmd" : "claude");
+      fs.writeFileSync(bin, WIN ? '@"' + process.execPath + '" "' + STAND_IN + '" %*\r\n' : "#!/bin/sh\nexec '" + process.execPath + "' '" + STAND_IN + "' \"$@\"\n", { mode: 0o755 });
       fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
-      fs.writeFileSync(path.join(home, ".claude", "stand-in.json"), JSON.stringify({ browsers: [BROWSER] }));
+      fs.writeFileSync(path.join(home, ".claude", "stand-in.json"), JSON.stringify({ mode, browsers: [BROWSER] }));
       fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-1", emailAddress: "you@example.com" } }));
+      if (devices) { fs.mkdirSync(path.join(home, "data"), { recursive: true }); fs.writeFileSync(path.join(home, "data", "devices.json"), JSON.stringify({ v: 1, devices })); }
     },
   });
-  const url = "/api/v2/logins/chrome-browsers", json = { "content-type": "application/json", "x-byx": "1" };
-  const starts = () => { try { return fs.readFileSync(logFile, "utf8").split("\n").filter((l) => l.includes('"start"')).length; } catch { return 0; } };
+  const log = () => { try { return fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
+  return { s, log, starts: () => log().filter((l) => l.start).length };
+}
+
+test("the route: asks, ignores the body, needs CSRF and write access, and audits without names", async (t) => {
+  const { s, starts } = await serve(t);
+  const url = URL_, json = JSON_H;
   assert.equal((await s.req("GET", "/api/v2/logins")).status, 200);
   assert.equal(starts(), 0, "loading the page's data starts no claude");
   const noCsrf = await request(s.port, "POST", url, { ...ID, ...json, "x-csrf-token": "wrong" }, "{}");
@@ -162,4 +228,28 @@ test("the route: asks, ignores the body, needs CSRF and write access, and audits
   assert.match(audit, /Asked 1 Claude account which Chrome browsers are connected/);
   assert.ok(!audit.includes("device-a") && !audit.includes("secret-device-id"));
   assert.ok(!s.output().includes("device-a"));
+});
+
+test("the route: a Read only paired device cannot make the POST, and nothing starts", async (t) => {
+  const dev = newDevice(), id = "devReadOnly1", machine = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.5.5.5" };      // helpers/whois-stub.js: d-100-5-5-5
+  const { s, starts } = await serve(t, { devices: [{ id, name: "Tablet", os: "linux", publicKey: dev.publicKey, login: "me@example.com", tailnetDevice: "d-100-5-5-5", pairedAt: Date.now(), confirmedAt: Date.now(), lastSeen: null, scope: "read" }] });
+  const post = (p, headers, body) => request(s.port, "POST", p, { ...machine, ...JSON_H, ...headers }, body);
+  const c = await post(P.DEVICE_ROUTES.challenge, {}, JSON.stringify({ deviceId: id })); assert.equal(c.status, 200, c.body);
+  const tk = await post(P.DEVICE_ROUTES.token, {}, JSON.stringify({ deviceId: id, challenge: c.json.challenge, signature: dev.sign("token", id, c.json.challenge) })); assert.equal(tk.status, 200, tk.body);
+  const r = await post(URL_, { authorization: "Bearer " + tk.json.token }, "{}");
+  assert.equal(r.status, 403, r.body);
+  assert.match(r.body, /Read only/);
+  assert.equal(starts(), 0);
+});
+
+test("ending the real server during a check leaves no stand-in running", async (t) => {
+  // on Linux and macOS one that ignores SIGTERM and a closed input; Windows has neither a SIGTERM nor an exit handler here, so one that leaves when its input closes
+  const { s, log } = await serve(t, { mode: WIN ? "hang" : "stubborn" });
+  s.req("POST", URL_, JSON_H, "{}").catch(() => { /* the server goes away first */ });
+  assert.ok(await until(() => log().some((l) => l.got)), "the check started");
+  const pid = log().find((l) => l.start).pid;
+  t.after(() => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
+  const exited = new Promise((r) => s.proc.once("exit", r));
+  s.proc.kill("SIGTERM"); await exited;
+  assert.ok(await until(() => !alive(pid), 5000), "the stand-in is gone");
 });

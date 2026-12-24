@@ -130,11 +130,12 @@ export const CHROME_URL = "/api/v2/logins/chrome-browsers";
 export const CHROME_BUTTON = "Find Chrome browsers";
 export const CHROME_HINT = "Starts Claude Code for a few seconds in each signed-in account and asks which browsers are connected. No prompt is sent.";
 export const CHROME_FAILED = "Could not check for browsers. Try again.";
+export const CHROME_CHANGED = "The accounts changed during the check. Try again.";
 const CHROME_STATE = {
   none: "No connected browser found. Check that Chrome is open and the Claude extension is signed in to this same account.",
   unreachable: "Claude Code could not reach Chrome. Check that Chrome is open and the Claude extension is signed in to this same account, then try again.",
   signed_out: "Not checked: no Claude sign-in found in this account's folder.",
-  skipped: "Not checked: this account uses an API key or another service.",
+  skipped: "Not checked: this account uses an API key or another service, or its settings could not be read.",
   timeout: "Claude Code did not answer in time. Try again.",
   unsupported: "This Claude Code could not list browsers. Updating it may help.",
   not_installed: "Claude Code was not found on the computer " + NAME + " runs on.",
