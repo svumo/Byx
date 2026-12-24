@@ -283,6 +283,70 @@ for (const [kind, saved, picked, folded] of [["claude", "claude-opus-5-5", "clau
   });
 }
 
+// Start pressed before the account's model list has arrived (the helper: one account, no list, the quick start form on demand)
+async function early(t, account = {}) {
+  const sent = [], { bus, Q, anchor, opts } = await openPop(t, { sent }), A = await imp("lib/accounts.js"), L = await imp("lib/modelList.js");
+  L.forgetLists(); A.setAccounts([{ id: "acc", kind: "claude", color: "#5db8ff", default: true, ...account }]); t.after(() => { A.setAccounts([]); L.forgetLists(); });
+  const open = () => { Q.closeQuickNew(); const p = Q.openAttachPopover(anchor, opts); p.el.querySelector(".tp-new").click(); return p; };
+  const start = (p) => { p.el.querySelectorAll(".tp-acts button")[1].click(); return sent[sent.length - 1]; };
+  const created = (m) => bus.emit("v2_term_created", { type: "v2_term_created", rid: m.rid, terminal: { id: "t9" } });
+  // one whole start with `saved` as the account's remembered model: the model that was sent
+  const run = (saved) => { localStorage.setItem(L.choiceKey("acc"), saved); const m = start(open()); assert.equal(m.type, "v2_term_create"); created(m); return m.model; };
+  return { bus, L, A, open, start, run };
+}
+
+test("quick start form: Start before the model list arrives sends the saved Claude model", async (t) => {
+  const { run } = await early(t), OPS = require("../v2/term-ops.js");
+  for (const name of ["claude-opus-5-5", "claude-opus-5-5[1m]", "opus[1m]", "opusplan", "default"]) {
+    assert.equal(run(name), name);
+    assert.equal(OPS.checkModel(name).ok, true, "the server takes " + name);
+  }
+});
+
+test("quick start form: Start before the model list arrives sends the model picked in the form, not the one saved before", async (t) => {
+  const { L, open, start } = await early(t);
+  localStorage.setItem(L.choiceKey("acc"), "sonnet");
+  const p = open(); L.putList("", { type: "v2_models", account: "acc", source: "tool", fetchedAt: 1, ...LISTS.claude });
+  p.el.querySelectorAll(".pkb")[0].click();
+  document.body.querySelectorAll(".mm-group").find((n) => n.dataset.group === "Older versions").click();
+  document.body.querySelector('.mm-row[data-id="claude-opus-5-5"]').click();
+  L.forgetLists();
+  assert.equal(start(p).model, "claude-opus-5-5");
+});
+
+test("quick start form: without a list, nothing saved, a malformed or a foreign name still sends Sonnet", async (t) => {
+  const { run } = await early(t);
+  for (const name of ["", "glm-5.3", "claude-x; calc", "vendor/claude-x"]) assert.equal(run(name), "sonnet", JSON.stringify(name));
+  assert.equal(run("anthropic/opus"), "opus");
+});
+
+test("quick start form: with the list there, a saved claude id it lacks falls back to the list's first model, also when the list comes after the form opened", async (t) => {
+  const { L, open, start } = await early(t);
+  localStorage.setItem(L.choiceKey("acc"), "claude-opus-4-1");
+  const p = open(), model = p.el.querySelectorAll(".pkb")[0];
+  assert.equal(model.value, "claude-opus-4-1", "the raw id until the list arrives");
+  L.putList("", { type: "v2_models", account: "acc", source: "tool", fetchedAt: 1, ...LISTS.claude });
+  assert.equal(model.value, "sonnet"); assert.equal(start(p).model, "sonnet");
+});
+
+for (const [what, account] of [["Copilot", { kind: "copilot" }], ["Codex", { kind: "codex" }], ["added provider", { kind: "api", modelList: ["vendor/glm-x"] }], ["routed Claude folder", { route: { provider: "Z.ai", models: ["glm-5.3"] } }]]) {
+  test("quick start form, " + what + ": without a list a saved Claude name is checked as before", async (t) => {
+    const { A, run } = await early(t, account), N = await imp("lib/newChatModels.js");
+    assert.equal(run("claude-opus-5-5"), N.termModel(A.modelKind("acc"), "claude-opus-5-5", null));
+  });
+}
+
+test("quick start form: a refusal after an early Start is said in the form, keeps the message and lets Start be pressed again", async (t) => {
+  const { bus, L, open, start } = await early(t);
+  localStorage.setItem(L.choiceKey("acc"), "claude-opus-5-5");
+  const p = open(), ta = p.el.querySelector(".tp-ta"); ta.value = "Fix the tests";
+  const m = start(p), go = p.el.querySelectorAll(".tp-acts button")[1];
+  assert.ok(go.disabled);
+  bus.emit("v2_term_error", { type: "v2_term_error", rid: m.rid, error: "claude-opus-5-5 is not a model a Claude terminal accepts" });
+  assert.match(gate.visibleText(p.el), /is not a model a Claude terminal accepts/);
+  assert.equal(ta.value, "Fix the tests"); assert.ok(!go.disabled);
+});
+
 test("a chat's model chip: the ticked row of a 1M chat keeps the 1M window; another row is sent as it is", async (t) => {
   withDom(t);
   const { createTermChips } = await imp("ui/termChips.js"), L = await imp("lib/modelList.js"), A = await imp("lib/accounts.js");

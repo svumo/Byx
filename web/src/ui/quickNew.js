@@ -21,6 +21,14 @@ import { winMeta } from "../lib/mux.js";
 import { pendingFirst } from "../lib/termData.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
+// The Claude model names the server accepts (mirrors CLAUDE_MODEL in v2/term-ops.js).
+const CLAUDE_MODEL = /^(?:(?:sonnet|opus|haiku|fable|opusplan|default)(?:\[1m\])?|claude-[\w.\-]{1,50}(?:\[1m\])?)$/;
+// The model this form sends for account `acc`. Before the account's list arrives, a Claude name is kept as it is (the server checks it): the built-in rows lack most of them.
+function modelFor(acc, want) {
+  const kind = modelKind(acc), list = listFor("", acc);
+  return kind === "claude" && !list && CLAUDE_MODEL.test(want) ? want : termModel(kind, want, list);
+}
+
 let open = null;
 /** Close the popover if one is open (focus stays where it is). */
 export function closeQuickNew() { if (open) open.close(false); }
@@ -75,7 +83,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     let account = accountOrDefault(winAccount || ls.get("byx.v2.accountPref", "")), kind = modelKind(account), mode = "agent", perm = "default", busy = false, timer = 0;
     const localLink = { origin: "", send: (m) => ws.send(m) };
     let picked = "";      // the model picked in this form (also saved): it stays when the account's list comes or is refreshed
-    const savedModel = () => termModel(kind, picked || loadChoice(ls, account, modelStorageKey(kind)), listFor("", account));
+    const savedModel = () => modelFor(account, picked || loadChoice(ls, account, modelStorageKey(kind)));
     let model = savedModel();
     let folder = projects.length && folderIssue(project, projects) ? "" : project;      // a window outside every project starts at home
     const tracker = createStartTracker();
@@ -176,6 +184,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
       const issue = projects.length ? folderIssue(folder, projects) : ""; if (issue) { say("err", issue); return; }
       const t = tracker.begin({ text }); if (t.busy) return;
       let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, list: listFor("", account), project: folder, model, plan: mode === "plan", permission: startMode(perm, st.termModes, kind), rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
+      out.model = modelFor(account, model);      // newChatMessage checks it against the built-in rows again
       wantBeside = b; startSpace = space; lock(true); say("", "Starting…");
       timer = setTimeout(() => { if (tracker.expire()) fail("The server did not answer. Check the sidebar: the chat may have been started."); }, 20500);
       if (!ws.send(out)) { tracker.abort(); fail("Not connected to the server. Try again in a moment."); }

@@ -6,6 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 - A chat with a Claude Code workflow still going no longer shows as Idle. The workflow counts as a background job ("Running · 1 background job"): the chat's "Finished" notice waits for the workflow, and Byx does not close the chat as idle meanwhile.
+- The Quick window starts a chat on the Claude model you picked, also when you press Start before the account's model list has arrived. It could start on Sonnet instead.
 
 ## [2.7.0] - 2026-12-24
 
