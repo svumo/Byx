@@ -526,4 +526,4 @@ function createClaudeMemory({ dir, sendJson, needPost, readJson, loginOf = () =>
   return { matches, handleApi, store };
 }
 
-module.exports = { createClaudeMemory, createClaudeMemoryStore, hubTitle, frontMatter, sha, MAX_NOTE, HUB, FILE, ALIAS, slugOf, memoryDirOf };
+module.exports = { createClaudeMemory, createClaudeMemoryStore, hubTitle, frontMatter, sha, MAX_NOTE, HUB, FILE, INDEX, ALIAS, slugOf, memoryDirOf };

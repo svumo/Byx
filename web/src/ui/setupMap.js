@@ -11,7 +11,7 @@ import { byxText } from "../lib/brand.js";
 import { icon } from "../lib/icons.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { projColor } from "../lib/projColor.js";
-import { groupsOf, rowText, rowTags, rowAccounts, rowProjects, rowActions, matchEntries, summaryLine, countsLine, mergeHistory, mapState, storeOffers, stateWords, whyWords, sizeWords, agoWords,
+import { groupsOf, rowText, rowTags, rowAccounts, rowProjects, rowActions, matchEntries, foldCopies, summaryLine, countsLine, mergeHistory, mapState, storeOffers, stateWords, whyWords, sizeWords, agoWords,
   accountOf, outcomeWords, errorWords, copyOptions, keptOf, KIND_WORD } from "../lib/setupView.js";
 
 const URL_ = "/api/v2/setup", NOT_NOW = "byx.v2.setup.nostore", MAX_ROWS = 150;
@@ -35,7 +35,13 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
   const detail = h("div", { class: "sm-detail" });
   let open = null, openBody = null;      // the picked item's sheet on a narrow screen
 
-  const inv = () => (S.setup && S.setup.inventory) || null;
+  // The scan's answer with each side-by-side copy folded into its item (foldCopies): kept until the scan or the store's view changes.
+  let folded = { of: null, by: null, inv: null };
+  const inv = () => { const raw = (S.setup && S.setup.inventory) || null; if (folded.of !== raw || folded.by !== S.adopt) folded = { of: raw, by: S.adopt, inv: foldCopies(raw, S.adopt) }; return folded.inv; };
+  // No memory store yet: no memory folder can be merged, so none is offered or counted (the banner with Open Memory says what to do).
+  const ctx = () => ({ memoryStore: !(S.memory && S.memory.available === false) });
+  const actsOf = (it, history) => rowActions(it, history, inv(), ctx());
+  const matches = () => matchEntries(inv(), ctx());
   const granted = () => !!(S.setup && S.setup.consent && S.setup.consent.granted);
   // the memory history names an account by its id: the map says its name, as the rows do
   const hist = () => mergeHistory(S.adopt && S.adopt.history, S.mcp && S.mcp.history, ((S.memory && S.memory.history) || []).map((o) => (o && o.account ? { ...o, account: accountOf(inv(), { account: o.account }).label || o.account } : o)));
@@ -130,7 +136,7 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
     if (lines.length) say(lines.join(" "), ops.length === 1 ? ops[0] : null);
   });
   async function adoptAll() {
-    const m = matchEntries(inv());
+    const m = matches();
     if (!m.total || S.busy) return;
     const yes = await confirmDialog({ title: "Adopt all that match", confirm: "Adopt " + m.total, text: [
       h("p", null, plural(m.total, "copy matches", "copies match") + ": no choice is needed for them."),
@@ -231,7 +237,7 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
   function rowEl(it, history) {
     const t = rowText(it), on = S.picked === it.id;
     const name = fk(h("button", { type: "button", class: "sm-name", "aria-pressed": String(on), onClick: () => choose(it.id) }, t.title), "row:" + it.id);
-    const row = item(name, t.sub ? h("span", { class: "sm-sub" + (t.mono ? " mono" : "") }, t.sub) : null, actsEl(it, rowActions(it, history, inv()), false));
+    const row = item(name, t.sub ? h("span", { class: "sm-sub" + (t.mono ? " mono" : "") }, t.sub) : null, actsEl(it, actsOf(it, history), false));
     row.classList.add("sm-row"); if (on) row.classList.add("on");
     row.firstChild.append(h("div", { class: "sm-tags" }, chips(it)));
     row.addEventListener("click", (e) => { if (!(e.target && e.target.closest && e.target.closest("button, a"))) choose(it.id); });
@@ -257,13 +263,13 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
       ["Kind", it.kind === "mcp" && s.transport ? (s.transport === "http" || s.transport === "sse" ? "Web address" : "Command") : ""], ["Starts with", it.kind === "mcp" && s.hint ? h("span", { class: "mono" }, String(s.hint)) : ""],
       ["Variables", it.kind === "mcp" && [...(s.env || []), ...(s.headers || [])].length ? h("span", { class: "mono" }, [...(s.env || []), ...(s.headers || [])].join(", ")) : ""],
       ["Secrets", it.kind === "mcp" && s.secrets ? plural(s.secrets, "value becomes", "values become") + " a named reference. The value is not copied." : ""],
-      ["Why not", whyWords(s)]].filter((p) => p[1]);
+      ["Why not", whyWords(s) || (it.kind === "memory" && s.adoptable && !ctx().memoryStore ? "There is no memory store yet. Create it on the Memory page first." : "")]].filter((p) => p[1]);
     const mine = acts.adopt.find((x) => x.source === s);
     return h("div", { class: "sm-src" }, h("div", { class: "sm-srch" }, head), kv(pairs),
       mine && acts.adopt.length > 1 ? h("div", { class: "sm-srca" }, off(button(acts.verb + " from " + mine.label, { size: "sm", onClick: () => adoptSome(it, [mine]) }))) : null);
   }
   function detailEls(it, inSheet) {
-    const t = rowText(it), acts = rowActions(it, hist(), inv()), out = [];
+    const t = rowText(it), acts = actsOf(it, hist()), out = [];
     out.push(h("div", { class: "tk-dmeta" }, h("span", { class: "tk-spill" }, KIND_WORD[it.kind] || "Item")));
     if (!inSheet) out.push(h("h3", { class: "tk-dtitle" }, t.title));
     if (it.description) out.push(h("p", { class: "tk-dwhere sm-desc" }, String(it.description)));
@@ -332,7 +338,9 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
       const row = item(String(r.name), r.hint ? h("span", { class: "sm-sub mono" }, String(r.hint)) : null,
         h("div", { class: "sm-acts sm-acts--sw" }, sw ? [h("span", { class: "sm-swl" }, byxText("Use in Byx chats")), fk(sw, "approve:" + r.project + ":" + r.name)] : tag("Not a valid server", { warn: true })));
       row.classList.add("sm-row", "sm-row--plain");
-      row.firstChild.append(h("div", { class: "sm-tags" }, ptag(String(r.project), projColor(String(r.project))), r.changed ? tag("Changed since you allowed it", { warn: true }) : null));
+      const miss = Array.isArray(r.missingEnv) ? r.missingEnv.filter((n) => typeof n === "string") : [];      // an allowed server with a variable that is not set is left out of a chat: the row says so
+      row.firstChild.append(h("div", { class: "sm-tags" }, ptag(String(r.project), projColor(String(r.project))), r.changed ? tag("Changed since you allowed it", { warn: true }) : null,
+        miss.length ? tag("Needs " + (miss.length > 2 ? miss.length + " variables" : miss.join(" and ")), { warn: true }) : null));
       return row;
     }), { list: true, cls: "sm-card" }));
   }
@@ -379,7 +387,7 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
         first ? null : fk(off(h("button", { type: "button", class: "linkbtn sm-link sm-stop", onClick: stop }, "Stop scanning")), "stop"),
         status(), S.mcp && S.mcp.only != null ? [head("map:mcp", "MCP servers", (S.mcp.servers || []).length, false), onlyBlock()] : null, recent(history));
     } else {
-      const m = matchEntries(inv());
+      const m = matches();
       put(el, h("div", { class: "sm-sum" }, h("p", { class: "sm-sumline" }, summaryLine(inv().counts, S.setup.scannedAt || inv().scannedAt, now())),
         h("div", { class: "sm-sumacts" }, fk(off(button(busy === "scan" ? "Scanning\u2026" : "Scan again", { icon: "refresh", onClick: scan })), "scan"),
           m.total ? fk(off(button("Adopt all that match (" + m.total + ")", { variant: "primary", onClick: adoptAll })), "all") : null)),

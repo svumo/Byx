@@ -12,7 +12,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
 const { pathToFileURL } = require("url");
 const dom = require("./helpers/mini-dom.js");
-const { createSetupFixture, inventory } = require("./fixtures/v2-term/setup-map-fixture.js");
+const { createSetupFixture, inventory, LONG_NAME } = require("./fixtures/v2-term/setup-map-fixture.js");
 
 const ROOT = path.join(__dirname, ".."), WEB = path.join(ROOT, "web", "src");
 const lib = (f) => import(pathToFileURL(path.join(WEB, f)).href);
@@ -26,8 +26,8 @@ const texts = (tags) => tags.map((t) => t.text);
 test("groups: the five kinds in their order, what needs a choice first, then what can be adopted; a search keeps only the groups with a hit", async () => {
   const V = await lib("lib/setupView.js"), inv = inventory(NOW);
   const g = V.groupsOf(inv);
-  assert.deepEqual(g.map((x) => [x.key, x.label, x.n]), [["skills", "Skills", 7], ["mcp", "MCP servers", 5], ["instructions", "Instructions, commands and agents", 4], ["memory", "Memory", 3], ["folders", "Project folders", 3]]);
-  assert.deepEqual(g[0].items.map((i) => i.name), ["release-notes", "code-review", "deploy", "grilling", "ui-check", "pdf-tools", "site-audit"], "differs, then adoptable by name, then the rest");
+  assert.deepEqual(g.map((x) => [x.key, x.label, x.n]), [["skills", "Skills", 8], ["mcp", "MCP servers", 5], ["instructions", "Instructions, commands and agents", 4], ["memory", "Memory", 3], ["folders", "Project folders", 3]]);
+  assert.deepEqual(g[0].items.map((i) => i.name), ["release-notes", "code-review", "deploy", "grilling", "ui-check", "pdf-tools", "site-audit", LONG_NAME], "differs, then adoptable by name, then the rest");
   assert.deepEqual(g[2].items.map((i) => i.id), ["instructions:instructions", "command:review.md", "command:git/sync.md", "agent:explore.md"], "instructions, then commands, then agents");
   assert.deepEqual(V.groupsOf(inv, "plan").map((x) => [x.key, x.items.map((i) => i.name)]), [["skills", ["grilling"]]]);
   assert.deepEqual(V.groupsOf(inv, "codex").map((x) => x.key), ["mcp", "instructions", "memory"], "an account's name finds what it holds");
@@ -78,7 +78,7 @@ test("where it was found: accounts once each with their colour, projects, the st
   assert.equal(words({ where: "store" }), "In the store"); assert.equal(words({ where: "byx" }, "memory"), "In the memory store"); assert.equal(words({ where: "byx" }, "folder"), "Added as a project");
   assert.equal(words({ where: "account", state: "own", scope: "project", project: "web-shop" }, "mcp"), "Set for the project web-shop"); assert.equal(words({ where: "account", state: "own", scope: "user" }, "mcp"), "Set for every project");
   assert.equal(V.sizeWords({ files: 3, bytes: 5120 }), "3 files, 5 KB"); assert.equal(V.sizeWords({ files: 1, bytes: 700 }), "1 file, 700 bytes"); assert.equal(V.sizeWords({ notes: 8, bytes: 3 * 1048576 }), "8 notes, 3.0 MB"); assert.equal(V.sizeWords({}), "");
-  assert.match(V.whyWords({ adoptable: false, why: "secret-in-args" }), /secret sits in its command line/); assert.match(V.whyWords({ adoptable: false, why: "database" }), /database/);
+  assert.match(V.whyWords({ adoptable: false, why: "secret-in-args" }), /could be a password or a key/); assert.match(V.whyWords({ adoptable: false, why: "database" }), /database/);
   assert.equal(V.whyWords({ adoptable: true, why: "name" }), ""); assert.equal(V.whyWords({ adoptable: false, why: "linked" }), "", "the state already says it"); assert.equal(V.whyWords(null), "");
   assert.deepEqual(V.rowText(get(inv, "memory:-home-you-projects-web-shop")), { title: "web-shop", sub: "8 notes: 5 new, 2 the same, 1 differs" });
   assert.equal(V.rowText(get(inv, "memory:codex:cx")).sub, "Codex keeps its memory in a database.");
@@ -382,11 +382,11 @@ test("the page before a scan: only the consent callout; Scan my setup turns the 
     assert.equal(p.m.count(), null);
     click(btn(p.el, "Scan my setup")); await settle();
     assert.deepEqual(p.b.posts(), [["/", { op: "consent", granted: true }], ["/", { op: "scan" }]]);
-    assert.equal(p.el.querySelector(".sm-sumline").textContent, "7 skills, 5 MCP servers, 6 instructions, commands and agents, 3 memory folders and 3 project folders. Scanned 2 minutes ago.");
+    assert.equal(p.el.querySelector(".sm-sumline").textContent, "8 skills, 5 MCP servers, 6 instructions, commands and agents, 3 memory folders and 3 project folders. Scanned 2 minutes ago.");
     assert.deepEqual(p.el.querySelectorAll(".sm-ghead .lb-gt").map((n) => n.textContent), ["Skills", "MCP servers", "Instructions, commands and agents", "Memory", "Project folders"]);
     assert.equal(p.el.querySelectorAll(".btn--primary").length, 1, "one accent-filled action"); assert.equal(p.el.querySelector(".btn--primary").textContent, "Adopt all that match (12)");
-    assert.equal(p.m.count(), 22);
-    assert.match(p.el.querySelector(".sm-msg").textContent, /^Scanned\. 7 skills/);
+    assert.equal(p.m.count(), 23);
+    assert.match(p.el.querySelector(".sm-msg").textContent, /^Scanned\. 8 skills/);
     const r = rowOf(p.el, "release-notes");
     assert.deepEqual(r.querySelectorAll(".acct .tag-l").map((n) => n.textContent), ["Work", "Home"]); assert.equal(r.querySelector(".tag.pick").textContent, "Differs");
     assert.equal(rowOf(p.el, "ui-check").querySelector(".pill.p-run").textContent, "Adopted"); assert.equal(rowOf(p.el, "pdf-tools").querySelector(".tag").textContent, "From plugin");
@@ -548,7 +548,7 @@ test("a refusal is said as a sentence, a Read only device gets counts only, and 
     click(rowOf(q.el, "tickets").querySelector(".sm-name")); await settle();
     const sh = document.body.querySelector(".sheet.sm-sheet");
     assert.ok(sh, "below 1100 px the detail is a sheet"); assert.equal(sh.querySelector("h2").textContent, "tickets");
-    assert.match(sh.textContent, /A secret sits in its command line\. Add this one by hand/); assert.equal(sh.querySelectorAll(".tk-dtitle").length, 0, "the sheet's own title is the name");
+    assert.match(sh.textContent, /Its command line has a value that could be a password or a key\. Add this one by hand/); assert.equal(sh.querySelectorAll(".tk-dtitle").length, 0, "the sheet's own title is the name");
     assert.equal(sh.querySelectorAll(".sm-src dd .mono")[0].textContent, "npx tickets-mcp --key \u2022\u2022\u2022", "the hint as the scan redacted it");
   } finally { q.done(); }
   const b = browser(), { createSetupMap } = await lib("ui/setupMap.js");
@@ -571,7 +571,7 @@ test("in the Library: My setup is the first tab and the one a new browser opens 
     L.update(cur); await settle(10);
     const tabs = () => L.el.querySelectorAll(".lb-tabs [role=tab]"), on = () => tabs().find((t) => t.getAttribute("aria-selected") === "true").firstChild.textContent;
     assert.deepEqual(tabs().map((t) => t.firstChild.textContent).slice(0, 3), ["My setup", "Overview", "Skills"]); assert.equal(on(), "My setup");
-    assert.equal(tabs()[0].querySelector(".tab-n").textContent, "22", "the tab counts what the scan found");
+    assert.equal(tabs()[0].querySelector(".tab-n").textContent, "23", "the tab counts what the scan found");
     assert.ok(L.el.querySelector(".lb-listcard .smap .sm-row"), "the map is in the list card"); assert.ok(L.el.querySelector(".lb-detail .sm-detail"), "its detail is in the Library's pane");
     assert.ok(L.el.classList.contains("library--map") && !L.el.classList.contains("library--sel"));
     const mapEl = L.el.querySelector(".smap"); L.update({ ...cur, attach: { everywhere: [] } }); assert.equal(L.el.querySelector(".smap"), mapEl, "a redraw of the page leaves the map in place");
@@ -584,4 +584,87 @@ test("in the Library: My setup is the first tab and the one a new browser opens 
     const s = src("ui/library.js");
     assert.match(s, /const saved = ls\.get\(TAB_KEY, "map"\);/); assert.match(s, /\{ value: "map", label: "My setup", n: mapCount \}, \.\.\.pageTabs\(sections\)/);
   } finally { b.restore(); }
+});
+
+// ---------------------------------------------------------------- 5. what the design and end-to-end gates found
+
+test("a copy kept side by side is folded into its item: one row, one skill in the count, and a chip that says how many copies there are", async () => {
+  const V = await lib("lib/setupView.js");
+  const src = (hash) => ({ where: "account", account: "work", state: "linked", hash, adoptable: false, why: "linked" }), st = (hash) => ({ where: "store", state: "store", hash });
+  const inv = { counts: { skill: 3, mcp: 0 }, items: [
+    { id: "skill:ui-check", kind: "skill", name: "ui-check", title: "ui-check", sources: [src("A"), { ...src("B"), account: "home" }, st("A")], flags: { inStore: true, differs: true } },
+    { id: "skill:ui-check-work", kind: "skill", name: "ui-check-work", title: "ui-check", sources: [st("B")], flags: { inStore: true } },
+    { id: "skill:notes", kind: "skill", name: "notes", title: "notes", sources: [st("C")], flags: { inStore: true } }] };
+  const adopt = { items: [{ id: "skill:ui-check", kind: "skill", name: "ui-check", variants: ["ui-check-work"] }, { id: "skill:notes", kind: "skill", name: "notes", variants: [] }] };
+  const out = V.foldCopies(inv, adopt);
+  assert.deepEqual(out.items.map((i) => i.id), ["skill:ui-check", "skill:notes"]); assert.equal(out.counts.skill, 2); assert.equal(inv.items.length, 3, "the scan's own answer is not changed");
+  assert.equal(out.items[0].copies, 2); assert.deepEqual(V.rowTags(out.items[0], out).map((t) => t.text), ["Adopted", "2 copies in the store", "Differs"]);
+  assert.equal(V.groupsOf(out)[0].n, 2);
+  assert.equal(V.foldCopies(inv, { items: [] }), inv, "nothing kept side by side: the inventory as it is"); assert.equal(V.foldCopies(null, adopt), null);
+  const mine = { ...inv, items: [inv.items[0], { ...inv.items[1], sources: [st("B"), { where: "account", account: "home", state: "own", hash: "Z", adoptable: true }] }] };
+  assert.equal(V.foldCopies(mine, adopt).items.length, 2, "an account's own skill of that very name is somebody's item: it keeps its row");
+  assert.equal(V.foldCopies({ ...inv, items: inv.items.slice(1) }, adopt).items.length, 2, "without its item in the scan a copy keeps its row");
+});
+
+test("Keep both on the page: still one release-notes row and eight skills, with the copies named in the detail's picker", async () => {
+  const p = await map({ scanned: true, wide: true });
+  try {
+    const rows = () => p.el.querySelectorAll(".sm-row").filter((r) => r.querySelector(".sm-name") && r.querySelector(".sm-name").textContent === "release-notes");
+    click(rowOf(p.el, "release-notes").querySelector(".sm-acts button")); click(document.body.querySelectorAll(".menu [role=menuitem]")[2]); await settle(10);
+    assert.ok(p.b.fx.state.inv.items.some((x) => x.id === "skill:release-notes-home" && x.title === "release-notes"), "the fixture answers as the scan does: the second folder is a skill of the same title");
+    assert.equal(rows().length, 1, "one row named release-notes");
+    assert.deepEqual(rows()[0].querySelectorAll(".sm-tags .pill, .sm-tags .tag").map((n) => n.textContent).filter((t) => /Adopted|copies|Differs/.test(t)), ["Adopted", "2 copies in the store", "Differs"]);
+    assert.equal(p.el.querySelector(".sm-ghead .tk-gn").textContent, "8", "the Skills group still counts eight");
+    assert.match(p.el.querySelector(".sm-sumline").textContent, /^8 skills,/); assert.equal(p.m.count(), 23);
+    click(btn(rows()[0], "Undo")); await settle(10);
+    assert.equal(rows().length, 1); assert.ok(!p.b.fx.state.inv.items.some((x) => x.id === "skill:release-notes-home"));
+  } finally { p.done(); }
+});
+
+test("with no memory store, no memory folder is counted or offered: Adopt all leaves them out and the rows have no Merge", async () => {
+  const V = await lib("lib/setupView.js"), inv = inventory(NOW), all = V.matchEntries(inv), none = V.matchEntries(inv, { memoryStore: false });
+  assert.equal(all.memory.length, 1); assert.deepEqual(none.memory, []); assert.equal(none.total, all.total - 1); assert.ok(!none.byKind.some((k) => k.key === "memory"));
+  assert.deepEqual({ adopt: none.adopt, mcp: none.mcp }, { adopt: all.adopt, mcp: all.mcp }, "everything else is as before");
+  for (const it of inv.items.filter((x) => x.kind === "memory")) assert.deepEqual(V.rowActions(it, [], inv, { memoryStore: false }).adopt, [], it.id);
+  assert.equal(V.rowActions(get(inv, "memory:-home-you-projects-docs-site"), [], inv).adopt.length, 1, "with a store it can be merged");
+  const p = await map({ scanned: true, wide: true });
+  try {
+    assert.ok(p.el.querySelectorAll(".sm-row").some((r) => btn(r, "Merge")), "the rig: with a memory store a folder can be merged");
+    assert.ok(btn(p.el, "Adopt all that match (" + all.total + ")"));
+    p.b.fx.state.memoryAvailable = false; await p.m.load(true); await settle();
+    assert.ok(btn(p.el, "Adopt all that match (" + none.total + ")"), "the button counts what can really be adopted");
+    assert.deepEqual(p.el.querySelectorAll(".sm-row").filter((r) => btn(r, "Merge")), [], "no Merge that could only fail");
+    assert.ok(p.el.querySelectorAll(".sm-banner").some((b) => /There is no memory store yet\./.test(b.textContent) && b.querySelector('a[href="#/memory"]')), "the banner says what to do");
+    click(btn(p.el, "Adopt all that match (" + none.total + ")")); await settle();
+    const dlg = document.body.querySelector(".scrim"); assert.ok(dlg); assert.ok(!/memory folder/.test(dlg.textContent), "the dialog promises no memory folder: " + dlg.textContent.slice(0, 200));
+    click(btn(dlg, "Adopt " + none.total)); await settle(14);
+    assert.deepEqual(p.b.posts().filter((x) => x[0] === "/memory"), [], "nothing is sent to the memory route");
+    assert.match(p.el.querySelector(".sm-msg").textContent, new RegExp("^Adopted " + none.total + " of " + none.total + "\\."));
+    assert.ok(!p.el.querySelectorAll(".sm-banner").some((b) => /Not done/.test(b.textContent)), "and nothing failed");
+    assert.equal(btn(p.el, "Adopt all that match (1)"), undefined, "the primary button does not stay there for a memory folder");
+    click(p.el.querySelectorAll(".sm-row").find((r) => r.querySelector(".sm-sub") && /^3 notes: 3 new/.test(r.querySelector(".sm-sub").textContent)).querySelector(".sm-name")); await settle();
+    assert.match(p.m.detail.textContent, /Why notThere is no memory store yet\. Create it on the Memory page first\./);
+  } finally { p.done(); }
+});
+
+test("memory rows: the index is not a note; a folder is done when nothing is new, nothing differs and its index has nothing to add", async () => {
+  const V = await lib("lib/setupView.js");
+  const s = (o) => ({ where: "account", account: "work", state: "own", adoptable: true, slug: "s", hub: "h", notes: 2, new: 0, same: 2, differ: 0, index: 0, ...o }), it = (o) => ({ id: "memory:h", kind: "memory", flags: { match: true }, sources: [s(o)] });
+  assert.equal(V.entryOf(it({}), s({})), null); assert.deepEqual(V.entryOf(it({ index: 2 }), s({ index: 2 })), { to: "memory", entry: { account: "work", slug: "s" } }, "index lines to add are something to merge");
+  assert.equal(V.memoryLine(it({})), "2 notes: 2 the same"); assert.equal(V.memoryLine(it({ index: 1 })), "2 notes: 2 the same, 1 index line to add");
+  assert.equal(V.memoryLine(it({ notes: 0, same: 0, index: 3 })), "No notes: 3 index lines to add"); assert.equal(V.memoryLine(it({ notes: 0, same: 0 })), "No notes");
+});
+
+test("a long name wraps in its row, and a project server that needs a variable says so", async () => {
+  const css = src("setup.css"), rule = /\.sm-name \{([^}]*)\}/.exec(css);
+  assert.ok(rule, "the name's rule"); assert.match(rule[1], /white-space: normal/, "a button is one line unless told otherwise, so overflow-wrap alone did nothing"); assert.match(rule[1], /overflow-wrap: anywhere/);
+  assert.ok(LONG_NAME.length > 100 && LONG_NAME.length <= 120 && !/\s/.test(LONG_NAME), "the fixture has a name as long as the scan allows, with no space to break at");
+  assert.ok(inventory(NOW).items.some((i) => i.name === LONG_NAME), "so the 390 px layout check of scripts/shots/setup-map.js draws it");
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "scripts", "shots", "setup-map.js"), "utf8"), /a name wider than its row/, "and that check measures every name against its row");
+  const p = await map({ scanned: true, wide: true });
+  try {
+    assert.ok(rowOf(p.el, LONG_NAME), "the long name is on the page, whole");
+    const db = p.el.querySelectorAll(".sm-proj .sm-row").find((r) => r.querySelector("b").textContent === "db");
+    assert.ok(db.querySelectorAll(".tag").some((t) => t.textContent === "Needs DB_URL"), "a project server's missing variable is on its row");
+  } finally { p.done(); }
 });

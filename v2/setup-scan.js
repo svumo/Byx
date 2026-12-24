@@ -219,10 +219,14 @@ function mcpFacts(def, hmacKey) {
   const cmd = typeof d.command === "string" ? d.command.trim().split(/\s+/).filter(Boolean) : [], args = Array.isArray(d.args) ? d.args.map(String) : [];
   const words = cmd.length > 1 ? cmd.concat(args) : args, lead = cmd.length > 1 ? [] : cmd;
   let hidden = Array.isArray(d.args) && JSON.stringify(red.args) !== JSON.stringify(d.args);
-  const shown = words.map((w, i) => { if (wordHidden(w, words[i - 1]) || (i >= words.length - args.length && red.args && red.args[i - (words.length - args.length)] !== w)) { hidden = true; return "•••"; } return w; });
-  const why = hidden ? "secret-in-args" : typeof d.url === "string" && red.url !== d.url ? "secret-in-url" : "";
+  // Default-deny (server/mcp.js harmlessWord): a word is shown only when it is clearly harmless (a flag, a package name, a path, a plain word). A plain password
+  // looks like nothing, so "does it look like a secret" is not asked alone: everything else is dots, and the server is not adoptable (the adopt rule says the same).
+  const all = lead.concat(words), safe = MCPS.argvShown(all).slice(lead.length);
+  const shown = words.map((w, i) => { if (safe[i] !== w || wordHidden(w, words[i - 1]) || (i >= words.length - args.length && red.args && red.args[i - (words.length - args.length)] !== w)) { hidden = true; return "•••"; } return w; });
+  const leadShown = lead.map((w) => { if (MCPS.argvShown([w])[0] !== w) { hidden = true; return "•••"; } return w; });
+  const why = !d.url && hidden ? "secret-in-args" : typeof d.url === "string" && red.url !== d.url ? "secret-in-url" : "";
   let hint = "";
-  if (d.url) { try { hint = new URL(d.url).host; } catch { hint = "bad url"; } } else hint = clean(lead.concat(shown).join(" "), 80);
+  if (d.url) { try { hint = new URL(d.url).host; } catch { hint = "bad url"; } } else hint = clean(leadShown.concat(shown).join(" "), 80);
   const canon = (o) => (Array.isArray(o) ? o.map(canon) : isObj(o) ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, canon(o[k])])) : o);
   const hash = why ? "" : crypto.createHmac("sha256", hmacKey).update(JSON.stringify(canon(d))).digest("hex").toUpperCase();
   return { transport: d.type === "stdio" ? "stdio" : d.type, hint: clean(hint, 80), env: Object.keys(d.env || {}).map((n) => clean(n, 80)), headers: Object.keys(d.headers || {}).map((n) => clean(n, 80)), secrets, hash, why };
@@ -445,7 +449,8 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
       if (mine) { const fits = [...hubs].filter((h) => { const r = restOf(h); return h !== slug && r && r.rest === mine.rest; }); if (fits.length === 1) return { hub: fits[0], aliasFrom: "home" }; }
       return { hub: "", aliasFrom: "new" };
     };
-    const notesOf = (dir) => { const out = new Map(); for (const e of entriesOf(dir)) { if (!MEM.FILE.test(e.name)) continue; const p = path.join(dir, e.name), st = statOf(p); if (!st || !st.isFile()) continue; let h = ""; if (st.size <= CAP.note) { try { h = sha(fs.readFileSync(p)); } catch { h = ""; } } out.set(e.name, { hash: h, bytes: st.size }); } return out; };
+    // The notes of one memory folder. MEMORY.md is the index, not a note: a merge adds its missing lines to the hub's own index, so the two never compare equal.
+    const notesOf = (dir) => { const out = new Map(); for (const e of entriesOf(dir)) { if (!MEM.FILE.test(e.name) || e.name === MEM.INDEX) continue; const p = path.join(dir, e.name), st = statOf(p); if (!st || !st.isFile()) continue; let h = ""; if (st.size <= CAP.note) { try { h = sha(fs.readFileSync(p)); } catch { h = ""; } } out.set(e.name, { hash: h, bytes: st.size }); } return out; };
     const notesHash = (m) => ([...m.values()].some((n) => !n.hash) ? "" : sha([...m].map(([n, v]) => n + "\0" + v.hash + "\n").sort().join("")));
     const hubNotes = new Map();
     const hubOf = (hub) => { if (!hubNotes.has(hub)) hubNotes.set(hub, notesOf(path.join(memRoot, hub))); return hubNotes.get(hub); };
@@ -467,13 +472,36 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
           continue;
         }
         if (!st.isDirectory()) continue;
-        const notes = notesOf(dir); if (!notes.size) continue;
+        const notes = notesOf(dir), idx = path.join(dir, MEM.INDEX), ist = statOf(idx), hasIndex = !!ist && ist.isFile();
+        if (!notes.size && !hasIndex) continue;
         const { hub, aliasFrom } = hubFor(slug), theirs = hub ? hubOf(hub) : new Map();
         let same = 0, fresh = 0, differ = 0, bytes = 0;
-        for (const [n, v] of notes) { bytes += v.bytes; const t = theirs.get(n); if (!t) fresh++; else if (v.hash && t.hash === v.hash) same++; else differ++; }
+        // The rule a merge follows (v2/claude-memory.js adopt): a note the hub has with the same bytes is the same, under its own name or as the copy an earlier
+        // merge kept beside a differing one (<name>-<account>.md, then -2, -3...). The first of those names that is free is where it would go: new, or one that differs.
+        const tag = String(a.inTable ? a.id : "").replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 40) || "other";
+        const renames = [];      // a note the hub holds under its second name: the folder's index line for it reads that name after a merge
+        for (const [n, v] of notes) {
+          bytes += v.bytes;
+          const base = n.replace(/\.md$/, ""); let verdict = "differ";
+          for (let i = 0; i < 20; i++) {
+            const name = i === 0 ? n : base + "-" + tag + (i > 1 ? "-" + i : "") + ".md";
+            if (!MEM.FILE.test(name)) break;
+            const t = theirs.get(name);
+            if (!t) { verdict = i === 0 ? "new" : "differ"; break; }
+            if (v.hash && t.hash === v.hash) { verdict = "same"; if (i > 0) renames.push([n, name]); break; }
+          }
+          if (verdict === "new") fresh++; else if (verdict === "same") same++; else differ++;
+        }
+        // index: how many lines of the folder's MEMORY.md the hub's index does not have yet (what a merge would add: indexAdd in v2/claude-memory.js)
+        let index = 0;
+        if (hasIndex && ist.size <= CAP.note) {
+          const lines = (p) => { try { return fs.readFileSync(p, "utf8").split("\n").map((l) => l.replace(/\s+$/, "")); } catch { return []; } };
+          const have = new Set(hub ? lines(path.join(memRoot, hub, MEM.INDEX)) : []);
+          for (let l of lines(idx)) { for (const [from, to] of renames) if (l.includes("](" + from + ")")) l = l.split("](" + from + ")").join("](" + to + ")"); if (l && !have.has(l)) { have.add(l); index++; } }
+        }
         const okName = MEM.HUB.test(slug), can = a.inTable && okName;
         counted.memory++;
-        memItem(hub, slug).sources.push({ where: "account", ...who(a), state: "own", slug, notes: notes.size, bytes, hash: notesHash(notes), hub, hubTitle: hub ? titleOf(hub) : "", same, new: fresh, differ, aliasFrom, adoptable: can, why: can ? "" : !okName ? "name" : "not-account" });
+        memItem(hub, slug).sources.push({ where: "account", ...who(a), state: "own", slug, notes: notes.size, bytes, hash: notesHash(notes), hub, hubTitle: hub ? titleOf(hub) : "", same, new: fresh, differ, index, aliasFrom, adoptable: can, why: can ? "" : !okName ? "name" : "not-account" });
       }
     };
 
@@ -517,7 +545,12 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
       f.shadowsLocal = plug.length > 0 && plug.length < src.length;
       const want = mine.length ? mine[0].hash : can.length ? can[0].hash : "";
       f.match = can.length > 0 && !!want && can.every((s) => s.hash === want);
-      if (it.kind === "memory") f.match = can.length > 0 && can.every((s) => s.differ === 0) && (can.length === 1 || can.every((s) => s.hash && s.hash === can[0].hash));
+      if (it.kind === "memory") {
+        // A folder whose every note is in its hub already has nothing left to merge: it is neither a match nor a difference, whatever another account merged there.
+        const left = can.filter((s) => !s.hub || s.new > 0 || s.differ > 0 || s.index > 0);
+        f.match = left.length > 0 && left.every((s) => s.differ === 0) && (left.length === 1 || left.every((s) => s.hash && s.hash === left[0].hash));
+        f.differs = left.some((s) => s.differ > 0) || (left.length >= 2 && !left.every((s) => s.hash && s.hash === left[0].hash));
+      }
       if (it.kind === "mcp" && mine.length) f.alsoIn = [...new Set(acct.map((s) => s.account).filter(Boolean))];
       for (const s of src) delete s.typedOnly;
     }

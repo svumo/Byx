@@ -47,8 +47,7 @@ function toClaude(def) {
 /** One row for the UI: transport, a short hint, the env names it needs and which of them this server process does not have. */
 function describe(name, def, env = process.env) {
   const http = !!(def && def.url), refs = envRefs(def);
-  let hint = "";
-  if (http) { try { hint = new URL(def.url).host; } catch { hint = "bad url"; } } else if (def && def.command) hint = [def.command].concat(def.args || []).join(" ").slice(0, 80);
+  const hint = http || (def && def.command) ? safeHint(def) : "";      // a command line is shown default-deny: a word that is not clearly harmless is dots
   return { name, transport: http ? "http" : "stdio", hint, needsEnv: refs, missingEnv: refs.filter((r) => !env[r]), valid: !!toClaude(def) };
 }
 
@@ -154,6 +153,54 @@ function secretArgs(list) {
   });
 }
 const words = (s) => String(s || "").split(/\s+/).map((w) => w.replace(/^["']+|["']+$/g, "")).filter(Boolean);
+
+// ---- A command line, default-deny. The rules above look for what reads as a secret; a plain password reads as nothing (-pWinter2026!, a bare word after -k,
+// admin:password, a word with punctuation). So what is SHOWN of a command line, and what Adopt will copy, is turned around: a word passes only when it is
+// clearly harmless, and every other word is dots on the page and refuses the adopt.
+//   a flag           -x, --long-name, and a few one-dash words tools use (-jar, -cp, -classpath, -stdio)
+//   a plain word     letters only (serve, stdio), a number, true/false, a ${NAME} reference, a lower-case package or file name (files-mcp, @scope/pkg@1.2, lint.js),
+//                    a path, an address with no login and no query, host:port
+//   --name=value     when the name does not say secret and the value is a plain word; NAME=value the same
+//   after -x         only what cannot be a password: a path with a slash in it, a port, true/false, a reference, an env NAME after -e, a module after -m.
+//                    The flags known to take no value (-y, -i, -q, -v) are passed over: the word after them is judged as a plain word.
+const FLAG_WORD = /^(-[A-Za-z]|--[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*|-(?:jar|cp|classpath|stdio))$/;
+const SHORT_FLAG = /^-[A-Za-z]$/, NO_VALUE_FLAG = /^-[yiqv]$/;
+const PATH_WORD = /^(?:(?:~|\.{1,2}|[A-Za-z]:)?[\\/][\w .@~+()\\/-]*|[\w.@~+-]+(?:[\\/][\w.@~+-]+)+(?:[\\/]|:[a-z0-9][a-z0-9._-]{0,39})?)$/;
+const PACKAGE_WORD = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@(?:\d+(?:\.[a-z0-9-]+)+|latest|next|beta|alpha|canary|rc|dev|nightly))?$/;      // a version or a dist-tag after @, never any word (name@word is how a login reads too)
+const ADDRESS_WORD = /^[a-z][a-z0-9+.-]*:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[\w.~%+\/-]*)?$/i;
+function plainWord(a) {
+  if (typeof a !== "string" || !a || a.length > 300 || secretText(a)) return false;
+  if (ONLY_REF.test(a) || /^(\d{1,6}|true|false)$/i.test(a) || /^[A-Za-z]{1,40}$/.test(a)) return true;
+  if (a.length <= 120 && PACKAGE_WORD.test(a)) return true;
+  return PATH_WORD.test(a) || ADDRESS_WORD.test(a) || /^[A-Za-z0-9.-]{1,80}:\d{1,5}$/.test(a);
+}
+function harmlessWord(word, prev) {
+  const a = String(word), p = String(prev || "");
+  if (FLAG_WORD.test(a)) return true;
+  if (/^-/.test(a)) { const eq = /^(--[A-Za-z][\w-]*)=(.*)$/.exec(a); return !!eq && !SECRET_NAME.test(eq[1]) && plainWord(eq[2]); }      // -pValue, -x=value and the like: never
+  if (/^-{1,2}[\w-]+$/.test(p) && SECRET_NAME.test(p)) return ONLY_REF.test(a);
+  if (SHORT_FLAG.test(p) && !NO_VALUE_FLAG.test(p)) {
+    if (ONLY_REF.test(a) || /^(\d{1,5}|true|false)$/i.test(a)) return true;
+    if (p === "-e" && /^[A-Z][A-Z0-9_]{0,79}$/.test(a)) return true;
+    if (p === "-m" && /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)*$/.test(a)) return true;
+    return /[\\/]/.test(a) && PATH_WORD.test(a) && !secretText(a);
+  }
+  const eq = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(a);
+  if (eq) return !SECRET_NAME.test(eq[1]) && (eq[2] === "" || plainWord(eq[2]));
+  return plainWord(a);
+}
+/** A command line as it may be shown: [word | "•••"]. list: the command's words, then the arguments. */
+const argvShown = (list) => list.map((w, i) => (harmlessWord(w, i ? list[i - 1] : "") ? String(w) : "\u2022\u2022\u2022"));
+/** The words of a definition's command line: the command (one typed as a whole line is split) and its arguments. */
+const argvOf = (def) => [...words(def && typeof def.command === "string" ? def.command : ""), ...(def && Array.isArray(def.args) ? def.args.filter((a) => typeof a === "string") : [])];
+/** Does a definition's command line hold a word that is not clearly harmless? Adopt refuses such a server: the word cannot be told from a password. */
+const argvUnclear = (def) => { const list = argvOf(def); return list.some((w, i) => !harmlessWord(w, i ? list[i - 1] : "")); };
+/** The hint of a server that is safe to show anywhere: an address's host, or the command line with every word that is not clearly harmless as dots. */
+function safeHint(def) {
+  if (!def || typeof def !== "object") return "";
+  if (typeof def.url === "string" && def.url) { try { return new URL(def.url).host; } catch { return "bad url"; } }
+  return argvShown(argvOf(def)).join(" ").slice(0, 80);
+}
 /** An env value that is clearly not a secret: a switch, a small number, one plain word, a path, or an address with no login; and nothing in it reads as a token. */
 function plainValue(v) {
   const s = String(v).replace(ANY_REF, "").trim();
@@ -179,6 +226,8 @@ function adoptable(def) {
   const d = JSON.parse(JSON.stringify(def || {}));
   const place = secretPlace(d);
   if (place) return { code: place === "secret-in-helper" ? "secret-in-args" : place, problem: PLACE_WHY[place] };
+  // default-deny for the command line: a word that is not clearly harmless may be a plain password, and nothing there can be turned into a reference
+  if (!d.url && argvUnclear(d)) return { code: "secret-in-args", problem: "its command line has a value Byx cannot tell from a password, and nothing there can be turned into a reference. Add this one by hand." };
   for (const k of ["env", "headers"]) {
     if (!d[k] || typeof d[k] !== "object" || Array.isArray(d[k])) continue;
     for (const [name, val] of Object.entries(d[k])) {
@@ -216,4 +265,4 @@ function projectServers(cwd) {
   return { root: root || start, servers: out };
 }
 
-module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, adoptable, secretPlace, projectServers };
+module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, adoptable, secretPlace, projectServers, harmlessWord, argvShown, argvOf, argvUnclear, safeHint };

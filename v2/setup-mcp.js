@@ -356,16 +356,20 @@ function createSetupMcp({ home, dataDir, accounts = () => [], mcpFile, projects 
   // ---- project servers: listed for every Byx project, used in a chat only once approved, pinned to the definition's hash
   const projKey = (dir) => sha(PLAT.pathKey(projectRoot(dir))).slice(0, 12).toLowerCase();      // every worktree of a repo shares its repo's key
   // a command line that holds a secret (typed into Byx's file by hand, or in a project's .mcp.json) is shown as its command and nothing after it
-  const hintOf = (name, def) => (isObj(def) && !def.url && MCPS.secretPlace(def) ? String(def.command || "").split(/\s+/)[0].slice(0, 60) + " •••" : MCPS.describe(name, MCPS.redactServer(def), {}).hint);
+  // Default-deny (server/mcp.js safeHint): a word of the command line is shown only when it is clearly harmless, so a plain password typed there is dots too.
+  const hintOf = (name, def) => (isObj(def) && !def.url && MCPS.secretPlace(def) ? String(MCPS.argvShown(MCPS.argvOf(def).slice(0, 1))[0] || "").slice(0, 60) + " •••" : MCPS.safeHint(def));
   function projectRows(s) {
-    const out = [], seen = new Set();
+    const out = [], seen = new Set(), have = envNames({});
     for (const p of list(projects).slice(0, MAX_PROJECTS)) {
       if (!p || typeof p.path !== "string" || typeof p.name !== "string") continue;
       let key, found; try { key = projKey(p.path); found = MCPS.projectServers(p.path).servers; } catch { continue; }
       for (const e of found) {
         if (seen.has(key + "\0" + e.name)) continue; seen.add(key + "\0" + e.name);
         const hash = defHash(e.def), was = own(s.approved[key], e.name) ? s.approved[key][e.name] : "";
-        out.push({ project: p.name, name: e.name, hint: hintOf(e.name, e.def), transport: e.def.url ? "http" : "stdio", valid: !!MCPS.toClaude(e.def), hash, approved: was === hash, changed: !!was && was !== hash });
+        // missingEnv: the variables it names that this machine does not have. An approved server with one missing is left out of a chat, so the row says so (why).
+        const missing = MCPS.envRefs(e.def, { required: true }).filter((r) => !have.has(r));
+        out.push({ project: p.name, name: e.name, hint: hintOf(e.name, e.def), transport: e.def.url ? "http" : "stdio", valid: !!MCPS.toClaude(e.def), hash, approved: was === hash, changed: !!was && was !== hash, missingEnv: missing,
+          why: missing.length ? "needs " + missing.join(", ") + ": until it is set, chats start without this server" : "" });
       }
     }
     return out;
@@ -402,9 +406,30 @@ function createSetupMcp({ home, dataDir, accounts = () => [], mcpFile, projects 
     }
     return out;
   }
+  // A server that "Use only Byx's MCP servers" keeps out of one chat is always said: one log line per server with the reason (names only, never a value).
+  const leftOut = (c, name, why) => log("setup mcp: the server " + String(name).slice(0, 60) + " is left out of the " + (c.kind === "codex" ? "Codex" : "Claude Code") + " chat " + String(c.id || "").slice(0, 80) + ": " + why);
+  /** Why Codex is not given a server on its command line: "" when it is. name: Codex takes letters, digits, _ and - only; sse: Codex has no such transport;
+   *  secret: it has variables, headers or a secret, and none of those may go on a command line. */
+  const codexUnfit = (name, raw, def) => (!CODEX_NAME.test(name) ? "name" : def && def.type === "sse" ? "sse" : !plain(raw) ? "secret" : "");
+  const UNFIT = { name: "its name has characters Codex does not take", sse: "Codex cannot use an SSE server", secret: "it needs a variable, a header or a secret, and Codex is not given those on its command line" };
+  /** One Byx server against an account's own config.toml (readCodex): "" (the account has no such name), "same" (it says the very same thing), "empty" (a table with
+   *  no command and no url under that name) or "clash" (the same name with other settings: Codex would merge the two tables key by key, so neither is used). */
+  function codexClash(mine, name, def) {
+    if (!mine || !own(mine.tables, name)) return "";
+    const t = mine.tables[name], real = mine.bad.has(name) || (isObj(t) && (typeof t.command === "string" || typeof t.url === "string"));
+    if (!real) return "empty";
+    const theirs = !mine.bad.has(name) && isObj(t) && Object.keys(t).every((k) => ["command", "args", "url", "enabled"].includes(k)) ? codexDef(t) : null;
+    const { enabled, ...d } = def || {};
+    return theirs && canon(MCPS.toClaude(theirs)) === canon(d) ? "same" : "clash";
+  }
+  const CLASH = { clash: "the account has a server of this name with other settings, so neither is used: rename one of them", empty: "the account's config.toml has an unfinished entry of this name" };
   function claudeFlags(s, c) {
     const have = envNames(c), mcpServers = {};
-    for (const [name, x] of serversFor(s, c.cwd)) if (!MCPS.envRefs(x.raw, { required: true }).some((r) => !have.has(r))) mcpServers[name] = x.def;      // a reference with a default needs nothing set
+    for (const [name, x] of serversFor(s, c.cwd)) {
+      const missing = MCPS.envRefs(x.raw, { required: true }).filter((r) => !have.has(r));      // a reference with a default needs nothing set
+      if (missing.length) { leftOut(c, name, "it needs " + missing.join(", ") + ", which this chat does not have"); continue; }
+      mcpServers[name] = x.def;
+    }
     const id = CHAT_ID.test(String(c.id || "")) ? String(c.id) : "chat";
     try {
       if (!termsDir) throw new Error("no folder for the chat's file");
@@ -415,22 +440,22 @@ function createSetupMcp({ home, dataDir, accounts = () => [], mcpFile, projects 
   }
   function codexFlags(s, c) {
     const give = new Map(), off = [], parts = [];
-    for (const [name, x] of serversFor(s, c.cwd)) if (CODEX_NAME.test(name) && plain(x.raw) && x.def.type !== "sse") give.set(name, { ...x.def });
+    const unfit = [];
+    for (const [name, x] of serversFor(s, c.cwd)) { const why = codexUnfit(name, x.raw, x.def); if (why) unfit.push([name, UNFIT[why]]); else give.set(name, { ...x.def }); }
     const a = c.account ? account(c.account) : null, codex = !!a && a.kind === "codex";
     // Without the names of the account's own servers nothing can be turned off, and a name both have could stop Codex from starting (it merges the two tables).
     // So with the scan not allowed, or a config.toml that cannot be read, the chat gets what it got before the setting (null), and the view says so (codexNeedsScan).
     if (codex && !granted()) { log("setup mcp: the scan is not allowed, so a Codex chat keeps the account's own MCP servers (" + c.account + ")"); return null; }
     const mine = codex ? readCodex(a) : null;
     if (codex && !mine) { log("setup mcp: an account's config.toml could not be read, so this Codex chat keeps the account's own MCP servers (" + c.account + ")"); return null; }
+    for (const [name, why] of unfit) leftOut(c, name, why);      // said only for a chat that really gets the override (not when it keeps the account's own, above)
     if (mine) for (const name of Object.keys(mine.tables)) {
-      const real = mine.bad.has(name) || (isObj(mine.tables[name]) && (typeof mine.tables[name].command === "string" || typeof mine.tables[name].url === "string"));
-      if (!real) { give.delete(name); continue; }                                                       // a table with no command and no url: turning it off would name a server Codex does not have
-      if (give.has(name)) {
+      const had = give.has(name), fit = codexClash(mine, name, had ? give.get(name) : null);
+      if (fit === "empty") { give.delete(name); if (had) leftOut(c, name, CLASH.empty); continue; }      // a table with no command and no url: turning it off would name a server Codex does not have
+      if (had) {
         // a name both have: Codex would merge the two tables key by key, so Byx's is given only when the account's says the very same thing
-        const t = mine.tables[name], theirs = !mine.bad.has(name) && isObj(t) && Object.keys(t).every((k) => ["command", "args", "url", "enabled"].includes(k)) ? codexDef(t) : null;
-        const d = give.get(name);
-        if (theirs && canon(MCPS.toClaude(theirs)) === canon(d)) { d.enabled = true; continue; }
-        give.delete(name);
+        if (fit === "same") { give.get(name).enabled = true; continue; }
+        give.delete(name); leftOut(c, name, CLASH.clash);
       }
       off.push(name);
     }
@@ -454,11 +479,19 @@ function createSetupMcp({ home, dataDir, accounts = () => [], mcpFile, projects 
   const history = (s) => [...s.ops].reverse().map((o) => ({ op: o.id, type: o.type, at: o.at, who: o.who || "", what: what(o), items: o.entries.map((e) => "mcp:" + e.name), status: o.status, undoable: o.status === "done", why: o.status === "done" ? "" : "undone" }));
   function serverRows() {
     const have = envNames({}), out = [];
+    const codexAccounts = granted() ? list(accounts).filter((a) => a && a.kind === "codex" && a.folder).map((a) => [a, readCodex(a)]).filter(([, mine]) => mine) : [];
     for (const [name, def] of Object.entries(MCPS.readServers(byxFile()))) {
       const row = MCPS.describe(name, def, env), c = MCPS.toClaude(def), missing = MCPS.envRefs(def, { required: true }).filter((r) => !have.has(r));
-      const codex = !!c && plain(def) && CODEX_NAME.test(name) && c.type !== "sse";
+      const unfit = c ? codexUnfit(name, def, c) : "secret", codex = !!c && !unfit;
+      // codexOff: the Codex accounts whose chats do not get this server although Codex could take it, each with the reason (the account's own config.toml has the
+      // name with other settings). Read only while the scan is allowed, as chatFlags does.
+      const codexOff = codex ? codexAccounts.map(([a, mine]) => { const fit = codexClash(mine, name, c); return CLASH[fit] ? { account: a.id, why: CLASH[fit] } : null; }).filter(Boolean) : [];
+      const codexWhy = !c ? "" : unfit === "name" ? "Codex is not given this server: its name has characters Codex does not take. Add it in Codex itself under another name"
+        : unfit === "sse" ? "Codex is not given this server: Codex cannot use an SSE server"
+        : unfit ? "Codex is not given a server that needs a secret: add it in Codex itself"
+        : codexOff.length ? "Codex chats of " + codexOff.map((x) => x.account).join(", ") + " do not get this server: " + codexOff[0].why : "";
       out.push({ ...row, hint: hintOf(name, def), missingEnv: missing, claude: !!c && !missing.length, codex,
-        why: !c ? "not a valid server" : missing.length ? "needs " + missing.join(", ") + ": add it under Credentials (load into the chat) or set it on this machine" : !codex ? "Codex is not given a server that needs a secret: add it in Codex itself" : "" });
+        why: !c ? "not a valid server" : missing.length ? "needs " + missing.join(", ") + ": add it under Credentials (load into the chat) or set it on this machine" : codexWhy, ...(codexOff.length ? { codexOff } : {}) });
     }
     return out;
   }

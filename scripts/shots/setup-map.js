@@ -32,6 +32,7 @@ const CHECK = "(" + function (touch) {
     if ((r.right > vw + 1 || r.left < -1) && !el.closest(".lb-tabs")) bad.push("past the edge: " + name(el));      // the tab strip scrolls sideways on purpose
   }
   for (const el of document.querySelectorAll(".smap .li, .smap .sm-sum, .smap .banner, .smap .callout, .sm-detail .sm-src, .sheet .sm-src")) if (vis(el) && el.scrollWidth > el.clientWidth + 1) bad.push("content wider than its box: " + name(el));
+  for (const el of document.querySelectorAll(".smap .sm-name")) { if (!vis(el)) continue; const r = el.getBoundingClientRect(), t = el.closest(".li-t").getBoundingClientRect(); if (r.right > t.right + 1 || r.width > t.width + 1) bad.push("a name wider than its row (" + Math.round(r.width) + " in " + Math.round(t.width) + "): " + name(el)); }      // the card clips what runs over, so "past the edge" alone can miss it
   if (touch) for (const root of roots) for (const el of root.querySelectorAll("button, a[href], [role=switch]")) {
     if (!vis(el) || el.disabled) continue;
     let r = el.getBoundingClientRect(), w = r.width, h = r.height;

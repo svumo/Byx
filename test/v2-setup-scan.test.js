@@ -367,9 +367,10 @@ test("memory: the notes of each project against the hub the alias table, the sam
     put(path.join(r.CX, "memories.sqlite"), "db"); put(path.join(r.CX, "projects", "x", "memory", "n.md"), "1\n");
     r.on(); const inv = await r.s.scan(), m = (id) => get(inv, "memory:" + id);
     const alias = src(m(other + "-aliased"), "a");
-    assert.deepEqual([alias.slug, alias.hub, alias.aliasFrom, alias.notes, alias.same, alias.new, alias.differ, alias.adoptable], ["-old-name", other + "-aliased", "alias", 1, 1, 0, 0, true]);
-    assert.equal(m(other + "-aliased").flags.inStore, true); assert.equal(m(other + "-aliased").flags.match, true); assert.equal(src(m(other + "-aliased"), "", "byx").notes, 1);
-    const same = src(m(H + "-same"), "a"); assert.deepEqual([same.aliasFrom, same.notes, same.same, same.new, same.differ], ["same", 3, 1, 1, 1]); assert.equal(m(H + "-same").flags.match, false, "a note differs: the person looks first"); assert.equal(m(H + "-same").flags.differs, true);
+    assert.deepEqual([alias.slug, alias.hub, alias.aliasFrom, alias.notes, alias.same, alias.new, alias.differ, alias.adoptable], ["-old-name", other + "-aliased", "alias", 0, 0, 0, 0, true]);      // MEMORY.md is the index, not a note
+    assert.equal(alias.index, 0, "and the hub's index has its one line already");
+    assert.equal(m(other + "-aliased").flags.inStore, true); assert.equal(m(other + "-aliased").flags.match, false, "nothing is left to merge"); assert.equal(src(m(other + "-aliased"), "", "byx").notes, 0);
+    const same = src(m(H + "-same"), "a"); assert.deepEqual([same.aliasFrom, same.notes, same.same, same.new, same.differ], ["same", 2, 0, 1, 1]); assert.equal(m(H + "-same").flags.match, false, "a note differs: the person looks first"); assert.equal(m(H + "-same").flags.differs, true);
     const hm = src(m(other + "-web-shop"), "a"); assert.deepEqual([hm.slug, hm.aliasFrom, hm.hub], [H + "-web-shop", "home", other + "-web-shop"]); assert.ok(hm.hubTitle);
     const twice = src(m(H + "-twice"), "a"); assert.deepEqual([twice.aliasFrom, twice.hub], ["new", ""]); assert.equal(m(H + "-twice").flags.inStore, false);
     const dang = m("-dangling"); assert.deepEqual(dang.sources.map((s) => [s.account, s.aliasFrom, s.hub]), [["a", "new", ""], ["b", "new", ""]]); assert.equal(dang.flags.match, true); assert.equal(dang.flags.duplicate, true);

@@ -64,8 +64,9 @@ export function memoryLine(item) {
   const own = src.filter((s) => s.state === "own" && typeof s.notes === "number");
   if (!own.length) return src.some((s) => s.state === "linked") ? "Already a link into the memory store." : src.some((s) => s.state === "linked-other") ? "A link to another folder." : "";
   const sum = (k) => own.reduce((a, s) => a + (Number(s[k]) || 0), 0), n = sum("notes"), fresh = sum("new"), same = sum("same"), differ = sum("differ");
-  const parts = [fresh ? fresh + " new" : "", same ? same + " the same" : "", differ ? differ + (differ === 1 ? " differs" : " differ") : ""].filter(Boolean);
-  return plural(n, "note") + (parts.length ? ": " + parts.join(", ") : "");
+  const lines = sum("index");      // lines of the folder's index (MEMORY.md) its memory folder in the store does not have yet; the index is not counted as a note
+  const parts = [fresh ? fresh + " new" : "", same ? same + " the same" : "", differ ? differ + (differ === 1 ? " differs" : " differ") : "", lines ? plural(lines, "index line") + " to add" : ""].filter(Boolean);
+  return (n ? plural(n, "note") : "No notes") + (parts.length ? ": " + parts.join(", ") : "");
 }
 
 /**
@@ -80,6 +81,7 @@ export function rowTags(item, inventory, ctx = {}) {
   const adopted = linked || (it.kind === "mcp" && !!f.inStore);
   if (adopted) out.push({ text: "Adopted", pill: "run" });
   else if (f.inStore) out.push({ text: it.kind === "memory" ? "In the memory store" : "In the store", pill: "info" });
+  if (it.copies > 1) out.push({ text: it.copies + " copies in the store" });      // kept side by side (foldCopies): one row, and the detail's picker says which copy each account reads
   if (f.differs) out.push({ text: "Differs", warn: true });
   else if (f.duplicate && copies >= 2) out.push({ text: "Same in " + copies + " accounts" });
   else if (f.duplicate && copies === 1 && f.inStore && !adopted) out.push({ text: "Same as the store" });
@@ -112,7 +114,7 @@ const WHY = {
   name: "Its name has characters that cannot go into the store.",
   "parent-link": "This account's whole folder is a link to another folder. Use that folder as the store, or unlink it.",
   "not-account": "This folder is not an account yet. Add it under Settings, Accounts first.",
-  "secret-in-args": "A secret sits in its command line. Add this one by hand, with the secret as a ${NAME} reference.",
+  "secret-in-args": "Its command line has a value that could be a password or a key. Add this one by hand, with that value as a ${NAME} reference.",
   "secret-in-url": "A secret sits in its address. Add this one by hand, with the secret as a ${NAME} reference.",
   unreadable: "Its settings could not be read.",
   database: "Codex keeps its memory in a database.",
@@ -131,13 +133,15 @@ export function sizeWords(source) {
  * The request that adopts one source: which route's module it goes to and its entry. null when the source cannot be adopted, or has nothing left to adopt:
  * an MCP adopt leaves the account's own entry in place, and a memory merge leaves the folder, so the scan goes on calling them adoptable. A server whose
  * adopted copy says the same, and a memory folder whose every note is already in its memory folder, are done.
+ * ctx.memoryStore === false: there is no memory store yet, so no memory folder can be merged (the map says so once, with the way to the Memory page).
  */
-export function entryOf(item, source) {
+export function entryOf(item, source, ctx = {}) {
   const it = item || {}, s = source || {};
   if (!s.adoptable || s.where !== "account" || !s.account) return null;
+  if (it.kind === "memory" && ctx && ctx.memoryStore === false) return null;
   if (STORE_KINDS.has(it.kind)) return { to: "adopt", entry: { item: it.id, account: s.account } };
   if (it.kind === "mcp" && s.hash && arr(it.sources).some((x) => x.where !== "account" && x.where !== "plugin" && x.where !== "project" && x.where !== "store" && x.hash === s.hash)) return null;
-  if (it.kind === "memory" && s.hub && typeof s.notes === "number" && !s.new && !s.differ) return null;
+  if (it.kind === "memory" && s.hub && typeof s.notes === "number" && !s.new && !s.differ && !s.index) return null;
   if (it.kind === "mcp") return { to: "mcp", entry: { account: s.account, name: it.name, scope: s.scope === "project" ? "project" : "user", ...(s.scope === "project" ? { project: str(s.project) } : {}) } };
   if (it.kind === "memory" && s.slug) return { to: "memory", entry: { account: s.account, slug: s.slug } };
   return null;
@@ -148,10 +152,10 @@ export function entryOf(item, source) {
  * adopt: one entry per source that can be adopted. together: every entry is the same thing, so one press takes them all. keepBoth: they differ, so
  * "Keep both" stores each beside the other. undo: the newest change to this item that can still be undone (from mergeHistory). edit: the store holds it.
  */
-export function rowActions(item, history, inventory) {
+export function rowActions(item, history, inventory, ctx = {}) {
   const it = item || {}, f = it.flags || {};
   const adopt = [];
-  for (const s of arr(it.sources)) { const e = entryOf(it, s); if (e) adopt.push({ ...e, account: s.account, label: accountOf(inventory, s).label, source: s }); }
+  for (const s of arr(it.sources)) { const e = entryOf(it, s, ctx); if (e) adopt.push({ ...e, account: s.account, label: accountOf(inventory, s).label, source: s }); }
   const verb = it.kind === "memory" ? "Merge" : "Adopt";
   const undo = arr(history).find((o) => o && o.undoable && arr(o.items).includes(it.id)) || null;
   return { adopt, verb, together: adopt.length > 1 && !!f.match, keepBoth: adopt.length > 1 && !f.match && it.kind !== "memory", undo, edit: STORE_KINDS.has(it.kind) && !!f.inStore };
@@ -161,18 +165,42 @@ export function rowActions(item, history, inventory) {
  * "Adopt all that match": exactly the adoptable sources of the items with match: true, sorted by the module each goes to.
  * -> { adopt: [{ item, account }], mcp: [{ account, name, scope, project? }], memory: [{ account, slug }], total, byKind: [{ key, label, n }] }
  */
-export function matchEntries(inventory) {
+export function matchEntries(inventory, ctx = {}) {
   const out = { adopt: [], mcp: [], memory: [], total: 0, byKind: [] }, per = new Map();
   for (const it of arr(inventory && inventory.items)) {
     if (!it || !it.flags || !it.flags.match) continue;
     for (const s of arr(it.sources)) {
-      const e = entryOf(it, s); if (!e) continue;
+      const e = entryOf(it, s, ctx); if (!e) continue;
       out[e.to].push(e.entry); out.total++;
       const g = GROUPS.find((x) => x.kinds.includes(it.kind)); per.set(g.key, (per.get(g.key) || 0) + 1);
     }
   }
   out.byKind = GROUPS.filter((g) => per.has(g.key)).map((g) => ({ key: g.key, label: g.label, n: per.get(g.key) }));
   return out;
+}
+
+/**
+ * The inventory with each side-by-side copy folded into its item. After "Keep both" the store holds the item twice (ui-check and ui-check-work), and the scan
+ * lists the second folder as a skill of its own, with the same title: two rows nobody can tell apart, and one skill too many in the count. The adopt view knows
+ * which store names are copies of which item (its variants), so such a row is left out, the count goes down by one, and the item says how many copies there are.
+ */
+export function foldCopies(inventory, adoptView) {
+  const inv = inventory;
+  if (!inv || !Array.isArray(inv.items)) return inv || null;
+  const side = new Map(), copies = new Map();      // a copy's id -> the item it is a copy of; an item's id -> how many copies the store holds
+  for (const s of arr(adoptView && adoptView.items)) {
+    if (!s || typeof s.id !== "string" || typeof s.kind !== "string") continue;
+    const vs = [...new Set(arr(s.variants).filter((v) => typeof v === "string" && v && s.kind + ":" + v !== s.id))];
+    for (const v of vs) side.set(s.kind + ":" + v, s.id);
+    if (vs.length) copies.set(s.id, vs.length + 1);
+  }
+  if (!side.size) return inv;
+  const have = new Set(inv.items.filter((x) => x && typeof x.id === "string").map((x) => x.id)), counts = { ...(inv.counts || {}) }, items = [];
+  for (const it of inv.items) {
+    if (it && side.has(it.id) && have.has(side.get(it.id)) && !arr(it.sources).some((s) => s && s.where !== "store")) { if (typeof counts[it.kind] === "number" && counts[it.kind] > 0) counts[it.kind]--; continue; }
+    items.push(it && copies.has(it.id) ? { ...it, copies: copies.get(it.id) } : it);
+  }
+  return { ...inv, items, counts };
 }
 
 const hay = (it, inventory) => [it.name, it.title, it.description, it.path, KIND_WORD[it.kind], ...rowAccounts(it, inventory).map((a) => a.label), ...rowProjects(it)].filter(Boolean).join("\n").toLowerCase();
