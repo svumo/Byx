@@ -11,7 +11,7 @@
 //   then are Claude's own output, a diff or this file, and must not hide a live menu below them)
 //
 // Nothing here is a guess about an ordinary start: a banner or a spinner gives null. The generic case needs an interactive footer or menu cursor AND a quiet screen.
-const DIALOG = require("./dialog");
+const { readingOf } = require("./screen-reading");
 
 const clean = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
 const squash = (rows) => (rows || []).map((r) => String(r == null ? "" : r)).join("\n").replace(/\s+/g, "").toLowerCase();
@@ -90,7 +90,7 @@ function startupPrompt(rows, { quietMs = 0, started = false, cli = "claude", sig
   // The offer to try the fullscreen renderer
   if (/full-?screen/.test(flat) && /render|display|tui|mode|try/.test(flat)) return hit("renderer");
   // Any other numbered menu with a selection cursor: Claude Code is asking, nobody has answered
-  let menu = null; try { menu = DIALOG.parseScreen(rows); } catch { menu = null; }
+  let menu = null; try { menu = readingOf(rows).dialog; } catch { menu = null; }
   if (menu && menu.options && menu.options.length >= 2 && menu.cursor != null) return hit("menu");
   // Anything else that looks interactive and has stopped moving
   if (quietMs >= QUIET_MS && rows.some((r) => INTERACTIVE.test(String(r == null ? "" : r)))) return hit("waiting");

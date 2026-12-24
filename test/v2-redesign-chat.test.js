@@ -122,9 +122,9 @@ test("a zoom rebuilds the header, and the focus that was in it goes to the new Z
   const had = Object.getOwnPropertyDescriptor(globalThis, "window");
   globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
   t.after(() => { if (had) Object.defineProperty(globalThis, "window", had); else delete globalThis.window; });
-  const { createTermView } = await imp("ui/termView.js"), { createBus } = await imp("lib/bus.js");
-  const st = { route: { id: "t1" }, v2terms: [{ ...SUM, createdAt: 1 }], termsLoaded: true, conn: "open" };
-  const view = createTermView({ ws: { send: () => true, call: async () => null }, bus: createBus(), getState: () => st, compact: true });
+  const { createTermView } = await imp("ui/termView.js");
+  const st = { route: { id: "t1" } };
+  const view = createTermView({ session: require("./helpers/fake-session.js").fakeSession({ terms: [{ ...SUM, createdAt: 1 }], call: () => null }).session, getState: () => st, compact: true });
   document.body.append(view.el); view.update(st);
   const head = view.el.querySelector(".chat-head");
   const onZoom = (what) => { const b = head.querySelector(".chd-zoom"); assert.ok(b && document.activeElement === b, what + ": the focus is on the new Zoom button"); };
@@ -174,7 +174,7 @@ test("Carry on in a new chat (public form): the account menu offers a new chat o
   const { createCarryOn } = await imp("ui/termHead.js");
   const A = await imp("lib/accounts.js"); A.setAccounts([{ id: "alice", label: "alice", kind: "claude" }, { id: "work", label: "work", kind: "claude" }]); t.after(() => A.setAccounts([]));
   const sent = [], navs = [], flashes = [];
-  const c = createCarryOn({ id: () => "t1", ws: { send: (m) => { sent.push(m); return true; } }, nav: (x) => navs.push(x), flash: (k, x) => flashes.push([k, x]) });
+  const c = createCarryOn({ id: () => "t1", session: { send: (m) => { sent.push(m); return true; } }, nav: (x) => navs.push(x), flash: (k, x) => flashes.push([k, x]) });
   const anchor = document.createElement("button"); document.body.append(anchor);
   c.open(anchor, { account: "alice" });
   const m = document.body.querySelector(".menu"); assert.ok(m, "the menu opens");

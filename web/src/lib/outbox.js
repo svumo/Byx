@@ -35,13 +35,15 @@ export function createOutboxes(make) {
 }
 
 /**
- * call(message, ms): the socket's request (lib/socket.js call). terms(): that engine's terminals ({ id, status }), or null while they are not known (not connected).
+ * session: the Engine these chats run on (lib/engineSession.js): its call() sends, and its terminals ({ id, status }) are known while it is open and has listed them.
  * onFail(id, why): a message that was not sent while no view showed its chat (a view that shows it says so itself).
  * errText(r): the words for a refused send. Extension point (no caller in this repo passes one): a build whose server answers with its own error shapes gives its reader here.
- * @param {{ call: (m: any, ms?: number) => Promise<any>, terms: () => any[] | null, errText?: (r: any) => string, onFail?: (id: string, why: string) => void, now?: () => number, setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void }} o
+ * @param {{ session: import("./engineSession.js").EngineSession, errText?: (r: any) => string, onFail?: (id: string, why: string) => void, now?: () => number, setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void }} o
  */
-export function createOutbox({ call, terms, errText = plain, onFail = () => {}, now = Date.now, setTimer = (fn, ms) => setInterval(fn, ms), clearTimer = (t) => clearInterval(t) }) {
+export function createOutbox({ session, errText = plain, onFail = () => {}, now = Date.now, setTimer = (fn, ms) => setInterval(fn, ms), clearTimer = (t) => clearInterval(t) }) {
   const queue = createFollowQueue({ now });
+  const call = (/** @type {any} */ m, /** @type {number | undefined} */ ms) => session.call(m, ms);
+  const terms = () => (session.open() && session.listed() ? session.terms() || [] : null);      // null while they are not known (not connected, or no list yet)
   /** @type {Set<(id: string, e: { type: string, why?: string }) => boolean | void>} */ const views = new Set();
   // hold(fn) keeps queued messages out while something else has the terminal. The chat view (ui/termView.js) does so while a message typed there is on its way; a build with
   // features of its own that take a terminal for a while can too.

@@ -2,8 +2,7 @@
 // other CLIs' translated into the same: agents/*.ts poll), on the permission hook's request files (terminal-perm.js), on the screen (a dialog answered in the raw tab),
 // and on an Esc that stops a turn (no hook fires for that). Other modules (the bridge) change a record only through the verbs here.
 import fs from "node:fs";
-import DIALOG from "../../v2/dialog.js";
-import ABOUT from "../../v2/about-request.js";
+import READING from "../../v2/screen-reading.js";
 import turnFailure from "../../server/turn-failure.js";
 import { settleNote } from "./bridge/model.ts";
 import { promptTaken } from "./input.ts";
@@ -28,7 +27,6 @@ export function createStatus(d: StatusDeps) {
   const { get, notify, info, persist, log } = d;
   const state = (t: Term): void => notify(t, { type: "state", info: info(t) });
   const touch = (t: Term): void => { t.lastActiveAt = Date.now(); persist(); };
-  const readMemo = new WeakMap<Term, { rows: readonly string[]; rid: string; is: "shown" | "over" | "unknown" }>();      // permPoll: what these rows say about the held request
 
   // An old event (replayed from the events file at start-up) may name a session file in a folder that is not on this machine: a row carried over from another computer
   // or OS. It does not replace a session file that is there. A live session's new file may not exist yet, but its folder does.
@@ -63,6 +61,16 @@ export function createStatus(d: StatusDeps) {
     else if (k === "SessionEnd") { /* the process exit handler does the cleanup */ }
     state(t);
   }
+  // What an adapter read off the screen (agents/*.ts): it says so here, and this file changes the record.
+  /** The CLI's own screen shows it is at its prompt: Copilot and Codex have no SessionStart before the first message. */
+  function screenReady(t: Term): void { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; state(t); } }
+  /** The screen says the CLI is signed out (on), or no longer. unstarted: the sign-in screen came after the session was thought to have started (Codex draws its
+   *  footer under a splash first), so the terminal is starting again. */
+  function signedOut(t: Term, on: boolean, { unstarted = false }: { unstarted?: boolean } = {}): void {
+    if (on === t.needsLogin) return;
+    t.needsLogin = on; if (unstarted) { t.sessionStarted = false; if (t.status === "idle") t.status = "starting"; }
+    state(t);
+  }
   // node-pty on Windows reports pid 0 right after spawn and the real pid a few hundred ms later: keep t.pid equal to the live child's pid.
   function syncPid(t: Term): boolean {
     const live = t.p && t.p.pid > 0 ? t.p.pid : null;
@@ -92,9 +100,8 @@ export function createStatus(d: StatusDeps) {
     if (p && t.screen) {
       let is: "shown" | "over" | "unknown" = "unknown";
       try {
-        const rows = t.screen.lines(), m = readMemo.get(t);      // an unchanged screen (v2/screen.js) is not read again
-        if (m && m.rows === rows && m.rid === p.rid) is = m.is;
-        else { is = DIALOG.livePermission(rows) ? (ABOUT.matchRequest(p, rows) !== "no" ? "shown" : "over") : DIALOG.movedOn(rows) ? "over" : "unknown"; readMemo.set(t, { rows, rid: p.rid, is }); }
+        const r = READING.readingOf(t.screen.lines());      // an unchanged screen is the same reading (v2/screen-reading.js): nothing is read again
+        if (r) is = r.live ? (r.matchRequest(p) !== "no" ? "shown" : "over") : r.movedOn ? "over" : "unknown";
       } catch { /* no rows: unknown */ }
       if (is === "shown") p.seen = true;
       if (is !== "over" || !p.seen) p.gone = 0;
@@ -155,5 +162,5 @@ export function createStatus(d: StatusDeps) {
   }
   function interrupt(id: unknown, opts: { person?: boolean; settleMs?: number; onSettled?: () => void } = {}): boolean { const t = get(id); if (!t || !t.p) return false; pressEsc(t, opts); return true; }
 
-  return { onEvent, syncPid, permPoll, answerPermission, permRequest, settleNeeds, settleInterrupted, flagNeeds, clearNeeds, setChanging, takeInterrupted, interrupt };
+  return { onEvent, screenReady, signedOut, syncPid, permPoll, answerPermission, permRequest, settleNeeds, settleInterrupted, flagNeeds, clearNeeds, setChanging, takeInterrupted, interrupt };
 }

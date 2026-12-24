@@ -1,14 +1,22 @@
 //! The engine sidecar (spec 4.1, 4.4): the bundled official node runs the Byx engine; the shell reads its ready line, restarts it after a crash
 //! (at most 3 times a minute), and stops it on Quit by closing its stdin, then killing it (with its whole process tree on Windows) after a grace period.
-use crate::policy::{self, RestartBudget};
-use shared_child::SharedChild;
+//! The supervisor starts the engine through one seam (Spawn, Child): process.rs is the real process, tests.rs a fake one, so the restart budget, the
+//! ready timeout, the quit line and the environment rules are unit tests. The pure rules are in rules.rs.
+use crate::policy;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
+
+#[cfg(windows)]
+mod job;
+mod process;
+mod rules;
+#[cfg(test)]
+mod tests;
 
 /// Longest wait for the ready line before the start counts as failed. Generous on purpose: the first start after a login or an update can rebuild
 /// the TypeScript cache and wait on a cold disk (about a minute seen on a busy Windows VM), and a start killed too early only starts again slower.
@@ -53,12 +61,12 @@ impl Layout {
 }
 
 /// The node flags before server.js, written by scripts/assemble.js into engine/desktop-engine.json: the V8 size flags (prestrip.js SIZE_FLAGS) and the
-/// pre-strip hook (ts-hook.js, which serves the .ts files from the stripped cache assemble.js built). A missing or unreadable file: policy::node_args' defaults.
+/// pre-strip hook (ts-hook.js, which serves the .ts files from the stripped cache assemble.js built). A missing or unreadable file: rules::node_args' defaults.
 fn node_args(engine: &Path) -> Vec<String> {
     let v: serde_json::Value = fs::read_to_string(engine.join("desktop-engine.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    policy::node_args(&v, |f| engine.join(f).is_file()).into_iter().map(|a| match a {
-        policy::NodeArg::Flag(s) => s,
-        policy::NodeArg::Hook(f) => engine.join(f).display().to_string(),
+    rules::node_args(&v, |f| engine.join(f).is_file()).into_iter().map(|a| match a {
+        rules::NodeArg::Flag(s) => s,
+        rules::NodeArg::Hook(f) => engine.join(f).display().to_string(),
     }).collect()
 }
 
@@ -81,20 +89,86 @@ pub enum Event {
     GaveUp { why: String },
 }
 
+/// What one engine run is started with (Engine::launch): the program, its folder and arguments, the inherited variables it must not get, and the ones set
+/// for it. Plain data, so the rules are checked without starting anything.
+#[derive(Clone)]
+struct Launch {
+    program: PathBuf,
+    dir: PathBuf,
+    args: Vec<String>,
+    env_remove: Vec<OsString>,
+    env: Vec<(OsString, OsString)>,
+}
+
+impl Launch {
+    fn set(&mut self, k: impl Into<OsString>, v: impl Into<OsString>) {
+        self.env.push((k.into(), v.into()));
+    }
+}
+
+/// What launch() takes from the machine the shell runs on (process::host reads the real one): the names of the shell's own environment variables and
+/// what the rules of one OS need. Passed in, so the rules are checked on any OS and a test never starts the person's login shell.
+struct Host {
+    names: Vec<OsString>,
+    /// Some on macOS: the app's own environment and the login shell's PATH (rules::mac_env).
+    #[cfg(any(test, target_os = "macos"))]
+    mac: Option<MacHost>,
+    /// Windows: this program without spaces in its path, to hand the chats as BROWSER; None when the person set a BROWSER, or off Windows.
+    #[cfg(any(test, windows))]
+    browser: Option<OsString>,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+struct MacHost {
+    home: String,
+    login_path: Option<String>,
+    path: String,
+    lang: Option<String>,
+    lc_all: Option<String>,
+    lc_ctype: Option<String>,
+}
+
+/// The process seam: how the supervisor starts an engine run. Behind a trait so the supervisor is tested without a process (process.rs: the real
+/// one; tests.rs: a fake). Err is the reason the run could not start, in words for the log; `note` writes a line to the log on the way.
+trait Spawn: Send + Sync {
+    fn spawn(&self, launch: &Launch, note: &dyn Fn(&str)) -> Result<Started, String>;
+}
+
+/// One started engine run: the process, its three streams, and what must end with it (`tree`: the Windows job object, closed by dropping it).
+struct Started {
+    child: Arc<dyn Child>,
+    stdin: Option<Box<dyn Write + Send>>,
+    stdout: Option<Box<dyn Read + Send>>,
+    stderr: Option<Box<dyn Read + Send>>,
+    tree: Option<Box<dyn Send>>,
+}
+
+/// What the supervisor asks of a running engine process.
+trait Child: Send + Sync {
+    /// Whether it has not ended yet.
+    fn running(&self) -> bool;
+    fn kill(&self);
+    /// Waits for it to end and says how, in words for the log ("exited (...)", "lost (...)").
+    fn wait(&self) -> String;
+}
+
 #[derive(Default)]
 struct State {
-    child: Option<Arc<SharedChild>>,
-    stdin: Option<ChildStdin>,
+    child: Option<Arc<dyn Child>>,
+    stdin: Option<Box<dyn Write + Send>>,
     quitting: bool,
     /// Set while the engine is up and has said it is ready.
     conn: Option<Conn>,
     runs: u64,
-    #[cfg(windows)]
-    job: Option<job::Job>,
+    /// The run's job object (Windows): closing it ends whatever the engine left behind.
+    tree: Option<Box<dyn Send>>,
 }
 
 pub struct Engine {
     layout: Layout,
+    spawner: Box<dyn Spawn>,
+    host: Box<dyn Fn() -> Host + Send + Sync>,
+    ready_timeout: Duration,
     state: Mutex<State>,
     /// Signalled when the connection changes (an engine got ready or stopped) and on Quit.
     changed: Condvar,
@@ -103,13 +177,18 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(layout: Layout) -> std::io::Result<Engine> {
+        Engine::with(layout, Box::new(process::Process), Box::new(process::host), READY_TIMEOUT)
+    }
+
+    /// An engine started through `spawner`, on the machine `host` describes (asked before every start), with `ready_timeout` as the longest wait for the ready line.
+    fn with(layout: Layout, spawner: Box<dyn Spawn>, host: Box<dyn Fn() -> Host + Send + Sync>, ready_timeout: Duration) -> std::io::Result<Engine> {
         // main.rs ends the start with this error, so each step says what it tried and where (policy::fs_context)
         let at = |action: &str, path: &Path, e: std::io::Error| std::io::Error::new(e.kind(), policy::fs_context(action, path, e));
         let logs = layout.root.join("data").join("logs");
         fs::create_dir_all(&logs).map_err(|e| at("could not create the data folder", &logs, e))?;
         let log_file = layout.log_file();
         let log = LogFile::open(log_file.clone()).map_err(|e| at("could not open the log file", &log_file, e))?;
-        Ok(Engine { layout, state: Mutex::new(State::default()), changed: Condvar::new(), log: Arc::new(Mutex::new(log)) })
+        Ok(Engine { layout, spawner, host, ready_timeout, state: Mutex::new(State::default()), changed: Condvar::new(), log: Arc::new(Mutex::new(log)) })
     }
 
     /// The running engine's port and secret, when it is up.
@@ -142,7 +221,7 @@ impl Engine {
         std::thread::Builder::new()
             .name("engine-supervisor".into())
             .spawn(move || {
-                let mut budget = RestartBudget::new(3, Duration::from_secs(60));
+                let mut budget = rules::RestartBudget::new(3, Duration::from_secs(60));
                 // a start that never gets ready takes READY_TIMEOUT, so the per-minute budget alone would never run out: 3 in a row also give up
                 let mut failed_starts = 0;
                 let mut first = true;
@@ -196,7 +275,7 @@ impl Engine {
 
     /// Stops the engine for an in-app update: ONLY closes stdin (then kills after `grace`), and never sends the "quit" line, so chats running in
     /// tmux keep running and the new engine re-attaches them after the restart (owner decision Q9). On Windows (no tmux) the chats still end with
-    /// the engine's job. test/desktop-config.test.js checks that this path never writes "quit".
+    /// the engine's job. engine/tests.rs checks that this path never writes "quit".
     pub fn stop_for_update(&self, grace: Duration) {
         self.shut(grace);
     }
@@ -204,7 +283,7 @@ impl Engine {
     /// Quit's and stop's way down: the quit line first when it is Quit (the only place it is written), then the common stop.
     fn end(&self, grace: Duration, quit_line: bool) {
         if let Some(mut s) = self.take_stdin() {
-            if quit_line { let _ = s.write_all(policy::QUIT_LINE).and_then(|_| s.flush()); }
+            if quit_line { let _ = s.write_all(rules::QUIT_LINE).and_then(|_| s.flush()); }
         }      // dropped here: EOF
         self.wait_or_kill(grace);
     }
@@ -216,7 +295,7 @@ impl Engine {
     }
 
     /// Marks the engine as stopping for good and takes its stdin (closed when the caller drops it). Writes nothing.
-    fn take_stdin(&self) -> Option<ChildStdin> {
+    fn take_stdin(&self) -> Option<Box<dyn Write + Send>> {
         let mut s = self.state.lock().unwrap();
         s.quitting = true;
         s.conn = None;
@@ -229,15 +308,14 @@ impl Engine {
         let child = self.state.lock().unwrap().child.clone();
         if let Some(c) = child {
             let deadline = Instant::now() + grace;
-            while Instant::now() < deadline && matches!(c.try_wait(), Ok(None)) { std::thread::sleep(Duration::from_millis(50)); }
-            if matches!(c.try_wait(), Ok(None)) {
-                let _ = c.kill();
+            while Instant::now() < deadline && c.running() { std::thread::sleep(Duration::from_millis(50)); }
+            if c.running() {
+                c.kill();
                 self.note("engine did not stop on stdin EOF in time: killed");
             }
-            let _ = c.wait();
+            c.wait();
         }
-        #[cfg(windows)]
-        drop(self.state.lock().unwrap().job.take());      // closing the job ends whatever the engine left behind (PTYs, conhost)
+        drop(self.state.lock().unwrap().tree.take());      // closing the job ends whatever the engine left behind (PTYs, conhost)
     }
 
     fn quitting(&self) -> bool {
@@ -256,42 +334,30 @@ impl Engine {
         let mut secret = [0u8; 32];
         if let Err(e) = getrandom::getrandom(&mut secret) { return fail(format!("no randomness for the launch secret ({e})")); }
         let secret = policy::hex(&secret);
-        let mut cmd = self.command(&secret);
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => return fail(format!("could not start {} ({e})", self.layout.node.display())),
-        };
-        #[cfg(windows)]
-        let job = match job::Job::for_child(&child) {
-            Ok(j) => Some(j),
-            Err(e) => { self.note(&format!("no job object for the engine ({e}): its PTYs may outlive it")); None }
-        };
-        let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        let child = match SharedChild::new(child) {
-            Ok(c) => Arc::new(c),
-            Err(e) => return fail(format!("could not watch the engine ({e})")),
+        let Started { child, stdin, stdout, stderr, tree } = match self.spawner.spawn(&self.launch(&secret, &(self.host)()), &|s| self.note(s)) {
+            Ok(s) => s,
+            Err(why) => return fail(why),
         };
         {
             let mut s = self.state.lock().unwrap();
             if s.quitting {
                 drop(s);
-                let _ = child.kill();
-                let _ = child.wait();
+                child.kill();
+                child.wait();
                 return fail("quitting".into());
             }
             s.child = Some(Arc::clone(&child));
             s.stdin = stdin;
-            #[cfg(windows)]
-            { s.job = job; }
+            s.tree = tree;
         }
         let (tx, rx) = mpsc::channel::<u16>();
         let pumped = stdout.map(|o| self.pump(o, Some(tx))).transpose().and_then(|_| stderr.map(|e| self.pump(e, None)).transpose());
         let mut was_ready = false;
         let ended = if let Err(e) = pumped {
-            let _ = child.kill();      // an undrained pipe would block the engine sooner or later
+            child.kill();      // an undrained pipe would block the engine sooner or later
             Some(format!("could not read the engine's output ({e})"))
         } else {
-            match rx.recv_timeout(READY_TIMEOUT) {
+            match rx.recv_timeout(self.ready_timeout) {
                 Ok(port) => {
                     self.note(&format!("engine ready on 127.0.0.1:{port} after {} ms", t0.elapsed().as_millis()));
                     {
@@ -304,70 +370,64 @@ impl Engine {
                     was_ready = true;
                     None
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => { let _ = child.kill(); Some(format!("no ready line within {} s", READY_TIMEOUT.as_secs())) }
+                Err(mpsc::RecvTimeoutError::Timeout) => { child.kill(); Some(format!("no ready line within {} s", self.ready_timeout.as_secs())) }
                 Err(mpsc::RecvTimeoutError::Disconnected) => None,
             }
         };
-        let status = child.wait();
+        let how = child.wait();
         let mut s = self.state.lock().unwrap();
         s.child = None;
         s.stdin = None;
         s.conn = None;
+        s.tree = None;
         self.changed.notify_all();
-        #[cfg(windows)]
-        { s.job = None; }
-        (ended.unwrap_or_else(|| match status { Ok(st) => format!("exited ({st})"), Err(e) => format!("lost ({e})") }), was_ready)
+        (ended.unwrap_or(how), was_ready)
     }
 
-    /// The engine command: full path to the bundled node, a clean environment and the startup contract (spec 4.2, 4.4): the desktop profile, its own
-    /// data folder, the per-launch secret and PORT=0. HOME and USERPROFILE are the person's own: the CLIs' logins, the library and memory live there
-    /// (the desktop profile keeps Byx's own state in BYX_DATA and never reads a Server's 2FA files from HOME).
-    fn command(&self, secret: &str) -> Command {
+    /// What the engine is started with: full path to the bundled node, a clean environment and the startup contract (spec 4.2, 4.4): the desktop
+    /// profile, its own data folder, the per-launch secret and PORT=0. HOME and USERPROFILE are the person's own: the CLIs' logins, the library and
+    /// memory live there (the desktop profile keeps Byx's own state in BYX_DATA and never reads a Server's 2FA files from HOME).
+    fn launch(&self, secret: &str, host: &Host) -> Launch {
         let l = &self.layout;
-        let mut cmd = Command::new(&l.node);
-        cmd.current_dir(&l.engine).args(node_args(&l.engine));
-        cmd.arg("server.js").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut args = node_args(&l.engine);
+        args.push("server.js".into());
+        let mut launch = Launch { program: l.node.clone(), dir: l.engine.clone(), args, env_remove: Vec::new(), env: Vec::new() };
         // No inherited node flags or Byx settings: a Server's BYX_* on the same account must not reach Desktop's engine.
         // CLAUDE_CONFIG_DIR, COPILOT_HOME and CODEX_HOME are kept on purpose: each names the folder of the login the CLI itself would use when the
         // person runs it, so removing them would quietly move someone who set one to a different login (docs/accounts.md). The engine never opens the
         // credential files in those folders.
-        for (k, _) in std::env::vars_os() {
+        for k in &host.names {
             let u = k.to_string_lossy().to_ascii_uppercase();
-            if u == "PORT" || u.starts_with("BYX_") || (u.starts_with("NODE_") && u != "NODE_EXTRA_CA_CERTS") { cmd.env_remove(&k); }
+            if u == "PORT" || u.starts_with("BYX_") || (u.starts_with("NODE_") && u != "NODE_EXTRA_CA_CERTS") { launch.env_remove.push(k.clone()); }
         }
-        cmd.env("BYX_PROFILE", "desktop")
-            .env("BYX_DATA", l.root.join("data"))
-            .env("BYX_LAUNCH_SECRET", secret)
-            .env("PORT", "0");
-        // macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale (policy::mac_path, policy::mac_needs_lang)
-        #[cfg(target_os = "macos")]
+        launch.set("BYX_PROFILE", "desktop");
+        launch.set("BYX_DATA", l.root.join("data"));
+        launch.set("BYX_LAUNCH_SECRET", secret);
+        launch.set("PORT", "0");
+        // macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale (rules::mac_env). The login shell's PATH comes
+        // first (nvm, a custom npm prefix: read once per app start), then what launchd or the terminal gave the app.
+        #[cfg(any(test, target_os = "macos"))]
         {
-            let var = |k: &str| std::env::var(k).ok();
-            let home = var("HOME").unwrap_or_default();
-            let node_dir = l.node.parent().map(|d| d.display().to_string()).unwrap_or_default();
-            // the login shell's PATH first (nvm, a custom npm prefix: read once per app start), then what launchd or the terminal gave the app
-            let inherited = match login_shell_path() { Some(p) => format!("{p}:{}", var("PATH").unwrap_or_default()), None => var("PATH").unwrap_or_default() };
-            cmd.env("PATH", policy::mac_path(&home, &inherited, &node_dir));
-            if policy::mac_needs_lang(var("LANG").as_deref(), var("LC_ALL").as_deref(), var("LC_CTYPE").as_deref()) { cmd.env("LANG", "en_US.UTF-8"); }
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            // A page a chat's CLI opens (a sign-in) goes through this program, which hands it to the running shell to open (main.rs,
-            // policy::start_kind), so the browser is not started inside the job and does not end with it. The chats inherit it (child-env.js keeps
-            // BROWSER and the marker). CHAT_MARKER tells this program that a one-argument start comes from a chat, so a plain launch with one
-            // argument is never taken as a browser open. A BROWSER the person set is theirs and stays (its browser is then in the job, as before).
-            // Only CLIs that honour BROWSER benefit: Claude Code and gh do. Codex ignores BROWSER and opens pages with ShellExecute in its own
-            // process, so a page Codex opens is still in the job and closes with Byx. How Copilot CLI opens pages is not known.
-            if std::env::var_os("BROWSER").is_none() {
-                if let Some(b) = std::env::current_exe().ok().and_then(|me| job::short_path(dunce::simplified(&me))) {
-                    cmd.env("BROWSER", b).env(policy::CHAT_MARKER, "1");
-                }
+            if let Some(m) = &host.mac {
+                let node_dir = l.node.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                for (k, v) in rules::mac_env(&m.home, m.login_path.as_deref(), &m.path, &node_dir, m.lang.as_deref(), m.lc_all.as_deref(), m.lc_ctype.as_deref()) { launch.set(k, v); }
             }
         }
-        cmd
+        // Windows (host.browser is this program there, unless the person set a BROWSER of their own):
+        // A page a chat's CLI opens (a sign-in) goes through this program, which hands it to the running shell to open (main.rs,
+        // policy::start_kind), so the browser is not started inside the job and does not end with it. The chats inherit it (child-env.js keeps
+        // BROWSER and the marker). CHAT_MARKER tells this program that a one-argument start comes from a chat, so a plain launch with one
+        // argument is never taken as a browser open. A BROWSER the person set is theirs and stays (its browser is then in the job, as before).
+        // Only CLIs that honour BROWSER benefit: Claude Code and gh do. Codex ignores BROWSER and opens pages with ShellExecute in its own
+        // process, so a page Codex opens is still in the job and closes with Byx. How Copilot CLI opens pages is not known.
+        #[cfg(any(test, windows))]
+        {
+            if let Some(b) = &host.browser {
+                launch.set("BROWSER", b.clone());
+                launch.set(policy::CHAT_MARKER, "1");
+            }
+        }
+        launch
     }
 
     /// Copies one output stream of the engine into the log file, line by line; on stdout it also looks for the ready line.
@@ -383,9 +443,9 @@ impl Engine {
                 let line = String::from_utf8_lossy(&buf);
                 let line = line.trim_end();
                 if let Some(tx) = &ready {
-                    if let Some(p) = policy::ready_port(line) { let _ = tx.send(p); ready = None; }
+                    if let Some(p) = rules::ready_port(line) { let _ = tx.send(p); ready = None; }
                 }
-                if policy::keep_in_log(line) { log.lock().unwrap().line(line); }
+                if rules::keep_in_log(line) { log.lock().unwrap().line(line); }
             }
         })?;
         Ok(())
@@ -425,213 +485,6 @@ impl LogFile {
         if self.size > LOG_MAX { let _ = self.reopen(true); }
         if let Some(f) = self.file.as_mut() {
             if writeln!(f, "{s}").is_ok() { self.size += s.len() as u64 + 1; }
-        }
-    }
-}
-
-/// macOS: the PATH of the person's login shell, read once per app start (owner decision for B17). An app started from Finder or the Dock gets
-/// launchd's bare PATH, so CLIs installed under nvm or a custom npm prefix (set up in ~/.zshrc, ~/.bash_profile, ...) would not be found. The shell
-/// runs as a login, interactive shell (-l -i, so rc files that set up nvm are read) with no stdin, and is killed after LOGIN_SHELL_WAIT; any failure
-/// means no extra PATH (the fixed folders in policy::MAC_EXTRA_PATH still apply).
-#[cfg(target_os = "macos")]
-fn login_shell_path() -> Option<&'static str> {
-    static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    PATH.get_or_init(read_login_shell_path).as_deref()
-}
-
-#[cfg(target_os = "macos")]
-const LOGIN_SHELL_WAIT: Duration = Duration::from_secs(5);
-
-#[cfg(target_os = "macos")]
-fn read_login_shell_path() -> Option<String> {
-    let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".to_string());
-    let mut child = Command::new(&shell)
-        .args(["-l", "-i", "-c", policy::LOGIN_PATH_SCRIPT])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut out = match child.stdout.take() { Some(o) => o, None => { let _ = child.kill(); let _ = child.wait(); return None; } };
-    let (tx, rx) = mpsc::channel();
-    // a reader thread, so a shell that never ends (or leaves a background job holding stdout) cannot hold up the engine start past the wait
-    let _ = std::thread::Builder::new().name("login-shell-path".into()).spawn(move || {
-        let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
-        let _ = tx.send(s);
-    });
-    let got = rx.recv_timeout(LOGIN_SHELL_WAIT).ok();
-    let _ = child.kill();
-    let _ = child.wait();
-    policy::login_path_from_output(&got?)
-}
-
-/// A Windows job object that kills every process in it when it is closed: the engine, its PTYs and their conhost/OpenConsole. One per engine
-/// run, so a crashed engine's leftovers end with it, and the shell dying (even killed) takes the engine with it. Nothing breaks away from it (no
-/// BREAKAWAY_OK): a page a chat opens is opened by the shell, which is outside it.
-#[cfg(windows)]
-mod job {
-    use std::ffi::OsString;
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    use std::os::windows::io::AsRawHandle;
-    use std::path::Path;
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
-
-    pub struct Job(HANDLE);
-    // The handle is only closed (in Drop) and never shared.
-    unsafe impl Send for Job {}
-
-    impl Job {
-        pub fn for_child(child: &std::process::Child) -> std::io::Result<Job> {
-            unsafe {
-                let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-                if h.is_null() { return Err(std::io::Error::last_os_error()); }
-                let job = Job(h);
-                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
-                if SetInformationJobObject(h, JobObjectExtendedLimitInformation, &info as *const _ as *const core::ffi::c_void, size) == 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if AssignProcessToJobObject(h, child.as_raw_handle() as HANDLE) == 0 { return Err(std::io::Error::last_os_error()); }
-                Ok(job)
-            }
-        }
-    }
-
-    impl Drop for Job {
-        fn drop(&mut self) {
-            unsafe { CloseHandle(self.0); }
-        }
-    }
-
-    /// The path without spaces (its 8.3 name when it has some): tools that split BROWSER on spaces (gh, a shell's `$BROWSER url`) would cut
-    /// "Byx Desktop" in two. None on a volume that keeps no 8.3 names: then BROWSER is not set and the chats open pages as before (in the job).
-    pub fn short_path(p: &Path) -> Option<OsString> {
-        if !p.as_os_str().to_string_lossy().contains(' ') { return Some(p.as_os_str().to_os_string()); }
-        let wide: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
-        let mut buf = vec![0u16; 1024];
-        let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
-        if n == 0 || n >= buf.len() { return None; }
-        let s = OsString::from_wide(&buf[..n]);
-        (!s.to_string_lossy().contains(' ')).then_some(s)
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use std::io::{BufRead, BufReader, Write};
-        use std::os::windows::process::CommandExt;
-        use std::process::{Command, Stdio};
-        use std::time::{Duration, Instant};
-        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, TerminateProcess, CREATE_BREAKAWAY_FROM_JOB, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE};
-
-        /// Set for the copy of this test program that the job test puts in its job.
-        const INNER: &str = "BYX_JOB_TEST_INNER";
-        const STILL_ACTIVE: u32 = 259;
-
-        /// A process that runs for a minute and needs nothing (it stands in for a chat's program).
-        fn sleeper() -> Command {
-            let mut c = Command::new("ping");
-            c.args(["-n", "60", "127.0.0.1"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-            c
-        }
-
-        fn alive(pid: u32) -> bool {
-            unsafe {
-                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-                if h.is_null() { return false; }
-                let mut code = 0u32;
-                let ok = GetExitCodeProcess(h, &mut code);
-                CloseHandle(h);
-                ok != 0 && code == STILL_ACTIVE
-            }
-        }
-
-        fn kill(pid: u32) {
-            unsafe {
-                let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
-                if !h.is_null() { TerminateProcess(h, 1); CloseHandle(h); }
-            }
-        }
-
-        /// The process the job test puts in its job (a stand-in for the engine): once it is in (a line on stdin), it starts a sleeper as usual (a
-        /// chat) and tries one more with CREATE_BREAKAWAY_FROM_JOB, prints what happened and waits. Run on its own (no INNER), it does nothing.
-        #[test]
-        fn inner_process() {
-            if std::env::var_os(INNER).is_none() { return; }
-            let mut line = String::new();
-            std::io::stdin().read_line(&mut line).unwrap();
-            let chat = sleeper().spawn().unwrap();
-            let away = match sleeper().creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn() { Ok(c) => c.id().to_string(), Err(_) => "refused".into() };
-            println!("PIDS {} {}", chat.id(), away);
-            std::io::stdout().flush().unwrap();
-            std::thread::sleep(Duration::from_secs(60));
-        }
-
-        #[test]
-        fn closing_the_job_ends_its_tree_and_nothing_breaks_away() {
-            let mut engine = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "engine::job::tests::inner_process", "--nocapture", "--test-threads=1"])
-                .env(INNER, "1")
-                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-                .spawn().unwrap();
-            let job = Job::for_child(&engine).unwrap();
-            writeln!(engine.stdin.as_mut().unwrap(), "go").unwrap();
-            // libtest prints "test ... " before the test runs, on the same line
-            let line = BufReader::new(engine.stdout.take().unwrap()).lines().map_while(Result::ok).find_map(|l| l.split_once("PIDS ").map(|(_, r)| r.to_string())).expect("no pids from the inner process");
-            let mut it = line.split(' ');
-            let chat: u32 = it.next().unwrap().trim().parse().unwrap();
-            let away = it.next().unwrap().trim().to_string();
-            drop(job);
-            let t0 = Instant::now();
-            while (alive(chat) || alive(engine.id())) && t0.elapsed() < Duration::from_secs(10) { std::thread::sleep(Duration::from_millis(100)); }
-            let after = (alive(engine.id()), alive(chat));
-            kill(chat);
-            if let Ok(p) = away.parse() { kill(p); }
-            let _ = engine.kill();
-            let _ = engine.wait();
-            assert_eq!(away, "refused", "a process in the job could start one outside it");
-            assert_eq!(after, (false, false), "alive after the job closed: (engine, chat)");
-        }
-
-        #[test]
-        fn short_path_has_no_space() {
-            let dir = std::env::temp_dir().join(format!("byx desktop test {}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            let s = short_path(&dir);
-            let _ = std::fs::remove_dir_all(&dir);
-            // the 8.3 name, or none on a volume that keeps none
-            if let Some(s) = s { assert!(!s.to_string_lossy().contains(' '), "{s:?}"); }
-            assert_eq!(short_path(Path::new(r"C:\Windows\System32")), Some(OsString::from(r"C:\Windows\System32")));
-        }
-    }
-}
-
-#[cfg(all(test, windows))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_engine_hands_its_chats_this_program_as_browser() {
-        let root = std::env::temp_dir().join(format!("byx-desktop-test-{}", std::process::id()));
-        let eng = Engine::new(Layout { node: root.join("node.exe"), engine: root.join("engine"), root: root.clone() }).unwrap();
-        let cmd = eng.command("00");
-        let var = |name: &str| cmd.get_envs().find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case(name)).and_then(|(_, v)| v.map(|v| v.to_os_string()));
-        let (browser, marker) = (var("BROWSER"), var(policy::CHAT_MARKER));
-        drop(eng);
-        let _ = fs::remove_dir_all(&root);
-        match std::env::var_os("BROWSER") {
-            None => {
-                assert_eq!(browser, job::short_path(dunce::simplified(&std::env::current_exe().unwrap())));
-                assert_eq!(marker.is_some(), browser.is_some(), "the chat marker goes with BROWSER");
-            }
-            Some(_) => assert_eq!((browser, marker), (None, None), "a BROWSER the person set is left as it is"),
         }
     }
 }

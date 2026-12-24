@@ -9,8 +9,9 @@ import CS from "../../../server/codex-session.js";
 import jsonlTail from "../../../server/jsonl-tail.js";
 import * as PLAT from "../../platform/index.ts";
 import type { Env } from "../../platform/types.ts";
-import { CLAUDE_ONLY_MODEL, emptyStats } from "./types.ts";
-import type { Agent, Stats } from "./types.ts";
+import * as reader from "../transcript/codex.ts";
+import { CLAUDE_ONLY_MODEL, emptyStats, watchScreen } from "./types.ts";
+import type { Agent, Cli, Stats } from "./types.ts";
 
 const { createTranslator } = codexEvents, { createTail } = jsonlTail;
 
@@ -60,16 +61,37 @@ export function codexStats(file: string, fromByte = 0): Stats {
   out.tokens = out.input + out.output + out.cacheWrite; return out;
 }
 
+// The modes the mode chip offers on a Codex terminal: acceptEdits and auto have no Codex equivalent. args() below turns each into a sandbox and an approval policy.
+export const CODEX_MODES: readonly string[] = ["plan", "default", "bypassPermissions"];
+export const CODEX_MODELS = ["auto"];      // "auto" = no --model flag: the model in the person's own Codex config. Any other name Codex knows is accepted (CODEX_MODEL)
+const CODEX_MODEL = /^[\w.:/@\-]{1,100}$/;
+
+/** What is known about Codex CLI with nothing started (agents/types.ts Cli). */
+export const CODEX: Cli = {
+  kind: "codex",
+  label: "codex",
+  name: "Codex",
+  product: "OpenAI Codex",
+  find: findCodex,
+  notFound: "codex executable not found (npm i -g @openai/codex, or set BYX_CODEX_BIN)",
+  adoptsSid: true,
+  interruptKey: "\x1b",
+  readsBox: false,
+  lockSid: () => null,      // a new terminal's id is one Byx made up until the first message: the real one is read from the session file later (poll)
+  modes: CODEX_MODES,
+  modelIsFlag: true,
+  ignoresModel: (model) => CLAUDE_ONLY_MODEL.test(model),
+  modelId: (name) => name,
+  // a list read from Codex itself decides; a list that can lack models only checks the shape of the name (Codex decides what it accepts)
+  refusesModel: (name, listed, open) => ((open ? CODEX_MODELS.includes(name) || CODEX_MODEL.test(name) : listed) ? "" : name.slice(0, 40) + " is not a model " + (open ? "name " : "") + "a Codex terminal accepts"),
+  reader: (o) => reader.createNormalizer(o),
+};
+
 export interface CodexDeps { modes: () => string[]; bin: () => string; fail: (msg: string, extra?: { code?: string; noRetry?: boolean }) => Error }
 
 export function createCodex(d: CodexDeps): Agent {
   return {
-    kind: "codex",
-    label: "codex",
-    find: findCodex,
-    notFound: "codex executable not found (npm i -g @openai/codex, or set BYX_CODEX_BIN)",
-    adoptsSid: true,
-    interruptKey: "\x1b",
+    ...CODEX,
     notLoggedMsg: () => "Codex is not signed in on this machine. Run `codex login` in a terminal (or sign in on this terminal's Terminal tab), then try again",
     // A Codex conversation that already has its rollout file (resume) is resumed by it; one that never had a first message starts a new conversation, whose real id is read from its file later.
     begin(t, l) {
@@ -84,7 +106,7 @@ export function createCodex(d: CodexDeps): Agent {
       const resume = !!l.resumeFile, a = resume ? ["resume"] : [];
       a.push("-c", "check_for_update_on_startup=false");      // the update prompt would sit on the screen before the first message
       if (codexNoDaemon(d.bin())) a.push("--no-daemon");
-      if (t.model && t.model !== "auto" && !CLAUDE_ONLY_MODEL.test(t.model)) { a.push("--model", t.model); l.model = t.model; }
+      if (t.model && t.model !== "auto" && !CODEX.ignoresModel(t.model)) { a.push("--model", t.model); l.model = t.model; }
       const mode = d.modes().includes(t.permissionMode) ? t.permissionMode : "default";
       if (mode === "plan") a.push("--sandbox", "read-only", "--ask-for-approval", "on-request");
       else if (mode === "bypassPermissions") a.push("--dangerously-bypass-approvals-and-sandbox");
@@ -115,9 +137,8 @@ export function createCodex(d: CodexDeps): Agent {
         if (hit) { c.found = true; t.transcript = hit.file; t.sid = hit.sid; c.tail = createTail(hit.file); core.persist(); }
       }
       if (c.tail) for (const l of c.tail.read(o).lines) for (const ev of c.tr.push(l)) { try { fs.appendFileSync(t.eventsFile, JSON.stringify(ev) + "\n"); } catch {} core.onEvent(t, ev); }
-      // ready: the footer is up and the screen has been still for a moment (the sign-in screen can follow the splash)
-      if (!t.sessionStarted && t.screen && Date.now() - (t.lastOutAt || 0) >= 1500 && codexReady(t.screen.lines())) { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; core.notify(t, { type: "state", info: core.info(t) }); } }
-      if (t.screen && t.lastOutAt !== c.loginChk) { c.loginChk = t.lastOutAt; const now = CODEX_NOT_LOGGED.test(t.screen.lines().join("\n")); if (now !== t.needsLogin) { t.needsLogin = now; if (now && !c.found) { t.sessionStarted = false; if (t.status === "idle") t.status = "starting"; } core.notify(t, { type: "state", info: core.info(t) }); } }
+      // ready: the footer is up and the screen has been still for a moment (the sign-in screen can follow the splash, and then the session has not started after all)
+      watchScreen(t, core, c, { ready: codexReady, signedOut: (rows) => CODEX_NOT_LOGGED.test(rows.join("\n")), stillMs: 1500, unstarts: () => !c.found });
     },
     stats: (t, _since, from) => codexStats(t.transcript || "", from),
   };

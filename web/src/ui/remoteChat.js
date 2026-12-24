@@ -1,6 +1,6 @@
 // A chat on a Linked Server (Server switching, lib/machines.js), as one chat on the page or inside a split window (ui/mux.js).
 // Connected: the very chat view this computer's chats use (ui/termView.js: transcript, send and follow-ups, Stop, Resume, the chips, the Terminal tab, uploads), pointed at
-// that Server: its socket (lib/linkedServers.js session: the paired device's ticketed /ws) and a net (lib/net.js) that carries the device's access token. A strip over the
+// that Server: its engine session (lib/linkedServers.js session: the paired device's ticketed /ws) and a net (lib/net.js) that carries the device's access token. A strip over the
 // banners says where it runs, and "Read only" when the Server made this device Read only (the composer and the Terminal's keys are off; the Server refuses changes anyway).
 // Not connected: where it runs and the connection banners. Reconnecting: Retry now. Offline: the last copy, dimmed, with Try again. Revoked: Link again (Settings).
 // A protocol level this app can't use: what to update. A level that differs but works: a quiet note.
@@ -12,7 +12,7 @@ import { projColor } from "../lib/projColor.js";
 import { baseName, accountColor, chatName } from "../lib/group.js";
 import { findRemote, reachable, parseRemoteId, remoteId, projectColorOn } from "../lib/machines.js";
 import { remoteBanners } from "../lib/termData.js";
-import { createBus } from "../lib/bus.js";
+import { sessionVia } from "../lib/engineSession.js";
 import { proxyNet } from "../lib/net.js";
 import { createTermView } from "./termView.js";
 import { terminalPanelData } from "../lib/termPanel.js";
@@ -44,25 +44,22 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
   const el = h("div", { class: "rchat-host" }, placeholder);
   let sig = "", forId = "", curId = "", sessFor = "", live = false, leadSig = "";
   /** @type {any} */ let sess = null;
-  /** @type {(() => void) | null} */ let off = null;
   /** @type {{ id: string, stats: any } | null} */ let stats = null;
 
   // ---- the chat view, pointed at the Server this chat runs on
-  const bus = createBus();
-  const ws = { send: (/** @type {any} */ o) => !!sess && sess.ws.send(o), call: (/** @type {any} */ m, /** @type {number} */ ms) => (sess ? sess.ws.call(m, ms) : Promise.resolve({ ok: false, error: "not connected" })) };
+  // One view for every Server this window shows: its session and net are the Server's of the chat on screen (sess), asked for on every call.
+  const via = sessionVia(() => sess);
   const net = proxyNet(() => (sess ? sess.net : null));
   const machineOfCur = () => { const p = parseRemoteId(curId); return p ? p.machine : ""; };
   const termOfCur = () => { const p = parseRemoteId(curId); return p ? p.term : ""; };
-  const tState = () => {
-    const st = getState(), open = !!sess && sess.open();
-    return { ...st, route: { ...st.route, id: termOfCur() }, v2terms: sess ? sess.terms() : [], termAccounts: sess ? sess.accounts() : [], termModes: sess ? sess.modes() : [], termsLoaded: open, conn: open ? "open" : "closed", termStats: stats };
-  };
+  // the page's state with this chat's own id on that Server as the route's (the view and the details panel know a chat by its terminal id)
+  const routed = (/** @type {any} */ st) => ({ ...st, route: { ...st.route, id: termOfCur() } });
   // a chat the view moves to (Carry on in a new chat) is on the same Server
   const navR = (/** @type {string} */ hash) => { const m = /^#\/sessions\/(t\d{1,8})$/.exec(String(hash || "")); nav(m && machineOfCur() ? "#/sessions/" + encodeURIComponent(remoteId(machineOfCur(), m[1])) : hash); };
   const lead = h("div", { class: "rchat-lead", role: "status" });
   // made the first time a chat opens here (a window that only ever shows a not-connected card never builds one)
   /** @type {any} */ let view_ = null;
-  const mkView = () => createTermView({ ws, bus, net, getState: tState, nav: navR, compact, onTogglePanel, panelOpen, attachSheet: false, lead, modelLink: () => linkOf(sess),
+  const mkView = () => createTermView({ session: via.session, net, getState: () => routed(getState()), nav: navR, compact, onTogglePanel, panelOpen, attachSheet: false, lead, modelLink: () => linkOf(sess),
     setStats: (id, s) => { stats = { id, stats: s }; setStats(id, s); },
     onSplit: onSplit ? (a) => onSplit(a, curId) : null,
     outbox: outboxFor ? () => outboxFor(machineOfCur()) : null,
@@ -115,16 +112,16 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
   }
 
   const showEl = (/** @type {HTMLElement} */ x) => { if (el.firstChild !== x || el.childNodes.length !== 1) { clear(el); el.append(x); } };
-  function drop() { if (live && view_) view_.hide(); live = false; if (off) off(); off = null; sess = null; sessFor = ""; leadSig = ""; stats = null; }
+  function drop() { if (live && view_) view_.hide(); live = false; sess = null; via.follow(); sessFor = ""; leadSig = ""; stats = null; }
   function update(st) {
     const id = String(st.route.id || "");
     if (id !== curId) { if (live && view_) view_.hide(); live = false; curId = id; stats = null; }
     const mId = machineOfCur();
     if (mId !== sessFor) { drop(); sessFor = mId; }
-    if (!sess && sessionOf && mId) { sess = sessionOf(mId); if (sess) off = sess.on((/** @type {any} */ m) => { if (m && typeof m.type === "string") bus.emit(m.type, m); }); }
+    if (!sess && sessionOf && mId) { sess = sessionOf(mId); via.follow(); }
     const r = findRemote(st.machines || [], id);
     const usable = !!(r && sess && r.machine.status === "connected" && reachable(r.machine) && sess.open());
-    if (usable) { const v = viewOf(); showEl(v.el); drawLead(r.machine); live = true; v.update(tState()); return; }
+    if (usable) { const v = viewOf(); showEl(v.el); drawLead(r.machine); live = true; v.update(routed(st)); return; }
     if (live && view_) { view_.hide(); live = false; }
     showEl(placeholder); drawPlaceholder(id);
   }
@@ -136,10 +133,11 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
     show(id) { const st = getState(); update({ ...st, route: { ...st.route, id } }); },
     hide() { drop(); curId = ""; sig = ""; forId = ""; },
     focus: () => { if (live && view_) view_.focus(); },
-    /** The details panel's data for the chat on screen (app.js draws a panel pointed at this Server): null when it is not open here. */
+    /** The details panel's data for the chat on screen (app.js draws a panel pointed at this Server): null when it is not open here. The panel is drawn from a state
+     *  shaped like the page's (lib/termPanel.js, ui/panel.js), so st is the page's with that Server's terminals, connection and this chat's numbers in it. */
     panel() {
       if (!live || !sess) return null;
-      const st = tState(), td = terminalPanelData(st, termOfCur());
+      const st = { ...routed(getState()), v2terms: sess.terms(), conn: sess.open() ? "open" : "closed", termStats: stats }, td = terminalPanelData(st, termOfCur());
       return td ? { st, session: td.session, td, net } : null;
     },
     flashFor: (/** @type {string} */ id, /** @type {string} */ kind, /** @type {string} */ text) => { const p = parseRemoteId(id); if (p && p.machine === machineOfCur() && view_) view_.flashFor(p.term, kind, text); },

@@ -24,6 +24,10 @@ _Avoid_: Wizard, bootstrapper, updater
 A Server that a Byx Desktop has been paired with and can open.
 _Avoid_: Remote, tenant, connection
 
+**Engine session**:
+The Web console's live connection to one Engine, this computer's or a Linked Server's: that Engine's terminals, accounts and modes as last listed, and the way to send it a message and get the answer. In the code: `web/src/lib/engineSession.js`. It is not a CLI session: it is not a chat, has no PTY and no Session owner.
+_Avoid_: Engine link, connection, a bare "session" where a chat could be meant
+
 **Linked agent**:
 A Fleet agent row that belongs to a Linked Server chat. It can be opened from Fleet; Stop and Details stay with this computer's own agents.
 _Avoid_: Remote agent
@@ -43,6 +47,10 @@ _Avoid_: Steps group, tool group
 **Input target**:
 Who a Claude Code terminal's input line talks to: the main conversation, or a background agent when the line shows "Message @<name>…". Read off the screen by `v2/screen-target.js` (that placeholder, or the ● row of the agent list under the footer). A message sent from Chat must reach main, so Byx first switches the line back through the agent list (Down, Down, Enter on main), or refuses.
 _Avoid_: Focus, recipient
+
+**Screen reading**:
+What one screen of a terminal shows, worked out once: the dialog on it, the input box and its Input target, the footer's permission mode, a startup question. `v2/screen-reading.js` gives the same reading to every caller until the screen changes.
+_Avoid_: Screen parse, scrape, snapshot
 
 **Session owner**:
 The one machine whose PTY runs a session. It is the only machine that writes to that session.

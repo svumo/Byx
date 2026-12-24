@@ -19,7 +19,7 @@
 // is believed by the shell only from its own signed request, which then deletes the key: the console shows "This Server removed this device" and
 // Link again; "reconfirm_required" (30 days) asks for a fresh code from that Server's authenticator, which the shell sends with a signed proof.
 import { serverRequest, serverHello, serverSocket, serverUpload, isServerOrigin } from "./transport.js";
-import { reduceTerms } from "./termData.js";
+import { createEngineSession } from "./engineSession.js";
 import { colorMap, colorFor } from "./sidebarPrefs.js";
 import { MAX_PROJECTS } from "./machines.js";
 import { serverModes } from "./termControls.js";
@@ -404,7 +404,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
    * The socket to each connected Server and what it told: chats by terminal id, ssh hosts, projects. Kept while the Server is offline (the last copies).
    * @typedef {{ sock: WebSocket | null, open: boolean, connecting: Promise<void> | null, csrf: string, chats: Map<string, any>, ssh: string[], projects: string[],
    *   tries: number, gaveUp: boolean, lost: boolean, timer: any, rid: number, waits: Map<string, { done: (m: any) => void }>, problem: string,
-   *   terms: any[], accounts: any[], modes: string[], access: string, calls: Map<string, (m: any) => void>, archived: string[],
+   *   access: string, archived: string[],
    *   pcolors: unknown[], pprojects: { name: string, path: string }[], colors: Record<string, string> }} Live
    * (problem: the socket's own hello refused this app's level; kept until Retry, so a refresh does not open a socket the Server refuses again;
    *  archived: the chats its own console has archived, "t:<id>" (its settings' sidebar.archived, kept live by v2_sidebar_archived), which its Chats leaves out, and so does this app;
@@ -418,8 +418,22 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   const idOf = (/** @type {string} */ origin) => { let id = ids.get(origin); if (!id) { id = machineId(origin, new Set(ids.values())); ids.set(origin, id); } return id; };
   const liveOf = (/** @type {string} */ origin) => {
     let l = lives.get(origin);
-    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, lost: false, timer: null, rid: 0, waits: new Map(), problem: "", terms: [], accounts: [], modes: [], access: "full", calls: new Map(), archived: [], pcolors: [], pprojects: [], colors: {} }; lives.set(origin, l); }
+    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, lost: false, timer: null, rid: 0, waits: new Map(), problem: "", access: "full", archived: [], pcolors: [], pprojects: [], colors: {} }; lives.set(origin, l); }
     return l;
+  };
+  // Each Server as an engine session (lib/engineSession.js): its terminal summaries, accounts and modes, the calls waiting for an answer and what listens to its socket.
+  // Kept by address for as long as the page lives, so a chat view that holds a session keeps hearing that Server across a reconnect; reset when the Server is forgotten.
+  /** @type {Map<string, ReturnType<typeof createEngineSession>>} */ const engines = new Map();
+  const up = (/** @type {string} */ origin) => { const l = lives.get(origin); return l && l.open && l.sock ? l : null; };      // the socket is open and brought its list
+  const engineOf = (/** @type {string} */ origin) => {
+    let e = engines.get(origin);
+    if (!e) {
+      e = createEngineSession({ open: () => !!up(origin), rid: (n) => "rs" + n + "-" + now().toString(36), setTimer, clearTimer,
+        post: (obj) => { const l = up(origin); if (!l || !l.sock) return false; l.sock.send(JSON.stringify(l.csrf ? { ...obj, csrf: l.csrf } : obj)); return true; },
+        noAnswer: () => { const m = machines().find((x) => x.origin === origin); return (m ? m.name : serverName(origin)) + " did not answer"; } });
+      engines.set(origin, e);
+    }
+    return e;
   };
   const machines = () => {
     return entries.filter((e) => e.state !== "pending").map((e) => {
@@ -447,7 +461,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     if (l.open) l.lost = true;      // it was connected and the socket went: "not connected" (session.dropped), not "still connecting"
     l.sock = null; l.open = false; l.csrf = "";
     failWaits(l, "Lost the connection to that Server before it answered. Check its chats before trying again: the chat may have been started.");
-    for (const f of [...l.calls.values()]) f({ ok: false, error: "Lost the connection to that Server before it answered." }); l.calls.clear();
+    engineOf(origin).link.lost({ ok: false, error: "Lost the connection to that Server before it answered." });
     if (sock) { try { sock.close(); } catch { /* already closed */ } }
   }
   /** @param {string} origin */
@@ -455,7 +469,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     const l = lives.get(origin);
     if (!l) return;
     if (l.timer) clearTimer(l.timer);
-    closeLive(origin, l, l.sock); lives.delete(origin); nets.delete(origin);
+    closeLive(origin, l, l.sock); lives.delete(origin); nets.delete(origin); engineOf(origin).link.reset();
   }
   /** Try the socket again after the next wait, or give up (offline) once the waits are used up. @param {string} origin */
   function later(origin) {
@@ -467,8 +481,8 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   /** @param {string} origin @param {Live} l @param {any} m */
   function onMessage(origin, l, m) {
     if (!m || typeof m !== "object") return;
-    // the whole summaries too (the chat view reads them as it reads this computer's: termData.js reduceTerms), the Server's accounts and modes
-    if (typeof m.type === "string" && m.type.startsWith("v2_term_")) { l.terms = reduceTerms(l.terms, m); if (m.type === "v2_term_list") { l.accounts = Array.isArray(m.accounts) ? m.accounts : []; l.modes = Array.isArray(m.modes) ? m.modes : []; } }
+    // the whole summaries (the chat view reads them as it reads this computer's), the Server's accounts and modes, and a chat its list does not have yet asks for the whole list: the session's rules
+    const eng = engineOf(origin); eng.link.read(m);
     const s = seen.get(origin);
     if (s) s.lastSeen = now();
     if (m.rid !== undefined && l.waits.has(String(m.rid)) && (m.type === "v2_term_created" || m.type === "v2_term_error" || m.type === "v2_denied")) {
@@ -483,27 +497,19 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     if (m.type === "v2_accounts_changed") { relist(origin); return; }      // its accounts changed or one signed in (level 13): its lists are asked for again; the v2_term_list that follows has its accounts
     if (m.type === "v2_models" || m.type === "v2_denied") putList(origin, m);      // its own model lists (level 12), by its address, or a refused Refresh of one
     if (m.type === "v2_sidebar_archived") { l.archived = archivedTerms(m.archived); send(); return; }      // archived (or restored) in its own console: gone from (back in) the group at once
-    // The chats are the Server's terminal summaries as its own console keeps them (l.terms, termData.js reduceTerms: the same reducer over the same messages), so
+    // The chats are the Server's terminal summaries as its own console keeps them (the session's terms(): the same reducer over the same messages), so
     // each row's status, name and recency (lastActiveAt) are the ones its own sidebar draws. A state change does not touch the recency there, nor here.
     if (m.type === "v2_term_list" && Array.isArray(m.terminals)) {
-      l.chats = chatsOf(l.terms);
+      l.chats = chatsOf(eng.session.terms());
       if (!l.open) { l.open = true; l.tries = 0; l.gaveUp = false; l.lost = false; }
       send(); return;
     }
-    if (m.type === "v2_term_status" || m.type === "v2_term_created" || m.type === "v2_term_snapshot") { l.chats = chatsOf(l.terms); send(); return; }      // one chat's whole summary
-    if (m.type === "v2_term_state" && typeof m.id === "string") {
-      if (!l.chats.has(m.id) && l.sock && l.open) l.sock.send(JSON.stringify({ type: "v2_term_list" }));      // a chat this list does not have yet: ask for the whole list
-      l.chats = chatsOf(l.terms); send();
-    }
+    if (m.type === "v2_term_status" || m.type === "v2_term_created" || m.type === "v2_term_snapshot") { l.chats = chatsOf(eng.session.terms()); send(); return; }      // one chat's whole summary
+    if (m.type === "v2_term_state" && typeof m.id === "string") { l.chats = chatsOf(eng.session.terms()); send(); }
   }
   // What a chat view on that Server listens to (ui/remoteChat.js session(id).on): every message of its socket, except the answers to its own calls.
-  /** @type {Map<string, Set<(m: any) => void>>} */ const subs = new Map();
-  /** @param {string} origin @param {Live} l @param {any} m */
-  function tap(origin, l, m) {
-    if (!m || typeof m !== "object") return;
-    if (m.rid !== undefined && l.calls.has(String(m.rid))) { const f = l.calls.get(String(m.rid)); l.calls.delete(String(m.rid)); if (f) f(m); return; }
-    for (const fn of [...(subs.get(origin) || [])]) { try { fn(m); } catch { /* one view must not stop the others */ } }
-  }
+  /** @param {string} origin @param {any} m */
+  function tap(origin, m) { const { link } = engineOf(origin); if (!link.reply(m)) link.tell(m); }
   /** Open the socket to a connected Server (one at a time per Server); resolves once its chat list came, or the try failed. @param {LinkEntry} e */
   function connect(e) {
     const l = liveOf(e.origin);
@@ -534,7 +540,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
         ws.addEventListener("message", (/** @type {MessageEvent} */ ev) => {
           let m = null; try { m = JSON.parse(String(ev.data)); } catch { return; }
           if (lives.get(e.origin) !== l || l.sock !== ws) return;
-          onMessage(e.origin, l, m); tap(e.origin, l, m);
+          onMessage(e.origin, l, m); tap(e.origin, m);
           if (l.open || l.gaveUp) { clearTimer(t); fin(); }
         });
         ws.addEventListener("close", (/** @type {CloseEvent} */ ev) => {
@@ -625,41 +631,22 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   /** @type {Map<string, ReturnType<typeof remoteNet>>} */ const nets = new Map();
   const netOf = (/** @type {string} */ origin) => { let n = nets.get(origin); if (!n) { n = remoteNet(client(origin)); nets.set(origin, n); } return n; };
   /**
-   * One Server's chats, for a chat view on it (ui/remoteChat.js): the same messages a chat here reads, over that Server's socket. ws.send / ws.call as lib/socket.js
-   * (call: the answer that echoes its rid, or { ok: false, error } when not connected or no answer came); on(fn): every other message; terms(), accounts(), modes(): what
-   * its v2_term_list and events said; access(): "full" or "read" (the device's scope there); net: that Server as a lib/net.js net. null: no such machine.
+   * One Server as an engine session (lib/engineSession.js), for a chat view on it (ui/remoteChat.js), its outbox and the pickers: the same messages a chat here reads, over
+   * that Server's socket. A call nobody answers says "<name> did not answer"; one waiting when the socket goes is told so at once. Beyond the session: id, origin, name, level(),
+   * dropped(), access(): "full" or "read" (the device's scope there), and net: that Server as a lib/net.js net. null: no such machine.
    * @param {string} id
    */
   function session(id) {
     const m = byId(id); if (!m || m.state !== "linked") return null;
-    const origin = m.origin, cur = () => { const l = lives.get(origin); return l && l.open && l.sock ? l : null; };
-    const send = (/** @type {Record<string, unknown>} */ obj) => { const l = cur(); if (!l || !l.sock) return false; try { l.sock.send(JSON.stringify(l.csrf ? { ...obj, csrf: l.csrf } : obj)); return true; } catch { return false; } };
+    const origin = m.origin;
     return {
+      ...engineOf(origin).session,
       id, origin, name: m.name,
       level: () => { const x = byId(id); return x ? x.level : 0; },
-      open: () => !!cur(),
-      ws: {
-        send,
-        /** @param {Record<string, unknown>} msg @param {number} [ms] @returns {Promise<any>} */
-        call(msg, ms = 15000) {
-          const l = cur(); if (!l) return Promise.resolve({ ok: false, error: "not connected" });
-          const rid = "rs" + ++l.rid + "-" + now().toString(36);
-          return new Promise((resolve) => {
-            const t = setTimer(() => { if (l.calls.delete(rid)) resolve({ ok: false, error: m.name + " did not answer", timeout: true }); }, ms);
-            l.calls.set(rid, (a) => { clearTimer(t); resolve(a); });
-            if (!send({ ...msg, rid })) { l.calls.delete(rid); clearTimer(t); resolve({ ok: false, error: "not connected" }); }
-          });
-        },
-      },
-      /** @param {(m: any) => void} fn */
-      on(fn) { if (!subs.has(origin)) subs.set(origin, new Set()); /** @type {Set<(m: any) => void>} */ (subs.get(origin)).add(fn); return () => { const s = subs.get(origin); if (s) { s.delete(fn); if (!s.size) subs.delete(origin); } }; },
-      terms: () => { const l = lives.get(origin); return l ? l.terms : []; },
       /** That Server's v2_term_list has arrived on the open socket (an empty accounts() then means it listed none, not that it has not answered yet). */
-      listed: () => !!cur(),
+      listed: () => !!up(origin),
       /** No socket to that Server now, after one was open or after it gave up (not just a first connection still being made: that is "waiting" for its list). */
-      dropped: () => { const l = lives.get(origin); return !!l && !cur() && !l.sock && (l.lost || l.gaveUp); },
-      accounts: () => { const l = lives.get(origin); return l ? l.accounts : []; },
-      modes: () => { const l = lives.get(origin); return l ? l.modes : []; },
+      dropped: () => { const l = lives.get(origin); return !!l && !up(origin) && !l.sock && (l.lost || l.gaveUp); },
       access: () => { const l = lives.get(origin); return l && l.access === "read" ? "read" : "full"; },
       net: netOf(origin),
     };
@@ -697,10 +684,10 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       if (!m || !l || !l.open || !l.sock || m.status !== "connected") return { ok: false, error: (m ? m.name : "That Server") + " is not connected, so a chat can't start there." };
       const project = typeof o.project === "string" && o.project && o.project !== "~" ? o.project : "~";
       if (project !== "~" && !l.projects.includes(project)) return { ok: false, error: project + " is not a project on " + m.name + " (any more). Pick another folder." };
-      const offered = serverModes(l.accounts, o.account, l.modes);
+      const eng = engineOf(m.origin), offered = serverModes(eng.session.accounts(), o.account, eng.session.modes());
       const rid = "lsc" + ++l.rid + "-" + now().toString(36);
       /** @type {Record<string, unknown>} */ const msg = { type: "v2_term_create", rid, csrf: l.csrf, project, permissionMode: o.plan ? "plan" : typeof o.permission === "string" && offered.includes(o.permission) ? o.permission : "default", name: String(o.name || "New chat").slice(0, 40) };
-      if (typeof o.account === "string" && l.accounts.some((a) => a && a.name === o.account)) msg.account = o.account;
+      if (typeof o.account === "string" && eng.session.accounts().some((a) => a && a.name === o.account)) msg.account = o.account;
       if (typeof o.model === "string" && o.model) msg.model = o.model;
       if (o.text) msg.text = String(o.text);
       if (Array.isArray(o.images) && o.images.length) msg.images = o.images;
@@ -711,7 +698,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
         try { sock.send(JSON.stringify(msg)); } catch { l.waits.delete(rid); clearTimer(t); done({ type: "v2_term_error", error: "Not connected to " + m.name + ". Try again in a moment.", code: "failed" }); }
       });
       if (answer.type === "v2_term_created" && answer.terminal && typeof answer.terminal.id === "string") {
-        if (lives.get(m.origin) === l && !l.chats.has(answer.terminal.id)) { l.terms = reduceTerms(l.terms, answer); l.chats = chatsOf(l.terms); send(); }      // (its socket's copy of the answer did this already)
+        if (lives.get(m.origin) === l && !l.chats.has(answer.terminal.id)) { eng.link.read(answer); l.chats = chatsOf(eng.session.terms()); send(); }      // (its socket's copy of the answer did this already)
         return { ok: true, term: answer.terminal.id };
       }
       return { ok: false, error: (m.name + ": ") + (typeof answer.error === "string" && answer.error ? answer.error : "the chat could not start") };

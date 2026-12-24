@@ -7,11 +7,13 @@ import ACC from "../../../server/accounts.js";
 import SP from "../../../v2/startup-prompt.js";
 import * as PLAT from "../../platform/index.ts";
 import type { Env } from "../../platform/types.ts";
+import { lastRun } from "../bridge/model.ts";
 import { fwd, sleep, stripAnsi } from "../text.ts";
+import * as reader from "../transcript/claude.ts";
 import { selectTrustRow, trustScreen, trustSel } from "../trust-keys.ts";
 import type { Core, Term } from "../types.ts";
 import { emptyStats } from "./types.ts";
-import type { Agent, Launch, Stats } from "./types.ts";
+import type { Agent, Cli, Launch, Stats } from "./types.ts";
 
 export const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Notification", "SessionEnd"];
 
@@ -40,6 +42,31 @@ export function transcriptStats(file: string, sinceMs = 0, fromByte = 0): Stats 
   out.text = lastText; return out;
 }
 
+// The model names a Claude terminal takes: Claude Code's own aliases and claude-* ids, each with or without "[1m]".
+export const CLAUDE_MODEL = /^(?:(?:sonnet|opus|haiku|fable|opusplan|default)(?:\[1m\])?|claude-[\w.\-]{1,50}(?:\[1m\])?)$/;
+const ALIAS = /^(?:sonnet|opus|haiku|fable|opusplan|default)$/;
+
+/** What is known about Claude Code with nothing started (agents/types.ts Cli). */
+export const CLAUDE: Cli = {
+  kind: "claude",
+  label: "claude",
+  name: "Claude",
+  product: "Claude",
+  find: findClaude,
+  notFound: "claude executable not found (npm i -g @anthropic-ai/claude-code, or set BYX_CLAUDE_BIN)",
+  adoptsSid: true,
+  interruptKey: "\x1b",
+  readsBox: true,
+  lockSid: (t) => t.sid,
+  modes: null,      // every mode is a --permission-mode of its own
+  modelIsFlag: false,      // typed into the running TUI as /model
+  ignoresModel: () => false,
+  modelId: (name) => name.replace(/\[1m\]$/, ""),
+  // an alias is always taken; a claude-* id only when the account's list has it, unless that list can lack models
+  refusesModel: (name, listed, open) => (!CLAUDE_MODEL.test(name) || (!open && !listed && !ALIAS.test(name.replace(/\[1m\]$/, ""))) ? name.slice(0, 40) + " is not a model a Claude terminal accepts" : ""),
+  reader: (o) => reader.createNormalizer(o),
+};
+
 /** What the live browser adds to one Claude terminal (terminals.js owns that grant: SG-7). allowed: the tools pre-approved with it; args and env: its MCP server. */
 /** keyFile: hand the address and key over in an owner-only file (only with the tmux backend, where a chat can outlive Byx; elsewhere, Windows included, the environment). */
 export type BrowserGrant = (t: Term, ext: boolean, opts?: { keyFile?: boolean }) => { allowed: string[]; args: string[]; env: Record<string, string> | null };
@@ -57,6 +84,8 @@ export interface ClaudeDeps {
   /** a provider added in Settings (account kind "api"): its extra environment */
   accountEnv: (name: string) => { env?: Record<string, string>; error?: string };
   browser: BrowserGrant | null;
+  /** the home folder: Claude Code's default config folder is in it */
+  home?: () => string;
   log: (s: string) => void;
   fail: (msg: string, extra?: { code?: string; noRetry?: boolean }) => Error;
 }
@@ -91,12 +120,7 @@ export function createClaude(d: ClaudeDeps): Agent {
   }
 
   return {
-    kind: "claude",
-    label: "claude",
-    find: findClaude,
-    notFound: "claude executable not found (npm i -g @anthropic-ai/claude-code, or set BYX_CLAUDE_BIN)",
-    adoptsSid: true,
-    interruptKey: "\x1b",
+    ...CLAUDE,
     notLoggedMsg: (t) => "account " + (t.account || "default") + " is not logged in on this machine. Open this terminal's Terminal tab, finish the sign-in there (type /login if it is not already asking you to sign in), then carry on",
     args(t, l) {
       const args = [l.resume ? "--resume" : "--session-id", t.sid, "--settings", settingsJson(t)];
@@ -138,7 +162,31 @@ export function createClaude(d: ClaudeDeps): Agent {
       t.needsChk = t.lastOutAt; t.needsChkAt = now0;
       let rows: readonly string[] | null = null; try { rows = t.screen ? t.screen.lines() : null; } catch { rows = null; }
       const now = claudeNeedsSignIn(stripAnsi(t.buf.slice(-3000)), rows, !!t.sessionStarted);
-      if (now !== t.needsLogin) { t.needsLogin = now; core.notify(t, { type: "state", info: core.info(t) }); }
+      core.signedOut(t, now);
+    },
+    signInScreen: true,      // "Select login method", the link and "Paste code here" (v2/startup-prompt.js reads it)
+    // Where Claude Code keeps a conversation: <config dir>/projects/<the folder, every character but a letter or a digit as "-">/<sid>.jsonl, when that file is there.
+    // Otherwise a row's session file is only known from its hook events, so a row imported from another machine (no events) or carried over from another OS (events that
+    // name a path that does not exist here) would show no history until it is resumed. Claude Code shortens a folder name over 200 characters with a hash: not guessed.
+    sessionFile(t, dir) {
+      if (!/^[0-9a-f-]{36}$/i.test(String(t.sid || "")) || !t.cwd) return null;
+      const slug = String(t.cwd).replace(/[^A-Za-z0-9]/g, "-"); if (slug.length > 200) return null;
+      const f = path.join(dir || path.join(d.home ? d.home() : PLAT.homeDir(process.env), ".claude"), "projects", slug, t.sid + ".jsonl");
+      try { return fs.statSync(f).isFile() ? f : null; } catch { return null; }
+    },
+    // A Claude chat saved by an earlier Byx has no record of the model it ran: read from the end of its session file (256 KB, then 4 MB) before its first resume.
+    recallModel(t, dir) {
+      if (t.modelAt || t.pinned || t.running || t.waitLabel || !t.model) return;
+      let fd = -1;
+      try {
+        const file = t.transcript || this.sessionFile!(t, dir); if (!file) return;
+        fd = fs.openSync(file, "r"); const size = fs.fstatSync(fd).size;
+        for (const max of [256 << 10, 4 << 20]) {
+          const b = Buffer.alloc(Math.min(size, max)), n = fs.readSync(fd, b, 0, b.length, size - b.length);
+          if (lastRun(t, b.toString("utf8", 0, n)) || size <= max) return;
+        }
+      } catch { /* not readable: the saved choice, as it is */ }
+      finally { if (fd >= 0) try { fs.closeSync(fd); } catch { /* closed */ } }
     },
     // The one-time folder-trust dialog (only before the session starts; the folder is one Byx itself listed, never a client path).
     // Spaces are cursor moves in the TUI, so the screen is compared with all whitespace removed. Newer versions highlight "No, exit"

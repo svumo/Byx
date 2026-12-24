@@ -2,15 +2,13 @@
 // and the title of a chat nobody has open, from the start and the end of the file only.
 import fs from "node:fs";
 import MASK from "../../../server/credential-mask.js";      // Library > Credentials: a value Byx loaded reads "[credential <name>]" in the chat's items
+import type { Cli } from "../agents/types.ts";
 import type { ImageSaver, Normalizer } from "../transcript/base.ts";
-import * as claude from "../transcript/claude.ts";
-import * as codex from "../transcript/codex.ts";
-import * as copilot from "../transcript/copilot.ts";
 
 export const MAX_INITIAL_BYTES = 12 << 20, READ_CHUNK = 8 << 20;
 
-/** The part of a watcher (terminal-bridge.js) this reads and keeps. cli: "codex" | "copilot" | null (Claude Code); cop: not Claude Code. image: where a tool's pictures are saved. */
-export interface TailState { cli: string | null; cop: boolean; image?: ImageSaver | null; norm: Normalizer | null; trFile: string | null; trOff: number; partialRead: boolean; title: string | null; titleAt: number; titleKey: string }
+/** The part of a watcher (terminal-bridge.js) this reads and keeps. agent: the adapter of the terminal's CLI, which has the reader of its session file. image: where a tool's pictures are saved. */
+export interface TailState { agent: Pick<Cli, "reader">; image?: ImageSaver | null; norm: Normalizer | null; trFile: string | null; trOff: number; partialRead: boolean; title: string | null; titleAt: number; titleKey: string }
 
 /**
  * The newest entry of a chat's items made after `since` that shows the CLI has moved on: an assistant message (of the main thread), a prompt typed in, the end of a turn
@@ -39,8 +37,8 @@ export function interruptedAt(items: readonly any[]): number {
   return 0;
 }
 
-/** The reader for the terminal's CLI, with the watcher's picture saver (bridge/images.ts saveToolImage) when it has one. */
-export const readerFor = (w: { cli: string | null; cop: boolean; image?: ImageSaver | null }): Normalizer => (w.cli === "codex" ? codex : w.cop ? copilot : claude).createNormalizer({ image: w.image || null });
+// The reader for the terminal's CLI, with the watcher's picture saver (bridge/images.ts saveToolImage) when it has one
+const readerFor = (w: TailState): Normalizer => w.agent.reader({ image: w.image || null });
 
 /** Read what was added to the file since the last call. reset: the reader started over (a new file, or the file got shorter). null: the file cannot be read. */
 export function readTail(w: TailState, file: string): { reset: boolean; changed: unknown[] } | null {

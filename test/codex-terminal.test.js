@@ -189,3 +189,77 @@ test("codex: a /model typed before the first message of a run is a pick (the run
   assert.deepEqual(names("auto", "gpt-b"), ["ModelRunning gpt-b"]); assert.deepEqual(names("", "gpt-b"), ["ModelRunning gpt-b"]);
   assert.equal(OPS.checkModel("g".repeat(100), "codex").ok, true); assert.equal(OPS.checkModel("g".repeat(101), "codex").ok, false);
 });
+
+test("each CLI's adapter answers what is true of that CLI only, and an account becomes a CLI in one place (cliFor)", () => {
+  const { cliFor, createAgents } = require("../src/terminals/agents/index.ts");
+  const { CLAUDE } = require("../src/terminals/agents/claude.ts"), { CODEX } = require("../src/terminals/agents/codex.ts"), { COPILOT } = require("../src/terminals/agents/copilot.ts");
+  assert.equal(cliFor("codex"), CODEX); assert.equal(cliFor("copilot"), COPILOT);
+  for (const a of ["", undefined, null, "default", "nobody"]) assert.equal(cliFor(a), CLAUDE, "no account, the default one or an unknown one: Claude Code (" + a + ")");
+  const dir = tmp(); ACC.configure("codex=cx2:Codex two:" + path.join(dir, "cx2"));
+  try { assert.equal(cliFor("cx2"), CODEX, "a second Codex login"); assert.equal(OPS.kindOf("cx2"), "codex"); } finally { ACC.configure(""); }
+  // the tmux lock: Codex picks its session id itself, so its terminal's own id is not what a lock is compared with
+  assert.equal(CODEX.lockSid({ sid: UUID }), null); assert.equal(COPILOT.lockSid({ sid: UUID }), UUID); assert.equal(CLAUDE.lockSid({ sid: UUID }), UUID);
+  // only Claude Code's input box is read off the screen
+  assert.deepEqual([CLAUDE.readsBox, COPILOT.readsBox, CODEX.readsBox], [true, false, false]);
+  // modes and models: the chips' rules (v2/term-ops.js) are these
+  assert.equal(CLAUDE.modes, null, "every mode"); assert.deepEqual([...CODEX.modes], ["plan", "default", "bypassPermissions"]); assert.deepEqual([...COPILOT.modes], [...OPS.COPILOT_MODES]);
+  assert.deepEqual([CLAUDE.modelIsFlag, COPILOT.modelIsFlag, CODEX.modelIsFlag], [false, true, true]);
+  for (const m of ["sonnet", "opus[1m]", "default"]) { assert.equal(CODEX.ignoresModel(m), true, m); assert.equal(COPILOT.ignoresModel(m), true, m); assert.equal(CLAUDE.ignoresModel(m), false, m); }
+  assert.equal(CODEX.ignoresModel("gpt-5-codex"), false); assert.equal(COPILOT.ignoresModel("claude-sonnet-5.5"), false);
+  assert.equal(CLAUDE.modelId("opus[1m]"), "opus"); assert.equal(CODEX.modelId("gpt[1m]"), "gpt[1m]");
+  assert.equal(CODEX.refusesModel("gpt-5-codex", false, true), "", "a list that can lack models: only the shape is checked"); assert.equal(CODEX.refusesModel("auto", false, true), "");
+  assert.match(CODEX.refusesModel("bad model!", false, true), /is not a model name a Codex terminal accepts/); assert.match(CODEX.refusesModel("gpt-0", false, false), /is not a model a Codex terminal accepts/); assert.equal(CODEX.refusesModel("gpt-0", true, false), "");
+  assert.equal(COPILOT.refusesModel("gpt-6", true, true), ""); assert.match(COPILOT.refusesModel("gpt-6", false, true), /is not a model a Copilot terminal offers/);
+  assert.equal(CLAUDE.refusesModel("haiku", false, false), "", "an alias is always taken"); assert.equal(CLAUDE.refusesModel("claude-x-1", false, true), ""); assert.match(CLAUDE.refusesModel("claude-x-1", false, false), /is not a model a Claude terminal accepts/); assert.match(CLAUDE.refusesModel("gpt-5", true, true), /Claude terminal/);
+  assert.deepEqual([CLAUDE.name, COPILOT.name, CODEX.name], ["Claude", "Copilot", "Codex"]); assert.deepEqual([CLAUDE.product, COPILOT.product, CODEX.product], ["Claude", "GitHub Copilot", "OpenAI Codex"]);
+  // each has the reader of its own session file
+  const r = CODEX.reader({}); const said = L("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "hello there" }] }); r.push(L("session_meta", { id: UUID, cwd: "/w" }) + said);
+  assert.ok(JSON.stringify(r.items()).includes("hello there"), "Codex's rollout lines are read by Codex's reader");
+  assert.equal(JSON.stringify(CLAUDE.reader({}).push(said)).includes("hello there"), false, "and not by Claude Code's");
+  // a core's adapters carry the same answers, and only Claude Code's knows where a session file is without its events
+  const A = createAgents({ nodeBin: "node", hookScript: "h", permScript: "p", permHook: false, permDir: () => "d", modes: () => [], allowBypass: () => false, accountEnv: () => ({}), browser: null, home: () => dir, log() {}, fail: (m) => new Error(m), imagesDir: path.join(dir, "img"), bin: () => "codex" });
+  assert.equal(A.of("codex").kind, "codex"); assert.equal(A.of("codex").lockSid({ sid: UUID }), null); assert.equal(A.of("copilot").interruptKey, "\x03"); assert.equal(A.of("").readsBox, true);
+  assert.equal(A.of("codex").sessionFile, undefined); assert.equal(A.of("copilot").sessionFile, undefined);
+  const cwd = path.join(dir, "my proj"), t = { sid: UUID, cwd }, slug = cwd.replace(/[^A-Za-z0-9]/g, "-"), own = path.join(dir, "acct");
+  assert.equal(A.of("").sessionFile(t, null), null, "no file yet");
+  for (const base of [path.join(dir, ".claude"), own]) { fs.mkdirSync(path.join(base, "projects", slug), { recursive: true }); fs.writeFileSync(path.join(base, "projects", slug, UUID + ".jsonl"), ""); }
+  assert.equal(A.of("").sessionFile(t, null), path.join(dir, ".claude", "projects", slug, UUID + ".jsonl"), "the default login: the home folder's .claude");
+  assert.equal(A.of("").sessionFile(t, own), path.join(own, "projects", slug, UUID + ".jsonl"), "an account's own folder");
+  assert.equal(A.of("").sessionFile({ sid: "not-a-uuid", cwd }, own), null);
+  rm(dir);
+});
+
+test("codex: ready only once the screen has been still, and a sign-in screen that follows un-starts the terminal; each change is told once", () => {
+  const dir = tmp(), cwd = tmp(), pty = fakePty(), m = mk(dir, {}, pty), t = m.create({ cwd, name: "c", account: "codex" }), told = [];
+  m.attach(t.id, (msg) => { if (msg.type === "state") told.push([msg.info.status, msg.info.needsLogin]); });
+  rows.v = fixture("idle.txt"); t.lastOutAt = Date.now(); m._poll(); assert.equal(t.status, "starting", "the footer is up but output just came: the sign-in screen may follow the splash");
+  t.lastOutAt = Date.now() - 2000; m._poll(); assert.equal(t.status, "idle"); assert.equal(t.sessionStarted, true);
+  m._poll(); assert.deepEqual(told, [["idle", false]], "told once");
+  rows.v = fixture("signin.txt"); t.lastOutAt = Date.now() - 1900; m._poll();
+  assert.deepEqual([t.status, t.sessionStarted, t.needsLogin], ["starting", false, true], "no session file yet: it had not started after all");
+  m._poll(); assert.equal(told.length, 2, "told once"); assert.equal(told[1][0], "starting");
+  rows.v = []; m.stop(); rm(dir, cwd);
+});
+
+test("codex: a chat that has its session file stays started when the sign-in screen shows (only a chat with none had not started after all)", () => {
+  const dir = tmp(), cwd = tmp(), pty = fakePty(), m = mk(dir, {}, pty), home = path.join(dir, ".codex"), t = m.create({ cwd, name: "c", account: "codex" });
+  rollout(home, UUID, cwd); t.cdx.nextLook = 0; m._poll(); assert.equal(t.sid, UUID, "the session file is found");
+  rows.v = fixture("idle.txt"); t.lastOutAt = Date.now() - 2000; m._poll(); assert.equal(t.status, "idle");
+  rows.v = fixture("signin.txt"); t.lastOutAt = Date.now() - 1900; m._poll();
+  assert.deepEqual([t.status, t.sessionStarted, t.needsLogin], ["idle", true, true]);
+  rows.v = []; m.stop(); rm(dir, cwd);
+});
+
+test("status machine: what an adapter read off the screen changes only what it should (ready never ends a turn, a sign-in screen never un-starts a working chat)", () => {
+  const { createStatus } = require("../src/terminals/status.ts");
+  const told = [], S = createStatus({ get: () => null, agentOf: () => null, notify: (t, m) => told.push(m.type), info: () => ({}), persist() {}, log() {} });
+  const T = (o) => ({ status: "starting", sessionStarted: false, needsLogin: false, ...o });
+  let t = T(); S.screenReady(t); assert.deepEqual([t.status, t.sessionStarted, told.length], ["idle", true, 1], "a starting terminal is ready");
+  t = T({ status: "busy" }); S.screenReady(t); assert.deepEqual([t.status, t.sessionStarted, told.length], ["busy", true, 1], "a turn already runs (its events came first): it stays busy, nothing is told");
+  for (const status of ["stopped", "exited"]) { t = T({ status }); S.screenReady(t); assert.equal(t.status, status); }
+  t = T({ status: "idle", sessionStarted: true }); S.signedOut(t, true, { unstarted: true }); assert.deepEqual([t.status, t.sessionStarted, t.needsLogin, told.length], ["starting", false, true, 2]);
+  S.signedOut(t, true, { unstarted: true }); assert.equal(told.length, 2, "no change: nothing told");
+  t = T({ status: "busy", sessionStarted: true }); S.signedOut(t, true, { unstarted: true }); assert.deepEqual([t.status, t.sessionStarted, t.needsLogin], ["busy", false, true], "a busy terminal is not set back to starting");
+  t = T({ status: "idle", sessionStarted: true }); S.signedOut(t, true); assert.deepEqual([t.status, t.sessionStarted, t.needsLogin], ["idle", true, true], "not unstarted: only the mark");
+  S.signedOut(t, false); assert.equal(t.needsLogin, false); assert.equal(told.length, 5);
+});

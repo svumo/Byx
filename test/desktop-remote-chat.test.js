@@ -76,14 +76,14 @@ test("Full control: a chat on the Server opened from the Desktop: transcript, se
   await waitFor(() => session.terms().some((x) => x.id === term), 10000);
   // the chat view's own calls, over the Server's socket
   const got = []; const off = session.on((m) => got.push(m));
-  assert.equal(session.ws.send({ type: "v2_term_open", id: term, limit: 300 }), true);
+  assert.equal(session.send({ type: "v2_term_open", id: term, limit: 300 }), true);
   await waitFor(() => got.some((m) => m.type === "v2_term_snapshot" && m.id === term), 15000);
-  const sent = await session.ws.call({ type: "v2_term_send", id: term, text: "hello from the desktop" });
+  const sent = await session.call({ type: "v2_term_send", id: term, text: "hello from the desktop" });
   assert.notEqual(sent.type, "v2_denied", JSON.stringify(sent)); assert.notEqual(sent.ok, false, JSON.stringify(sent));
-  const stop = await session.ws.call({ type: "v2_term_interrupt", id: term }); assert.notEqual(stop.type, "v2_denied", JSON.stringify(stop));
-  assert.equal((await session.ws.call({ type: "v2_term_stop", id: term })).type, "v2_term_ack");
+  const stop = await session.call({ type: "v2_term_interrupt", id: term }); assert.notEqual(stop.type, "v2_denied", JSON.stringify(stop));
+  assert.equal((await session.call({ type: "v2_term_stop", id: term })).type, "v2_term_ack");
   await waitFor(() => (session.terms().find((x) => x.id === term) || {}).status === "stopped", 15000);
-  const back = await session.ws.call({ type: "v2_term_resume", id: term }); assert.notEqual(back.type, "v2_denied", JSON.stringify(back));
+  const back = await session.call({ type: "v2_term_resume", id: term }); assert.notEqual(back.type, "v2_denied", JSON.stringify(back));
   await waitFor(() => (session.terms().find((x) => x.id === term) || {}).status !== "stopped", 15000);
   // the transcript over HTTP (Show earlier), through the device's token
   const tr = await session.net.getJson("/api/v2/term/" + term + "/transcript?limit=10"); assert.equal(tr && tr.ok, true, JSON.stringify(tr));
@@ -108,9 +108,9 @@ test("Read only: the Desktop is told (access), and the Server refuses its send, 
   const { s, store, session } = await linked(t, "read");
   await waitFor(() => session.access() === "read", 5000);
   const made = await (await s.req("GET", "/api/terminals")).json.terminals.length;
-  const no = await session.ws.call({ type: "v2_term_send", id: "t1", text: "hello" });
+  const no = await session.call({ type: "v2_term_send", id: "t1", text: "hello" });
   assert.deepEqual([no.type, no.code], ["v2_denied", "read_only"]);
-  assert.equal((await session.ws.call({ type: "v2_term_interrupt", id: "t1" })).code, "read_only");
+  assert.equal((await session.call({ type: "v2_term_interrupt", id: "t1" })).code, "read_only");
   const st = await store.startChat("byx", { name: "Nope", project: "app" }); assert.equal(st.ok, false); assert.match(st.error, /Read only/);
   assert.equal((await s.req("GET", "/api/terminals")).json.terminals.length, made, "nothing started");
   const up = await session.net.postJson("/api/terminals/kill", { id: "t1" }); assert.equal(up.code, "read_only");

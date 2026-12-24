@@ -1,8 +1,6 @@
 // Typing into a terminal like a person would: a prompt as a bracketed paste then Enter once the TUI has taken it, a slash command as keystrokes, and the wait for the
 // program to be at an empty prompt (getting past Claude Code's one-time folder-trust dialog on the way, with BYX_AUTO_TRUST=1).
-import DIALOG from "../../v2/dialog.js";
-import SP from "../../v2/startup-prompt.js";
-import ST from "../../v2/screen-target.js";
+import READING from "../../v2/screen-reading.js";
 import MASK from "../../server/credential-mask.js";
 import { PASTED, cleanInput, fail, nows, sleep, stripAnsi } from "./text.ts";
 import { unwrapPasted } from "./transcript/claude.ts";
@@ -24,15 +22,16 @@ export interface InputDeps {
   enterCheckMs: number;
 }
 
-// Claude Code's input box, read off the emulator: the rows between the two lowest rules ("────", found by v2/screen-target.js), starting with its "❯" (or ">") marker.
+// Claude Code's input box, from the reading of the screen (v2/screen-reading.js): the rows between the two lowest rules ("────"), starting with its "❯" (or ">") marker.
 // Returns that text with whitespace removed, or null when no such box is on the screen (another CLI, a dialog, no emulator): unknown, never "empty".
 export function inputBox(rows: readonly string[] | null | undefined): string | null {
-  const inner = ST.boxRows(rows as string[] | null | undefined);
+  const r = READING.readingOf(rows), inner = r ? r.boxRows() : null;
   if (!inner) return null;
-  if (ST.placeholderOf(inner)) return "";      // "Message @Explore…" is a placeholder (the line is aimed at a background agent), not text in the box
+  if (r!.placeholder) return "";      // "Message @Explore…" is a placeholder (the line is aimed at a background agent), not text in the box
   return nows(inner.join("\n").replace(/^\s*[❯>]/, ""));
 }
 const rowsOf = (t: Term): readonly string[] | null => { try { return t.screen ? t.screen.lines() : null; } catch { return null; } };
+const readOf = (t: Term) => READING.readingOf(rowsOf(t));      // the reading of the terminal's screen now (null: no emulator)
 
 // Claude Code's input line can be aimed at a background agent ("❯ Message @Explore…"), and then a pasted message goes to that agent, not to the main conversation.
 // The way back, as a person does it (captured on Claude Code 2.1.333): Down (the footer, "enter to view tasks"), Down (the agent list, cursor on "main"), Enter.
@@ -115,25 +114,26 @@ function lineHolds(rows: readonly string[], l: Left): boolean {
 
 export function createInput(d: InputDeps) {
   const { get, core } = d, log = core.log;
-  const isClaude = (t: Term): boolean => d.agentOf(t).kind === "claude";
+  const readsBox = (t: Term): boolean => d.agentOf(t).readsBox;      // Claude Code: its input box is read off the screen (agents/types.ts)
   // What is typed in Claude Code's input box, whitespace removed ("" when empty), or null when there is no box to read. Its grey words (a suggested prompt, "Press up to edit
   // queued messages") are drawn dim and are not typed text: see typedLines() in v2/screen.js.
   function boxOf(t: Term): string | null {
     const rows = rowsOf(t); if (!rows) return null;
     const text = inputBox(rows); if (!text) return text;
     let typed: readonly string[] | null = null; try { typed = t.screen && t.screen.typedLines ? t.screen.typedLines() : null; } catch { /* read as plain text */ }
-    return plain(typed ? (text[0] === "!" ? "!" : "") + (ST.boxRows(rows as string[], typed as string[]) || []).join("\n") : text);      // ("!": the marker of a shell command)
+    return plain(typed ? (text[0] === "!" ? "!" : "") + (READING.readingOf(rows)!.boxRows(typed) || []).join("\n") : text);      // ("!": the marker of a shell command)
   }
   // Is a dialog (a permission, a question, a plan) on the screen, so that Enter would answer it? typed: what Byx has just typed, which may look like a menu itself.
   function dialogUp(t: Term, typed = ""): boolean {
-    const rows = rowsOf(t); if (!rows) return false;
-    if (isClaude(t)) {
+    const r = readOf(t); if (!r) return false;
+    const rows: readonly string[] = r.rows;
+    if (readsBox(t)) {
       const box = boxOf(t);
       if (box !== null && ((typed && onlyTyped(box, typed)) || !/^[1-9]\./.test(box))) return false;      // ("❯ 1. Yes" between two rules is the dialog's own row)
-      return !!DIALOG.parseScreen(rows as string[]);
+      return !!r.dialog;
     }
     // Codex and Copilot: their input box is not read. A menu with their input line ("› ...") under it is only text in the chat.
-    const p = DIALOG.parseScreen(rows as string[]); if (!p) return false;
+    const p = r.dialog; if (!p) return false;
     const mark = rows.findLastIndex((r) => /^\s*[│┃]?\s*[›❯>](?:\s|$)/.test(r)), option = rows.findLastIndex((r) => /^\s*[│┃]?\s*(?:[›❯>]\s*)?[1-9]\.\s/.test(r));
     if (mark > option) return false;
     const mine = nows(typed); return !(mine && p.options && p.options.every((o: { label: string }) => mine.includes(nows(o.label))));
@@ -154,7 +154,7 @@ export function createInput(d: InputDeps) {
     if (asks(t)) { t.unseenAt = 0; return QUESTION; }
     const rows = rowsOf(t), l = t.left;
     if (!rows) { settle(t, false); return ""; }      // no emulator: nothing can be read, only the flags above count
-    if (isClaude(t)) {
+    if (readsBox(t)) {
       const box = boxOf(t);
       if (box === null) { t.unseenAt ||= Date.now(); return UNSEEN; }
       t.unseenAt = 0;
@@ -175,7 +175,7 @@ export function createInput(d: InputDeps) {
   }
   // The prompt that Esc stopped before it was answered is put back into Claude Code's input box: Byx may clear exactly that text, like its own.
   function noteRestored(t: Term): void {
-    if (!t.interruptedAt || !isClaude(t)) return;
+    if (!t.interruptedAt || !readsBox(t)) return;
     t.interruptedAt = 0; if (!t.left && t.lastTyped) t.left = { ...t.lastTyped, seen: true, at: Date.now(), restored: true };
   }
   /** Before anything is saved or stopped for a message (bridge/ops.ts): why it would be held back now, or "". */
@@ -197,7 +197,7 @@ export function createInput(d: InputDeps) {
     if (why === UNSEEN && Date.now() - (t.unseenAt || 0) >= giveUpMs) { t.unseenAt = 0; throw fail(NO_BOX, { code: "unseen" }); }      // not forever: the person is told, and tries again
     if (why) throw busy(why);
     if (wentIn()) return true;
-    const l = t.left; if (!l || !isClaude(t) || !rowsOf(t)) return false;
+    const l = t.left; if (!l || !readsBox(t) || !rowsOf(t)) return false;
     // Ctrl+U takes a row or a line break each time. Pressed only while the box still holds the start of Byx's own text: one key, then a look.
     for (let i = 0; i < 400 && t.p; i++) {
       const box = boxOf(t);
@@ -213,7 +213,7 @@ export function createInput(d: InputDeps) {
   const leftOf = (typed: string, seen: boolean, mid: string | null): Left => ({ mid, typed, text: same(typed), raw: shownAs(typed), head: shownAs(typed).slice(0, 12), seen, at: Date.now() });
   // Enter is not pressed. The caller gets "busy" and keeps the message; what was typed may still be in the input box or arrive there late, so it is remembered.
   function holdBack(t: Term, typed: string, mid: string | null, seen: boolean, why: string, shown = ""): never {
-    t.left = { ...leftOf(typed, seen && isClaude(t), mid), shown };      // (Codex and Copilot: what was seen are words in the output, the chat may show them too; lineHolds looks once the question is gone)
+    t.left = { ...leftOf(typed, seen && readsBox(t), mid), shown };      // (Codex and Copilot: what was seen are words in the output, the chat may show them too; lineHolds looks once the question is gone)
     log("terminal " + t.id + ": Enter not pressed, the message is handed back: " + why);
     throw busy(why);
   }
@@ -226,7 +226,7 @@ export function createInput(d: InputDeps) {
       if (!t.p) throw gone(t);
       d.pollEvents(t);
       if (asks(t, typed)) holdBack(t, typed, mid, seen, QUESTION, shown);
-      if (!isClaude(t) || !rowsOf(t)) break;
+      if (!readsBox(t) || !rowsOf(t)) break;
       const box = boxOf(t); if (onlyTyped(box, typed) || (shown && box === shown)) break;
       if (Date.now() > end) holdBack(t, typed, mid, seen, box ? DRAFT : UNSEEN, shown);
       await sleep(45);
@@ -254,10 +254,10 @@ export function createInput(d: InputDeps) {
   async function sendPrompt(t: Term, text: unknown, mid = ""): Promise<boolean> {
     if (await clearToType(t, cleanInput(text), mid)) return true;
     // guarded: the keyboard was, or still is, on Claude Code's agent list, where Enter picks a row: it is pressed only once the paste shows on main's input line
-    const guarded = !!t.p && isClaude(t) && await focusMain(t);
+    const guarded = !!t.p && readsBox(t) && await focusMain(t);
     if (!t.p) throw gone(t);
     if (asks(t)) throw busy(QUESTION);
-    const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12), reads = isClaude(t) && !!rowsOf(t);
+    const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12), reads = readsBox(t) && !!rowsOf(t);
     t.p.write("\x1b[200~" + clean + "\x1b[201~");
     const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0, asked = 0, was = "", wasAt = 0;
     // The box was empty before the paste. While the person has pressed no key in the Terminal tab since (or just before: it may not have been drawn yet), what is in it now is what Claude Code made of the paste, whatever it looks like.
@@ -266,7 +266,7 @@ export function createInput(d: InputDeps) {
       await sleep(50);
       asked = asks(t, clean) ? asked + 1 : 0; if (asked >= 2) holdBack(t, clean, mid, !!shownAt, QUESTION, own());      // the box is gone behind a dialog: the paste will not show
       const fresh = nows(t.buf.slice(-Math.min((t.outTotal || 0) - mark + 400, t.buf.length))), box = reads ? boxOf(t) : null;
-      const onMain = !guarded || ST.targetOfRows(rowsOf(t) as string[] | null) === "main", shown = (t.outTotal || 0) > mark && (reads
+      const onMain = !guarded || (readOf(t) || { target: null }).target === "main", shown = (t.outTotal || 0) > mark && (reads
         ? onlyTyped(box, clean) && onMain
         : PASTED.test(fresh) || (head && fresh.includes(head)) || (tail && fresh.includes(tail)));
       if (shown && !shownAt) shownAt = Date.now();
@@ -295,7 +295,7 @@ export function createInput(d: InputDeps) {
   // with not_ready and paste nothing (the chat keeps the draft). Main or an unknown screen (null): nothing is written.
   // Returns true when the keyboard was, or still is, away from the input line (see sendPrompt: no blind Enter then).
   async function focusMain(t: Term): Promise<boolean> {
-    const read = () => ST.readScreen(rowsOf(t) as string[] | null);
+    const read = () => { const r = readOf(t); return r ? r.input : null; };
     let s = read();
     if (!s) return false;
     if (s.target === "main") return s.tasks || s.cursor !== null;
@@ -337,18 +337,18 @@ export function createInput(d: InputDeps) {
   }
   // Claude Code's first-run sign-in screen ("Select login method", the link and "Paste code here") before any session: signed out, but a startup question to wait on
   function firstRunSignIn(t: Term): boolean {
-    if (t.sessionStarted || d.agentOf(t).kind !== "claude") return false;
-    const rows = rowsOf(t); if (!rows) return false;
-    const sp = SP.startupPrompt(rows as string[]);
+    if (t.sessionStarted || !d.agentOf(t).signInScreen) return false;
+    const r = readOf(t); if (!r) return false;
+    const sp = r.startup();
     return !!sp && sp.id === "login";
   }
   // What the program is waiting on the person for, or null: a needs-you flag the chat already shows, or a question of its own on the screen (Claude Code's first-run
   // screens on a fresh config: the theme, the notes, the folder trust, the Code Mode question). Byx never answers these; the person does, in the Terminal tab.
   function heldBy(t: Term): string | null {
     if (t.needsInput) return String(t.needsInput.message || t.needsInput.type || "a question");
-    const rows = rowsOf(t); if (!rows) return null;
+    const r = readOf(t); if (!r) return null;
     if (t.sessionStarted && dialogUp(t)) return "a question on its screen";
-    const sp = SP.startupPrompt(rows as string[], { quietMs: Date.now() - (t.lastOutAt || Date.now()), started: !!t.sessionStarted, cli: d.agentOf(t).kind });
+    const sp = r.startup({ quietMs: Date.now() - (t.lastOutAt || Date.now()), started: !!t.sessionStarted, cli: d.agentOf(t).kind });
     // once the session has started, only a live menu or prompt counts (a cursor on a numbered menu, or an interactive footer on a quiet screen), not words left on the screen
     return sp && (!t.sessionStarted || sp.id === "menu" || sp.id === "waiting") ? sp.title : null;
   }

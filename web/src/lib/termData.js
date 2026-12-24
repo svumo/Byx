@@ -3,6 +3,7 @@
 import { statusText, reachable } from "./machines.js";
 import { activityOf, liveStatus } from "./activity.js";
 import { hiddenScripts, isIdleCall, isQuietStep, isRunning } from "./activityRows.js";
+import { reduceTerms } from "./engineSession.js";
 
 export const isTermId = (id) => /^t\d{1,8}$/.test(String(id || ""));
 
@@ -79,26 +80,8 @@ export const statusInfo = (s) => STATUS[s] || STATUS.idle;
 
 // ---- the list of terminals (kept in the app store, fed by v2_term_list / _state / _status / _created / _snapshot)
 
-/** state: the previous array of summaries. Returns a new array (or the same one when the message is not about terminals). */
-export function reduceTerms(terms, m) {
-  const list = Array.isArray(terms) ? terms : [];
-  if (!m || typeof m.type !== "string") return list;
-  const put = (s) => { if (!s || !s.id) return list; const i = list.findIndex((t) => t.id === s.id); const next = list.slice(); if (i < 0) next.push(s); else next[i] = { ...list[i], ...s }; return next; };
-  switch (m.type) {
-    case "v2_term_list": return Array.isArray(m.terminals) ? m.terminals.slice() : list;
-    case "v2_term_status": case "v2_term_snapshot": return put(m.summary && { activity: null, ...m.summary });      // a summary with no activity: none runs (the field is left out then)
-    case "v2_term_created": return put(m.terminal);
-    case "v2_term_state": {
-      if (!m.id) return list;
-      const patch = { id: m.id, status: m.status, needs: m.needs || null, failure: m.failure || null, activity: m.activity || null };
-      if (typeof m.turns === "number") patch.turns = m.turns;      // which turn this status belongs to (lib/doneSound.js names a finish by it)
-      if (m.name) patch.name = m.name;
-      if (m.project !== undefined) patch.project = m.project;
-      return put(patch);
-    }
-    default: return list;
-  }
-}
+// The reducer itself is the engine session's (lib/engineSession.js keeps each Engine's list with it); it is exported from here as before.
+export { reduceTerms };
 
 /** Terminals as rows the sidebar already knows how to draw (its session rows), with `cstatus` carrying the real status. Background work (lib/activity.js): an idle chat
  *  with a sub-agent, job or monitor still going is running, and `activity` says what runs. */

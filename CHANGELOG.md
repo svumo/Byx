@@ -4,6 +4,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- The Quick window starts a chat on the Claude model you picked, also when you press Start before the account's model list has arrived. It could start on Sonnet instead.
+
+## [2.7.1] - 2026-12-24
+
 ### Changed
 - My setup: Byx's own folder is the store, said in one line under the summary. A folder your accounts already share is now a small link ("Use a folder you already share instead") that asks first, not a banner. "Stop scanning" is now "Turn off scanning", and the summary is no longer said twice after a scan.
 
@@ -13,7 +18,6 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - A chat with background work no longer turns Idle when you select that work's row in the Terminal tab, or open the `?` help there.
 - A Claude Code workflow you paused no longer keeps its chat at Running.
 - After Byx restarts, background work started long ago in a long chat is counted again (Linux and macOS with tmux, where chats survive a restart).
-- The Quick window starts a chat on the Claude model you picked, also when you press Start before the account's model list has arrived. It could start on Sonnet instead.
 
 ## [2.7.0] - 2026-12-24
 

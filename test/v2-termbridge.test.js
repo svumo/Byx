@@ -909,6 +909,22 @@ test("Shift+Tab in the raw tab: the footer changes with no plan dialog and the h
   rows = () => ["a dialog covers the footer"]; r.sync(); r.sync(); assert.equal(sumOf(r).permissionMode, "acceptEdits", "no footer on the screen: what was last seen stands");
 });
 
+test("the footer's two reads must be in a row: a covered footer, or a terminal that was not running, in between starts the count again", () => {
+  const manual = foot("\u23F8 manual mode on \u00B7 ? for shortcuts"), edits = foot("\u23F5\u23F5 accept edits on");
+  let rows = manual; const r = rig({ screen: () => rows }); r.sync(); r.sync(); assert.equal(r.t1.permissionMode, "default");
+  rows = edits; r.sync(); rows = ["a dialog covers the footer"]; r.sync(); rows = edits; r.sync();
+  assert.equal(r.t1.permissionMode, "default", "one read before the dialog and one after it are not two in a row"); r.sync(); assert.equal(r.t1.permissionMode, "acceptEdits");
+  rows = manual; r.sync(); const p = r.t1.p; r.t1.p = null; r.sync(); r.t1.p = p; r.sync();
+  assert.equal(r.t1.permissionMode, "acceptEdits", "nor are one read before the terminal stopped and one after it came back"); r.sync(); assert.equal(r.t1.permissionMode, "default");
+  assert.deepEqual(r.calls.note, [["t1", "acceptEdits"], ["t1", "default"]]);
+});
+test("the rows the footer was read from are kept for the background-work reading, and are none when there is no screen", () => {
+  let rows = Object.freeze(foot("\u23F5\u23F5 auto mode on \u00B7 1 background task \u00B7 esc to stop")); const r = rig({ screen: () => rows }), w = () => r.bridge._W.get("t1");
+  r.sync(); assert.equal(w().modeRows, rows, "the same rows the mode was read from (bridge/activity.ts reads the footer's work from them)");
+  const next = Object.freeze(foot("\u23F8 manual mode on")); rows = next; r.sync(); assert.equal(w().modeRows, next);
+  rows = null; r.sync(); assert.equal(w().modeRows, null, "no emulator rows: nothing to read work from");
+});
+
 test("a mode change from the chip still restarts, and an old footer on the screen does not undo it", async () => {
   let r; r = rig({ screen: () => foot(r.calls.resume.length ? "\u23F8 plan mode on (shift+tab to cycle)" : "\u23F8 manual mode on \u00B7 ? for shortcuts") }); r.sync(); r.sync();
   const [m] = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack"); assert.equal(m.restarted, true); assert.deepEqual(r.calls.mode, [["t1", "plan"]]);
@@ -1188,4 +1204,22 @@ test("v2_term_list: each account lists the modes it may be given", async () => {
   const r = rig(); const [l] = await r.ask({ type: "v2_term_list", rid: 1 }, "v2_term_list");
   assert.deepEqual(l.modes, ["plan", "acceptEdits", "auto", "default"]); assert.deepEqual(l.accounts.map((a) => a.name), ["default", "work", "spare"]);
   for (const a of l.accounts) assert.deepEqual(a.modes, ["plan", "acceptEdits", "auto", "default"], a.name);
+});
+
+test("each chat's session file is read with its own CLI's reader, and a tool's picture in a Claude Code one is saved through the chat's watcher", () => {
+  const r = rig(), J = (o) => JSON.stringify(o) + "\n", now = new Date().toISOString();
+  const cx = path.join(r.dir, "rollout.jsonl"), cp = path.join(r.dir, "copilot-events.jsonl");
+  fs.writeFileSync(cx, J({ timestamp: now, type: "session_meta", payload: { id: SID, cwd: "/w" } }) + J({ timestamp: now, type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "said to codex" }] } }));
+  fs.writeFileSync(cp, J({ type: "session.start", timestamp: now, data: { sessionId: "s" } }) + J({ type: "user.message", timestamp: now, data: { messageId: "u1", content: "said to copilot" } }));
+  r.T.set("t2", r.mk("t2", { account: "codex", transcript: cx, eventsFile: path.join(r.dir, "t2.events.jsonl") })); r.T.set("t3", r.mk("t3", { account: "copilot", transcript: cp, eventsFile: path.join(r.dir, "t3.events.jsonl") }));
+  const shown = (id) => JSON.stringify(r.bridge.snapshot(id).items);
+  assert.ok(shown("t2").includes("said to codex"), "a Codex chat: Codex's rollout lines"); assert.ok(shown("t3").includes("said to copilot"), "a Copilot chat: Copilot's session log");
+  assert.ok(r.bridge.snapshot("t1").items.length > 0, "a Claude Code chat: its transcript"); assert.ok(!shown("t1").includes("said to"));
+  // the watcher hands its reader the picture saver: a Read of a picture ends up as a file of that chat, named in the item
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(30, 7)]);
+  r.append(r.transcript, { type: "assistant", uuid: "pa", timestamp: now, message: { id: "pm", role: "assistant", content: [{ type: "tool_use", id: "pr1", name: "Read", input: { file_path: "/w/p.png" } }] } },
+    { type: "user", uuid: "pu", timestamp: now, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "pr1", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }] }] } });
+  const m = /"images":\[\{"name":"(t1-\d+-[0-9a-f]{6}\.png)","mediaType":"image\/png"\}\]/.exec(shown("t1")); assert.ok(m, "the picture is named in the tool's result");
+  assert.deepEqual(fs.readFileSync(path.join(require("../src/terminals/imagesDir.ts").imagesDirOf(r.dir), m[1])), png);
+  r.bridge.stop();
 });
