@@ -2,12 +2,15 @@
 // Shared setup (Settings > Accounts > "Share my setup between accounts"): one set of instructions, skills and MCP servers for every account of Claude Code,
 // GitHub Copilot and OpenAI Codex, so a second login is not a blank install.
 //
-//   Source of truth: one folder of yours (BYX_SHARED, default ~/.byx/shared): instructions.md, skills/, commands/, agents/ (and the MCP file, mcp.js, already one place).
+//   Source of truth: one folder of yours, the store (BYX_SHARED, default ~/.byx/shared, or the shared folder chosen in Library > My setup: `dir` may be a function,
+//   asked each time): instructions.md, skills/, commands/, agents/ (and the MCP file, mcp.js, already one place). v2/setup-adopt.js adopts single items into the same folder.
 //   Applied two ways, neither of which touches a login:
 //     links   an account's folder gets a link, for a NAMED item only (CLAUDE.md / AGENTS.md / copilot-instructions.md, skills, commands, agents) when nothing is there yet.
-//             A real file or folder, or a link you made yourself, is never replaced. Nothing inside a login folder is ever read, listed or copied: only lstat and readlink of those names.
+//             A real file or folder, or a link you made yourself, is never replaced. Nothing inside a login folder is ever read, listed or copied HERE: only lstat and readlink of those names.
+//             (The setup scan and Adopt do read inside one, after the person pressed "Scan my setup": docs/adr/0006-setup-scan-reads-login-folders.md.)
 //             The one exception is "Project memory" below, which is off until you turn it on.
 //     flags   MCP servers are passed when a chat starts (claude --mcp-config, copilot --additional-mcp-config, codex -c mcp_servers...): nothing is written into any tool's folder.
+//             While "Use only Byx's MCP servers" is on, v2/setup-mcp.js chatFlags answers for Claude Code and Codex first, and mcpFlags here is not asked.
 //             Copilot and Codex only get a server that needs no secret (no env, no headers, no ${VAR}); Claude Code expands ${VAR} itself.
 //   Project memory (Claude accounts only, off by default, also where shared setup is already on): Claude Code keeps what it learned about a project in
 //     <login folder>/projects/<slug>/memory, so a second account knows nothing the first one learned. With this item on, that folder is a link to <memory store>/<slug>
