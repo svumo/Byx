@@ -82,8 +82,12 @@ const SECRETISH = /(key|token|secret|passw|auth|bearer|cookie|credential)/i;
 const SECRET_VALUE = /^(sk-|ghp_|gho_|xox[abp]-|eyJ|AKIA|AIza|Bearer\s)/;
 const URL_LOGIN = /\/\/[^/@\s]+@/, URL_LOGIN_ALL = /\/\/[^/@\s]+@/g;
 const looksSecretValue = (v) => typeof v === "string" && (SECRET_VALUE.test(v) || (v.length >= 24 && /^[\w.\-+/=]+$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)));
+// A flag's name that says the word after it is a secret, beyond the names above: --pw, --db-pw, --cred, --otp, --pin. (Only asked of a flag or of NAME=value on a
+// command line, never of an env variable's name: "pw" sits inside too many harmless ones.)
+const FLAG_ALSO = /(pw|cred|otp)/i, FLAG_PIN = /(^|[-_.])pin($|[-_.])/i;
+const flagAlso = (n) => FLAG_ALSO.test(n) || FLAG_PIN.test(n);
 
-/** A copy that is safe to show: env and header VALUES are always hidden; args and url parts are hidden when they look secret. */
+/** A copy that is safe to show: env and header VALUES are always hidden; args and url parts are hidden when they look secret. A ${NAME} reference after a secret flag is no value, so it stays. */
 function redactServer(s) {
   if (!s || typeof s !== "object") return s;
   const o = { ...s };
@@ -94,9 +98,9 @@ function redactServer(s) {
       a = String(a);
       const prev = String(arr[i - 1] || "");
       if (SECRET_VALUE.test(a)) return "•••";
-      if (/^-{1,2}[\w-]+$/.test(prev) && SECRETISH.test(prev)) return "•••";
+      if (/^-{1,2}[\w-]+$/.test(prev) && (SECRETISH.test(prev) || flagAlso(prev))) return ONLY_REF.test(a) ? a : "•••";
       const eq = /^(-{0,2}[\w.-]+)=(.*)$/.exec(a);
-      if (eq && SECRETISH.test(eq[1])) return eq[1] + "=•••";
+      if (eq && (SECRETISH.test(eq[1]) || flagAlso(eq[1]))) return ONLY_REF.test(eq[2]) ? a : eq[1] + "=•••";
       return a.replace(URL_LOGIN_ALL, "//•••@");                                               // a url with a login in it (a database address): the login is never shown
     });
   }
@@ -126,8 +130,9 @@ function portable(def) {
 // ---- Adopt (v2/setup-mcp.js) copies a server out of an account's own config, where a secret can sit anywhere. Its rule is stricter than portable's:
 //   env and header values   a reference unless the value is clearly not a secret (see plainValue), whatever its name; a value that mixes text with a ${NAME} is judged
 //                           by its text, so a login or a token beside a reference does not get through
-//   command, args, url,     never copied when they hold a url with a login, a url query secret, a token-like piece, or a value after a flag whose name says
-//   headersHelper           secret (-p and --pwd included): such a server is refused, because nothing there can be turned into a reference
+//   args                    the word after a long flag whose name says secret (--pw x, --api-key=x) becomes a reference named after the flag (flagRefs)
+//   command, args, url,     never copied when they hold a url with a login, a url query secret, a token-like piece, or a value after a short flag that says
+//   headersHelper           secret (-p): such a server is refused, because nothing there can be given a name
 const SECRET_NAME = /(key|token|secret|pass|pwd|auth|bearer|cookie|credential|dsn|conn|sid|session|private|cert|salt|sign)/i;
 const SAFE_HEADER = /^(accept(-[a-z]+)?|content-type|user-agent)$/i;
 const ANY_REF = /\$\{[^}]*\}/g, ONLY_REF = /^\s*(Bearer\s+)?\$\{[^}]+\}\s*$/i;
@@ -142,17 +147,56 @@ function secretText(v) {
   return URL_LOGIN.test(s) || QUERY_SECRET.test(s) || s.split(/[\s/\\:@?&,;'"=<>()[\]{}|]+/).some((p) => p && tokenish(p));
 }
 const harmless = (v) => /^(\d{1,6}|true|false)$/i.test(v) || ONLY_REF.test(v);
+/** Does a flag's name (or the NAME of NAME=value on a command line) say that its value is a secret? */
+const secretFlag = (n) => SECRET_NAME.test(n) || flagAlso(n);
 /** A command line (a list of words) that holds a secret. */
 function secretArgs(list) {
   return list.some((a, i) => {
     a = String(a); const prev = String(i ? list[i - 1] : "");
     if (secretText(a)) return true;
-    if (/^-{1,2}[\w-]+$/.test(prev) && (SECRET_NAME.test(prev) || /^-[pP]$/.test(prev)) && !/^-/.test(a) && !harmless(a)) return true;
+    if (/^-{1,2}[\w-]+$/.test(prev) && (secretFlag(prev) || /^-[pP]$/.test(prev)) && !/^-/.test(a) && !harmless(a)) return true;
     const eq = /^(-{0,2}[\w.-]+)=(.*)$/.exec(a);
-    return !!eq && (SECRET_NAME.test(eq[1]) || /^-[pP]$/.test(eq[1])) && !harmless(eq[2]);
+    return !!eq && (secretFlag(eq[1]) || /^-[pP]$/.test(eq[1])) && !harmless(eq[2]);
   });
 }
 const words = (s) => String(s || "").split(/\s+/).map((w) => w.replace(/^["']+|["']+$/g, "")).filter(Boolean);
+
+// ---- A secret after a long flag can be given a name, as an env secret can: --pw x becomes --pw ${PW}, --api-key=x becomes --api-key=${API_KEY}. Claude Code fills
+// a reference in the arguments from the chat's environment, as it does in env. Only where the flag itself names the value:
+//   a long flag (two letters or more) whose name ends in the secret's own word (namesSecret), then a word that is no flag; or the same flag with =value
+//   never after a switch (--no-auth, --skip-token-check): the word after one is not its value, so it is judged on its own (and refused when unclear)
+//   never a short flag (-p x), a word on its own, an address with a login, or a command typed as one line: nothing there says what to call it
+const LONG_FLAG = /^-{1,2}([A-Za-z][\w-]+)$/, LONG_FLAG_EQ = /^(-{1,2}([A-Za-z][\w-]+))=([\s\S]*)$/;
+const SWITCH_FLAG = /^-{1,2}(no|not|skip|disable|enable|allow|deny|use|with|without|require|ignore|force|insecure|show|hide|print|log|check|verify)[-_]/i;
+// The flag names that are given a reference: the last word of the name is the secret itself (--pw, --db-password, --api-key, --access-token). A name that only
+// holds such a word (--max-tokens, --key-file, --keyboard, --pwd, --session-id) is not: its value stays dots and the server is refused, as before.
+const NAMES_SECRET = /^(pw|pass|passwd|password|passphrase|token|secret|key|apikey|auth|credential|credentials|cred|creds|otp|pin|bearer)$/i;
+const namesSecret = (flag) => NAMES_SECRET.test(String(flag).replace(/^-+/, "").split(/[-_.]/).pop());
+const envName = (n) => String(n).toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+/** def with every such value replaced. -> { def, n: how many values became a reference }. The values are dropped: never returned, never logged. */
+function flagRefs(def) {
+  if (!def || typeof def !== "object" || !Array.isArray(def.args)) return { def, n: 0 };
+  const taken = new Set(envRefs(def)), given = new Map(); let n = 0;      // given: a name -> the value it stands for here (two values never share a name)
+  for (const k of ["env", "headers"]) if (def[k] && typeof def[k] === "object") for (const name of Object.keys(def[k])) taken.add(envName(name));
+  const nameFor = (flag, value) => {
+    const base = envName(flag.replace(/^-+/, "")).replace(/^_+/, "");
+    for (let i = 0; i < 50; i++) {
+      const name = (taken.has(base) ? base + "_ARG" : base) + (i ? "_" + (i + 1) : "");
+      if (!given.has(name) && !(i && taken.has(name))) { given.set(name, value); return name; }
+      if (given.get(name) === value) return name;
+    }
+    return "";
+  };
+  const args = def.args.map((a, i) => {
+    if (typeof a !== "string") return a;
+    const prev = i && typeof def.args[i - 1] === "string" ? def.args[i - 1] : "", eq = LONG_FLAG_EQ.exec(a);
+    let name = "";
+    if (eq && namesSecret(eq[2])) { if (ONLY_REF.test(eq[3]) || !(name = nameFor(eq[2], eq[3]))) return a; n++; return eq[1] + "=${" + name + "}"; }
+    if (LONG_FLAG.test(prev) && namesSecret(prev) && !SWITCH_FLAG.test(prev) && !/^-/.test(a) && !ONLY_REF.test(a)) { if (!(name = nameFor(prev, a))) return a; n++; return "${" + name + "}"; }
+    return a;
+  });
+  return { def: { ...def, args }, n };
+}
 
 // ---- A command line, default-deny. The rules above look for what reads as a secret; a plain password reads as nothing (-pWinter2026!, a bare word after -k,
 // admin:password, a word with punctuation). So what is SHOWN of a command line, and what Adopt will copy, is turned around: a word passes only when it is
@@ -177,8 +221,8 @@ function plainWord(a) {
 function harmlessWord(word, prev) {
   const a = String(word), p = String(prev || "");
   if (FLAG_WORD.test(a)) return true;
-  if (/^-/.test(a)) { const eq = /^(--[A-Za-z][\w-]*)=(.*)$/.exec(a); return !!eq && !SECRET_NAME.test(eq[1]) && plainWord(eq[2]); }      // -pValue, -x=value and the like: never
-  if (/^-{1,2}[\w-]+$/.test(p) && SECRET_NAME.test(p)) return ONLY_REF.test(a);
+  if (/^-/.test(a)) { const eq = /^(--[A-Za-z][\w-]*)=(.*)$/.exec(a); return !!eq && (secretFlag(eq[1]) ? ONLY_REF.test(eq[2]) : plainWord(eq[2])); }      // -pValue, -x=value and the like: never
+  if (/^-{1,2}[\w-]+$/.test(p) && secretFlag(p)) return ONLY_REF.test(a);
   if (SHORT_FLAG.test(p) && !NO_VALUE_FLAG.test(p)) {
     if (ONLY_REF.test(a) || /^(\d{1,5}|true|false)$/i.test(a)) return true;
     if (p === "-e" && /^[A-Z][A-Z0-9_]{0,79}$/.test(a)) return true;
@@ -186,7 +230,7 @@ function harmlessWord(word, prev) {
     return /[\\/]/.test(a) && PATH_WORD.test(a) && !secretText(a);
   }
   const eq = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(a);
-  if (eq) return !SECRET_NAME.test(eq[1]) && (eq[2] === "" || plainWord(eq[2]));
+  if (eq) return secretFlag(eq[1]) ? ONLY_REF.test(eq[2]) : eq[2] === "" || plainWord(eq[2]);
   return plainWord(a);
 }
 /** A command line as it may be shown: [word | "•••"]. list: the command's words, then the arguments. */
@@ -200,6 +244,24 @@ function safeHint(def) {
   if (!def || typeof def !== "object") return "";
   if (typeof def.url === "string" && def.url) { try { return new URL(def.url).host; } catch { return "bad url"; } }
   return argvShown(argvOf(def)).join(" ").slice(0, 80);
+}
+/** A definition as the page may see it (the Library's list): only the fields a server has, env and header values as dots, the command line word by word by the
+ *  rule above (safeHint's), and an address that holds a secret cut down to its host. Never a value. */
+function shownServer(def) {
+  if (!def || typeof def !== "object") return null;
+  const o = {}, dots = (m) => (m && typeof m === "object" && !Array.isArray(m) ? Object.fromEntries(Object.keys(m).map((n) => [n, "\u2022\u2022\u2022"])) : undefined);
+  if (typeof def.type === "string" && /^[a-z-]{1,20}$/.test(def.type)) o.type = def.type;
+  if (typeof def.command === "string") {
+    const cmd = words(def.command), args = Array.isArray(def.args) ? def.args.filter((a) => typeof a === "string") : null, shown = argvShown(args ? cmd.concat(args) : cmd);
+    o.command = shown.slice(0, cmd.length).join(" "); if (args) o.args = shown.slice(cmd.length);
+  }
+  if (typeof def.url === "string") {
+    o.url = def.url;
+    if (secretText(def.url) || redactServer({ url: def.url }).url !== def.url) { try { const u = new URL(def.url); o.url = u.protocol + "//" + u.host + "/\u2022\u2022\u2022"; } catch { o.url = "\u2022\u2022\u2022"; } }
+  }
+  if (typeof def.headersHelper === "string") o.headersHelper = argvShown(words(def.headersHelper)).join(" ");
+  for (const k of ["env", "headers"]) { const d = dots(def[k]); if (d) o[k] = d; }
+  return o;
 }
 /** An env value that is clearly not a secret: a switch, a small number, one plain word, a path, or an address with no login; and nothing in it reads as a token. */
 function plainValue(v) {
@@ -223,7 +285,7 @@ const PLACE_WHY = {
 };
 /** portable, by the stricter adopt rule above. -> { def, needsEnv } or { problem, code }. The values it replaces are dropped: never returned, never logged. */
 function adoptable(def) {
-  const d = JSON.parse(JSON.stringify(def || {}));
+  const d = flagRefs(JSON.parse(JSON.stringify(def || {}))).def;      // first: what a flag names becomes a reference; what is left is judged as before
   const place = secretPlace(d);
   if (place) return { code: place === "secret-in-helper" ? "secret-in-args" : place, problem: PLACE_WHY[place] };
   // default-deny for the command line: a word that is not clearly harmless may be a plain password, and nothing there can be turned into a reference
@@ -265,4 +327,4 @@ function projectServers(cwd) {
   return { root: root || start, servers: out };
 }
 
-module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, adoptable, secretPlace, projectServers, harmlessWord, argvShown, argvOf, argvUnclear, safeHint };
+module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, adoptable, secretPlace, projectServers, harmlessWord, argvShown, argvOf, argvUnclear, safeHint, flagRefs, shownServer };

@@ -59,7 +59,7 @@ Each item says where it was found and carries flags:
 - **typed only**: a skill with `disable-model-invocation: true`, which the model does not start by itself.
 - **match**: adopting needs no choice from you: every copy that can be adopted equals the store's, or the store has none and all copies agree. "Adopt all that match" means exactly these.
 
-Limits: 500 entries per folder; a skill of more than 200 files or 2 MB is not compared and counts as "differs"; an instructions, command or agent file is read up to 64 KB. A name with characters outside letters, digits and `. _ ~ @ -` is listed but not adoptable.
+Limits: 500 entries per folder; a skill of more than 200 files or 2 MB is not compared by the scan and counts as "differs" (its files are still counted, by name and size only); an instructions, command or agent file is read up to 64 KB. Adopt has its own, higher limit for a skill: up to 5,000 files and 200 MB. It reads the whole skill when you press Adopt, checks the store's copy file by file, and only then makes the link. A skill over that limit, or an instructions, command or agent file over 64 KB, has no Adopt: the map says it is too big. A name with characters outside letters, digits and `. _ ~ @ -` is listed but not adoptable.
 
 A Read only device gets counts only: no items, no paths, no text.
 

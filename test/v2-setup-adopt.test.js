@@ -453,14 +453,14 @@ test("refusals change nothing: consent off, an account that is not in the table,
     put(path.join(r.A, "agents", "big.md"), "x".repeat(64 * 1024 + 1));
     fs.mkdirSync(path.join(r.A, "skills", "bare")); put(path.join(r.A, "skills", "bare", "notes.txt"), "x");
     put(path.join(r.A, "skills", "repo", "SKILL.md"), "x"); fs.mkdirSync(path.join(r.A, "skills", "repo", ".git"));
-    put(path.join(r.A, "skills", "huge", "SKILL.md"), "x"); for (let i = 0; i < 201; i++) fs.writeFileSync(path.join(r.A, "skills", "huge", "f" + i), "");
+    put(path.join(r.A, "skills", "huge", "SKILL.md"), "x"); for (let i = 0; i < 5001; i++) fs.writeFileSync(path.join(r.A, "skills", "huge", "f" + i), "");      // one file over what adopt takes
     const state = shape(r.A) + shape(r.B) + shape(shared);
     const out = await r.s.adopt([{ item: "skill:x", account: "home" }, { item: "instructions:instructions", account: "home" }, { item: "agent:big.md", account: "work" }, { item: "skill:bare", account: "work" }, { item: "skill:repo", account: "work" }, { item: "skill:huge", account: "work" }, { item: "skill:absent", account: "work" }, { item: "command:git", account: "work" }, { item: "skill:SKILL.md", account: "nobody" }], "", { all: true });
     assert.deepEqual(out.result, []);
     const why = out.problems.map((p) => p.error);
     assert.match(why[0], /skills folder is a link to another folder: use that folder as the store, or unlink it/);
     if (fs.lstatSync(path.join(r.B, "CLAUDE.md")).isSymbolicLink()) assert.match(why[1], /a link to somewhere else already/);
-    assert.match(why[2], /too big to adopt \(over 64 KB\)/); assert.match(why[3], /no SKILL\.md/); assert.match(why[4], /git repository of its own/); assert.match(why[5], /too big to adopt \(over 200 files or 2 MB\)/); assert.match(why[6], /not in this account/); assert.match(why[7], /bad item/); assert.match(why[8], /no such account/);
+    assert.match(why[2], /too big to adopt \(over 64 KB\)/); assert.match(why[3], /no SKILL\.md/); assert.match(why[4], /git repository of its own/); assert.match(why[5], /too big to adopt \(over 5,000 files or 200 MB\)/); assert.match(why[6], /not in this account/); assert.match(why[7], /bad item/); assert.match(why[8], /no such account/);
     assert.equal(shape(r.A) + shape(r.B) + shape(shared), state);
     assert.equal(fs.existsSync(path.join(r.dataDir, "setup", "adopt.json")), false, "no op was written for refusals");
   } finally { r.rm(); }

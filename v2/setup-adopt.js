@@ -36,6 +36,10 @@ const KINDS = {
   agent: { label: "agent", top: "agents", dir: false, names: { claude: "agents" } },
 };
 const MANAGED = ["instructions.md", "skills", "commands", "agents"], MANAGED_SPEC = [...MANAGED, ":(glob)instructions-*.md"];
+// Two size limits. CAP (200 files, 2 MB) is the cheap one, for everything that runs when the page is only looked at. ADOPT_CAP is what an adopt takes: it hashes
+// the whole item at adopt time, file by file and piece by piece (never a whole file in memory), so a skill of some hundred files can move to the store.
+const ADOPT_CAP = { files: 5000, bytes: 200 * 1024 * 1024 }, TOO_BIG = "it is too big to adopt (over 5,000 files or 200 MB)";
+const GIT_LONG = 180000;      // adding and committing a big item takes longer than git's other jobs here
 const CAP = { files: 200, bytes: 2 << 20, text: 64 * 1024, list: 500, edit: 200 * 1024, body: 450 * 1024, ops: 500, entries: 500 };
 const UNMERGED = /^(DD|AU|UD|UA|DU|AA|UU)$/;
 const CHAINS = new Map();      // journal file (as pathKey spells it) -> the tail of its write queue: one change at a time, whoever asks
@@ -52,12 +56,32 @@ const linkKey = (dest, text) => PLAT.pathKey(path.resolve(path.dirname(dest), pr
 const whyOf = (e) => { const c = e && e.code; return c === "EEXIST" ? "something is already there" : c === "EACCES" || c === "EPERM" ? "Byx is not allowed to write there" : c === "ENOENT" ? "a folder it needs is missing" : "that did not work"; };
 const readFlag = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")).granted === true; } catch { return false; } };      // the consent contract: on only when the file says granted: true
 
+/** One file's SHA-256, read piece by piece. The file is opened without following a link (where the system can refuse one), and what was opened must be a plain
+ *  file: a file swapped for a link or a pipe after the folder was listed is never read. room: the bytes it may hold. Throws with code EBIG (over room), EODD or ELOOP. */
+const NOFOLLOW = fs.constants.O_NOFOLLOW || 0, PIECE = 1 << 18;
+function shaFile(p, room = Infinity) {
+  const fd = fs.openSync(p, fs.constants.O_RDONLY | NOFOLLOW);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw Object.assign(new Error("not a plain file"), { code: "EODD" });
+    if (st.size > room) throw Object.assign(new Error("too big"), { code: "EBIG" });
+    const h = crypto.createHash("sha256"), buf = Buffer.allocUnsafe(Math.max(1, Math.min(PIECE, st.size || 1))); let bytes = 0;
+    for (;;) { const n = fs.readSync(fd, buf, 0, buf.length, null); if (!n) break; bytes += n; if (bytes > room) throw Object.assign(new Error("too big"), { code: "EBIG" }); h.update(n === buf.length ? buf : buf.subarray(0, n)); }      // a file that grows while it is read still stops at room
+    return { hash: h.digest("hex").toUpperCase(), bytes };
+  } finally { try { fs.closeSync(fd); } catch { /* closed */ } }
+}
+const swapped = (e) => !!e && (e.code === "ELOOP" || e.code === "EMLINK" || e.code === "EODD");      // what an open without following says of a link, by system
+
 /** The content hash. A file: SHA-256 of its bytes, upper hex. A folder: SHA-256 over the sorted lines "relative/posix/path\0<file sha>\n"; a link inside counts as "path\0link:<text>".
  *  -> { hash, files, bytes, dir, big, odd, links }   big: over the cap (hash ""); odd: holds something that is neither a file, a folder nor a link; links: how many links a folder holds. */
 function contentHash(p, cap = CAP) {
   const st = fs.lstatSync(p);
   if (st.isSymbolicLink() || (!st.isFile() && !st.isDirectory())) return { hash: "", files: 0, bytes: 0, dir: false, big: false, odd: true };
-  if (st.isFile()) return st.size > cap.bytes ? { hash: "", files: 1, bytes: st.size, dir: false, big: true, odd: false } : { hash: sha(fs.readFileSync(p)), files: 1, bytes: st.size, dir: false, big: false, odd: false };
+  if (st.isFile()) {
+    if (st.size > cap.bytes) return { hash: "", files: 1, bytes: st.size, dir: false, big: true, odd: false };
+    try { const r = shaFile(p, cap.bytes); return { hash: r.hash, files: 1, bytes: r.bytes, dir: false, big: false, odd: false }; }
+    catch (e) { if (e.code === "EBIG") return { hash: "", files: 1, bytes: st.size, dir: false, big: true, odd: false }; if (swapped(e)) return { hash: "", files: 0, bytes: 0, dir: false, big: false, odd: true }; throw e; }
+  }
   const lines = []; let files = 0, bytes = 0, big = false, odd = false, links = 0;
   const walk = (d, rel, depth) => {
     if (big) return;
@@ -66,7 +90,11 @@ function contentHash(p, cap = CAP) {
       const full = path.join(d, e.name), r = rel ? rel + "/" + e.name : e.name;
       if (e.isSymbolicLink()) { files++; links++; lines.push(r + "\0link:" + fs.readlinkSync(full) + "\n"); }
       else if (e.isDirectory()) walk(full, r, depth + 1);
-      else if (e.isFile()) { const s = fs.statSync(full); files++; bytes += s.size; if (files > cap.files || bytes > cap.bytes) { big = true; return; } lines.push(r + "\0" + sha(fs.readFileSync(full)) + "\n"); }
+      else if (e.isFile()) {
+        if (++files > cap.files) { big = true; return; }
+        let f; try { f = shaFile(full, cap.bytes - bytes); } catch (err) { if (err.code === "EBIG") { big = true; return; } if (swapped(err)) { odd = true; continue; } throw err; }
+        bytes += f.bytes; lines.push(r + "\0" + f.hash + "\n");
+      }
       else odd = true;
       if (files > cap.files) { big = true; return; }
     }
@@ -137,10 +165,10 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   const noConfig = path.join(setupDir, "git-empty.cfg");
   const gitEnv = () => { if (!lst(noConfig)) { fs.mkdirSync(setupDir, { recursive: true }); fs.writeFileSync(noConfig, ""); } return gitEnvOf(); };
   const gitEnvOf = () => ({ ...scrubEnv(env), GIT_CONFIG_GLOBAL: noConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined });
-  const exec = (args, cwd, buffer) => new Promise((resolve) => execFile("git", args, { cwd, timeout: 15000, windowsHide: true, maxBuffer: 16 << 20, env: Object.fromEntries(Object.entries(gitEnv()).filter(([, v]) => v !== undefined)), encoding: buffer ? "buffer" : "utf8" },
+  const exec = (args, cwd, buffer, ms = 15000) => new Promise((resolve) => execFile("git", args, { cwd, timeout: ms, windowsHide: true, maxBuffer: 16 << 20, env: Object.fromEntries(Object.entries(gitEnv()).filter(([, v]) => v !== undefined)), encoding: buffer ? "buffer" : "utf8" },
     (err, stdout, stderr) => resolve({ ok: !err, out: stdout, text: String(stdout || "") + String(stderr || ""), err })));
   const hasGit = (s) => !!lst(path.join(s, ".git"));
-  const runGit = (s, args, buffer = false) => (hasGit(s) ? exec(["--git-dir=" + path.join(s, ".git"), "--work-tree=" + s, "-c", "user.name=byx-setup", "-c", "user.email=byx-setup@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...args], s, buffer) : Promise.resolve({ ok: false, out: "", text: "no repo", err: new Error("no repo") }));
+  const runGit = (s, args, buffer = false, ms = 15000) => (hasGit(s) ? exec(["--git-dir=" + path.join(s, ".git"), "--work-tree=" + s, "-c", "user.name=byx-setup", "-c", "user.email=byx-setup@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...args], s, buffer, ms) : Promise.resolve({ ok: false, out: "", text: "no repo", err: new Error("no repo") }));
   const headOf = async (s) => (git && hasGit(s) ? one((await runGit(s, ["rev-parse", "--short", "HEAD"])).out, 40) : "");
   const specOf = (rels) => { const u = [...new Set(rels)]; return u.length <= 40 ? u : [...new Set(u.map((r) => r.split("/")[0]))]; };      // many paths: their top names (a Windows command line is short)
   /** Stage exactly these store paths and commit them. -> { ok, sha, nothing }
@@ -154,13 +182,13 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     const ig = await runGit(s, ["check-ignore", "-z", "--", ...spec]);      // names the untracked paths an ignore rule covers (a tracked path is never named); exit 1: none
     if (ig.ok) { const out = new Set(String(ig.out).split("\0").filter(Boolean)); spec = spec.filter((p) => !out.has(p)); }
     if (!spec.length) return { ok: true, sha: await headOf(s), nothing: true };
-    let a = await runGit(s, ["add", "-A", "--", ...spec]);
+    let a = await runGit(s, ["add", "-A", "--", ...spec], false, GIT_LONG);
     if (!a.ok && spec.length > 1 && /did not match any|ignored by one of your/.test(a.text)) {      // one path with nothing to stage stops the whole add: stage them one by one and keep the ones that took
-      const took = []; for (const p of spec) { const one1 = await runGit(s, ["add", "-A", "--", p]); if (one1.ok) took.push(p); else if (!/did not match any|ignored by one of your/.test(one1.text)) { a = one1; took.length = 0; break; } }
+      const took = []; for (const p of spec) { const one1 = await runGit(s, ["add", "-A", "--", p], false, GIT_LONG); if (one1.ok) took.push(p); else if (!/did not match any|ignored by one of your/.test(one1.text)) { a = one1; took.length = 0; break; } }
       if (took.length) { spec = took; a = { ok: true, text: "" }; }
     }
     if (!a.ok) { if (/did not match any|ignored by one of your/.test(a.text)) return { ok: true, sha: await headOf(s), nothing: true }; log("setup adopt: git add failed: " + a.text.slice(0, 300)); return { ok: false }; }
-    const c = await runGit(s, ["commit", "-q", "--no-verify", "-m", message, "--", ...spec]);
+    const c = await runGit(s, ["commit", "-q", "--no-verify", "-m", message, "--", ...spec], false, GIT_LONG);
     if (!c.ok) { if (/nothing to commit|no changes added|nothing added/.test(c.text)) return { ok: true, sha: await headOf(s), nothing: true }; log("setup adopt: git commit failed: " + c.text.slice(0, 300)); await runGit(s, ["reset", "-q", "--", ...spec]); return { ok: false }; }
     return { ok: true, sha: await headOf(s), nothing: false };
   }
@@ -238,7 +266,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     if (!isDir) { fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); return; }
     let n = 0;
     const walk = (a, b, depth) => {
-      if (depth > 12 || ++n > 4 * CAP.files) throw Object.assign(new Error("too deep or too many"), { code: "EBIG" });
+      if (depth > 12 || ++n > 2 * ADOPT_CAP.files) throw Object.assign(new Error("too deep or too many"), { code: "EBIG" });
       fs.mkdirSync(b, { mode: (fs.lstatSync(a).mode & 0o777) | 0o700 });      // refuses when something is there
       for (const e of fs.readdirSync(a, { withFileTypes: true })) {
         const x = path.join(a, e.name), y = path.join(b, e.name);
@@ -253,11 +281,12 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   function move(from, to, isDir, h0) {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     try { if (faults.exdev) throw Object.assign(new Error("EXDEV"), { code: "EXDEV" }); fs.renameSync(from, to); return; } catch (e) { if (e.code !== "EXDEV") throw e; }
-    try { copyTree(from, to, isDir); if (h0 && contentHash(to).hash !== h0) throw Object.assign(new Error("the copy differs"), { code: "EDIFF" }); }
+    try { copyTree(from, to, isDir); if (h0 && contentHash(to, ADOPT_CAP).hash !== h0) throw Object.assign(new Error("the copy differs"), { code: "EDIFF" }); }
     catch (e) { try { fs.rmSync(to, { recursive: true, force: true }); } catch { /* reported by the caller */ } throw e; }
     fs.rmSync(from, { recursive: true, force: true });
   }
-  const hashOf = (p) => { try { const h = contentHash(p); return h.big || h.odd ? "?" : h.hash; } catch { return null; } };      // null: not there; "?": there, but nothing compares equal to it
+  // The whole item, up to what adopt takes (ADOPT_CAP): asked only while something is being changed, never to draw the page.
+  const hashOf = (p) => { try { const h = contentHash(p, ADOPT_CAP); return h.big || h.odd ? "?" : h.hash; } catch { return null; } };      // null: not there; "?": there, but nothing compares equal to it
   const tidy = (st) => { for (const d of [path.dirname(st.backup), path.dirname(path.dirname(st.backup))]) { try { fs.rmdirSync(d); } catch { /* not empty, or gone */ } } };
   /** Put a step's backup back at the account's path. The link (or a half-removed original) at that path goes first. Throws when the file system refuses. */
   //   What is at that path now decides: the link Byx made goes; a whole original keeps its place and the spare copy goes; a half-removed original (mine: this very
@@ -422,9 +451,10 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     if (st.isSymbolicLink()) return intoStore(s, dest) ? { outcome: "already" } : { error: "it is a link to somewhere else already, so it is left as it is" };
     if (!it.def.dir && st.isFile() && st.nlink > 1 && variantRels(s, it).some((r) => sameFile(dest, inStore(s, r)))) return { outcome: "already" };
     if (it.def.dir ? !st.isDirectory() : !st.isFile()) return { error: "it is not a " + (it.def.dir ? "folder" : "file") + ", so Byx leaves it alone" };
-    let h; try { h = contentHash(dest); } catch (err) { return { error: sentence("the " + label + " could not be read", err) }; }
+    if (!it.def.dir && st.size > CAP.text) return { error: "it is too big to adopt (over 64 KB)" };      // said before a byte of it is read
+    let h; try { h = contentHash(dest, ADOPT_CAP); } catch (err) { return { error: sentence("the " + label + " could not be read", err) }; }
     if (h.odd) return { error: "it holds something that is not a file or a folder" };
-    if (h.big || (!it.def.dir && h.bytes > CAP.text)) return { error: it.def.dir ? "it is too big to adopt (over 200 files or 2 MB)" : "it is too big to adopt (over 64 KB)" };
+    if (h.big || (!it.def.dir && h.bytes > CAP.text)) return { error: it.def.dir ? TOO_BIG : "it is too big to adopt (over 64 KB)" };
     if (h.links && platform === "win32") return { error: "it holds a link, and on Windows the store's history would follow it, so Byx leaves it alone" };      // git for Windows walks into a junction: what is behind it must never end up in the store
     if (it.def.dir) { const inner = innerTrouble(dest); if (inner) return { error: inner }; const sk = lst(path.join(dest, "SKILL.md")); if (!sk || !sk.isFile()) return { error: "it has no SKILL.md, so it is not a skill" }; }
     const at = (rel) => (planned.has(rel) ? planned.get(rel) : hashOf(inStore(s, rel)));
@@ -700,4 +730,4 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   return { view, read, adopt, pick, save, undo, useStore, recover, storeDir: store, routes };
 }
 
-module.exports = { createSetupAdopt, chosenStore, contentHash, parseItem, SAFE };
+module.exports = { createSetupAdopt, chosenStore, contentHash, parseItem, SAFE, ADOPT_CAP };

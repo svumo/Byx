@@ -11,7 +11,7 @@ const TARGETS = {
   byx: { skills: ".byx/skills", commands: ".byx/prompts", agents: ".byx/agents", mcp: ".byx/mcp.json" },
   claude: { skills: ".claude/skills", commands: ".claude/commands", agents: ".claude/agents", mcp: ".mcp.json" },
 };
-const { redactServer, portable: portableServer } = require("./mcp");      // what is hidden when a server is shown, and what becomes a ${VAR} reference when one is copied (mcp.js)
+const { redactServer, portable: portableServer, safeHint, shownServer, argvUnclear } = require("./mcp");      // what is shown of a server (one rule, the map's), and what becomes a ${VAR} reference when one is copied (mcp.js)
 
 // The front matter of a skill, prompt or agent file (src/lib/frontmatter.ts). This caller's reading: an indented line is added to the key above it, and a quote at either end comes off.
 const frontmatter = (text) => parseFrontmatter(text, { continuation: "append", quotes: "ends-raw" });
@@ -58,7 +58,7 @@ function createLibrary(root) {
       if (!SAFE.test(f) || !f.endsWith(".json")) continue;
       const j = readJson(path.join(base, f)); const set = (j && j.mcpServers) || {};
       const group = f.replace(/\.json$/, "");
-      for (const [name, def] of Object.entries(set)) out.push({ type: "mcp", id: group + "::" + name, name, description: (def && (def.url || [def.command].concat(def.args || []).join(" "))) ? clip(String(redactServer(def).url || [def.command].concat(redactServer(def).args || []).join(" ")), 160) : "", sources: [group], server: redactServer(def) });
+      for (const [name, def] of Object.entries(set)) out.push({ type: "mcp", id: group + "::" + name, name, description: safeHint(def), sources: [group], server: shownServer(def) });      // the command line default-deny: a word that is not clearly harmless is dots
     }
     return out.sort((a, b) => a.name.localeCompare(b.name) || a.sources[0].localeCompare(b.sources[0]));
   }
@@ -144,6 +144,7 @@ function createLibrary(root) {
       const j = readJson(path.join(R, "mcp", sp[0] + ".json")); const def = j && j.mcpServers && j.mcpServers[sp[1]];
       if (!def) return { ok: false, error: "not found" };
       const pj = portableServer(def); if (pj.problem) return { ok: false, error: "Not added: " + pj.problem };
+      if (!pj.def.url && argvUnclear(pj.def)) return { ok: false, error: "Not added: its command line has a value Byx cannot tell from a password. Add this one by hand." };
       const name = sp[1].replace(/[^A-Za-z0-9_-]/g, "_");
       const dest = path.join(P, T.mcp); if (!inside(P, dest)) return { ok: false, error: "bad destination" };
       let cfg = {}; if (fs.existsSync(dest)) { cfg = readJson(dest); if (!cfg || typeof cfg !== "object") return { ok: false, error: rel(dest) + " is not valid JSON; fix it first" }; }

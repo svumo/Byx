@@ -36,6 +36,8 @@ const SAFE = /^(?!\.{1,2}$)[\w.~@-]{1,120}$/;      // one path segment an item m
 const KINDS = ["skill", "mcp", "instructions", "command", "agent", "memory", "folder"];
 const TOOLS = ["claude", "codex"];      // the tools whose folders are scanned
 const NAMED = { instructions: { claude: "CLAUDE.md", codex: "AGENTS.md" }, skills: { claude: "skills", codex: "skills" }, commands: { claude: "commands" }, agents: { claude: "agents" } };
+// What adopt takes (v2/setup-adopt.js ADOPT_CAP, said again here so the map never offers an Adopt that would be refused): a skill up to 5,000 files and 200 MB, 12 folders deep.
+const ADOPT_CAP = { files: 5000, bytes: 200 * 1024 * 1024 }, ADOPT_DEPTH = 12;
 const CAP = { entries: 500, skillFiles: 200, skillBytes: 2 << 20, text: 64 << 10, head: 8192, json: 8 << 20, toml: 1 << 20, depth: 8, commandDepth: 3, note: 1 << 20, projects: 300 };
 // What looks like a secret, by the variable's name or by the value (the rule of server/library.js portableServer, kept the same so the map and an adopt agree).
 const SECRETISH = /(key|token|secret|passw|auth|bearer|cookie|credential)/i;
@@ -61,26 +63,31 @@ function readConsent(dataDir) {
 }
 
 /** The content hash of a folder (a skill): sha256 over the sorted lines "relative/posix/path\0<file sha>\n"; a link inside counts as "path\0link:<text>".
- *  Over 200 files or 2 MB it is not hashed: { hash: "", big: true }. */
+ *  Over 200 files or 2 MB it is not hashed: { hash: "", big: true }. Its files are still counted (names and sizes only, nothing more is read), so the map can say
+ *  how big it is and whether adopt would take it: past adopt's own limit the count stops, with over: true. */
 function treeHash(dir) {
-  const lines = []; let files = 0, bytes = 0, big = false;
+  const lines = []; let files = 0, bytes = 0, links = 0, big = false, over = false;
   const walk = (d, rel, depth) => {
-    if (depth > CAP.depth) { big = true; return; }
+    if (depth > ADOPT_DEPTH) { big = over = true; return; }
+    if (depth > CAP.depth) big = true;
     let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { big = true; return; }
     for (const e of es) {
-      if (big) return;
+      if (over) return;
       const p = path.join(d, e.name), r = rel ? rel + "/" + e.name : e.name;
-      if (e.isSymbolicLink()) { let t = ""; try { t = String(fs.readlinkSync(p)); } catch { /* unreadable link: its name still counts */ } lines.push(r + "\0link:" + t); continue; }
-      if (e.isDirectory()) { walk(p, r, depth + 1); continue; }
-      if (!e.isFile()) continue;
-      const st = statOf(p); if (!st) { big = true; return; }
-      files++; bytes += st.size;
-      if (files > CAP.skillFiles || bytes > CAP.skillBytes) { big = true; return; }
-      try { lines.push(r + "\0" + sha(fs.readFileSync(p))); } catch { big = true; return; }
+      if (e.isSymbolicLink()) { links++; if (!big) { let t = ""; try { t = String(fs.readlinkSync(p)); } catch { /* unreadable link: its name still counts */ } lines.push(r + "\0link:" + t); } }
+      else if (e.isDirectory()) { walk(p, r, depth + 1); continue; }
+      else if (!e.isFile()) continue;
+      else {
+        const st = statOf(p); if (!st) { big = true; continue; }
+        files++; bytes += st.size;
+        if (files > CAP.skillFiles || bytes > CAP.skillBytes) big = true;
+        if (!big) { try { lines.push(r + "\0" + sha(fs.readFileSync(p))); } catch { big = true; } }
+      }
+      if (files + links > ADOPT_CAP.files || bytes > ADOPT_CAP.bytes) { big = over = true; return; }
     }
   };
   walk(dir, "", 0);
-  if (big) return { hash: "", big: true, files, bytes };
+  if (big) return { hash: "", big: true, files, bytes, ...(over ? { over: true } : {}) };
   lines.sort();
   return { hash: sha(lines.map((l) => l + "\n").join("")), big: false, files, bytes };
 }
@@ -193,14 +200,14 @@ function codexServers(text) {
 
 /** Whether one word of a command line may be shown. Hidden: what follows a header flag or a secret-named flag, a "Name: value" header, a login inside a url,
  *  NAME=value under a secret-looking name, and any word or piece of a word (between / = : ? & and the like) that looks like a secret value. */
-const HEADER_FLAG = /^(-H|--headers?)$/;
+const HEADER_FLAG = /^(-H|--headers?)$/, ONLY_REF = /^\s*(Bearer\s+)?\$\{[^}]+\}\s*$/i;
 function wordHidden(word, prev) {
   const a = String(word), p = String(prev || "");
   if (HEADER_FLAG.test(p) || /^[\w-]+:\s+\S/.test(a)) return true;
-  if (/^-{1,2}[\w-]+$/.test(p) && SECRETISH.test(p)) return true;
+  if (/^-{1,2}[\w-]+$/.test(p) && SECRETISH.test(p)) return !ONLY_REF.test(a);      // a ${NAME} reference is no value
   if (/\/\/[^/@\s]+@/.test(a) || /\b(Bearer|Basic)\s+\S/i.test(a)) return true;
-  const eq = /^(-{0,2}[\w.-]+)[=:]/.exec(a);
-  if (eq && SECRETISH.test(eq[1])) return true;
+  const eq = /^(-{0,2}[\w.-]+)[=:](.*)$/.exec(a);
+  if (eq && SECRETISH.test(eq[1])) return !ONLY_REF.test(eq[2]);
   if (/[?&;][^=&;]*(key|token|secret|auth|passw)[^=&;]*=/i.test(a)) return true;
   if (!/[\\/]/.test(a) && looksSecretValue(a)) return true;
   return a.split(/[\s/\\=:,;?&#"'@]+/).some((piece) => SECRET_VALUE.test(piece) || looksSecretValue(piece));
@@ -215,21 +222,28 @@ function mcpFacts(def, hmacKey) {
     if (/\$\{[^}]+\}/.test(val)) continue;      // already a reference
     if (SECRETISH.test(name) || looksSecretValue(val)) { d[k][name] = (/^Bearer\s/i.test(val) ? "Bearer " : "") + "${" + name.toUpperCase().replace(/[^A-Z0-9_]/g, "_") + "}"; secrets++; }
   }
-  const red = redactServer(d);
-  // The hint is built word by word: the command (a command line typed as one string is split) and the arguments, each shown only when nothing in it can be a value.
-  const cmd = typeof d.command === "string" ? d.command.trim().split(/\s+/).filter(Boolean) : [], args = Array.isArray(d.args) ? d.args.map(String) : [];
-  const words = cmd.length > 1 ? cmd.concat(args) : args, lead = cmd.length > 1 ? [] : cmd;
-  let hidden = Array.isArray(d.args) && JSON.stringify(red.args) !== JSON.stringify(d.args);
+  // The value after a long flag whose name says secret (--pw x, --api-key=x) becomes a reference named after the flag, as adopt does it (server/mcp.js flagRefs):
+  // the server is judged, counted and hashed as adopt would write it, and its command line is shown as the account has it, that value as dots.
+  const fr = MCPS.flagRefs(d), d2 = fr.def; secrets += fr.n;
+  // One command line, word by word: the command (a command line typed as one string is split) and the arguments, each shown only when nothing in it can be a value.
   // Default-deny (server/mcp.js harmlessWord): a word is shown only when it is clearly harmless (a flag, a package name, a path, a plain word). A plain password
   // looks like nothing, so "does it look like a secret" is not asked alone: everything else is dots, and the server is not adoptable (the adopt rule says the same).
-  const all = lead.concat(words), safe = MCPS.argvShown(all).slice(lead.length);
-  const shown = words.map((w, i) => { if (safe[i] !== w || wordHidden(w, words[i - 1]) || (i >= words.length - args.length && red.args && red.args[i - (words.length - args.length)] !== w)) { hidden = true; return "•••"; } return w; });
-  const leadShown = lead.map((w) => { if (MCPS.argvShown([w])[0] !== w) { hidden = true; return "•••"; } return w; });
-  const why = !d.url && hidden ? "secret-in-args" : typeof d.url === "string" && red.url !== d.url ? "secret-in-url" : "";
+  const lineOf = (x) => {
+    const red = redactServer(x);
+    const cmd = typeof x.command === "string" ? x.command.trim().split(/\s+/).filter(Boolean) : [], args = Array.isArray(x.args) ? x.args.map(String) : [];
+    const words = cmd.length > 1 ? cmd.concat(args) : args, lead = cmd.length > 1 ? [] : cmd;
+    let hidden = Array.isArray(x.args) && JSON.stringify(red.args) !== JSON.stringify(x.args);
+    const all = lead.concat(words), safe = MCPS.argvShown(all).slice(lead.length);
+    const shown = words.map((w, i) => { if (safe[i] !== w || wordHidden(w, words[i - 1]) || (i >= words.length - args.length && red.args && red.args[i - (words.length - args.length)] !== w)) { hidden = true; return "•••"; } return w; });
+    const leadShown = lead.map((w) => { if (MCPS.argvShown([w])[0] !== w) { hidden = true; return "•••"; } return w; });
+    return { hidden, text: leadShown.concat(shown).join(" "), url: red.url };
+  };
+  const mine = lineOf(d), written = fr.n ? lineOf(d2) : mine;
+  const why = !d.url && written.hidden ? "secret-in-args" : typeof d.url === "string" && mine.url !== d.url ? "secret-in-url" : "";
   let hint = "";
-  if (d.url) { try { hint = new URL(d.url).host; } catch { hint = "bad url"; } } else hint = clean(leadShown.concat(shown).join(" "), 80);
+  if (d.url) { try { hint = new URL(d.url).host; } catch { hint = "bad url"; } } else hint = clean(mine.text, 80);
   const canon = (o) => (Array.isArray(o) ? o.map(canon) : isObj(o) ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, canon(o[k])])) : o);
-  const hash = why ? "" : crypto.createHmac("sha256", hmacKey).update(JSON.stringify(canon(d))).digest("hex").toUpperCase();
+  const hash = why ? "" : crypto.createHmac("sha256", hmacKey).update(JSON.stringify(canon(d2))).digest("hex").toUpperCase();
   return { transport: d.type === "stdio" ? "stdio" : d.type, hint: clean(hint, 80), env: Object.keys(d.env || {}).map((n) => clean(n, 80)), headers: Object.keys(d.headers || {}).map((n) => clean(n, 80)), secrets, hash, why };
 }
 
@@ -306,7 +320,7 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
     const safeName = (name) => name.split("/").every((s) => SAFE.test(s));
     const who = (a) => (a.inTable ? { account: a.id } : { account: "", found: a.found });
     const push = (it, f, src) => { if (f) { if (f.title && it.title === it.name) it.title = f.title; if (f.description && !it.description) it.description = f.description; } it.sources.push(src); return src; };
-    const sized = (f) => ({ hash: f.hash, ...(f.at ? { at: f.at } : {}), files: f.files, bytes: f.bytes, ...(f.big ? { big: true } : {}), ...(f.typedOnly ? { typedOnly: true } : {}) });
+    const sized = (f) => ({ hash: f.hash, ...(f.at ? { at: f.at } : {}), files: f.files, bytes: f.bytes, ...(f.big ? { big: true } : {}), ...(f.over ? { over: true } : {}), ...(f.typedOnly ? { typedOnly: true } : {}) });
 
     // ---- the store's own copies
     const storeHas = { skill: new Map(), command: new Map(), agent: new Map(), instructions: new Map() };
@@ -371,8 +385,9 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
         await breathe();
         const s = stateOf(e.p), f = s && s.state !== "broken" ? facts(kind, e.p) : null;
         if (!s || (!f && s.state !== "broken")) continue;
-        const ok = safeName(e.name), can = s.state === "own" && a.inTable && ok;
-        push(item(kind, e.name), f, { where: "account", ...who(a), state: s.state, ...(s.state === "linked-other" ? viaOf(s.real) : {}), ...(f ? sized(f) : { hash: "" }), adoptable: can, why: can ? "" : s.state !== "own" ? "linked" : !a.inTable ? "not-account" : "name" });
+        // Too big for adopt (it would be refused, so the map says why and offers no Adopt): a skill past adopt's own limit, a file past 64 KB.
+        const ok = safeName(e.name), tooBig = !!f && (kind === "skill" ? !!f.over : !!f.big), can = s.state === "own" && a.inTable && ok && !tooBig;
+        push(item(kind, e.name), f, { where: "account", ...who(a), state: s.state, ...(s.state === "linked-other" ? viaOf(s.real) : {}), ...(f ? sized(f) : { hash: "" }), adoptable: can, why: can ? "" : s.state !== "own" ? "linked" : !a.inTable ? "not-account" : !ok ? "name" : kind === "skill" ? "too-big" : "too-big-file" });
       }
       if (kind === "skill") for (const e of entriesOf(top)) if (e.isSymbolicLink() && !statOf(path.join(top, e.name))) push(item(kind, e.name), null, { where: "account", ...who(a), state: "broken", hash: "", adoptable: false, why: "linked" });      // a skill link that leads nowhere
     };
@@ -398,9 +413,9 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
     const instructions = (a) => {
       const p = path.join(a.folder, NAMED.instructions[a.kind]), s = stateOf(p); if (!s) return;
       const f = s.state !== "broken" ? facts("instructions", p) : null; if (!f && s.state !== "broken") return;
-      const can = s.state === "own" && a.inTable && !!f;
+      const tooBig = !!f && !!f.big, can = s.state === "own" && a.inTable && !!f && !tooBig;      // over 64 KB: adopt would refuse it
       counted.instructions++;
-      push(item("instructions", "instructions"), null, { where: "account", ...who(a), state: s.state, file: NAMED.instructions[a.kind], ...(s.state === "linked-other" ? viaOf(s.real) : {}), ...(f ? sized(f) : { hash: "" }), adoptable: can, why: can ? "" : s.state !== "own" ? "linked" : "not-account" });
+      push(item("instructions", "instructions"), null, { where: "account", ...who(a), state: s.state, file: NAMED.instructions[a.kind], ...(s.state === "linked-other" ? viaOf(s.real) : {}), ...(f ? sized(f) : { hash: "" }), adoptable: can, why: can ? "" : s.state !== "own" ? "linked" : !a.inTable ? "not-account" : tooBig ? "too-big-file" : "not-account" });
     };
 
     // ---- MCP servers
@@ -611,4 +626,4 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
   return { consent, setConsent, scan, last, routes };
 }
 
-module.exports = { createSetupScan, readConsent, treeHash, codexServers, mcpFacts, SAFE };
+module.exports = { createSetupScan, readConsent, treeHash, codexServers, mcpFacts, SAFE, ADOPT_CAP };

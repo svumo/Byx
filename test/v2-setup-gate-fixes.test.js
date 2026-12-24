@@ -126,7 +126,7 @@ test("a command line: the usual ways to start a server stay readable and adoptab
 test("a command line: a word that could be a password is dots, and the server is not adopted", () => {
   const W1 = ["Winter", "2026", "!"].join(""), W2 = ["hun", "ter"].join("");
   const bad = [[["mysql-mcp", "-u", "root", "-p" + W1], "mysql-mcp -u ••• •••"], [["mysql-mcp", "-u", "root"], "mysql-mcp -u •••"], [["x-mcp", "-k", W2], "x-mcp -k •••"], [["x-mcp", "--login", "admin:" + W1], "x-mcp --login •••"],
-    [["x-mcp", "--password", W2], "x-mcp --password •••"], [["x-mcp", "-p" + W2], "x-mcp •••"], [["x-mcp", "PASSWORD=" + W2], "x-mcp •••"], [["x-mcp", "two words"], "x-mcp •••"], [["x-mcp", "name@" + W2], "x-mcp •••"], [["x-mcp", "-p", "123456"], "x-mcp -p •••"]];
+    [["x-mcp", "--conn", W2], "x-mcp --conn •••"], [["x-mcp", "--pwd", W2], "x-mcp --pwd •••"], [["x-mcp", "-p" + W2], "x-mcp •••"], [["x-mcp", "PASSWORD=" + W2], "x-mcp •••"], [["x-mcp", "two words"], "x-mcp •••"], [["x-mcp", "name@" + W2], "x-mcp •••"], [["x-mcp", "-p", "123456"], "x-mcp -p •••"]];
   for (const [c, hint] of bad) {
     const def = { command: c[0], args: c.slice(1) }, f = mcpFacts(def, Buffer.alloc(32, 1)), a = MCPS.adoptable(def);
     assert.equal(f.hint, hint); assert.equal(f.why, "secret-in-args"); assert.equal(f.hash, "");

@@ -112,6 +112,8 @@ export function stateWords(source, kind = "") {
 }
 const WHY = {
   name: "Its name has characters that cannot go into the store.",
+  "too-big": "It is too big to adopt: over 5,000 files or 200 MB.",
+  "too-big-file": "It is too big to adopt: over 64 KB.",
   "parent-link": "This account's whole folder is a link to another folder. Use that folder as the store, or unlink it.",
   "not-account": "This folder is not an account yet. Add it under Settings, Accounts first.",
   "secret-in-args": "Its command line has a value that could be a password or a key. Add this one by hand, with that value as a ${NAME} reference.",
