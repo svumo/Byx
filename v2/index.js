@@ -103,6 +103,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
 
   // ---- Claude memory (v2/claude-memory.js): browse and edit the memory store. BYX_MEMORY overrides the folder (default ~/byx-memory, outside the app's own folder).
   const claudeMemory = createClaudeMemory({ dir: memoryDir || memoryDirOf(home), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
+  const setupMemory = require("./setup-memory").createSetupMemory({ home, dataDir, accounts: () => (accountStore ? accountStore.list() : []), memoryDir: memoryDir || memoryDirOf(home), log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an adopt */ } } });      // the setup map's memory adopt
   // ---- MCP servers (mcp.js): read-only list from one JSON file. BYX_MCP overrides it (default ~/.byx/mcp.json). Claude Code's own ~/.claude.json is never read.
   const mcpPath = () => mcpFile || process.env.BYX_MCP || (isDesktop(process.env) ? PLAT_DIRS().own.mcp : path.join(home, ".byx", "mcp.json"));
 
@@ -251,6 +252,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     return sendJson(res, r.ok ? 200 : r.code === "bad_id" ? 400 : r.code === "failed" ? 500 : 404, r);
   });
   api.get("/api/v2/changelog", (req, res) => sendJson(res, 200, { ok: true, ...changelog.get() }));
+  setupMemory.routes(api, { readJson, sendJson, loginOf, deviceScope });
   api.get("/api/v2/settings", (req, res) => sendJson(res, 200, { ok: true, settings: settings.get(loginOf(req)) }));
   api.post("/api/v2/settings", async (req, res) => {
     const patch = await readJson(req, 65536), r = settings.set(loginOf(req), patch);
