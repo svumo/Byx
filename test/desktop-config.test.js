@@ -1,5 +1,6 @@
 // Byx Desktop's shell config (desktop/): the hardening the spec asks of the Tauri window (section 4, M2) stays in place. No Rust toolchain
-// needed: these read the JSON only. The shell's own rules (restart budget, ready line, navigation lock) are Rust unit tests (cargo test in desktop/src-tauri).
+// needed: these read the JSON only. The shell's own rules (restart budget, ready line, navigation lock) and the engine supervisor (what the engine is
+// started with, Quit against the other stops: src/engine/tests.rs, with a fake engine process) are Rust unit tests (cargo test in desktop/src-tauri).
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path");
@@ -75,7 +76,9 @@ test("the command allow-list is one list everywhere: policy.rs, build.rs, main.r
   assert.deepEqual(cap.permissions.map((p) => p.replace(/^allow-/, "").replace(/-/g, "_")).sort(), policy);
   const commandsIn = (f) => (rust(f).match(/#\[tauri::command\]/g) || []).length;
   assert.equal(commandsIn("main.rs") + commandsIn("linked.rs"), policy.length, "no command outside the list");
-  for (const f of fs.readdirSync(path.join(tauri, "src"))) if (f !== "main.rs" && f !== "linked.rs") assert.equal(commandsIn(f), 0, f + " has no window command");
+  const sources = fs.readdirSync(path.join(tauri, "src"), { recursive: true }).map((f) => String(f).replace(/\\/g, "/")).filter((f) => f.endsWith(".rs"));
+  assert.ok(sources.includes("engine/tests.rs") && sources.includes("policy.rs"), "every Rust source is read, the engine's folder too");
+  for (const f of sources) if (f !== "main.rs" && f !== "linked.rs") assert.equal(commandsIn(f), 0, f + " has no window command");
 });
 
 test("Tauri hardening: isolation pattern, no global API, no asset protocol, no devtools or remote features", () => {
@@ -167,13 +170,9 @@ test("the CSP lets the console reach its engine on loopback only, and pictures a
   assert.ok(!conf.app.security.csp.includes("blob:"), "no blob: anywhere");
 });
 
-test("the shell starts the real desktop profile: PORT=0 and the ready line, no Server login placeholder, no private HOME, no fixed port", () => {
-  const eng = rust("engine.rs");
-  assert.match(eng, /\.env\("BYX_PROFILE", "desktop"\)/);
-  assert.match(eng, /\.env\("PORT", "0"\)/);
-  assert.match(eng, /\.env\("BYX_LAUNCH_SECRET", secret\)/);
-  assert.match(eng, /\.env\("BYX_DATA", /);
-  for (const gone of ["BYX_ALLOWED", "temp-home", '.env("HOME"', '.env("USERPROFILE"', "47123", "fallback"]) assert.ok(!eng.includes(gone), "engine.rs still has " + gone);
+// What the engine is started with (the desktop profile, PORT=0, the launch secret, its own data folder, the person's own HOME) is a Rust unit test:
+// src/engine/tests.rs the_engine_gets_a_clean_environment_and_the_startup_contract.
+test("the B3 stand-in hook is gone: the engine's own ts-hook.js is the one hook", () => {
   assert.ok(!fs.existsSync(path.join(desktop, "scripts", "tshook.js")), "the B3 stand-in hook is gone (ts-hook.js is the engine's own)");
 });
 
@@ -199,8 +198,8 @@ test("packaging pre-strips the engine and starts it with the hook and the size f
   for (const f of ["server/prestrip.js", "server/ts-hook.js", "server/server.js", "ts-hook.js", "server.js", "src/profile.ts", "public/v2/index.html"]) assert.ok(A.keep(f), f + " is bundled");
   for (const f of ["test/x.test.js", "web/src/main.js", "desktop/scripts/assemble.js", "docs/SETTINGS.md"]) assert.ok(!A.keep(f), f + " is not");
   assert.deepEqual(A.engineConfig(P), { nodeArgs: [...P.SIZE_FLAGS], hook: "ts-hook.js" });
-  const m = /pub const SIZE_FLAGS: \[&str; 2\] = \[([^\]]*)\]/.exec(rust("policy.rs"));
-  assert.ok(m, "policy.rs SIZE_FLAGS");
+  const m = /pub const SIZE_FLAGS: \[&str; 2\] = \[([^\]]*)\]/.exec(rust("engine/rules.rs"));
+  assert.ok(m, "engine/rules.rs SIZE_FLAGS");
   assert.deepEqual(JSON.parse("[" + m[1] + "]"), [...P.SIZE_FLAGS], "the shell's fallback flags are prestrip.js's");
 });
 
@@ -250,14 +249,10 @@ test("the committed update pubkey is the owner's real key (03C39B35976FDC11), no
 });
 
 test("only the shell's Quit sends the quit line; any other app exit is a bare EOF, so tmux chats outlive it", () => {
-  const main = rust("main.rs"), eng = rust("engine.rs"), pol = rust("policy.rs");
-  assert.match(pol, /pub const QUIT_LINE: &\[u8\] = b"quit\\n";/);
+  // that only Engine::quit writes it, and stop and stop_for_update write nothing, is a Rust unit test (src/engine/tests.rs)
+  const main = rust("main.rs");
+  assert.match(rust("engine/rules.rs"), /pub const QUIT_LINE: &\[u8\] = b"quit\\n";/);
   assert.match(fs.readFileSync(path.join(__dirname, "..", "src", "desktop", "startup.ts"), "utf8"), /export const QUIT_LINE = "quit";/, "the shell and the engine agree on the line");
-  // the line is written in one place, behind the quit flag
-  assert.strictEqual((eng.match(/QUIT_LINE/g) || []).length, 1);
-  assert.match(eng, /if quit_line \{ let _ = s\.write_all\(policy::QUIT_LINE\)/);
-  assert.match(eng, /pub fn quit\(&self, grace: Duration\) \{\s*self\.end\(grace, true\);/);
-  assert.match(eng, /pub fn stop\(&self, grace: Duration\) \{\s*self\.end\(grace, false\);/);
   // quit() (asked first) is the one caller of Engine::quit; RunEvent::Exit only stops
   assert.deepStrictEqual(main.match(/\.quit\(QUIT_GRACE\)/g), [".quit(QUIT_GRACE)"]);
   assert.match(main.slice(main.indexOf("fn quit(app: &AppHandle)")), /^fn quit\(app: &AppHandle\) \{[\s\S]*?confirm_quit[\s\S]*?e\.quit\(QUIT_GRACE\)/);
@@ -273,8 +268,7 @@ test("a chat's BROWSER and its marker reach the chat's CLI; only the relayed for
   assert.strictEqual(env.BROWSER, "C:\\PROGRA~1\\BYXDES~1\\byx.exe");
   assert.strictEqual(env[marker], "1");
   assert.strictEqual(env.BYX_LAUNCH_SECRET, undefined);
-  const eng = rust("engine.rs");
-  assert.match(eng, /cmd\.env\("BROWSER", b\)\.env\(policy::CHAT_MARKER, "1"\)/, "the marker is set together with BROWSER");
+  // that the marker is set together with BROWSER is a Rust unit test on Windows (src/engine/tests.rs the_engine_hands_its_chats_this_program_as_browser)
   const main = rust("main.rs");
   assert.match(main, /var_os\(policy::CHAT_MARKER\)/, "a one-argument start is a browser open only with the marker");
   assert.match(main, /fn on_second_launch[\s\S]*?start_kind\(args\.get\(1\.\.\)\.unwrap_or\(&\[\]\), false\)/, "the running shell never trusts the marker of a hand-off");
@@ -293,11 +287,11 @@ test("macOS: the .app is ad-hoc signed for 13.5 and up (the bundled node's minim
   const A = require("../desktop/scripts/assemble");
   for (const f of ["x/prebuilds/darwin-x64/pty.node", "x/prebuilds/darwin-x64/spawn-helper"]) assert.ok(A.isMacNative(f), f);
   for (const f of ["x/lib/index.js", "x/spawn-helper.c"]) assert.ok(!A.isMacNative(f), f);
-  assert.match(rust("engine.rs"), /cmd\.env\("PATH", policy::mac_path\(/);
-  // nvm / custom npm prefix CLIs: the login shell's PATH, read once per app start (a OnceLock), with a time limit, ahead of the inherited PATH
-  assert.match(rust("engine.rs"), /static PATH: std::sync::OnceLock<Option<String>>/);
-  assert.match(rust("engine.rs"), /\.args\(\["-l", "-i", "-c", policy::LOGIN_PATH_SCRIPT\]\)[\s\S]*?recv_timeout\(LOGIN_SHELL_WAIT\)/);
-  assert.match(rust("engine.rs"), /match login_shell_path\(\) \{ Some\(p\) => format!\("\{p\}:\{\}"/);
+  // the PATH and LANG rules are Rust unit tests (src/engine/rules.rs mac_env); these two parts are compiled on macOS only, so they are read here
+  assert.match(rust("engine.rs"), /rules::mac_env\(&home, process::login_shell_path\(\), &path, /);
+  // nvm / custom npm prefix CLIs: the login shell's PATH, read once per app start (a OnceLock), with a time limit
+  assert.match(rust("engine/process.rs"), /static PATH: std::sync::OnceLock<Option<String>>/);
+  assert.match(rust("engine/process.rs"), /\.args\(\["-l", "-i", "-c", rules::LOGIN_PATH_SCRIPT\]\)[\s\S]*?recv_timeout\(LOGIN_SHELL_WAIT\)/);
   assert.match(rust("main.rs"), /RunEvent::Reopen \{ has_visible_windows: false, \.\. \} => open_window\(app\)/);
 });
 
@@ -353,19 +347,12 @@ function rustFnBody(src, name) {
   throw new Error("unbalanced fn " + name);
 }
 
-test("an in-app update keeps tmux chats: the update path stops the engine with stop_for_update, which only closes stdin and never sends the quit line", () => {
-  const u = rust("update.rs").replace(/^\s*\/\/.*$/gm, ""), e = rust("engine.rs");
+// That stop_for_update only closes stdin and never sends the quit line is a Rust unit test (src/engine/tests.rs stop_and_the_update_stop_close_stdin_and_write_nothing).
+test("an in-app update keeps tmux chats: the update path stops the engine with stop_for_update, never with Quit's stop", () => {
+  const u = rust("update.rs").replace(/^\s*\/\/.*$/gm, "");
   assert.match(u, /e\.stop_for_update\(QUIT_GRACE\)/, "the update path uses the update stop");
   assert.doesNotMatch(u, /\.stop\(/, "the update path never calls Engine::stop (Quit's stop, which may end every chat)");
   assert.doesNotMatch(u, /"quit"|b"quit|quit\\n/, "update.rs never writes the quit line itself");
-  // stop_for_update and everything it calls on self: no write to the engine, no quit line
-  const body = rustFnBody(e, "stop_for_update"), seen = new Set(["stop_for_update"]), todo = [body];
-  while (todo.length) {
-    const b = /** @type {string} */ (todo.pop()).replace(/^\s*\/\/.*$/gm, "");
-    assert.doesNotMatch(b, /quit\\n|"quit"|b"quit|write_all|writeln!|\.write\(/, "the update stop writes nothing to the engine's stdin");
-    for (const m of b.matchAll(/self\.(\w+)\(/g)) if (!seen.has(m[1]) && new RegExp("fn " + m[1] + "\\s*\\(").test(e)) { seen.add(m[1]); todo.push(rustFnBody(e, m[1])); }
-  }
-  assert.ok(seen.has("shut"), "stop_for_update goes through the common stop");
 });
 
 test("the interface scale follows the screen the window is on, is set from Rust on Windows only, and survives an engine restart", () => {
