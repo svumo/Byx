@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- The Quick window starts a chat on the Claude model you picked, also when you press Start before the account's model list has arrived. It could start on Sonnet instead.
+
 ## [2.8.0] - 2026-12-24
 
 This release reorganises code under the hood. Nothing looks or works differently.
