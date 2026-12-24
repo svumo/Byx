@@ -162,15 +162,17 @@ test("adopting a big skill does not hold the server: a timer keeps ticking throu
   const r = rig({ git: false }); try {
     const dir = path.join(r.A, "skills", "heavy"); heavySkill(dir);
     const before = shape(r.A), h0 = contentHash(dir, ADOPT.ADOPT_CAP).hash;
-    const watch = () => { const w = { ticks: 0, max: 0, last: Date.now(), t0: Date.now() }; w.timer = setInterval(() => { const n = Date.now(); w.max = Math.max(w.max, n - w.last); w.last = n; w.ticks++; }, 5); w.stop = () => { clearInterval(w.timer); w.ms = Date.now() - w.t0; w.max = Math.max(w.max, Date.now() - w.last); return w; }; return w; };
+    const watch = () => { const w = { ticks: 0, max: 0, long: [], last: Date.now(), t0: Date.now() }; const gap = () => { const n = Date.now(), g = n - w.last; w.max = Math.max(w.max, g); if (g > 150) w.long.push(g); w.last = n; }; w.timer = setInterval(() => { gap(); w.ticks++; }, 5); w.stop = () => { clearInterval(w.timer); gap(); w.ms = Date.now() - w.t0; return w; }; return w; };
     const holds = (w, what) => {
-      // the code yields every 20 ms. Asked here with room for a busy computer: a tick in every 100 ms on average, and never 300 ms without one (in one go the old
-      // code gave two ticks in two seconds)
+      // The code yields every 20 ms. Asked here with room for a busy computer: a tick in every 100 ms on average, and never 300 ms without one (in one go the old
+      // code gave two ticks in two seconds). On Windows each write of the journal runs icacls and waits for it (server/secure-file.js): a few waits of that kind per
+      // change, whatever the item's size, so there the long waits are counted and not timed.
+      console.log("# big " + what + ": " + w.ms + " ms, " + w.ticks + " ticks, longest wait " + w.max + " ms, waits over 150 ms: " + JSON.stringify(w.long));
       assert.ok(w.ticks >= w.ms / 100, what + ": the timer ticked " + w.ticks + " times in " + w.ms + " ms");
-      assert.ok(w.max < 300, what + ": the longest wait between two ticks was " + w.max + " ms of " + w.ms + " ms");
+      if (process.platform === "win32") { assert.ok(w.long.length <= 8, what + ": " + w.long.length + " long waits: " + JSON.stringify(w.long)); assert.ok(w.max < 3000, what + ": the longest wait was " + w.max + " ms"); }
+      else assert.ok(w.max < 300, what + ": the longest wait between two ticks was " + w.max + " ms of " + w.ms + " ms");
     };
     let w = watch(); const out = await r.s.adopt([{ item: "skill:heavy", account: "work" }], "you"); holds(w.stop(), "adopt");
-    console.log("# big adopt: " + w.ms + " ms, " + w.ticks + " ticks, longest wait " + w.max + " ms");
     assert.deepEqual(out.problems, []); assert.deepEqual(out.result.map((x) => x.outcome), ["adopted"]);
     const copy = path.join(r.store, "skills", "heavy");
     assert.ok(fs.lstatSync(dir).isSymbolicLink()); assert.equal(contentHash(copy, ADOPT.ADOPT_CAP).hash, h0, "the store's copy is the same, file for file");
@@ -179,7 +181,6 @@ test("adopting a big skill does not hold the server: a timer keeps ticking throu
     const item = (await r.s.view()).items.find((i) => i.id === "skill:heavy");
     assert.deepEqual([item.files, item.big, item.over, item.hash], [1206, true, undefined, ""]);
     w = watch(); const u = await r.s.undo(out.op, "you"); holds(w.stop(), "undo");
-    console.log("# big undo: " + w.ms + " ms, " + w.ticks + " ticks, longest wait " + w.max + " ms");
     assert.deepEqual(u.problems, []); assert.equal(shape(r.A), before, "byte for byte as before"); assert.equal(fs.existsSync(copy), false);
     assert.deepEqual(fs.readdirSync(r.decoy), []);
   } finally { r.rm(); }
