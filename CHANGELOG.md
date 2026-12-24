@@ -4,6 +4,14 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- Text and pictures you have not sent yet stay with their own chat. With two Linked Servers, what you wrote in a chat on one could show up in a chat on the other. Notices, a chosen agent and other things Byx remembers about a chat are kept apart in the same way.
+- A message that was cut off by a lost connection and is sent again unchanged no longer arrives twice. An Engine that restarted in between can still take it twice.
+- When a message was not sent, the chat it came from says so, not the chat you are looking at. If that chat is not on screen, a notice names it.
+- After Stop, a queued message no longer goes out right behind the new one you send. It waits until the chat has worked on the new one.
+- Pressing Enter twice on your feedback to a plan sends it once.
+- A chat shown in two places (full size and in a split) knows about a message still on its way from the other place, and puts yours behind it.
+
 ## [2.8.1] - 2026-12-24
 
 ### Changed

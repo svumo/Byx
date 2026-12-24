@@ -365,7 +365,7 @@ test("a chat's model chip: the ticked row of a 1M chat keeps the 1M window; anot
   const { createTermChips } = await imp("ui/termChips.js"), L = await imp("lib/modelList.js"), A = await imp("lib/accounts.js");
   A.setAccounts([{ id: "acc", kind: "claude", default: true }]); L.putList("", { type: "v2_models", account: "acc", source: "tool", fetchedAt: 1, ...LISTS.claude }); t.after(() => { A.setAccounts([]); L.forgetLists(); });
   const chipsEl = document.createElement("div"), sent = []; document.body.append(chipsEl);
-  const v = { id: () => "t1", narrow: { matches: false }, changed: () => true, flash() {}, who: () => "Claude", carry: { open() {} }, modelLink: () => ({ origin: "", send: () => true }), call: async (m) => { sent.push(m.model); return { op: "model", changed: true }; } };
+  const v = { id: () => "t1", key: () => "t1", narrow: { matches: false }, changed: () => true, flash() {}, who: () => "Claude", carry: { open() {} }, modelLink: () => ({ origin: "", send: () => true }), call: async (m) => { sent.push(m.model); return { op: "model", changed: true }; } };
   const chips = createTermChips(v, { composer: { chipsEl } });
   const press = (model, id) => { chips.draw({ id: "t1", account: "acc", model, status: "idle", permissionMode: "default" }); chipsEl.querySelectorAll("button").find((b) => /model/.test(b.title)).click(); document.body.querySelector('.mm-row[data-id="' + id + '"]').click(); return sent.splice(0); };
   assert.deepEqual(press("claude-opus-5-6[1m]", "opus"), ["opus[1m]"]);
@@ -383,7 +383,7 @@ test("model chip states: chip text, tick, running row, and what pressing the tic
   list("cop", [{ id: "auto", label: "Auto" }], [{ id: "gpt-6.2", label: "GPT-6.2", group: "GPT" }, { id: "claude-opus-5.5", label: "Claude Opus 5.5", group: "Claude" }]);
   list("cdx", [{ id: "auto", label: "Auto" }], [{ id: "gpt-6", label: "GPT-6" }]);
   const chipsEl = document.createElement("div"), sent = []; document.body.append(chipsEl);
-  const v = { id: () => "t1", narrow: { matches: false }, changed: () => true, flash() {}, who: () => "Claude", carry: { open() {} }, modelLink: () => ({ origin: "", send: () => true }), call: async (m) => { sent.push(m.model); return { op: "model", changed: true }; } };
+  const v = { id: () => "t1", key: () => "t1", narrow: { matches: false }, changed: () => true, flash() {}, who: () => "Claude", carry: { open() {} }, modelLink: () => ({ origin: "", send: () => true }), call: async (m) => { sent.push(m.model); return { op: "model", changed: true }; } };
   const chips = createTermChips(v, { composer: { chipsEl } });
   // Live, stopped and old rows give the page the same two values, so they are not told apart here.
   //  what                          account  picked                   running                  chip                tick               note               press tick   press running

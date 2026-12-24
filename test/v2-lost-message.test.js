@@ -162,3 +162,38 @@ test("a send that is refused keeps both: busy queues the first and leaves what w
   const f = await chat(t, { reply: () => ({ type: "v2_term_error", code: "failed", error: "no" }) }); f.type(FIRST); await f.enter(); await f.ack();
   assert.equal(f.text(), FIRST); await f.enter(); assert.deepEqual(f.texts(), [FIRST, FIRST], "it can be sent again");
 });
+
+// ---- each chat keeps its own: what is written, attached and said there
+const FAIL = { type: "v2_term_error", code: "failed", error: "no room" };
+test("a send that fails is said in the chat it came from, and by the app at once; not in the chat on screen", async (t) => {
+  const s = await chat(t, { reply: () => FAIL }), flash = () => { const f = s.view.el.querySelector(".tflash"); return f.hidden ? "" : f.textContent; }, told = []; s.box.unsent = (id, why) => told.push([id, why]);
+  s.type(FIRST); await s.enter(); s.show("t2"); await s.ack();
+  assert.equal(flash(), "", "t2 says nothing about t1"); assert.deepEqual(told, [["t1", "no room"]]);
+  s.show("t1"); assert.deepEqual([flash(), s.text()], ["no room", FIRST], "t1 says it, with the text still there"); s.show("t2"); s.show("t1"); assert.equal(flash(), "", "once");
+  await s.enter(); s.view.hide(); await s.ack(); s.show("t1"); assert.equal(flash(), "no room", "also when no chat was on screen");
+});
+test("a message queued because the terminal was busy is not announced in another chat, nor as a failure", async (t) => {
+  const s = await chat(t, { reply: () => ({ type: "v2_term_error", code: "busy", error: "busy" }) }), told = []; s.box.unsent = (...a) => told.push(a);
+  s.type(FIRST); await s.enter(); s.show("t2"); await s.ack(); assert.equal(s.view.el.querySelector(".tflash").hidden, true); assert.deepEqual([told, s.queued()], [[], [FIRST]]);
+});
+test("pictures stay with the chat they were added in, and a sent one leaves that chat's draft", async (t) => {
+  const s = await withPicture(t); s.type("look"); await s.picture(); s.show("t2"); assert.deepEqual([s.text(), s.pics()], ["", 0], "not in the next chat");
+  await s.picture(); s.show("t1"); assert.deepEqual([s.text(), s.pics()], ["look", 1]);
+  await s.enter(); s.show("t2"); assert.equal(s.pics(), 1); await s.ack(); assert.equal(s.pics(), 1, "t2's own"); s.show("t1"); assert.deepEqual([s.text(), s.pics()], ["", 0]); assert.deepEqual(s.sentPics(), [["PIC1"]]);
+});
+test("a chat left for another page and opened again has its text and picture; another chat opened after that page does not", async (t) => {
+  const s = await withPicture(t); s.type("look"); await s.picture(); s.view.hide(); s.show("t1"); assert.deepEqual([s.text(), s.pics()], ["look", 1]);
+  s.view.hide(); s.show("t2"); assert.deepEqual([s.text(), s.pics()], ["", 0]); s.view.hide(); s.show("t1"); assert.deepEqual([s.text(), s.pics()], ["look", 1]);
+});
+test("a file uploaded for a chat does not go to another one opened after another page; its own chat still has it", async (t) => {
+  const s = await chat(t), { composerFiles } = await imp("ui/composer.js"), had = globalThis.XMLHttpRequest, wasFetch = globalThis.fetch; globalThis.fetch = async () => ({ ok: true, status: 200, headers: { get: () => "" }, json: async () => ({ ok: true }) });
+  globalThis.XMLHttpRequest = class { constructor() { this.upload = {}; } open() {} setRequestHeader() {} getResponseHeader() { return ""; } abort() {} send() {} }; t.after(() => { globalThis.XMLHttpRequest = had; globalThis.fetch = wasFetch; });
+  const chips = () => s.view.el.querySelectorAll(".fchip").length;
+  await composerFiles.get(s.view.el.querySelector(".composer"))([{ name: "a.txt", type: "text/plain", size: 10 }]); assert.equal(chips(), 1);
+  s.view.hide(); s.show("t1"); assert.equal(chips(), 1); s.view.hide(); s.show("t2"); assert.equal(chips(), 0);
+});
+test("a send whose answer was lost, sent again unchanged from the box, has the same id; after the box was emptied it is a new message", async (t) => {
+  const s = await chat(t, { reply: () => ({ ok: false, error: "the server did not answer", timeout: true }) }), mids = () => s.sent.map((m) => m.mid);
+  s.type("continue"); await s.enter(); await s.ack(); s.show("t2"); s.show("t1"); await s.enter(); await s.ack(); assert.equal(mids()[1], mids()[0], "also after a look at another chat");
+  s.type(""); s.type("continue"); await s.enter(); assert.notEqual(mids()[2], mids()[0]);
+});

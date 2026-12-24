@@ -21,7 +21,7 @@ const all = (el, sel) => el.querySelectorAll(sel);
 function ctx(sum, { narrow = false, phone = false, opens = [] } = {}) {
   let s = sum;
   return { set: (x) => { s = x; }, v: { doc: () => ({ stats: { pct: 40, tokens: 80000, window: 200000, usd: 1.5, aic: 1.5 }, items: [] }), changed: () => true, narrow: { matches: narrow || phone }, phone: { matches: phone },
-    summary: () => s, who: () => "Claude", id: () => "t1", queue: { size: () => 0, pause() {} }, call: async () => null, flash() {}, zoomLevel: () => 1, zoomTab: () => "chat", doZoom() {},
+    summary: () => s, who: () => "Claude", id: () => "t1", key: () => "t1", queue: { size: () => 0, pause() {} }, call: async () => null, flash() {}, zoomLevel: () => 1, zoomTab: () => "chat", doZoom() {},
     carry: { open: (anchor, x) => opens.push([anchor, x]) } } };
 }
 const SUM = { id: "t1", status: "idle", title: "Tidy the header", cwd: "/home/demo/projects/demo-app", project: "demo-app", account: "alice", model: "opus", permissionMode: "default" };

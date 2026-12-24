@@ -12,22 +12,22 @@ const SWAP_MS = 500;                               // a click this soon after th
 const keyOf = (needs) => (needs.sig && needs.via !== "hook" ? needs.at + ":" + needs.sig : needs.at);
 const DONE_MS = 8000;                              // how long the permission card's one line stays when the chat says nothing new
 
-/** v: what it uses of the chat view's state and actions (made in termView.js): id, who, summary, doc, readOnly, call, lastErr, flash, setTab, redraw, dropDraft, queue, drawQueue, planFb, setPlanFb. needsHost: the box above the composer. */
+/** v: what it uses of the chat view's state and actions (made in termView.js): id, key, who, summary, doc, readOnly, call, lastErr, flash, setTab, redraw, dropDraft, queue, drawQueue, planFb, setPlanFb. needsHost: the box above the composer. */
 export function createTermNeeds(v, { needsHost, composer }) {
   const answering = new Map();                       // needs.at -> n pressed
   const trusted = new Map();                         // needs.at -> "yes" | "no": the folder-trust answer the server took (the card folds into one line)
   const stalls = new Map();                          // needs.at -> why an answer sent from this page did not get through (the server's own reason is nv.stalled)
   const folded = new Set();                          // needs.at -> the plan was folded by the person
   let needsSig = "";
-  let done = null;                                   // the permission answer the server took: { id, at, text, denied, seen (the chat then), expired }
+  let done = null;                                   // the permission answer the server took: { chat, at, text, denied, seen (the chat then), expired }
   let sending = "";                                  // the chat whose permission answer is on its way: its card stays up even when the need goes first
   // The safe answers of a held prompt give way to the terminal's own when its dialog is read: never under the pointer, and a click that lands right after is not taken.
   let shown = null, hover = false, swappedAt = 0;    // shown: { key, screen } of the permission card that is up
   // what the chat holds, cheaply: it changes when anything new arrives
   const chatSig = () => { const items = v.doc().items, last = items[items.length - 1]; return JSON.stringify([items.length, last && last.id, last && (last.blocks || []).map((b) => [b.type, b.status, (b.text || "").length])]); };
   function draw(s) {
-    const chat = v.id(), perm = s.status === "needs_you" && s.needs ? s.needs : null;
-    if (done && (done.id !== chat || (perm && keyOf(perm) !== done.key) || (!perm && (done.expired || chatSig() !== done.seen)))) done = null;
+    const chat = v.key(), perm = s.status === "needs_you" && s.needs ? s.needs : null;
+    if (done && (done.chat !== chat || (perm && keyOf(perm) !== done.key) || (!perm && (done.expired || chatSig() !== done.seen)))) done = null;
     const nv = needsView(s.status === "needs_you" ? s.needs : null, v.who(s));
     if (nv && nv.kind === "startup" && s.needsLogin) nv.title = "This " + v.who(s) + " account is not signed in";      // the tool's own sign-in screen: it is the startup card, with a clearer title
     if (nv && nv.answerable) nv.title = "Trust this folder?";      // the folder itself is next to it on the title line
@@ -84,14 +84,14 @@ export function createTermNeeds(v, { needsHost, composer }) {
     const failed = (why) => { answering.delete(at); trusted.delete(at); done = null; stalls.set(at, why); redraw(); };
     const armStall = () => setTimeout(() => { const cur = v.summary(); if (answering.has(at) && cur && cur.status === "needs_you" && cur.needs && keyOf(cur.needs) === at) failed(v.who(cur) + " has not reacted after " + STALL_MS / 1000 + " seconds."); }, STALL_MS);
     const pickDigit = async (n, note, fold, seen) => {
-      const id = v.id();
-      stalls.delete(at); answering.set(at, n); if (fold) sending = id; redraw();
+      const id = v.id(), chat = v.key();
+      stalls.delete(at); answering.set(at, n); if (fold) sending = chat; redraw();
       const r = await v.call(answerMessage(id, n, note, seen), "", 30000);      // the server presses it on the terminal's menu and waits for the prompt to close
-      if (sending === id) sending = "";
+      if (sending === chat) sending = "";
       if (!r) { failed(v.lastErr() || "the answer was not sent"); return false; }
       armStall();
-      if (fold && v.id() === id) {
-        const line = done = { id, at, ...fold, seen: chatSig(), expired: false };
+      if (fold && v.key() === chat) {
+        const line = done = { chat, at, ...fold, seen: chatSig(), expired: false };
         setTimeout(() => { line.expired = true; if (done === line) redraw(); }, DONE_MS);
         redraw();
       }
@@ -101,7 +101,7 @@ export function createTermNeeds(v, { needsHost, composer }) {
   }
   /** The permission card (ui/permCard.js, lib/permView.js). With a Deny answer, the chat's composer is the note that goes with it (ui/composer.js setReply). */
   function drawPerm(s, nv) {
-    const at = keyOf(s.needs), id = v.id(), who = v.who(s), sent = answering.get(at), why = nv.stalled || stalls.get(at) || "";
+    const at = keyOf(s.needs), id = v.id(), chat = v.key(), who = v.who(s), sent = answering.get(at), why = nv.stalled || stalls.get(at) || "";
     const pv = permView({ needs: s.needs, items: v.doc().items, who, cwd: s.cwd || "" });
     const { redraw, failed, pickDigit } = answerer(s, at);
     const fold = (b, note) => ({ at: s.needs.at, key: at, text: doneLine(b.outcome, (pv.held && !pv.screen) || !!note, who), denied: b.outcome === "denied" });      // a denial typed into the dialog stops Claude, as in the terminal; the hook's denial or a note carries on
@@ -113,14 +113,14 @@ export function createTermNeeds(v, { needsHost, composer }) {
       if (answering.has(at)) return;
       const b = pv.buttons.find((x) => x.n === pv.denyN);
       if (!pv.held && !s.needs.notes) {      // an older linked server types no note after a screen denial: it goes into the queue, and comes out again if the denial fails
-        const q = v.queue.add(id, { text, images: [] }); if (!q.ok) return v.flash("err", q.error);
+        const queue = v.queue, q = queue.add(id, { text, images: [] });      // (another Server's chat may be on screen by the time the answer comes) if (!q.ok) return v.flash("err", q.error);
         v.drawQueue();
-        if (await pickDigit(b.n, "", fold(b), seen(b))) v.dropDraft(id, text); else { v.queue.cancel(id, q.item.qid); v.drawQueue(); }
+        if (await pickDigit(b.n, "", fold(b), seen(b))) v.dropDraft(chat, text); else { queue.cancel(id, q.item.qid); v.drawQueue(); }
         return;
       }
       const r = await pickDigit(b.n, text, fold(b, text), seen(b));
       if (!r) return;
-      if (r.undelivered) v.flash("err", "Denied, but your note was not sent (" + r.undelivered + "). It is still in the box."); else v.dropDraft(id, text);
+      if (r.undelivered) v.flash("err", "Denied, but your note was not sent (" + r.undelivered + "). It is still in the box."); else v.dropDraft(chat, text);
     };
     composer.setReply(pv.denyN == null || v.readOnly() ? null : { key: id + ":" + at, who, busy: !!sent, onSend: onNote });      // before the signature check: every draw keeps it current
     const sig = JSON.stringify(["perm", id, at, who, pv, why, sent || 0]);
@@ -135,7 +135,7 @@ export function createTermNeeds(v, { needsHost, composer }) {
       stalls.delete(at); answering.set(at, "link"); redraw();      // held by the hook: hand the question back first, so the terminal shows it
       const r = await v.call(answerMessage(id, pv.link, "", held((s.needs.options.find((o) => o.n === pv.link) || {}).label)));
       answering.delete(at);
-      if (!r) failed(v.lastErr() || "the answer was not sent"); else if (v.id() === id) v.setTab("term");
+      if (!r) failed(v.lastErr() || "the answer was not sent"); else if (v.key() === chat) v.setTab("term");
     };
     needsHost.append(permCard(pv, { who, at, sent, why: why ? stalledBlock(why, { onTerminal: () => v.setTab("term") }) : null, onPick: (b) => { if (Date.now() - swappedAt >= SWAP_MS) pickDigit(b.n, "", fold(b), seen(b)); }, onTerminal,
       onHover: (on) => { hover = on; if (!on) v.redraw(); } }));

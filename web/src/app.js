@@ -195,11 +195,11 @@ export function start(root) {
   const toasts = createMachineToasts({ open: (id) => nav(hashOf(id)), beside: besideLast });
   // Queued follow-ups (lib/outbox.js): one outbox for the chats here and one per Linked Server, so a queued message is sent when its chat finishes even while another one is on screen.
   // One that could not be sent while its chat was not on screen is a card with the reason; the message stays in that chat's queue with Retry.
-  const notSent = (key, from, title, why) => toasts.notice({ key: "queue:" + key, from, title: "A queued message was not sent" + (title ? ": " + title : ""), text: why });
+  const notSent = (key, from, title, why, queued) => toasts.notice({ key: "queue:" + key, from, title: (queued ? "A queued message" : "A message") + " was not sent" + (title ? ": " + title : ""), text: why });
   const outbox = createOutbox({ session: engine,
-    onFail: (id, why) => { const t = (store.get().v2terms || []).find((x) => x.id === id); notSent(id, "Queued message", chatName(id) || (t && t.name) || "", why); } });
+    onFail: (id, why, queued) => { const t = (store.get().v2terms || []).find((x) => x.id === id); notSent(id, queued ? "Queued message" : "Message", chatName(id) || (t && t.name) || "", why, queued); } });
   const outboxes = createOutboxes((mid) => createOutbox({ session: sessionVia(() => sessionOf(mid)).session,
-    onFail: (id, why) => { const s = sessionOf(mid), t = s && s.terms().find((x) => x.id === id), m = machineOf(store.get().machines, mid); notSent(mid + "~" + id, m ? m.name : "Server", (t && t.name) || "", why); } }));
+    onFail: (id, why, queued) => { const s = sessionOf(mid), t = s && s.terms().find((x) => x.id === id), m = machineOf(store.get().machines, mid); notSent(mid + "~" + id, m ? m.name : "Server", (t && t.name) || "", why, queued); } }));
   queuedAny = () => [outbox, ...outboxes.all()].some((x) => x.queue.ids().length > 0);      // a new server version does not reload the page over messages still waiting to be sent
   const outboxFor = (mid) => outboxes.for(mid);
   // A terminal list that changed runs its outbox once: a paused or failed queue has no timer, so this is what drops (and says) the queue of a chat that was closed while no view drew.

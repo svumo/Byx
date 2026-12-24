@@ -11,9 +11,9 @@ import { listFor, askList, fallbackList, pressed, pickOf, sameModel } from "../l
 import { openModelMenu as openPicker } from "./modelMenu.js";
 import { accountColor } from "../lib/group.js";
 
-/** v: what it uses of the chat view's state and actions (made in termView.js): id, who, session, accounts, modelLink, narrow, compact, changed, call, flash, carry. composer: its chipsEl is the row this draws. */
+/** v: what it uses of the chat view's state and actions (made in termView.js): id, key, who, session, accounts, modelLink, narrow, compact, changed, call, flash, carry. composer: its chipsEl is the row this draws. */
 export function createTermChips(v, { composer }) {
-  const lastAgent = new Map();      // terminal id -> its last mode that was not plan (Agent goes back to it; R9)
+  const lastAgent = new Map();      // chat key -> its last mode that was not plan (Agent goes back to it; R9)
   const modelChip = keptChip();      // one element for good: the model menu hangs from it, and the chips are redrawn while it is open
   // The rows of the mode menu for a chat (termControls.js chatModeItems): on a Linked Server (v.accounts is set) that Server's own list for the chat's account decides when it sent one.
   const modeRows = (s) => { const e = v.session; return chatModeItems(s.permissionMode, e ? e.modes() : undefined, e ? e.accounts() : undefined, s.account || "", !!v.accounts, modelKind(s.account || "")); };
@@ -21,11 +21,11 @@ export function createTermChips(v, { composer }) {
   // restarts in the new mode and the conversation carries on); while a turn runs it is refused with today's words.
   function planSeg(s, kind, modeWhy) {
     const plan = s.permissionMode === "plan";
-    if (!plan && s.permissionMode) lastAgent.set(v.id(), s.permissionMode);
-    const seg = segmented({ options: [{ value: "agent", label: "Agent", title: "Agent: works on the task (" + modeLabel(lastAgent.get(v.id()) || "default") + ")" }, { value: "plan", label: "Plan", title: "Plan: reads and plans, changes nothing" }],
+    if (!plan && s.permissionMode) lastAgent.set(v.key(), s.permissionMode);
+    const seg = segmented({ options: [{ value: "agent", label: "Agent", title: "Agent: works on the task (" + modeLabel(lastAgent.get(v.key()) || "default") + ")" }, { value: "plan", label: "Plan", title: "Plan: reads and plans, changes nothing" }],
       value: plan ? "plan" : "agent", label: "Agent or Plan", onChange: async (x) => {
         if (modeWhy) { seg.setValue(plan ? "plan" : "agent"); v.flash("err", modeWhy); return; }
-        const want = x === "plan" ? "plan" : lastAgent.get(v.id()) || "default";
+        const want = x === "plan" ? "plan" : lastAgent.get(v.key()) || "default";
         v.flash("", (changeWaits(s.status) ? "Switching to " : "Restarting in ") + modeLabel(want) + " mode…");
         const r = await v.call(modeMessage(v.id(), want), "", 60000);
         if (r) { v.flash("", changeNote(r, want, s.permissionMode)); seg.setValue((r.mode || want) === "plan" ? "plan" : "agent"); }      // the mode it is really in (an ack that says it is not available leaves it where it was)

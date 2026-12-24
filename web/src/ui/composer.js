@@ -42,7 +42,7 @@ const touch = () => !!(globalThis.matchMedia && globalThis.matchMedia("(pointer:
  * setReply(r): while a permission card with a Deny answer is open, this box is the note that goes with the denial. r: { key, who, busy, onSend(text) }, or null
  * for the normal composer. Only text can go with a denial, so attaching and commands are off. A draft that was there when the card came is not sent by Enter,
  * also with more written behind it: only the button sends it, or the person writes something else.
- * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, clear, dropFiles, dropOn, hasContent, insertText, menus }.
+ * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, pictures, setPictures, clear, dropFiles, dropOn, hasContent, insertText, menus }.
  */
 export function createComposer({ placeholder, hero, onSend, onFlash, slashTool = null, attachTo = null, atButton = false, uploadTo = null, noFilesWhy = null, net = undefined }) {      // net: where files upload (lib/net.js; a chat on a Linked Server uploads there)
   /** @type {{ key: number, name: string, size: number, state: "up" | "ok" | "err", pct: number, id: string, error: string, abort: () => void, el?: any, bar?: any, meta?: any }[]} */
@@ -245,6 +245,8 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     setReply,
     refit: () => { if (ta.scrollHeight) grow(); },
     getText: () => ta.value, setText(t) { ta.value = t || ""; if (reply) paintSend(); grow(); },
+    /** The pictures in the box, and putting a kept draft's back. */
+    pictures: () => images.slice(), setPictures(list) { images = (list || []).slice(); drawPreviews(); },
     hasContent, insertText,
     menus: { mention, slash },
     clear() { ta.value = ""; images = []; files = []; drawPreviews(); drawFiles(); grow(); },

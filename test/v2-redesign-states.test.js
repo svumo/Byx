@@ -79,7 +79,7 @@ const { fakeSession } = require("./helpers/fake-session.js");
 /** A chat view context like termView.js gives its parts. */
 function ctx(sum, o = {}) {
   let s = sum; const calls = [], navs = [], flashes = [];
-  const v = { summary: () => s, who: () => "Claude", id: () => "t1", changed: () => true, setTab: (x) => calls.push(["tab", x]), nav: (x) => navs.push(x), flash: (k, x) => flashes.push([k, x]),
+  const v = { summary: () => s, who: () => "Claude", id: () => "t1", key: () => "t1", changed: () => true, setTab: (x) => calls.push(["tab", x]), nav: (x) => navs.push(x), flash: (k, x) => flashes.push([k, x]),
     call: async (m) => { calls.push(["call", m.type]); return { type: "v2_term_ack" }; }, errText: (r) => (r && r.error) || "error", redraw() {},
     session: fakeSession({ call: (m, ms) => { calls.push(["ws", m, ms]); return o.reply ? o.reply(m) : { type: "v2_term_ack" }; } }).session, queue: o.queue };
   return { v, set: (x) => { s = x; }, calls, navs, flashes };

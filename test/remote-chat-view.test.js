@@ -86,3 +86,51 @@ test("one view for every Server: moved to a chat on another Server it reads, hea
   assert.deepEqual([a.calls.filter((m) => m.type === "v2_term_send").length, b.calls.filter((m) => m.type === "v2_term_send").map((m) => m.text)], [0, ["to the other"]]);
   assert.equal(rc.panel().td.raw.id, "t4", "the details panel is drawn from that Server's list");
 });
+
+test("two Servers, and this computer, each have a chat with the same id: what is written, attached, said and remembered in one never shows in another", async (t) => {
+  withDom(t);
+  const { createRemoteChat } = await imp("ui/remoteChat.js"), { pendingFirst } = await imp("lib/termData.js"), { setChatNames } = await imp("lib/group.js"), { createOutbox, createOutboxes } = await imp("lib/outbox.js");
+  const wait = () => new Promise((r) => setTimeout(r, 5)), waiting = [], told = [];
+  const mk = (id) => { const x = fake({ terms: [{ id: "t1", name: "Chat", title: "", status: "idle", cwd: "/home/demo/app", project: "", account: "", permissionMode: id === "s1" ? "acceptEdits" : "plan", createdAt: 1, lastActiveAt: 2 }], modes: ["default", "acceptEdits", "plan"],
+    call: (m) => new Promise((ok) => waiting.push({ id, m, ok })), extra: { id, origin: "https://" + id + ".example.ts.net", name: id, access: () => "full", net: deadNet() } }); return { ...x, s: x.session }; };
+  const S = { s1: mk("s1"), s2: mk("s2") }, m = (id) => ({ id, name: id, status: "connected", lastSeen: 1, chats: [{ id: id + "~t1", term: "t1", name: "Chat", status: "idle", cwd: "/home/demo/app", project: "" }] });
+  const boxes = createOutboxes((id) => createOutbox({ session: S[id].s, onFail: (x, why, queued) => told.push([id, x, why, queued]), setTimer: () => 1, clearTimer: () => {} }));
+  let st = { route: { id: "" }, machines: [m("s1"), m("s2")], projects: [] };
+  const rc = createRemoteChat({ getState: () => st, sessionOf: (id) => S[id].s, outboxFor: (id) => boxes.for(id) });
+  const show = (id) => { st = { ...st, route: { id: id + "~t1" } }; rc.update(st); }, flash = () => { const f = rc.el.querySelector(".tflash"); return f.hidden ? "" : f.textContent; };
+  const PIC = { data: "AAAA", mimeType: "image/png" }, send = async () => { rc.el.querySelectorAll(".sendbtn").find((b) => b.getAttribute("aria-label") === "Send").click(); await wait(); };
+  setChatNames(["t1\tMine", "s2~t1\tTheirs"]); pendingFirst.park("t1", { text: "a first message on this computer" }); t.after(() => { setChatNames([]); pendingFirst.clear("t1"); });
+
+  show("s1"); S.s1.emit({ type: "v2_term_snapshot", id: "t1", items: [], truncatedBefore: 0 });
+  assert.doesNotMatch(text(rc.el), /a first message on this computer/); assert.ok(pendingFirst.get("t1"), "and this computer's is kept"); assert.doesNotMatch(text(rc.el.querySelector(".chat-head")), /Mine/, "nor this computer's chat name");
+  rc.composer.setText("for the first Server"); rc.composer.setPictures([PIC]);
+  const agent = () => rc.el.querySelectorAll("button").map((b) => /^Agent: works on the task \((.*)\)/.exec(b.getAttribute("title") || "")).find(Boolean)[1], first = agent();
+  show("s2"); assert.notEqual(agent(), first, "the mode Agent goes back to is not the first Server's");
+  assert.deepEqual([rc.composer.getText(), rc.composer.pictures().length], ["", 0]); assert.match(text(rc.el.querySelector(".chat-head")), /Theirs/); rc.composer.setText("for the second");
+  show("s1"); assert.deepEqual([rc.composer.getText(), rc.composer.pictures().length], ["for the first Server", 1]);
+  // sent on the first, which fails once the second is on screen
+  await send(); assert.equal(waiting.length, 1); show("s2"); waiting.shift().ok({ type: "v2_term_error", code: "failed", error: "no room" }); await wait();
+  assert.equal(flash(), "", "the second says nothing"); assert.deepEqual(told, [["s1", "t1", "no room", false]]); assert.equal(rc.composer.getText(), "for the second");
+  show("s1"); assert.equal(flash(), "no room"); assert.equal(rc.composer.getText(), "for the first Server");
+  // sent again, and taken once the second is on screen
+  await send(); show("s2"); rc.composer.setText("for the first Server"); waiting.shift().ok({ type: "v2_term_ack", ok: true }); await wait();
+  assert.equal(rc.composer.getText(), "for the first Server", "the same words in the second Server's box are its own"); show("s1"); assert.deepEqual([rc.composer.getText(), rc.composer.pictures().length], ["", 0]);
+});
+
+test("answers that come once another Server's chat with the same id is on screen are not that chat's: earlier messages, a permission; a banner hidden here is not hidden there", async (t) => {
+  withDom(t); const hadLs = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), kept = new Map([["byx.signin.readyHidden", JSON.stringify(["t1"])]]);
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, v); }, removeItem: (k) => { kept.delete(k); } } }); t.after(() => { if (hadLs) Object.defineProperty(globalThis, "localStorage", hadLs); else delete globalThis.localStorage; });
+  const realTimeout = globalThis.setTimeout, realFetch = globalThis.fetch; globalThis.setTimeout = (f, ms, ...a) => { const x = realTimeout(f, ms, ...a); if (ms > 100) x.unref(); return x; }; t.after(() => { globalThis.setTimeout = realTimeout; globalThis.fetch = realFetch; });
+  globalThis.fetch = async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true, accounts: [{ id: "work", signedIn: true }] }) });
+  const { createRemoteChat } = await imp("ui/remoteChat.js"), wait = () => new Promise((r) => setTimeout(r, 5)), pages = [], calls = [];
+  const term = { id: "t1", name: "Chat", title: "", status: "idle", needs: null, cwd: "/home/demo/app", project: "", account: "work", createdAt: 1, lastActiveAt: 2 };
+  const PERM = { status: "needs_you", needs: { kind: "permission", at: 5, message: "Claude needs your permission", question: "Do you want to proceed?", options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "No", choice: "deny" }] } };
+  const mk = (id, x) => fake({ terms: [{ ...term, ...x }], call: (m) => new Promise((ok) => calls.push({ m, ok })), extra: { id, origin: "https://" + id + ".example.ts.net", name: id, access: () => "full", net: { ...deadNet(), getJson: () => new Promise((ok) => pages.push(ok)) } } });
+  const S = { s1: mk("s1", PERM), s2: mk("s2", { signedInAt: 5, live: true }) }, m = (id) => ({ id, name: id, status: "connected", lastSeen: 1, chats: [{ id: id + "~t1", term: "t1", name: "Chat", status: "idle", cwd: "/home/demo/app", project: "" }] });
+  let st = { route: { id: "" }, machines: [m("s1"), m("s2")], projects: [] }; const rc = createRemoteChat({ getState: () => st, sessionOf: (id) => S[id].session }), show = (id) => { st = { ...st, route: { id: id + "~t1" } }; rc.update(st); };
+  const button = (re) => rc.el.querySelectorAll("button").find((b) => re.test(text(b)));
+  show("s1"); S.s1.emit({ type: "v2_term_snapshot", id: "t1", items: [], truncatedBefore: 10 }); button(/earlier item/).click(); button(/^\W*1?\s*Yes/).click(); await wait(); assert.deepEqual([pages.length, calls.length], [1, 1]);
+  show("s2"); assert.match(rc.el.querySelectorAll(".tbanners").map((b) => b.textContent).join(), /You're set up/, "hidden for this computer's t1 only");
+  calls[0].ok({ type: "v2_term_ack", ok: true }); pages[0]({ ok: true, items: [{ type: "message", id: "u0", role: "user", at: 1, blocks: [{ type: "text", text: "older words of the first Server" }] }], truncatedBefore: 0 }); await wait();
+  assert.equal(rc.el.querySelector(".tneeds--done"), null, "no answered card"); assert.doesNotMatch(text(rc.el), /older words of the first Server/);
+});

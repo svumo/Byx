@@ -36,9 +36,9 @@ export function createOutboxes(make) {
 
 /**
  * session: the Engine these chats run on (lib/engineSession.js): its call() sends, and its terminals ({ id, status }) are known while it is open and has listed them.
- * onFail(id, why): a message that was not sent while no view showed its chat (a view that shows it says so itself).
+ * onFail(id, why, queued): a message that was not sent while no view showed its chat (a view that shows it says so itself). queued: false for one sent straight from the box, which still has it.
  * errText(r): the words for a refused send. Extension point (no caller in this repo passes one): a build whose server answers with its own error shapes gives its reader here.
- * @param {{ session: import("./engineSession.js").EngineSession, errText?: (r: any) => string, onFail?: (id: string, why: string) => void, now?: () => number, setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void }} o
+ * @param {{ session: import("./engineSession.js").EngineSession, errText?: (r: any) => string, onFail?: (id: string, why: string, queued: boolean) => void, now?: () => number, setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void }} o
  */
 export function createOutbox({ session, errText = plain, onFail = () => {}, now = Date.now, setTimer = (fn, ms) => setInterval(fn, ms), clearTimer = (t) => clearInterval(t) }) {
   const queue = createFollowQueue({ now });
@@ -64,7 +64,7 @@ export function createOutbox({ session, errText = plain, onFail = () => {}, now 
     else if (r && r.type === "v2_term_error" && r.code === "busy") { queue.defer(id, it.qid, r.hold ? errText(r) : ""); tell(id, { type: "busy", why: force ? errText(r) : "" }); }       // a restart / a question has the terminal: keep it, try again shortly
     else {
       const why = r && r.timeout ? "the server did not answer; check the transcript before sending it again" : errText(r);
-      queue.fail(id, it.qid, why); if (!tell(id, { type: "failed", why })) onFail(id, why);
+      queue.fail(id, it.qid, why); if (!tell(id, { type: "failed", why })) onFail(id, why, true);
     }
     arm();
   }
@@ -79,7 +79,7 @@ export function createOutbox({ session, errText = plain, onFail = () => {}, now 
         const s = by.get(id), was = born.get(id);
         if (s && !(was && s.createdAt && s.createdAt !== was)) continue;
         const n = queue.clear(id); born.delete(id);
-        if (n) { tell(id, { type: "dropped" }); onFail(id, "its chat was closed before " + (n === 1 ? "the message" : "its " + n + " messages") + " could be sent"); }
+        if (n) { tell(id, { type: "dropped" }); onFail(id, "its chat was closed before " + (n === 1 ? "the message" : "its " + n + " messages") + " could be sent", true); }
       }
       queue.prune([...by.keys()]); stamp(list);
       for (const id of [...born.keys()]) if (!queue.size(id)) born.delete(id);
@@ -97,6 +97,8 @@ export function createOutbox({ session, errText = plain, onFail = () => {}, now 
 
   return {
     queue, deliver, pump, arm,
+    /** A message sent straight from the box of a chat that is no longer on screen was not sent: the app says so. */
+    unsent(/** @type {string} */ id, /** @type {string} */ why) { onFail(id, why, false); },
     /** fn(id, event) for each change; it returns true when it shows that chat. */
     watch(/** @type {(id: string, e: { type: string, why?: string }) => boolean | void} */ fn) { views.add(fn); },
     /** The engine is gone (its Server was unlinked): every queued message is dropped and the pump stops. Returns how many were dropped. */
