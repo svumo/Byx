@@ -138,9 +138,11 @@ test("only v2/flows/claude-step.js starts claude headless, and nothing in v2/flo
   const flows = engine.filter((f) => f.startsWith("v2/flows/"));
   assert.ok(flows.length >= 8, "the flows are there");
   const bad = /setTimeout|setInterval|setImmediate|\bcron\b|schedul\w*\(|webhook[\w]*\(|CLAUDE_CODE_OAUTH_TOKEN|claudeAiOauth|\.credentials\.json|terminalDir|configDir\(/;
-  // procs.js alone holds a timer: the short wait, after a process has exited, for what it left behind. It can start nothing.
+  // Three exact exceptions, none of which can start anything. procs.js: the short wait, after a process has exited, for what it left behind. store.js: the
+  // delayed write of a run's progress. claude-step.js: the plan token's variable name, in the list a step gets as empty.
   const source = (f) => read(f).replace(/\/\/[^\n]*/g, "");
-  assert.deepEqual(flows.filter((f) => bad.test(f === "v2/flows/procs.js" ? source(f).replace("timer = setTimeout(() => finish(code), graceMs);", "") : source(f))), []);
-  assert.doesNotMatch(source("v2/flows/procs.js"), /require\("\.\/(runner|index)"\)|claude-step/);
+  const allowed = { "v2/flows/procs.js": "timer = setTimeout(() => finish(code), graceMs);", "v2/flows/store.js": "const timer = setTimeout(flush, wait, row.id);", "v2/flows/claude-step.js": '"CLAUDE_CODE_OAUTH_TOKEN", ' };
+  assert.deepEqual(flows.filter((f) => bad.test(source(f).replace(allowed[f] || "", ""))), []);
+  for (const f of ["v2/flows/procs.js", "v2/flows/store.js"]) assert.doesNotMatch(source(f), /require\("\.\/(runner|index)"\)|claude-step/);
   assert.deepEqual(flows.filter((f) => /runner\.start\(/.test(read(f))), ["v2/flows/index.js"], "a run starts from the start button's route only");
 });

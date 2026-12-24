@@ -16,10 +16,13 @@ const cleanups = [], t = { after: (f) => cleanups.push(f) };
 const failed = []; let consoleErrors = [];
 const ok = (name, cond, extra = "") => { if (!cond) failed.push(name + " <- " + String(extra).slice(0, 600)); };
 
+let down = false; const live = new Set();
+const cut = (on) => { down = on; if (on) for (const sock of live) sock.destroy(); };
 function proxy(s) {      // stands where Tailscale serve stands: adds the login's headers and the unlocked cookie
   const head = (h) => { const o = { ...h, ...ID, "x-forwarded-proto": "https", host: "127.0.0.1:" + s.port, cookie: s.cookie }; if (o.origin) o.origin = "http://127.0.0.1:" + s.port; delete o.referer; return o; };
   const srv = http.createServer((q, r) => { const u = http.request({ port: s.port, host: "127.0.0.1", method: q.method, path: q.url, headers: head(q.headers) }, (a) => { const h = { ...a.headers }; delete h["strict-transport-security"]; r.writeHead(a.statusCode, h); a.pipe(r); }); u.on("error", () => r.destroy()); q.pipe(u); });
-  srv.on("upgrade", (q, sock, first) => { const up = net.connect(s.port, "127.0.0.1", () => { up.write(q.method + " " + q.url + " HTTP/1.1\r\n" + Object.entries(head(q.headers)).map(([k, v]) => k + ": " + v).join("\r\n") + "\r\n\r\n"); if (first.length) up.write(first); sock.pipe(up); up.pipe(sock); }); up.on("error", () => sock.destroy()); sock.on("error", () => up.destroy()); });
+  srv.on("upgrade", (q, sock, first) => { if (down) return sock.destroy(); live.add(sock); sock.on("close", () => live.delete(sock)); const up = net.connect(s.port, "127.0.0.1", () => { up.write(q.method + " " + q.url + " HTTP/1.1\r\n" + Object.entries(head(q.headers)).map(([k, v]) => k + ": " + v).join("\r\n") + "\r\n\r\n"); if (first.length) up.write(first); sock.pipe(up); up.pipe(sock); }); up.on("error", () => sock.destroy()); sock.on("error", () => up.destroy()); });
+  // cut(true): the live connection drops and cannot come back (a phone that sleeps), while plain requests still answer; cut(false) lets it come back
   return new Promise((r) => srv.listen(0, "127.0.0.1", () => { cleanups.push(() => srv.close()); r("http://127.0.0.1:" + srv.address().port); }));
 }
 async function chrome() {
@@ -37,7 +40,7 @@ async function page(cdp, origin, w = 1280, h = 1000) {
   const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 60000 });
   for (const d of ["Page", "Runtime", "Log"]) await S(d + ".enable");
   cdp.on("Runtime.exceptionThrown", (e, sid) => { if (sid === sessionId) consoleErrors.push(JSON.stringify(e.exceptionDetails).slice(0, 300)); });
-  cdp.on("Log.entryAdded", (e, sid) => { if (sid === sessionId && e.entry.level === "error") consoleErrors.push(e.entry.text + " " + (e.entry.url || "")); });
+  cdp.on("Log.entryAdded", (e, sid) => { if (sid === sessionId && e.entry.level === "error" && !e.entry.text.includes("closed before receiving a handshake")) consoleErrors.push(e.entry.text + " " + (e.entry.url || "")); });
   const size = (W, H, mobile = false) => S("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile });
   await size(w, h);
   const ev = async (x) => { const r = await S("Runtime.evaluate", { expression: x, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(x.slice(0, 100) + ": " + JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
@@ -136,6 +139,22 @@ async function journey() {
   ok("Add more: same session carries on", more.state === "done" && again.includes("--resume") && again[again.indexOf("--resume") + 1] === sess[sess.indexOf("--session-id") + 1], JSON.stringify(more).slice(0, 500));
 
   for (const [w, say] of [["BADKEY", "The API key was not accepted"], ["NOCREDIT", "no credit left"]]) { await make(w + " flow", w); const c = s.starts().length; await start(w + " flow"); ok(w + ": plain message, run stops", await p.until(has(say), 20000), await p.text()); await sleep(1200); ok(w + ": no second process", s.starts().length === c + 1, s.starts().length - c); }
+
+  // the connection drops while a run works: the open page reads the run again when it is back, and when the page is looked at again
+  {
+    const wait = "node -e \"const f=require('fs');setInterval(()=>{if(f.existsSync('go'))process.exit(0)},100)\"", go = path.join(s.project, "go");
+    for (const [how, back] of [["on reconnect", () => cut(false)], ["when looked at again", () => p.ev("document.dispatchEvent(new Event('visibilitychange'))")]]) {
+      fs.rmSync(go, { force: true });
+      await s.def([{ kind: "check", name: "Wait", command: wait }, { kind: "approval", name: "Look" }], { name: "Sleeper " + how, worktree: false });
+      const id = await start("Sleeper " + how); await p.until(has("Running"));
+      cut(true); await sleep(500); fs.writeFileSync(go, "");
+      await s.until(id, (r) => r.state === "waiting"); await sleep(800);
+      ok(how + ": the dropped page has not heard of it", !(await p.ev(has("Approve to continue"))), await p.text());
+      await back();
+      ok(how + ": the question shows without leaving the page", await p.until(has("Approve to continue: Look"), 40000), await p.text());
+      cut(false); await p.click(".flw-ask button", "Refuse and stop"); await s.until(id, (r) => r.state === "stopped");
+    }
+  }
 
   // a double press answers once
   { const d = await s.def([{ kind: "approval", name: "First" }, { kind: "approval", name: "Second" }], { name: "Twice", worktree: false }); void d; await p.go("#/settings"); await p.go("#/flows"); await p.until(has("Twice"));

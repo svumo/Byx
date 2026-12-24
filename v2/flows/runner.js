@@ -81,7 +81,8 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
   const live = new Map();      // run id -> { stop(), asks: [], halted } while a process of the run is alive
   const starting = new Set();  // starts that have not registered their run yet: a second press is refused
   let halts = 0;               // counts stopAll: a start that was in progress then does not go on
-  const save = (run) => { run.updatedAt = Date.now(); store.runs.put(MASK.maskDeep(run)); onChange(run); return run; };
+  // soon: progress only, so the file may follow within a second (writing it starts a program on Windows and macOS). Every reader sees it at once.
+  const save = (run, { soon = false } = {}) => { run.updatedAt = Date.now(); store.runs.put(MASK.maskDeep(run), { soon }); onChange(run); return run; };
   const deps = () => ({ keys, accounts, lookup });
   const load = (id) => { const r = store.runs.get(id); if (!r) throw bad("no such run"); return r; };
 
@@ -229,7 +230,10 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
     try {
       const own = rule.kind === "key" ? {} : { baseUrl: rule.row.terminal.baseUrl, models: rule.row.terminal.models };
       const stepEnv = STEP.stepEnv({ base: env, configDir, secrets: secrets(), ...own });
-      const args = STEP.stepArgs({ sessionId, resume, mode: step.mode, model: step.model, baseUrl: own.baseUrl, env: stepEnv, settingsFile: gate.settingsFile, budgetUsd: rule.kind === "key" ? left : null, mcpConfig: gate.mcpConfig, keyHelper: gate.keyHelper, rulesFile: STEP.projectRules(run.cwd, configDir) });
+      const skipped = [];
+      const rulesFile = STEP.projectRules(run.cwd, configDir, (name) => skipped.push(name));
+      run.rulesNote = skipped.length ? "Left out of this step because it is over 200 KB: " + skipped.join(", ") : "";
+      const args = STEP.stepArgs({ sessionId, resume, mode: step.mode, model: step.model, baseUrl: own.baseUrl, env: stepEnv, settingsFile: gate.settingsFile, budgetUsd: rule.kind === "key" ? left : null, mcpConfig: gate.mcpConfig, keyHelper: gate.keyHelper, rulesFile });
       if (!priced) run.unpriced = true;
       save(run);
       const before = { usd: run.spentUsd, tokens: run.spentTokens }, extra = now.extra || { usd: 0, tokens: 0 }, open = new Map();
@@ -264,7 +268,7 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
         } else return;
         if (said) s.log = clip((s.log ? s.log + "\n" : "") + said, 8000);
         const over = count(r, s);
-        save(r);
+        save(r, { soon: true });
         if (over && !limitHit) { limitHit = true; proc.stop(); }
       };
       proc = STEP.startStep({ bin: ready.bin, cwd: run.cwd, env: stepEnv, args, prompt, onEvent });

@@ -1,5 +1,6 @@
 // The Workflows page (#/flows): the workflows and their runs; #/flows/edit/<id|new|example> the builder; #/flows/run/<id> one run.
-// It reads the server again when a run says it changed (v2_flow_changed) and after each press. No polling.
+// It reads the server again when a run says it changed (v2_flow_changed), after each press, and when it may have missed one of those: the connection came back,
+// or a hidden page is looked at again. No polling.
 import { h } from "../lib/dom.js";
 import { patch } from "../lib/patch.js";
 import { createArms } from "../lib/armed.js";
@@ -14,7 +15,7 @@ const URL_ = "/api/v2/flows";
 export function createFlowsPage({ bus, nav, onChanged = () => {} }) {
   const head = h("div", { class: "flw-head" }), body = h("div", { class: "flw-body" });
   const el = h("section", { class: "page flows", "aria-label": "Workflows" }, head, body);
-  let state = null, run = null, route = { sub: "", id: null }, shown = false, builder = null, builderFor = "", view = null, note = "", seq = 0, busy = false, soon = 0, headed = "";
+  let state = null, run = null, route = { sub: "", id: null }, shown = false, builder = null, builderFor = "", view = null, note = "", seq = 0, busy = false, soon = 0, headed = "", conn = "";
   const arms = createArms();
 
   function header(title, back) {
@@ -28,7 +29,9 @@ export function createFlowsPage({ bus, nav, onChanged = () => {} }) {
     const [s, r] = await Promise.all([getJson(URL_), route.sub === "run" && route.id ? getJson(URL_ + "/run?id=" + encodeURIComponent(route.id)) : null]);
     if (n !== seq) return;
     if (s && s.ok) took(s);
-    run = r && r.ok ? r.run : null;
+    // a read that failed (a phone that just woke) never blanks the run on screen; one that is no longer in the list is gone
+    const kept = run && run.id === route.id && !(s && s.ok && !s.runs.some((x) => x.id === route.id));
+    run = r && r.ok ? r.run : kept ? run : null;
     draw();
   }
   /** One press at a time: every button waits until the answer is in. */
@@ -87,13 +90,17 @@ export function createFlowsPage({ bus, nav, onChanged = () => {} }) {
     }
     drawList();
   }
+  /** Read again after a gap. The builder is left alone: nothing typed may be lost. */
+  const again = () => { if (shown && !(route.sub === "edit" && builder)) load(); };
+  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") again(); });
   // a working run says it changed many times a second: one read for each short burst
   bus.on("v2_flow_changed", () => { if (shown && route.sub !== "edit" && !soon) soon = setTimeout(() => { soon = 0; load(); }, 300); });
   return {
     el,
     update(st) {
       const r = st.route || {}, next = { sub: r.sub || "", id: r.id || null };
-      if (shown && next.sub === route.sub && next.id === route.id) return;
+      const back = st.conn === "open" && conn !== "open"; conn = st.conn;
+      if (shown && next.sub === route.sub && next.id === route.id) { if (back) again(); return; }
       shown = true; route = next; note = ""; run = null; view = null; if (next.sub !== "edit") builder = null;
       patch(body, []);
       draw(); load();

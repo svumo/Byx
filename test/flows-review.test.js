@@ -481,7 +481,7 @@ test("a step's settings hold every variable that decides the sign-in or the way 
   const dir = tmp(t), settingsFile = path.join(dir, "settings.json");
   const args = (base) => { const env = STEP.stepEnv({ base, configDir: dir }); const a = STEP.stepArgs({ sessionId: "s", mode: "default", env, settingsFile, keyHelper: "helper" }); return { a, value: a[a.indexOf("--settings") + 1] }; };
   const plain = args({ PATH: "x", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_USE_BEDROCK: "1", HTTPS_PROXY: "http://127.0.0.1:9" });
-  const none = Object.fromEntries(["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED"].map((n) => [n, ""]));
+  const none = Object.fromEntries(["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AWS_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED"].map((n) => [n, ""]));
   assert.deepEqual(JSON.parse(plain.value).env, { ANTHROPIC_BASE_URL: "https://api." + "anthropic.com", ...none }, "a local proxy stays dropped");
   assert.ok(!fs.existsSync(settingsFile));
   const proxy = "http://user:" + "proxy-pass@proxy.example.com:3128";
@@ -507,4 +507,50 @@ test("a temp folder that cannot be removed while Byx stops keeps no other run go
   assert.deepEqual(states, ["interrupted", "interrupted"]);
   assert.deepEqual(runs.map((r) => s.store.runs.get(r.id).state), states, "the late clean-up changes nothing");
   assert.equal(said.filter((x) => /temp folder could not be removed.*EBUSY/.test(x)).length, 2);
+});
+
+// Review 6.
+
+test("a claude whose --help fails is not called too old, and is asked again", async (t) => {
+  const dir = tmp(t), bin = path.join(dir, "claude.js"), mark = path.join(dir, "failed-once");
+  fs.writeFileSync(bin, "const fs = require('fs'); if (!fs.existsSync(" + JSON.stringify(mark) + ")) { fs.writeFileSync(" + JSON.stringify(mark) + ", ''); process.exit(1); }\n"
+    + "process.argv = [process.argv[0], " + JSON.stringify(AGENT) + ", '--help']; require(" + JSON.stringify(AGENT) + ");");
+  const env = { ...process.env, BYX_CLAUDE_BIN: bin };
+  const first = await STEP.preflight(env);
+  assert.equal(first.ok, false); assert.match(first.why, /could not be checked/);
+  assert.equal((await STEP.preflight(env)).ok, true);
+});
+
+test("the CLAUDE.md files from the repository's root down to the run's folder go in, outermost first; none from outside; a large one is named", (t) => {
+  const dir = tmp(t), repo = path.join(dir, "repo"), mid = path.join(repo, "a"), cwd = path.join(mid, "b"), config = path.join(dir, "config");
+  for (const d of [cwd, config, path.join(repo, ".git"), path.join(mid, ".claude")]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(dir, "CLAUDE.md"), "OUTSIDE");
+  fs.writeFileSync(path.join(repo, "CLAUDE.md"), "ROOT-RULE");
+  fs.writeFileSync(path.join(mid, ".claude", "CLAUDE.md"), "MIDDLE-RULE");
+  fs.writeFileSync(path.join(cwd, "CLAUDE.md"), "OWN-RULE");
+  const skipped = [], read = () => fs.readFileSync(STEP.projectRules(cwd, config, (n) => skipped.push(n)), "utf8");
+  assert.match(read(), /ROOT-RULE[^]*MIDDLE-RULE[^]*OWN-RULE/);
+  assert.ok(!read().includes("OUTSIDE"));
+  assert.deepEqual(skipped, []);
+  fs.writeFileSync(path.join(mid, "CLAUDE.md"), "x".repeat(200001));
+  assert.ok(!read().includes("xxxx"));
+  assert.deepEqual(skipped, [path.join("a", "CLAUDE.md")]);
+  fs.rmSync(path.join(repo, ".git"), { recursive: true });
+  assert.ok(!read().includes("ROOT-RULE"), "in no repository: the run's folder alone");
+});
+
+test("progress is written at most about once a second and read at once; any other save writes at once", async (t) => {
+  const dir = tmp(t), store = createStore({ dir }), id = "r-test000001", file = path.join(dir, "runs", id + ".json");
+  const onDisk = () => JSON.parse(fs.readFileSync(file, "utf8")).n;
+  store.runs.put({ id, n: 0 });
+  for (let n = 1; n <= 20; n++) store.runs.put({ id, n }, { soon: true });
+  assert.deepEqual([onDisk(), store.runs.get(id).n, store.runs.list()[0].n], [0, 20, 20]);
+  assert.ok(await waitFor(() => onDisk() === 20, 5000));
+  store.runs.put({ id, n: 21 }, { soon: true });
+  store.runs.put({ id, n: 22 });
+  assert.equal(onDisk(), 22);
+  store.runs.put({ id, n: 23 }, { soon: true });
+  store.runs.remove(id);
+  await sleep(1200);
+  assert.ok(!fs.existsSync(file), "a removed run does not come back");
 });

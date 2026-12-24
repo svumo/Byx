@@ -1,6 +1,7 @@
 "use strict";
 // Where Workflows are kept: <data>/flows. settings.json (the switch and typed prices), defs/<id>.json (a workflow), runs/<id>.json (one run).
-// Every file is owner-only and written whole or not at all (server/secure-file.js writeSecretFile: a temporary file, then a rename).
+// Every file is owner-only and written whole or not at all (server/secure-file.js writeSecretFile: a temporary file, then a rename). A put marked soon is
+// held in memory and written within a second; get and list answer with it meanwhile, and any other put of that row replaces it at once.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { writeSecretFile } = require("../../server/secure-file");
 
@@ -15,15 +16,35 @@ function createStore({ dir, log = () => {} }) {
   const writeJson = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); writeSecretFile(file, JSON.stringify(value, null, 1)); };
   const table = (name) => {
     const seen = new Map();      // file name -> { stamp, row }: a list reads only the files that changed
+    const held = new Map(), wrote = new Map();      // id -> { text, timer } not yet written; id -> when its file was last written
     const at = (id) => path.join(dir, name, id + ".json");
+    const drop = (id) => { const h = held.get(id); if (h) clearTimeout(h.timer); held.delete(id); };
+    const write = (row) => { writeJson(at(row.id), row); wrote.set(row.id, Date.now()); };
+    const flush = (id) => {
+      const h = held.get(id); if (!h) return;
+      held.delete(id);
+      try { write(JSON.parse(h.text)); } catch (e) { log("flows: could not write " + id + ".json: " + (e.code || "error")); }      // a timer: nothing to throw to
+    };
     return {
-      get: (id) => (ID.test(String(id)) ? readJson(at(id), null) : null),
-      put: (row) => { if (!ID.test(String(row.id))) throw new Error("bad id"); writeJson(at(row.id), row); return row; },
-      remove: (id) => { if (ID.test(String(id))) fs.rmSync(at(id), { force: true }); },
+      get(id) { if (!ID.test(String(id))) return null; const h = held.get(id); return h ? JSON.parse(h.text) : readJson(at(id), null); },
+      put(row, { soon = false } = {}) {
+        if (!ID.test(String(row.id))) throw new Error("bad id");
+        if (!soon) { drop(row.id); write(row); return row; }
+        const h = held.get(row.id), text = JSON.stringify(row);
+        if (h) h.text = text;
+        else {
+          const wait = Math.max(0, (wrote.get(row.id) || 0) + 1000 - Date.now());
+          const timer = setTimeout(flush, wait, row.id);
+          held.set(row.id, { text, timer });
+        }
+        return row;
+      },
+      remove: (id) => { if (!ID.test(String(id))) return; drop(id); wrote.delete(id); fs.rmSync(at(id), { force: true }); },
       list() {
         let names = []; try { names = fs.readdirSync(path.join(dir, name)); } catch { return []; }
         return names.filter((n) => n.endsWith(".json")).map((n) => {
-          const id = n.slice(0, -5); let stamp; try { const st = fs.statSync(at(id)); stamp = st.mtimeMs + ":" + st.size + ":" + st.ino; } catch { return null; }
+          const id = n.slice(0, -5); if (held.has(id)) return this.get(id);
+          let stamp; try { const st = fs.statSync(at(id)); stamp = st.mtimeMs + ":" + st.size + ":" + st.ino; } catch { return null; }
           const had = seen.get(n); if (had && had.stamp === stamp) return had.row;
           const row = this.get(id); seen.set(n, { stamp, row }); return row;
         }).filter(Boolean).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));

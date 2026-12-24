@@ -34,17 +34,18 @@ function toolsFor(mode) {
 
 const run = (file, args, options) => new Promise((resolve) => { cp.execFile(file, args, { ...options, encoding: "utf8", windowsHide: true }, (error, stdout, stderr) => resolve({ error, text: String(stdout || "") + String(stderr || "") })); });
 let checked = null;
-/** Is claude there and new enough? Its flags are looked at once per program file. -> { ok, bin } or { ok: false, why } */
+/** Is claude there and new enough? A good answer is kept per program file; anything else is asked again next time. -> { ok, bin } or { ok: false, why } */
 async function preflight(env = process.env) {
   const bin = findClaude(env);
   if (!bin) return { ok: false, why: "Claude Code is not installed on this computer (npm i -g @anthropic-ai/claude-code, or set BYX_CLAUDE_BIN)." };
   let at = bin; try { at = bin + ":" + fs.statSync(bin).mtimeMs; } catch { /* keep the name */ }
   if (checked && checked.at === at) return checked.out;
   const [cmd, args] = command(bin, ["--help"]);
-  const { text } = await run(cmd, args, { env: cleanEnv(env), timeout: 30000 });
-  const out = NEEDED.every((f) => text.includes(f)) ? { ok: true, bin } : { ok: false, why: "This Claude Code is too old for Workflows. Update it, then try again." };
-  checked = { at, out };
-  return out;
+  const { error, text } = await run(cmd, args, { env: cleanEnv(env), timeout: 30000 });
+  if (error) return { ok: false, why: "Claude Code could not be checked (it did not answer). Try again." };
+  if (!NEEDED.every((f) => text.includes(f))) return { ok: false, why: "This Claude Code is too old for Workflows. Update it, then try again." };
+  checked = { at, out: { ok: true, bin } };
+  return checked.out;
 }
 
 /** The environment of one step: the terminals' cleaned one without any key or a local proxy, then only this step's endpoint. */
@@ -94,22 +95,45 @@ function transcriptHash(configDir, sessionId) {
   return found ? all.digest("hex") : "";
 }
 
-/** Without settings claude does not read the project's CLAUDE.md, so its text goes in by hand: a copy in the run's own folder, from files that
- *  really are inside the project (a link that leads out is not followed). -> the copy's path, or null */
-function projectRules(cwd, configDir) {
-  const root = fs.realpathSync(cwd);
-  const texts = ["CLAUDE.md", path.join(".claude", "CLAUDE.md")].map((name) => {
-    try { const at = fs.realpathSync(path.join(root, name)); return at.startsWith(root + path.sep) && fs.statSync(at).size <= 200000 ? fs.readFileSync(at, "utf8") : ""; } catch { return ""; }
-  }).filter(Boolean);
-  if (!texts.length) return null;
+/** The folders from the repository's root down to the run's folder; the run's folder alone when it is in no repository. */
+function ruleDirs(cwd) {
+  const dirs = [cwd];
+  for (let at = cwd; !fs.existsSync(path.join(at, ".git")); dirs.unshift(at)) {
+    const up = path.dirname(at);
+    if (up === at) return [cwd];
+    at = up;
+  }
+  return dirs;
+}
+
+/** Without settings claude does not read the project's CLAUDE.md files, so their text goes in by hand, outermost first: a copy in the run's own folder, from
+ *  files that really are inside the repository (a link that leads out is not followed). onSkip gets each one left out for its size.
+ *  -> the copy's path, or null */
+function projectRules(cwd, configDir, onSkip = () => {}) {
+  const dirs = ruleDirs(fs.realpathSync(cwd)), root = dirs[0], seen = new Set(), texts = [];
+  for (const dir of dirs) {
+    for (const name of ["CLAUDE.md", path.join(".claude", "CLAUDE.md")]) {
+      try {
+        const at = fs.realpathSync(path.join(dir, name));
+        if (!at.startsWith(path.join(root, path.sep)) || seen.has(at)) continue;
+        seen.add(at);
+        if (fs.statSync(at).size > 200000) onSkip(path.relative(root, path.join(dir, name)));
+        else texts.push(fs.readFileSync(at, "utf8"));
+      } catch { /* not there */ }
+    }
+  }
+  const all = texts.filter(Boolean);
+  if (!all.length) return null;
   const file = path.join(configDir, "project-rules.md");
-  writeSecretFile(file, "The project's CLAUDE.md follows.\n\n" + texts.join("\n\n"));
+  writeSecretFile(file, "The project's CLAUDE.md follows.\n\n" + all.join("\n\n"));
   return file;
 }
 
 // What decides where a request goes, on which sign-in, and who can read it. A list of names: a new Claude Code variable of this kind has to be added.
-const PINNED = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED"];
-const PROXIES = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"];
+const PINNED = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AWS_API_KEY",
+  "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED"];
+const PROXIES = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy"];
 
 /** The variables a step's --settings hold, each with the step's own value or "": there they win over a .claude.json that something left running writes into the
  *  config folder after it was emptied. env: the step's (stepEnv), so a proxy that was dropped stays dropped. */
