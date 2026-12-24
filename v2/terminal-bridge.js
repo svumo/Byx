@@ -157,7 +157,7 @@ function createBridge(o) {
     try { followMode(w, t); } catch (e) { log("terminal bridge: " + w.id + ": mode: " + e.message); }
     // background work: read for every chat (not only the open ones), so the lists can say "Running · 1 monitor" after the main turn ended; terminals.js keeps such a chat open
     // calm: the footer is trusted only for an idle chat with nothing asked, and never during a restart (followMode keeps no fresh rows then)
-    try { w.activity = w.cli ? null : followActivity(w, t.transcript || null, { now: now(), since: t.launchedAt || 0, live: !!t.p, calm: t.status === "idle" && !t.needsInput && !restarts.busy(t.id), rows: w.modeRows || null, onText: (text, start) => readModel(w, t, text, start) }); if (typeof terms.noteWork === "function") terms.noteWork(t.id, workTotal(w.activity)); }
+    try { w.activity = w.cli ? null : followActivity(w, t.transcript || null, { now: now(), since: t.launchedAt || 0, live: !!t.p, calm: t.status === "idle" && !t.needsInput && !restarts.busy(t.id), rows: w.modeRows || null, onText: (text, start) => readModel(w, t, text, start) }); if (typeof terms.noteWork === "function") terms.noteWork(t.id, workTotal(w.activity) || (w.actBack && t.p ? 1 : 0)); }      // still reading the older part of the file: not known to be idle yet, so not closed
     catch (e) { w.activity = null; log("terminal bridge: " + w.id + ": activity: " + e.message); }
     let items = [];
     if (hot(w)) {
