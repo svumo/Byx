@@ -5,13 +5,17 @@
 .sm-detail { min-width: 0; }
 .sm-center { display: flex; justify-content: center; }
 
-/* the summary: what was found and when, Scan again, the one primary (Adopt all that match), and the quiet way out */
+/* the summary: what was found and when, Scan again, the one primary (Adopt all that match) */
 .sm-sum { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .sm-sumline { flex: 1 1 300px; min-width: 0; margin: 0; font: var(--t-body); color: var(--tx); }
 .sm-sumacts { display: flex; gap: 8px; flex-wrap: wrap; }
 .sm-sumacts .btn { height: 34px; padding: 0 14px; font-size: 13px; }
 .sm-link { align-self: flex-start; }
-.sm-stop { margin: -6px 0 0 -6px; color: var(--tx3); }
+.sm-stop, .sm-share { color: var(--tx3); }
+/* under the summary: where adopted items are kept, then the small links (another folder as the store, turn scanning off) */
+.sm-store { display: flex; flex-direction: column; gap: 2px; margin-top: -4px; }
+.sm-storeline { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--tx3); overflow-wrap: anywhere; }
+.sm-links { display: flex; flex-wrap: wrap; gap: 0 10px; margin: 0 0 0 -6px; }
 .sm-msg { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; font-size: 13px; line-height: 1.5; }
 .sm-msg.ok { color: var(--tx2); }
 .banner[data-kind].sm-banner { border-bottom: 0; border-radius: var(--r-m); padding: 10px 14px; }

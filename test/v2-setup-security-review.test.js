@@ -134,7 +134,7 @@ test("Claude Code: an approved project server left out for a variable that is no
   } finally { r.rm(); }
 });
 
-// FINDING 4 (minor). After "Stop scanning", Undo of an adopt still works (as the spec says) but it opens and hashes the files it put back inside the login
+// FINDING 4 (minor). After "Turn off scanning", Undo of an adopt still works (as the spec says) but it opens and hashes the files it put back inside the login
 // folder. The spec's promise is lstat and readlink only once consent is off; the memory module refuses its Undo without consent for this very reason.
 test("with consent turned off again, Undo of an adopt opens no file inside the login folder", { skip: SKIP }, async () => {
   const r = adoptRig(), real = { readFileSync: fs.readFileSync, openSync: fs.openSync, readdirSync: fs.readdirSync };

@@ -22,13 +22,13 @@ Three steps, each started by you: **scan** (look), **adopt** (move one thing int
 
 - **Before a scan** the tab shows one card, "Scan my setup", with what the scan reads. Nothing is read until you press it.
 - **New chat** has the same step for a first run: a "Scan my setup" row under "Your setup", with "Not now" beside it. After the scan it says what was found, with "Open the map". It goes away once you allowed the scan or pressed "Not now"; the Library tab stays the way in.
-- **After a scan** the tab is the map. On top: what was found and when, "Scan again", "Adopt all that match (N)", and "Stop scanning" (takes the yes back; nothing is undone). Below, one group per kind: Skills, MCP servers, Instructions, commands and agents, Memory, Project folders.
-- **A row** is one item: its name, the accounts it was found in, and its state ("Adopted", "In the store", "Same in 2 accounts", "Differs", "From plugin", "Duplicates a local skill", "Typed only", "Not adoptable"). Its buttons: "Adopt" (a memory folder has "Merge" and a "Merge into" choice), "Undo", and "Edit" once the store holds it. When two accounts differ, "Adopt" opens a menu: one account's copy, or "Keep both".
-- **Pick a row** to see where it was found, copy by copy, and why a copy cannot be adopted. From 1100 px wide this is a pane beside the map; on a narrower screen it opens as a sheet. An item kept as two copies has "Use this copy everywhere" here, and its row says "2 copies in the store".
+- **After a scan** the tab is the map. On top: what was found and when, "Scan again", "Adopt all that match (N)". Under it, one quiet line says where adopted items are kept ("Adopted items are kept in Byx's own folder, ~/.byx/shared."), with the small link "Turn off scanning" (takes your yes back; nothing is undone; it does not stop a scan that is running). Below, one group per kind: Skills, MCP servers, Instructions, commands and agents, Memory, Project folders.
+- **A row** is one item: its name, the accounts it was found in, and its state ("Adopted", "In the store", "Same in 2 accounts", "Differs", "From plugin", "Duplicates a local skill", "Typed only", "Linked elsewhere", "Broken link", "Not adoptable"). Its buttons: "Adopt" (a memory folder has "Merge" and a "Merge into" choice), "Undo", and "Edit" once the store holds it. When two accounts differ, "Adopt" opens a menu: one account's copy, or "Keep both".
+- **Pick a row** to see where it was found, copy by copy, and why a copy cannot be adopted (a link to another folder says "This is a link to another folder, so it stays where it is."). From 1100 px wide this is a pane beside the map; on a narrower screen it opens as a sheet. An item kept as two copies has "Use this copy everywhere" here, and its row says "2 copies in the store".
 - **"Adopt all that match"** first shows how many of each kind it will take. Memory folders are left out while there is no memory store; a banner then offers "Open Memory".
 - **MCP servers** has the switch "Use only Byx's MCP servers", and under "In a project's .mcp.json" one "Use in Byx chats" switch per project server ([mcp.md](mcp.md)). A row says "Needs NAME" when a variable is not set.
 - **"Recent changes"**, at the bottom, lists every change with "Undo". A change that cannot be undone says why.
-- **When several accounts already link into one folder**, a banner offers "Use this folder" as the store, or "Not now".
+- **The store is Byx's own folder.** When several accounts already link into one folder of yours and that folder can be used, the small link "Use a folder you already share instead" sits under the summary. It asks first ("Use this folder as the store?"). There is no banner for it.
 - **Edit** opens the item as plain text in a sheet: a "File" choice for a skill with several files, "Save", and "Undo last save". When the file changed since you opened it ("This changed since you opened it"), your text is kept and you choose "Load the newer version" or "Keep my text".
 
 A Read only device sees counts only.
@@ -53,7 +53,8 @@ It never opens a tool's login files (`.credentials.json`, `auth.json`), token fi
 Each item says where it was found and carries flags:
 
 - **in the store**: the store (or Byx's MCP file, or the memory store) already has it.
-- **duplicate**: found in several places, every copy the same. **differs**: at least two copies are not the same.
+- **duplicate**: found in several places, every copy the same. **differs**: at least two copies are not the same. A copy too big to hash counts as different from a copy in another folder.
+- One folder or file reached by several names is **one copy**: an account's own skill and another account's link to it (or to the whole `skills` folder), or two links to the same folder. Such an item is neither a duplicate nor a difference, however big it is.
 - **from plugin**: it comes from an installed plugin. A plugin skill is never adoptable or editable, and it is marked when it has the same name as a skill of your own.
 - **typed only**: a skill with `disable-model-invocation: true`, which the model does not start by itself.
 - **match**: adopting needs no choice from you: every copy that can be adopted equals the store's, or the store has none and all copies agree. "Adopt all that match" means exactly these.
@@ -80,7 +81,7 @@ It is a git repository of its own, made on first use. Every adopt and every edit
 
 **Ignore rules are kept.** Byx never forces a file into the store's history. A file that a `.gitignore` keeps out (in the store, or inside a skill) still moves with its skill and still works, but it is not committed: no Undo can bring it back from history, and a later push of that folder does not publish it. An edit of such a file is saved, and has no Undo.
 
-**Using a folder you already have.** When two or more accounts already link into one folder of yours, the scan reports it and you can choose it as the store. Nothing is moved; the folder gets a `.git` of its own. This is not offered when `BYX_SHARED` is set, when Byx's store already holds items, when the folder is inside another git repository, or when it is a login folder, holds one, lies inside one, or is or holds your home folder. Undo goes back to Byx's own store folder and leaves the `.git` where it is.
+**Using a folder you already have.** Byx's own folder is the store, and the one to use unless you have a reason. When two or more accounts already link into one folder of yours, the scan reports it and you can choose it as the store with "Use a folder you already share instead". Nothing is moved; the folder gets a `.git` of its own. This is not offered when `BYX_SHARED` is set, when Byx's store already holds items, when the folder is inside another git repository, or when it is a login folder, holds one, lies inside one, or is or holds your home folder. Undo goes back to Byx's own store folder and leaves the `.git` where it is.
 
 ### Adopt
 

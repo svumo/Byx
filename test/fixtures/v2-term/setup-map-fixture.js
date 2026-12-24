@@ -2,7 +2,7 @@
 // Made-up answers for the setup map (web/src/ui/setupMap.js), in the shapes of the real routes (v2/setup-scan.js, setup-adopt.js, setup-mcp.js, setup-memory.js):
 // two Claude accounts (Work, Home), a Codex one and a found folder, with every state the map draws: differs, same in two accounts, adopted, from plugin, duplicates
 // a local skill, typed only, a server that cannot be adopted, memory folders, project folders, a shared-folder offer and a history. It keeps a little state, so
-// Scan, Adopt, Adopt all that match, Undo, the MCP switch and Stop scanning can be pressed. No real name, path or secret: only "you", work, home, web-shop.
+// Scan, Adopt, Adopt all that match, Undo, the MCP switch and Turn off scanning can be pressed. No real name, path or secret: only "you", work, home, web-shop.
 //   the fake server:  BYX_FAKE_SETUP_MAP=1 node test/fixtures/v2-term/fake-server.js      (the map then answers at #/library/map; "=scanned" starts with a scan done)
 //   a test:           createSetupFixture({ now }).answer(method, path, body) -> { status, body } | null
 const HOME = "~";
@@ -68,7 +68,7 @@ function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
     ...S.mcpOps.filter((o) => o.status === "done").flatMap((o) => o.names).map((name) => ({ name, transport: "command", hint: "npx -y " + name + "-mcp", valid: true, needsEnv: name === "tracker" ? ["TRACKER_TOKEN"] : [], missingEnv: name === "tracker" ? ["TRACKER_TOKEN"] : [], claude: name !== "tracker", codex: name !== "tracker", why: name === "tracker" ? "needs TRACKER_TOKEN: add it under Credentials (load into the chat) or set it on this machine" : "" }))];
   const views = {
     setup: () => ({ ok: true, consent: S.consent, scannedAt: S.inv ? S.inv.scannedAt : 0, inventory: S.inv }),
-    adopt: () => ({ ok: true, store: { dir: "/home/you/.byx/shared", exists: true, git: true, head: "a1b2c3d", fixedByEnv: false },
+    adopt: () => ({ ok: true, store: { dir: S.storeKey ? "/home/you/dotfiles/claude" : "/home/you/.byx/shared", exists: true, git: true, head: "a1b2c3d", fixedByEnv: false, chosen: !!S.storeKey },
       items: [{ id: "skill:ui-check", kind: "skill", name: "ui-check", files: 2, hash: "F0F0", variants: [], links: ["home"], using: [{ account: "home", variant: "ui-check", folder: false }] }, ...(S.sideBySide ? [{ id: "skill:release-notes", kind: "skill", name: "release-notes", files: 3, hash: "AB12", variants: ["release-notes-home"], links: ["work", "home"], using: [{ account: "work", variant: S.use.work, folder: false }, { account: "home", variant: S.use.home, folder: false }] }] : [])],
       history: [...S.adoptOps].reverse().map(shown), candidates: S.storeKey ? [] : [{ key: "9f2c41aa07be", dir: "/home/you/dotfiles/claude", accounts: ["work", "home"], usable: true, why: "" }], recovery: null }),
     mcp: () => ({ ok: true, only: S.only, onlySetBy: S.onlySetBy, codexNeedsScan: !S.consent.granted, stateLost: null, file: "/home/you/.byx/mcp.json", servers: servers(), project: S.project, history: [...S.mcpOps].reverse().map(shown) }),
@@ -143,7 +143,7 @@ function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
       if (b.op === "adopt-all") return adopt("adopt", b.entries || []);
       if (b.op === "undo") return undo(S.adoptOps, b.id);
       if (b.op === "pick") { if (!["release-notes", "release-notes-home"].includes(b.variant) || b.item !== "skill:release-notes") return { status: 404, body: { ok: false, error: "The store has no such copy.", code: "missing" } }; S.use = { work: b.variant, home: b.variant }; const o = id(); S.adoptOps.push({ op: o, type: "pick", at: now, who: "you", what: "Use " + b.variant + " for skill " + String(b.item).replace(/^skill:/, ""), items: [b.item], status: "done", undoable: true, why: "", undo: [] }); return { status: 200, body: { ok: true, op: o, result: [], problems: [] } }; }
-      if (b.op === "use-store") { const o = id(); S.storeKey = b.key; if (S.inv) S.inv.sharedFolders = []; S.adoptOps.push({ op: o, type: "use-store", at: now, who: "you", what: "Use the folder 2 accounts already share as the store", items: [], status: "done", undoable: true, why: "", undo: [] }); return { status: 200, body: { ok: true, op: o } }; }
+      if (b.op === "use-store") { const o = id(); S.storeKey = b.key; if (S.inv) { S.inv.sharedFolders = []; S.inv.store = { ...S.inv.store, dir: HOME + "/dotfiles/claude" }; } S.adoptOps.push({ op: o, type: "use-store", at: now, who: "you", what: "Use the folder 2 accounts already share as the store", items: [], status: "done", undoable: true, why: "", undo: [] }); return { status: 200, body: { ok: true, op: o } }; }
       if (b.op === "recover") return { status: 200, body: { ok: true, recovered: [] } };
       return bad;
     }

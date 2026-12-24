@@ -138,6 +138,61 @@ test("skills: a skill over the cap is not hashed and counts as different", async
   } finally { r.done(); }
 });
 
+// One folder reached by several names is one copy. A skill over the cap has no hash, and "one that could not be hashed counts as different" must not set it against itself.
+const heavySkill = (dir, name = "heavy") => { skill(dir, name); for (let i = 0; i < 201; i++) put(path.join(dir, name, "f" + i + ".txt"), "x"); };
+test("skills: a big skill one account owns, read by two accounts whose whole skills folder is a link to it, does not differ from itself", { skip: NOLINK }, async () => {
+  const r = rig(); try {
+    heavySkill(path.join(r.A, "skills")); skill(path.join(r.A, "skills"), "light");
+    for (const f of [r.B, r.CX]) dirLink(path.join(r.A, "skills"), path.join(f, "skills"));
+    r.on(); const inv = await r.s.scan(), heavy = get(inv, "skill:heavy"), light = get(inv, "skill:light");
+    assert.deepEqual(heavy.sources.map((s) => [s.account, s.state, s.hash, s.big, s.adoptable, s.why, s.accounts || null]), [["a", "own", "", true, true, "", null], ["b", "linked-other", "", true, false, "parent-link", ["b", "cx"]]]);
+    assert.equal(heavy.flags.differs, false, "the same folder, reached by three names"); assert.equal(heavy.flags.duplicate, false, "one copy is not a duplicate of itself");
+    assert.equal(heavy.flags.adoptable, true, "adoptable from the account that owns it"); assert.equal(heavy.flags.match, false, "it has no hash, so it is not taken by Adopt all that match");
+    assert.deepEqual([light.flags.differs, light.flags.duplicate, light.flags.adoptable, light.flags.match], [false, false, true, true], "a small one: one copy, adoptable, a match");
+    const text = JSON.stringify(inv);
+    assert.ok(!text.includes(JSON.stringify(r.home).slice(1, -1)) && !/"at":/.test(text), "where a copy really is stays in the module");
+  } finally { r.done(); }
+});
+
+test("skills: a big skill that is a link to a folder elsewhere does not differ from itself and cannot be adopted", { skip: NOLINK }, async () => {
+  const r = rig(); try {
+    const out = path.join(r.home, "elsewhere"); heavySkill(out);
+    for (const f of [r.A, r.B]) { fs.mkdirSync(path.join(f, "skills")); dirLink(path.join(out, "heavy"), path.join(f, "skills", "heavy")); }
+    fs.mkdirSync(path.join(r.CX, "skills")); dirLink(path.join(out, "heavy"), path.join(r.CX, "skills", "alone"));
+    r.on(); const inv = await r.s.scan(), heavy = get(inv, "skill:heavy"), alone = get(inv, "skill:alone");
+    assert.deepEqual(heavy.sources.map((s) => [s.account, s.state, s.hash, s.adoptable, s.why]), [["a", "linked-other", "", false, "linked"], ["b", "linked-other", "", false, "linked"]]);
+    assert.deepEqual([heavy.flags.differs, heavy.flags.duplicate, heavy.flags.adoptable, heavy.flags.match], [false, false, false, false]);
+    assert.deepEqual([alone.sources.length, alone.sources[0].state, alone.flags.differs, alone.flags.adoptable], [1, "linked-other", false, false], "a single linked item with no other copy");
+  } finally { r.done(); }
+});
+
+test("skills: copies in different folders are still compared: big ones differ, a big one differs from a link to another big one, small equal ones match", { skip: NOLINK }, async () => {
+  const r = rig(); try {
+    for (const f of [r.A, r.B]) { heavySkill(path.join(f, "skills")); skill(path.join(f, "skills"), "small"); }
+    const out = path.join(r.home, "elsewhere"); heavySkill(out, "mixed"); heavySkill(path.join(r.A, "skills"), "mixed"); dirLink(path.join(out, "mixed"), path.join(r.B, "skills", "mixed"));
+    r.on(); const inv = await r.s.scan(), heavy = get(inv, "skill:heavy"), small = get(inv, "skill:small"), mixed = get(inv, "skill:mixed");
+    assert.deepEqual([heavy.flags.differs, heavy.flags.duplicate, heavy.flags.match, heavy.flags.adoptable], [true, false, false, true], "two own copies that cannot be hashed: as before");
+    assert.deepEqual({ ...small.flags }, { inStore: false, duplicate: true, differs: false, typedOnly: false, fromPlugin: false, shadowsLocal: false, adoptable: true, match: true });
+    assert.equal(mixed.flags.differs, true, "an own copy and a link to another folder are two copies");
+  } finally { r.done(); }
+});
+
+test("instructions and memory: one file or folder reached from two accounts is one copy, also when it is too big to hash", { skip: NOLINK }, async () => {
+  const r = rig(); try {
+    const big = put(path.join(r.home, "dotfiles", "CLAUDE.md"), "x".repeat((64 << 10) + 1));
+    for (const f of [r.A, r.B]) { try { fs.symlinkSync(big, path.join(f, "CLAUDE.md"), "file"); } catch { fs.linkSync(big, path.join(f, "CLAUDE.md")); } }
+    const cmds = path.join(r.home, "dotfiles", "commands"); put(path.join(cmds, "long.md"), "y".repeat((64 << 10) + 1));
+    for (const f of [r.A, r.B]) dirLink(cmds, path.join(f, "commands"));
+    const projs = path.join(r.home, "dotfiles", "projects"); put(path.join(projs, "-p-one", "memory", "huge.md"), Buffer.alloc((1 << 20) + 1, 97));
+    for (const f of [r.A, r.B]) dirLink(projs, path.join(f, "projects"));
+    r.on(); const inv = await r.s.scan();
+    const ins = get(inv, "instructions:instructions"); assert.deepEqual(ins.sources.map((s) => s.hash), ["", ""]); assert.equal(ins.flags.differs, false); assert.equal(ins.flags.duplicate, false);
+    assert.equal(get(inv, "command:long.md").flags.differs, false);
+    const mem = get(inv, "memory:-p-one"); assert.equal(mem.sources.length, 2); assert.equal(mem.flags.differs, false, "the same memory folder through two links");
+    assert.ok(!/"at":/.test(JSON.stringify(inv)));
+  } finally { r.done(); }
+});
+
 test("skills: in the store, linked into it, a whole linked folder, a broken link", { skip: NOLINK }, async () => {
   const r = rig(); try {
     skill(path.join(r.store, "skills"), "kept"); skill(path.join(r.store, "skills"), "other", { body: "store text\n" });
