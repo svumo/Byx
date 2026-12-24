@@ -94,6 +94,9 @@ async function journey() {
   await p.fill("input[name=flw-label]", "Plan"); await p.fill("input[name=flw-key]", ["sk", "ant", "oat01"].join("-") + "-" + "x".repeat(60)); await p.click("button", "Add key");
   ok("a plan token is refused in words", await p.until(has("Claude plan token"), 8000), await p.text());
 
+  await p.ev("(() => { document.querySelector('.flw-set .set-err').dataset.old = '1'; const f = document.querySelector('input[name=flw-label]'); f.focus(); f.setSelectionRange(2, 2); [...document.querySelectorAll('.flw-set button')].find((b) => b.textContent === 'Add key').click(); })()");
+  ok("a redraw leaves the cursor where it was", await p.until("!!document.querySelector('.flw-set .set-err:not([data-old])')", 8000) && (await p.ev("document.activeElement.name + ':' + document.activeElement.selectionStart")) === "flw-label:2", await p.ev("document.activeElement.outerHTML.slice(0, 200)"));
+
   // the example, start to finish
   await p.go("#/flows"); await p.click("a", "Edit"); await p.until("!!document.querySelector('.flw-builder')");
   const opts = await p.pick("Account");

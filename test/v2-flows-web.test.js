@@ -43,6 +43,15 @@ test("Settings keeps a half-typed key through a redraw, and empties it once save
     await press();
     assert.match(s.el.textContent, /paste an API key/);
     assert.deepEqual(typed(), ["Work", "abc"]);
+    // a redraw while the person types: the cursor stays in the field, at its place
+    for (const name of ["flw-label", "flw-key"]) {
+      const f = s.el.querySelector('[name="' + name + '"]'); let at = null;
+      f.selectionStart = 1; f.selectionEnd = 2; f.setSelectionRange = (a, b) => { at = [a, b]; };
+      f.focus(); s.update(); await tick();
+      assert.equal(document.activeElement, f, name); assert.deepEqual(at, [1, 2], name);
+    }
+    document.activeElement.blur(); s.update(); await tick();
+    assert.equal(document.activeElement, document.body, "a redraw takes the focus from nowhere else");
     answer = state;
     await press();
     assert.match(s.el.textContent, /Key saved/);

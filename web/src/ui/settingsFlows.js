@@ -49,7 +49,14 @@ export function createFlowsSettings({ onChanged = () => {} } = {}) {
         return item(a.label, null, h("div", { class: "flw-acts" }, input, output, button("Save", { onClick: () => send({ op: "price", account: a.id, input: input.value, output: output.value }, "Price saved.") })));
       }), { list: true }));
   }
+  /** Draws the section again; the cursor stays where it was in the name or key field. */
   function draw() {
+    const typing = [label, key].find((f) => f === document.activeElement && el.contains(f));
+    const caret = typing && [typing.selectionStart, typing.selectionEnd];
+    paint();
+    if (typing && el.contains(typing)) { typing.focus({ preventScroll: true }); typing.setSelectionRange(caret[0], caret[1]); }
+  }
+  function paint() {
     clear(el);
     if (!data) { el.append(h("p", { class: "set-p" }, "Loading…")); return; }
     if (data.failed) { el.append(h("p", { class: "set-p set-err", role: "status" }, "Could not load Workflows from the server.")); return; }

@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path");
 const { flowServer, ai, KEY } = require("./helpers/flows");
+const { waitFor } = require("./helpers/server");
 
 test("off by default: nothing can be saved or started, and nothing is listed", async (t) => {
   const s = await flowServer(t, { on: false });
@@ -13,6 +14,21 @@ test("off by default: nothing can be saved or started, and nothing is listed", a
     assert.equal(r.status, 400, op); assert.match(r.json.error, /Workflows are off/, op);
   }
   assert.equal((await s.flows({ op: "nope" })).status, 400);
+});
+
+test("switching off ends a working run even when the settings file cannot be read", async (t) => {
+  const s = await flowServer(t), key = await s.key();
+  const def = await s.def([ai("key:" + key, "HANG")], { worktree: false });
+  const id = (await s.flows({ op: "start", defId: def.id })).json.run.id;
+  await s.until(id, () => s.starts().length === 1);
+  const file = path.join(s.data, "flows", "settings.json");
+  fs.writeFileSync(file, "{ damaged");
+  const r = await s.flows({ op: "enable", on: false });
+  assert.equal(r.status, 400); assert.match(r.json.error, /could not be read/);
+  assert.equal((await s.run(id)).state, "interrupted");
+  const { pid } = s.starts()[0];
+  assert.ok(await waitFor(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, 10000), "the process is gone");
+  assert.equal(fs.readFileSync(file, "utf8"), "{ damaged", "the file is left as it was");
 });
 
 test("on: one example to start from; a change without the write headers is refused", async (t) => {

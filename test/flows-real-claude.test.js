@@ -11,6 +11,7 @@ const { createKeys } = require("../v2/flows/keys");
 const TEMPLATE = require("../v2/flows/template");
 const { findClaude } = require("../src/terminals/agents/claude.ts");
 const { messagesServer } = require("./helpers/messages-server");
+const { cleanUp } = require("./helpers/flows");
 const { waitFor, sleep } = require("./helpers/server");
 
 // its own key each time: one test looks for it in every process of the computer, and another test run may be going
@@ -20,12 +21,12 @@ const skip = bin ? false : "SKIPPED: claude is not installed here, so nothing be
 
 function sandbox(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "byx-step-")));      // the temp folder is a link on macOS
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const also = cleanUp(t, root);
   const cwd = path.join(root, "proj"), home = path.join(root, "home"), config = path.join(root, "config");
   for (const d of [cwd, home, config]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(cwd, "CLAUDE.md"), "Project rule MARKER-8731: always answer in one line.\n");
   const env = { ...process.env, BYX_CLAUDE_BIN: bin, HOME: home, USERPROFILE: home };
-  return { root, cwd, home, config, env };
+  return { root, cwd, home, config, env, also };
 }
 async function server(t, reply) { const s = await messagesServer(reply); t.after(() => s.close()); return s; }
 /** A stand-in that asks for these tool calls one after another, then says done. */
@@ -201,7 +202,7 @@ test("through the runner: the figures are claude's own, over a resume too, and t
   const own = STEP.stepArgs;
   STEP.stepArgs = (o) => own({ ...o, baseUrl: api.url });
   const runner = createRunner({ store, keys, accounts: { get: (id) => rows[id] || null }, env: box.env, worktreeRoot: path.join(box.root, "wt") });
-  t.after(async () => { STEP.stepArgs = own; runner.stopAll(); await sleep(200); });
+  box.also(async () => { STEP.stepArgs = own; runner.stopAll(); await sleep(200); });
   const step1 = { kind: "ai", account: key, model: "claude-haiku-4-5", prompt: "go" };
   store.defs.put({ id: "d-test000001", createdAt: 1, ...TEMPLATE.cleanDef({ name: "T", project: box.cwd, worktree: false, steps: [step1, { kind: "check", command: "node -e \"process.exit(require('fs').existsSync('second')?0:(require('fs').writeFileSync('second',''),1))\"" }], limitUsd: 0.75 }) });
   const run = await runner.start({ defId: "d-test000001" });

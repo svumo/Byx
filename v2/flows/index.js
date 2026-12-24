@@ -43,7 +43,11 @@ function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null
   }
 
   const OPS = {
-    enable(b, who) { store.settings.set({ enabled: b.on === true }); if (b.on === true) seed(); else runner.stopAll({ quitting: false }); audit(who, "Workflows turned " + (b.on === true ? "on" : "off")); },
+    enable(b, who) {
+      if (b.on !== true) runner.stopAll({ quitting: false });      // first: a settings file that cannot be saved must not keep a run going
+      store.settings.set({ enabled: b.on === true }); if (b.on === true) seed();
+      audit(who, "Workflows turned " + (b.on === true ? "on" : "off"));
+    },
     save(b, who) {
       mustBeOn();
       const def = TEMPLATE.cleanDef(b.def), old = b.def && b.def.id ? store.defs.get(b.def.id) : null;

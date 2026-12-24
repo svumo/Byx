@@ -1,7 +1,7 @@
 // Shared by the Workflows tests: a real server with a stand-in claude (test/fixtures/flow-agent.js), one Claude, Codex and Copilot plan account,
 // and short names for the /api/v2/flows calls. The made-up API key is built from parts so the pre-push scan stays clean.
 const fs = require("fs"), path = require("path");
-const { startServer, waitFor } = require("./server");
+const { startServer, waitFor, sleep } = require("./server");
 
 const AGENT = path.join(__dirname, "..", "fixtures", "flow-agent.js");
 const KEY = ["sk", "ant", "api03"].join("-") + "-" + "made0up0for0tests".repeat(3);
@@ -23,7 +23,20 @@ async function flowServer(t, { env = {}, on = true } = {}) {
   return s;
 }
 const ai = (account, prompt = "say hello", extra = {}) => ({ kind: "ai", account, prompt, mode: "default", ...extra });
+/** One t.after hook for a test's temp folder: ends what the test started, newest first, and only then removes the folder. node runs t.after hooks in the
+ *  order they were added, so a hook added later would stop a process after its folder was to go, which Windows refuses (EPERM). -> also(stop) adds one. */
+function cleanUp(t, root) {
+  const stops = [];
+  t.after(async () => {
+    let failed = null;
+    for (const stop of stops.reverse()) { try { await stop(); } catch (e) { failed = failed || e; } }
+    await sleep(100);
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+    if (failed) throw failed;
+  });
+  return (stop) => { stops.push(stop); };
+}
 /** Every file under a folder, as one text (to look for a value that must not be there). */
 function allText(dir) { let out = ""; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); out += e.isDirectory() ? allText(p) : fs.readFileSync(p, "utf8"); } return out; }
 
-module.exports = { flowServer, ai, allText, KEY, AGENT };
+module.exports = { flowServer, ai, allText, cleanUp, KEY, AGENT };

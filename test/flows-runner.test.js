@@ -7,7 +7,7 @@ const { createFlows } = require("../v2/flows");
 const { createRunner, openGate } = require("../v2/flows/runner");
 const { createKeys } = require("../v2/flows/keys");
 const TEMPLATE = require("../v2/flows/template");
-const { AGENT, KEY, ai } = require("./helpers/flows");
+const { AGENT, KEY, ai, cleanUp } = require("./helpers/flows");
 const { waitFor, sleep } = require("./helpers/server");
 
 function setup(t, over = {}) {
@@ -20,12 +20,13 @@ function setup(t, over = {}) {
   const rows = { prov: { id: "prov", label: "Prov", kind: "api", terminal: { baseUrl: "https://api.example.com/", getKey: () => "provider-key-123456", models: { haiku: "m", sonnet: "m", opus: "m" } } } };
   const deps = { store, keys, accounts: { get: (id) => rows[id] || null }, lookup: async () => [{ address: "93.184.216.34", family: 4 }], worktreeRoot: path.join(root, "wt"), env, ...over };
   const runner = createRunner(deps);
-  t.after(async () => { runner.stopAll(); await sleep(100); fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); });
+  const also = cleanUp(t, root);
+  also(() => runner.stopAll());
   const starts = () => { try { return fs.readFileSync(env.FLOW_AGENT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
   const start = (steps, extra = {}) => { const def = store.defs.put({ id: "d-test000001", createdAt: 1, ...TEMPLATE.cleanDef({ name: "T", project, worktree: false, steps, ...extra }) }); return runner.start({ defId: def.id }); };
   const until = async (id, ok) => (await waitFor(() => { const r = store.runs.get(id); return r && ok(r) ? r : null; }, 15000)) || assert.fail("never: " + JSON.stringify(store.runs.get(id)));
   const ask = (id) => store.runs.get(id).wait.ask;
-  return { root, project, env, store, keys, key, runner, deps, starts, start, until, ask };
+  return { root, project, env, store, keys, key, runner, deps, starts, start, until, ask, also };
 }
 const waiting = (kind) => (r) => r.state === "waiting" && r.wait.kind === kind;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -67,14 +68,13 @@ test("after a restart a working run is interrupted and starts nothing until Cont
   // as if Byx had gone with the run working: the old runner lets go, and the record is as it was
   const left = s.store.runs.get(working.id);
   s.runner.stopAll(); s.store.runs.put(left);
-  const again = createRunner(s.deps); again.recover();
+  const again = createRunner(s.deps); s.also(() => again.stopAll()); again.recover();
   assert.equal(s.store.runs.get(working.id).state, "interrupted");
   assert.equal(s.store.runs.get(held.id).state, "waiting");
   await sleep(200); assert.equal(s.starts().length, 1);
   again.continue(working.id, s.ask(working.id));
   await s.until(working.id, () => s.starts().length === 2);
   assert.ok(s.starts()[1].args.includes("--resume"), "the session had begun, so it is resumed");
-  again.stopAll();
 });
 
 test("a permission question waits on the person: allow, refuse, and a late answer is refused", async (t) => {
@@ -92,7 +92,7 @@ test("a permission question waits on the person: allow, refuse, and a late answe
 test("a notification is tagged with its own question, so a second one within a minute is not dropped as a repeat", async (t) => {
   const s = setup(t), sent = [];
   const flows = createFlows({ dataDir: path.join(s.root, "data2"), sendJson() {}, needPost() {}, accounts: s.deps.accounts, env: s.env, worktreeRoot: s.deps.worktreeRoot, push: { notify: (n) => { sent.push(n); } } });
-  t.after(() => flows.stop());
+  s.also(() => flows.stop());
   flows._store.settings.set({ enabled: true });
   const key = "key:" + flows._keys.add({ label: "k", key: KEY }).id;
   const def = flows._store.defs.put({ id: "d-test000002", createdAt: 1, ...TEMPLATE.cleanDef({ name: "T", project: s.project, worktree: false, steps: [ai(key, "ASK")] }) });
