@@ -78,7 +78,7 @@ async function withPage(w, h, mobile, theme, fn) {
   try {
     for (const d of ["Page", "Runtime"]) await S(d + ".enable");
     await S("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile });
-    await S("Page.addScriptToEvaluateOnNewDocument", { source: "try { localStorage.setItem('byx.v2.theme', " + JSON.stringify(theme) + "); } catch (e) {}" });
+    await S("Page.addScriptToEvaluateOnNewDocument", { source: "try { localStorage.setItem('byx.v2.theme', " + JSON.stringify(theme) + "); localStorage.setItem('byx.v2.lib.tab', 'all'); } catch (e) {}" });      // the Library's own list: a new browser opens on My setup
     await S("Page.navigate", { url: origin + "/v2/#/library" });
     await until("!!document.querySelector('.page.library .lb-row')", "the Library is up");
     await ev("document.documentElement.setAttribute('data-theme', " + JSON.stringify(theme) + ")");
@@ -195,9 +195,19 @@ test("Load the newer version, Undo last save, another file, Escape with unsaved 
     await P.until("[...document.querySelectorAll('.lb-detail .tk-dacts button')].some((b) => b.textContent.trim() === 'Edit')", "the store holds grilling: Edit is offered");
     await pick("tdd");
     assert.ok(!(await acts()).includes("Edit"), "the store does not hold tdd: no Edit");
+    await pick("release-notes");
+    await sleep(800);
+    assert.ok(!(await acts()).includes("Edit"), "the store holds a release-notes, but this row is a project's own skill: no Edit");
     await pick("grilling");
     await P.press("Edit", ".lb-detail .tk-dacts");
     await P.until("!!document.querySelector('" + BOX + "') && document.querySelector('" + BOX + " textarea').value.includes('name: grilling')", "the Library's Edit opens the store's copy");
     m = await P.measure(); assert.equal(m.file, "skills/grilling/SKILL.md"); assert.equal(m.picker, false, "one file: no picker");
+    // one editor at a time: a second Edit event while one is open opens nothing and leaves the open one as it is
+    await P.ev("document.dispatchEvent(new CustomEvent('byx:lib-edit', { detail: { item: 'skill:release-notes' } }))"); await sleep(600);
+    assert.equal(await P.ev("document.querySelectorAll('" + BOX + "').length"), 1, "no second sheet");
+    assert.ok((await P.text()).includes("name: grilling"), "the open editor is untouched");
+    await P.press("Close"); await P.closed();
+    await P.open("skill:release-notes");
+    assert.equal((await P.measure()).title, "release-notes", "after closing, the next Edit opens");
   });
 });

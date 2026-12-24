@@ -26,8 +26,8 @@ import { setArchived, has, RULES } from "../lib/archive.js";
 import { createArms } from "../lib/armed.js";
 import { icon } from "../lib/icons.js";
 import { createSetupMap } from "./setupMap.js";
-import { openLibraryEditor, storeHas, loadStore } from "./libraryEditor.js";
-import { storeRowId } from "../lib/editorView.js";
+import { openLibraryEditor, storeItem, loadStore } from "./libraryEditor.js";
+import { storeRowId, rowEdits } from "../lib/editorView.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const TAB_KEY = "byx.v2.lib.tab", FOLD_KEY = "byx.v2.lib.folds";
@@ -357,9 +357,9 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   }
   function actions(cur) {
     const toggleText = (label) => fk(button(shownText.has(cur.key) ? "Hide the text" : label, { onClick: () => { if (shownText.has(cur.key)) shownText.delete(cur.key); else shownText.add(cur.key); render(); } }), "text:" + cur.key);
-    const sid = storeRowId(cur);      // a row the store holds (it was adopted): its text is edited in the store, which every account that links it reads
+    const sid = storeRowId(cur);      // a row the store holds and every account folder of the row links (it was adopted): its text is edited in the store
     if (sid) loadStore(false).then((changed) => { if (changed && last) render(); });
-    const edit = sid && storeHas(sid) ? fk(button("Edit", { onClick: () => openLibraryEditor({ item: { id: sid, title: cur.name }, onSaved: () => { text.delete(cur.key); load(true); } }) }), "store-edit") : null;
+    const edit = sid && rowEdits(cur, storeItem(sid)) ? fk(button("Edit", { onClick: () => openLibraryEditor({ item: { id: sid, title: cur.name }, onSaved: () => { text.delete(cur.key); load(true); } }) }), "store-edit") : null;
     if (cur.kind === "mine") return h("div", { class: "tk-dacts" }, fk(button("Edit", { variant: "primary", onClick: () => openAdd({ id: cur.id, title: cur.name, body: cur.body }) }), "edit"),
       armedButton({ label: "Delete", confirmLabel: "Tap again to delete", arms, armKey: "delete:" + cur.id, onConfirm: async () => {
         const r = await deletePrompt(cur.id);

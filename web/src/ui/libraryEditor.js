@@ -19,30 +19,39 @@ async function ask(path) {
 }
 
 // What the store holds, for the Library's Edit button and for "Undo last save": item ids and the store's history. Asked again at most every 20 s unless forced.
-const store = { ids: new Set(), history: [], at: 0, wait: null };
+const store = { ids: new Set(), items: new Map(), history: [], at: 0, wait: null };
 /** Does the store hold this item ("skill:release-notes")? Answers from the last loadStore(). */
 export const storeHas = (id) => store.ids.has(id);
+/** The store's row for this item ({ id, name, variants, links, using }), or null. Answers from the last loadStore(). */
+export const storeItem = (id) => store.items.get(id) || null;
 /** Read the store's list again. Resolves true when the set of items changed (the caller then redraws). */
 export function loadStore(force) {
   if (store.wait) return store.wait;
   if (!force && store.at && Date.now() - store.at < 20000) return Promise.resolve(false);
   store.wait = ask(A).then((r) => {
     const ok = !!r && r.ok === true;
-    const ids = new Set((ok && Array.isArray(r.items) ? r.items : []).map((i) => i && i.id).filter((id) => typeof id === "string"));
-    const changed = ids.size !== store.ids.size || [...ids].some((id) => !store.ids.has(id));
-    store.ids = ids; store.history = ok && Array.isArray(r.history) ? r.history : []; store.at = Date.now(); store.wait = null;
+    const items = new Map((ok && Array.isArray(r.items) ? r.items : []).filter((i) => i && typeof i.id === "string").map((i) => [i.id, i]));
+    const ids = new Set(items.keys()), mark = (m) => JSON.stringify([...m.values()].map((i) => [i.id, i.variants, i.using]));
+    const changed = mark(items) !== mark(store.items);
+    store.ids = ids; store.items = items; store.history = ok && Array.isArray(r.history) ? r.history : []; store.at = Date.now(); store.wait = null;
     return changed;
   });
   return store.wait;
 }
 
+// One editor at a time: a second Edit press or byx:lib-edit event while one is open brings that one forward and opens nothing (two editors on one file would
+// each refuse the other's save as stale).
+let open = null;
+
 /** Open the editor on a store item. item: an id or { id, title, where, plugin, project, description, text }. onSaved({ item, file }) runs after a save or an undo.
- *  Returns { close } or null when item names nothing the editor knows. */
+ *  Returns { close } (the open editor's, when one is open already) or null when item names nothing the editor knows. */
 export function openLibraryEditor({ item, onSaved } = {}) {
   const it = itemOf(item);
   if (!it) return null;
+  if (open) { open.focus(); return open.handle; }
   const st = { file: it.kind === "skill" ? "SKILL.md" : "", files: [], s: null, edit: { ok: false, tag: "", why: "" }, busy: true, loaded: false };
-  let m = null, leaving = false, gone = false, filePick = null;
+  let m = null, leaving = false, gone = false, filePick = null, self = null;
+  const end = () => { gone = true; if (open === self) open = null; };
 
   const meta = h("div", { class: "le-meta" });
   const bannerSlot = h("div", { class: "le-banner" });
@@ -162,8 +171,8 @@ export function openLibraryEditor({ item, onSaved } = {}) {
   }
   // Escape, the X and a press beside the sheet close it at once (components.js sheet). With unsaved text that is asked about, and "Keep editing" opens it again as it was.
   async function closed() {
-    if (leaving || !unsaved(st.s, opts())) { gone = true; return; }
-    if (await leave(...ASK)) { gone = true; return; }
+    if (leaving || !unsaved(st.s, opts())) { end(); return; }
+    if (await leave(...ASK)) { end(); return; }
     mount();
   }
   function mount() {
@@ -172,7 +181,8 @@ export function openLibraryEditor({ item, onSaved } = {}) {
 
   area.addEventListener("input", () => { if (!st.s || area.readOnly) return; st.s = { ...st.s, text: area.value }; if (msg.textContent) say(""); draw(); });
   area.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && String(e.key).toLowerCase() === "s") { e.preventDefault(); save(); } });
+  self = open = { handle: { close: () => { leaving = true; if (m) m.close(); } }, focus: () => { try { (area.hidden ? closeBtn : area).focus(); } catch { /* not on the page right now */ } } };
   drawMeta(); draw(); mount();
   load("");
-  return { close: () => { leaving = true; if (m) m.close(); } };
+  return self.handle;
 }

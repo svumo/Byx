@@ -24,6 +24,17 @@ export function itemOf(detail) {
 }
 /** The Library row the store may hold a copy of: a skill is a folder of that name in the store. "" for every other row. */
 export const storeRowId = (row) => (row && row.kind === "skill" && typeof row.id === "string" && row.id ? "skill:" + row.id : "");
+/** Is the store's copy the text this Library row shows? item: the store's row for storeRowId(row) (GET /api/v2/setup/adopt), or null.
+ *  Yes only when the row is an account's skill (not only a project's), the store keeps one copy of it (no second one side by side), and at least as many
+ *  accounts link that copy as the row has account folders: an account copy that was never adopted, or a project's own skill of the same name, gets no Edit here
+ *  (the setup map's Edit names the exact item). */
+export function rowEdits(row, item) {
+  if (!storeRowId(row) || !item || typeof item !== "object") return false;
+  const users = (Array.isArray(row.sources) ? row.sources : []).filter((s) => s && s.kind === "user").length;
+  if (!users || (Array.isArray(item.variants) && item.variants.length)) return false;
+  const linked = new Set((Array.isArray(item.using) ? item.using : []).filter((u) => u && u.variant === item.name && typeof u.account === "string").map((u) => u.account));
+  return linked.size >= users;
+}
 /** Where the file sits in the store, for the head of the sheet (shown in mono; never a full path). */
 export function storePath(item, file) {
   if (!item) return "";

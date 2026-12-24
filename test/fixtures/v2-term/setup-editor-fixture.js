@@ -25,7 +25,7 @@ function create(now = () => Date.now()) {
   const hashOf = (id, file) => (id === "agent:reviewer.md" && !ops.some((o) => o.item === id && o.status === "done") ? (refused ? "NEW" : "STALE") : sha(text[id][file]));
   const history = () => [...ops].reverse().map((o) => ({ op: o.op, type: "save", at: o.at, who: "you", what: o.what, items: [o.item], status: o.status, undoable: o.status === "done" && ops.filter((x) => x.item === o.item && x.status === "done").pop() === o, why: "" }));
   const view = () => ({ ok: true, store: { dir: "/home/you/.byx/shared", exists: true, git: true, head: "a1b2c3d", fixedByEnv: false },
-    items: Object.keys(text).map((id) => ({ id, kind: KIND(id), name: NAME(id), files: Object.keys(text[id]).length, hash: sha(JSON.stringify(text[id])), variants: [], links: ["work"], using: [{ account: "work", variant: NAME(id), folder: false }] })),
+    items: Object.keys(text).map((id) => ({ id, kind: KIND(id), name: NAME(id), files: Object.keys(text[id]).length, hash: sha(JSON.stringify(text[id])), variants: [], links: ["you", "work"], using: ["you", "work"].map((account) => ({ account, variant: NAME(id), folder: false })) })),
     history: history(), candidates: [], recovery: null });
   const bad = (status, error, code, extra) => ({ status, body: { ok: false, error, code, ...(extra || {}) } });
   function read(id, file) {

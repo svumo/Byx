@@ -111,7 +111,7 @@ test("the editor draws text as text only, uses no browser dialog and no em dash,
   assert.match(ui, /area\.value = /, "the text goes in as the box's value");
   const css = src("library.css") + src("components.css") + src("pages.css");
   const used = new Set([...ui.matchAll(/class: "([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/)).concat([...ui.matchAll(/cls: "([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/))));
-  const missing = [...used].filter((c) => c && !new RegExp("\\." + c.replace(/[-]/g, "\\-") + "(?![\\w-])").test(css));
+  const missing = [...used].filter((c) => c && !new RegExp("\\." + c.replace(/[\\^$.*+?()[\]{}|-]/g, "\\$&") + "(?![\\w-])").test(css));
   assert.deepEqual(missing, [], "classes without a rule");
   const lcss = src("library.css"), tokens = src("tokens.css");
   const mine = lcss.slice(lcss.indexOf("/* ---- the editor"));
@@ -123,13 +123,32 @@ test("the editor draws text as text only, uses no browser dialog and no em dash,
 
 test("the Library opens the editor: an Edit button for a row the store holds, and the byx:lib-edit event (the map never imports the editor)", () => {
   const l = src("ui/library.js");
-  assert.match(l, /import \{ openLibraryEditor, storeHas, loadStore \} from "\.\/libraryEditor\.js";/);
+  assert.match(l, /import \{ openLibraryEditor, storeItem, loadStore \} from "\.\/libraryEditor\.js";/);
   assert.match(l, /document\.addEventListener\("byx:lib-edit", \(e\) => \{ openLibraryEditor\(\{ item: e\.detail && e\.detail\.item, onSaved:/);
-  assert.match(l, /storeHas\(sid\) \? fk\(button\("Edit", \{ onClick: \(\) => openLibraryEditor\(/);
+  assert.match(l, /rowEdits\(cur, storeItem\(sid\)\) \? fk\(button\("Edit", \{ onClick: \(\) => openLibraryEditor\(/);
   const ui = src("ui/libraryEditor.js");
   assert.match(ui, /export function openLibraryEditor\(\{ item, onSaved \} = \{\}\)/);
   assert.match(ui, /"\/api\/v2\/setup\/item\?item="/); assert.match(ui, /op: "save", item: it\.id, file: st\.file, text: s\.text, base: s\.base/); assert.match(ui, /op: "undo", id: last\.op/);
   assert.doesNotMatch(ui, /setupMap|firstRun/, "it stands alone");
+  assert.match(ui, /if \(open\) \{ open\.focus\(\); return open\.handle; \}/, "one editor at a time");
+});
+
+test("rowEdits: the Library's Edit shows only when the store's one copy is what every account folder of the row links", async () => {
+  const V = await lib();
+  const row = (sources, id = "grilling") => ({ kind: "skill", id, sources });
+  const U = (root) => ({ kind: "user", root }), P = { kind: "project", root: "example-app" };
+  const item = (using, variants = []) => ({ id: "skill:grilling", name: "grilling", variants, links: [...new Set(using.map((u) => u.account))], using });
+  const L = (account, variant = "grilling") => ({ account, variant, folder: false });
+  assert.equal(V.rowEdits(row([U(".claude")]), item([L("you")])), true, "one account folder, linked");
+  assert.equal(V.rowEdits(row([U(".claude"), U(".claude-work"), P]), item([L("you"), L("work")])), true, "both account folders linked; a project copy beside them does not matter");
+  assert.equal(V.rowEdits(row([P]), item([L("you")])), false, "a project's own skill of the same name is not the store's copy");
+  assert.equal(V.rowEdits(row([U(".claude")]), item([])), false, "in the store, but no account links it: the row shows an account copy that was never adopted");
+  assert.equal(V.rowEdits(row([U(".claude"), U(".claude-work")]), item([L("you")])), false, "one of two account copies was never adopted");
+  assert.equal(V.rowEdits(row([U(".claude"), U(".claude-work")]), item([L("you"), L("work", "grilling-work")], ["grilling-work"])), false, "two copies side by side: which one the row shows is not known here");
+  assert.equal(V.rowEdits(row([U(".claude")]), item([L("you", "grilling-you")])), false, "the account links another copy than the one Edit would open");
+  assert.equal(V.rowEdits(row([U(".claude")]), null), false, "the store does not hold it");
+  assert.equal(V.rowEdits({ kind: "lib", type: "agent", id: "reviewer", sources: [U(".claude")] }, item([L("you")])), false, "only skill rows");
+  assert.equal(V.rowEdits(row(undefined), item([L("you")])), false); assert.equal(V.rowEdits(null, null), false);
 });
 
 // ---- the real store module (v2/setup-adopt.js) in a temp folder: what it answers is what the editor's pure parts read. A decoy HOME stays empty.
