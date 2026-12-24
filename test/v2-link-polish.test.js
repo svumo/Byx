@@ -14,6 +14,7 @@ const { createStepUp } = require("../server/stepup");
 const { createSecurity } = require("../v2/security");
 const { createPush } = require("../v2/push");
 const { SoftAuth } = require("./softauth");
+const { routesOf } = require("./helpers/routes");
 
 const ROOT = path.join(__dirname, "..");
 const lib = (f) => import(pathToFileURL(path.join(ROOT, "web", "src", f)).href);
@@ -67,10 +68,9 @@ function secRig(t, { methods = { totp: false, passkey: true } } = {}) {
   const stepUp = { enabled: () => true, valid: () => true, methods: () => methods, confirm: () => ({ ok: false, reason: "no_totp" }),
     confirmPasskeyOptions: (req, purpose) => { seen.purposes.push(["options", purpose]); return { ok: true, options: { challenge: "c1", rpId: CTX.rpId, allowCredentials: [] } }; },
     confirmPasskey: (req, body, purpose) => { seen.purposes.push(["assert", purpose]); return body.id === "good" ? { ok: true, name: "Key" } : { ok: false, reason: "bad" }; } };
-  const S = createSecurity({ dataDir: dir, stepUp, pairing, sendJson: (res, code, b) => { res.code = code; res.body = b; return res; }, needPost: (req, res) => { if (req.method !== "POST") { res.code = 405; return false; } return true; },
-    readJson: (req) => new Promise((resolve) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => resolve(JSON.parse(b || "{}"))); }),
-    loginOf: () => "me@example.com", bcast: (m) => seen.bcast.push(m), push: { notify: async (n) => { seen.push.push(n); return { sent: 1 }; } } });
-  const call = (method, p, body) => new Promise((resolve) => { const req = new EventEmitter(); req.method = method; req.headers = { "x-byx": "1" }; req.destroy = () => {}; const res = { setHeader() {} }; Promise.resolve(S.handleApi(req, res, new URL(p, "http://x"))).then(() => resolve(res)); process.nextTick(() => { if (body !== undefined) req.emit("data", JSON.stringify(body)); req.emit("end"); }); });
+  const S = createSecurity({ dataDir: dir, stepUp, pairing, bcast: (m) => seen.bcast.push(m), push: { notify: async (n) => { seen.push.push(n); return { sent: 1 }; } } });
+  const handle = routesOf(S.routes, { send: (res, code, b) => { res.code = code; res.body = b; return res; }, login: "me@example.com", read: (req) => new Promise((resolve) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => resolve(JSON.parse(b || "{}"))); }) });
+  const call = (method, p, body) => new Promise((resolve) => { const req = new EventEmitter(); req.method = method; req.headers = { "x-byx": "1" }; req.destroy = () => {}; const res = { setHeader() {} }; Promise.resolve(handle(req, res, new URL(p, "http://x"))).then(() => resolve(res)); process.nextTick(() => { if (body !== undefined) req.emit("data", JSON.stringify(body)); req.emit("end"); }); });
   return { S, call, seen, pending };
 }
 

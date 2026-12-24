@@ -2,11 +2,10 @@
 // Workflows: a short chain of steps the person starts by hand on an API key, watches, and approves or stops. Never on a plan login.
 //   GET  /api/v2/flows                the switch, workflows, runs, keys (set or unset only), which accounts may be used
 //   GET  /api/v2/flows/run?id=<id>    one run
-//   POST /api/v2/flows { op, ... }    every change (needPost: a Read only device can watch and nothing else)
+//   POST /api/v2/flows { op, ... }    every change (a Read only device can watch and nothing else)
 // The modules: store.js, template.js, runner.js, keys.js, accounts-rule.js, claude-step.js, key-helper.js, permission-mcp.js, ask-view.js, check-command.js, env.js, mask.js,
 // procs.js, plan-token.js, managed.js, worktree.js, cost.js.
 const fs = require("fs"), path = require("path");
-const { createRoutes, readBody } = require("../../server/http-kit");
 const { createStore, newId } = require("./store");
 const { createKeys } = require("./keys");
 const { createRunner } = require("./runner");
@@ -18,7 +17,7 @@ const WORKTREE = require("./worktree");
 const bad = (m) => Object.assign(new Error(m), { code: "bad_request" });
 const summary = (r) => ({ id: r.id, name: r.name, state: r.state, wait: r.wait ? r.wait.kind : null, at: r.at, steps: r.steps.length, spentUsd: r.spentUsd, spentTokens: r.spentTokens, unpriced: !!r.unpriced, createdAt: r.createdAt, project: r.project });
 
-function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null, lookup, allowBypass, worktreeRoot, env = process.env, projects = () => [], bcast = () => {}, push = null, record = () => {}, log = () => {} }) {
+function createFlows({ dataDir, accounts, credentials = null, lookup, allowBypass, worktreeRoot, env = process.env, projects = () => [], bcast = () => {}, push = null, record = () => {}, log = () => {} }) {
   const dir = path.join(dataDir, "flows");
   const store = createStore({ dir, log });
   const keys = createKeys({ file: path.join(dataDir, "flow-keys.json"), credentials, env, log });
@@ -99,22 +98,24 @@ function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null
   }
   async function lookAt(r) { if (!fs.existsSync(r.tree || r.cwd)) return { changes: [], more: 0, sig: "gone", gone: true }; try { return await WORKTREE.changes(r.tree || r.cwd, runner.gitEnv()); } catch (e) { throw bad("could not look at the worktree, so nothing was removed: " + String(e.stderr || e.message).trim().slice(0, 200)); } }
 
-  const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => {
-    const known = e && ["bad_request", "bad_json", "too_large"].includes(e.code);
-    if (!known) log("flows: " + String((e && e.message) || e).slice(0, 200));
-    sendJson(res, known ? 400 : (e && e.status) || 500, { ok: false, error: known ? e.message : "that did not work" });
-  } });
-  api.get("/api/v2/flows", (req, res) => { seed(); sendJson(res, 200, state()); });
-  api.get("/api/v2/flows/run", (req, res, url) => { const run = store.runs.get(url.searchParams.get("id") || ""); sendJson(res, run ? 200 : 404, run ? { ok: true, enabled: enabled(), run } : { ok: false, error: "no such run" }); });
-  api.post("/api/v2/flows", async (req, res) => {
-    const b = await readBody(req, { limit: 200000 });
-    const op = Object.prototype.hasOwnProperty.call(OPS, b.op) ? OPS[b.op] : null;
-    if (!op) return sendJson(res, 400, { ok: false, error: "unknown op" });
-    const out = await op(b, String(req.headers["tailscale-user-login"] || "you").toLowerCase());
-    sendJson(res, 200, { ...state(), ...out });
-  });
+  const routes = (table) => {
+    const api = table.with({ onError: (c, e) => {
+      const known = e && ["bad_request", "bad_json", "too_large"].includes(e.code);
+      if (!known) log("flows: " + String((e && e.message) || e).slice(0, 200));
+      c.send(known ? 400 : (e && e.status) || 500, { ok: false, error: known ? e.message : "that did not work" });
+    } });
+    api.get("/api/v2/flows", { readOnly: "same" }, (c) => { seed(); c.send(200, state()); });
+    api.get("/api/v2/flows/run", { readOnly: "same" }, (c) => { const run = store.runs.get(c.url.searchParams.get("id") || ""); c.send(run ? 200 : 404, run ? { ok: true, enabled: enabled(), run } : { ok: false, error: "no such run" }); });
+    api.post("/api/v2/flows", async (c) => {
+      const b = await c.body(200000);
+      const op = Object.prototype.hasOwnProperty.call(OPS, b.op) ? OPS[b.op] : null;
+      if (!op) return c.send(400, { ok: false, error: "unknown op" });
+      const out = await op(b, c.login || "you");
+      c.send(200, { ...state(), ...out });
+    });
+  };
 
-  return { matches: (p) => p === "/api/v2/flows" || p === "/api/v2/flows/run", handleApi: (req, res, url) => api.handle(req, res, url), stop: () => runner.stopAll(), _store: store, _keys: keys, _runner: runner };
+  return { routes, stop: () => runner.stopAll(), _store: store, _keys: keys, _runner: runner };
 }
 
 module.exports = { createFlows };

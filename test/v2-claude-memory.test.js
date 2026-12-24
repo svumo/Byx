@@ -5,6 +5,7 @@ const fs = require("fs"), os = require("os"), path = require("path"), crypto = r
 const { execFileSync } = require("child_process");
 const { EventEmitter } = require("events");
 const { createClaudeMemory, createClaudeMemoryStore, hubTitle, frontMatter, sha, MAX_NOTE } = require("../v2/claude-memory");
+const { routesOf } = require("./helpers/routes");
 
 const HUB = "C--Users-you-Documents-github-myapp";
 const note = (name, description, body = "body") => `---\nname: ${name}\ndescription: ${description}\nmetadata:\n  type: project\n---\n\n${body}\n`;
@@ -236,17 +237,16 @@ test("hub names: a leading - is allowed, traversal and separators still are not"
 
 function rig(t, o = {}) {
   const dir = o.dir || seed(t), audit = [];
-  const M = createClaudeMemory({ dir, sendJson: (res, code, b) => { res.code = code; res.body = b; return res; },
-    needPost: (req, res) => { if (req.method !== "POST") { res.code = 405; res.body = { ok: false }; return false; } if (req.headers["x-byx"] !== "1") { res.code = 403; res.body = { ok: false, error: "forbidden" }; return false; } return true; },
-    readJson: (req) => new Promise((resolve, reject) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(JSON.parse(b || "{}")); } catch { reject(Object.assign(new Error("bad json"), { code: "bad_json" })); } }); }),
-    loginOf: () => "me@example.com", audit: (e) => audit.push(e), log: () => {} });
-  const call = (method, p, body, headers = { "x-byx": "1" }) => new Promise((resolve) => { const req = new EventEmitter(); req.method = method; req.headers = headers; req.destroy = () => {}; const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; } }; Promise.resolve(M.handleApi(req, res, new URL(p, "http://x"))).then(() => resolve(res)); process.nextTick(() => { if (body !== undefined) req.emit("data", typeof body === "string" ? body : JSON.stringify(body)); req.emit("end"); }); });
-  return { dir, M, call, audit };
+  const M = createClaudeMemory({ dir, audit: (e) => audit.push(e), log: () => {} });
+  const handle = routesOf(M.routes, { send: (res, code, b) => { res.code = code; res.body = b; return res; }, write: (req) => req.headers["x-byx"] === "1", login: "me@example.com",
+    read: (req) => new Promise((resolve, reject) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(JSON.parse(b || "{}")); } catch { reject(Object.assign(new Error("bad json"), { code: "bad_json" })); } }); }) });
+  const call = (method, p, body, headers = { "x-byx": "1" }) => new Promise((resolve) => { const req = new EventEmitter(); req.method = method; req.headers = headers; req.destroy = () => {}; const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; } }; Promise.resolve(handle(req, res, new URL(p, "http://x"))).then(() => resolve(res)); process.nextTick(() => { if (body !== undefined) req.emit("data", typeof body === "string" ? body : JSON.stringify(body)); req.emit("end"); }); });
+  return { dir, M, call, audit, has: handle.has };
 }
 
-test("HTTP: list, notes, note, search, history; wrong methods are 405; unknown paths 404; matches() only claims its own prefix", async (t) => {
+test("HTTP: list, notes, note, search, history; wrong methods are 405; unknown paths 404; only its own paths are its own", async (t) => {
   const r = rig(t);
-  assert.equal(r.M.matches("/api/v2/claude-memory"), true); assert.equal(r.M.matches("/api/v2/claude-memory/note"), true); assert.equal(r.M.matches("/api/v2/claude-memory-x"), false); assert.equal(r.M.matches("/api/v2/tasks"), false);
+  assert.equal(r.has("/api/v2/claude-memory"), true); assert.equal(r.has("/api/v2/claude-memory/note"), true); assert.equal(r.has("/api/v2/claude-memory-x"), false); assert.equal(r.has("/api/v2/tasks"), false);
   const l = await r.call("GET", "/api/v2/claude-memory"); assert.equal(l.code, 200); assert.equal(l.body.available, true); assert.equal(l.body.hubs.length, 2); assert.match(l.body.head, /^[0-9a-f]{7,}$/);
   const n = await r.call("GET", "/api/v2/claude-memory/notes?hub=" + HUB); assert.equal(n.code, 200); assert.equal(n.body.hub.title, "myapp"); assert.equal(n.body.notes[0].file, "MEMORY.md");
   const one = await r.call("GET", `/api/v2/claude-memory/note?hub=${HUB}&file=usage-guard.md`); assert.equal(one.code, 200); assert.match(one.body.text, /alpha/); assert.equal(one.body.hash, sha(fs.readFileSync(path.join(r.dir, HUB, "usage-guard.md"))));

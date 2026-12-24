@@ -8,7 +8,7 @@ const { execFileSync } = require("child_process");
 const { EventEmitter } = require("events");
 const { createSetupMemory } = require("../v2/setup-memory");
 const { createClaudeMemoryStore, sha } = require("../v2/claude-memory");
-const { createRoutes } = require("../server/http-kit");
+const { routesOf } = require("./helpers/routes");
 
 let HAS_GIT = true; try { execFileSync("git", ["--version"], { stdio: "ignore", windowsHide: true }); } catch { HAS_GIT = false; }
 const NO_GIT = HAS_GIT ? false : "git is not installed";
@@ -309,9 +309,8 @@ test("routes: GET and POST, the write gate, a Read only device gets counts only,
   const r = rig(t); r.put("a", r.slug, SHOP);
   let scope = "";
   const sendJson = (res, code, b) => { res.code = code; res.body = b; return res; };
-  const needPost = (req, res) => { if (req.method !== "POST") { sendJson(res, 405, { ok: false }); return false; } if (req.headers["x-byx"] !== "1") { sendJson(res, 403, { ok: false, error: "forbidden" }); return false; } return true; };
-  const readJson = (req) => new Promise((resolve, reject) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(JSON.parse(b || "{}")); } catch { reject(Object.assign(new Error("bad json"), { code: "bad_json" })); } }); });
-  const api = r.S.routes(createRoutes({ send: sendJson, needPost }), { readJson, sendJson, loginOf: () => "you@example.com", deviceScope: () => scope });
+  const read = (req) => new Promise((resolve, reject) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(JSON.parse(b || "{}")); } catch { reject(Object.assign(new Error("bad json"), { code: "bad_json" })); } }); });
+  const { table: api } = routesOf(r.S.routes, { send: sendJson, read, write: (req) => req.headers["x-byx"] === "1", scope: () => scope });
   const call = (method, body, headers = { "x-byx": "1" }) => new Promise((resolve) => { const req = new EventEmitter(); req.method = method; req.headers = headers; req.destroy = () => {}; const res = {}; Promise.resolve(api.handle(req, res, new URL("/api/v2/setup/memory", "http://x"))).then(() => resolve(res)); process.nextTick(() => { if (body !== undefined) req.emit("data", typeof body === "string" ? body : JSON.stringify(body)); req.emit("end"); }); });
   assert.deepEqual((await call("GET")).body, { ok: true, available: true, aliases: {}, history: [] });
   assert.equal((await call("POST", { op: "adopt", account: "a", slug: r.slug }, {})).code, 403, "a POST without the write guard is refused");

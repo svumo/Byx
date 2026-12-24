@@ -8,16 +8,17 @@ const { createLocalAuth, SECRET_HEADER } = require("../server/local-auth");
 const { createGate } = require("../server/gate");
 const { createStepUp, b32encode, hotp } = require("../server/stepup");
 const { startServer, request, wsCollect } = require("./helpers/server");
+const { routesOf } = require("./helpers/routes");
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "sec-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 function rig(t, o = {}) {
   const dir = tmp(t); let clock = o.start || Date.UTC(2026, 10, 15, 12, 0, 0);
   const calls = [];
   const stepUp = o.stepUp === undefined ? { enabled: () => true, valid: () => true, expiryOf: () => clock + 4 * 3600e3, methods: () => ({ totp: true, passkey: true }), confirm: (req, code) => (code === "246810" ? { ok: true } : { ok: false, reason: "bad" }) } : o.stepUp;
-  const S = createSecurity({ dataDir: dir, stepUp, sendJson: (res, code, b) => { res.code = code; res.body = b; return res; }, needPost: (req, res) => { if (req.method !== "POST") { res.code = 405; res.body = { ok: false }; return false; } if (req.headers["x-byx"] !== "1") { res.code = 403; res.body = { ok: false }; return false; } return true; },
-    readJson: (req) => new Promise((resolve, reject) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(JSON.parse(b || "{}")); } catch { reject(new Error("bad json")); } }); }),
-    loginOf: () => "me@example.com", panic: o.panic === undefined ? async () => { calls.push("panic"); return ["Every unlocked device was locked", "2 chat processes stopped"]; } : o.panic, log: () => {}, now: () => clock, aboutFile: path.join(dir, "deployed.json"), uptime: () => (o.uptime == null ? 90 : o.uptime), setTimer: o.setTimer });
-  const call = (method, p, body, headers = { "x-byx": "1" }) => new Promise((resolve) => { const req = new EventEmitter(); req.method = method; req.headers = headers; req.destroy = () => {}; const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; } }; Promise.resolve(S.handleApi(req, res, new URL(p, "http://x"))).then(() => resolve(res)); process.nextTick(() => { if (body !== undefined) req.emit("data", JSON.stringify(body)); req.emit("end"); }); });
+  const S = createSecurity({ dataDir: dir, stepUp, panic: o.panic === undefined ? async () => { calls.push("panic"); return ["Every unlocked device was locked", "2 chat processes stopped"]; } : o.panic, log: () => {}, now: () => clock, aboutFile: path.join(dir, "deployed.json"), uptime: () => (o.uptime == null ? 90 : o.uptime), setTimer: o.setTimer });
+  const handle = routesOf(S.routes, { send: (res, code, b) => { res.code = code; res.body = b; return res; }, write: (req) => req.headers["x-byx"] === "1", login: "me@example.com",
+    read: (req) => new Promise((resolve, reject) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(JSON.parse(b || "{}")); } catch { reject(new Error("bad json")); } }); }) });
+  const call = (method, p, body, headers = { "x-byx": "1" }) => new Promise((resolve) => { const req = new EventEmitter(); req.method = method; req.headers = headers; req.destroy = () => {}; const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; } }; Promise.resolve(handle(req, res, new URL(p, "http://x"))).then(() => resolve(res)); process.nextTick(() => { if (body !== undefined) req.emit("data", JSON.stringify(body)); req.emit("end"); }); });
   return { dir, S, call, calls, tick: (ms) => { clock += ms; }, file: path.join(dir, "audit.jsonl") };
 }
 
@@ -44,10 +45,10 @@ test("the audit file survives a restart, a torn line is skipped, text is one sho
   const e = r.S.list()[0]; assert.ok(!/[\n\u0000]/.test(e.what)); assert.ok(e.what.length <= 140); assert.ok(e.who.length <= 80); assert.equal(e.res, "info"); assert.ok(e.kind.length <= 20);
   assert.equal(r.S.record({ what: "" }), null);
   fs.appendFileSync(r.file, '{"at":1,"what":"ok line","res":"ok"}\n{torn');
-  const again = createSecurity({ dataDir: r.dir, stepUp: null, sendJson() {}, needPost() {}, readJson() {}, now: () => 5 });
+  const again = createSecurity({ dataDir: r.dir, stepUp: null, now: () => 5 });
   assert.ok(again.list().some((x) => x.what === "ok line")); assert.ok(again.list().length >= 2);
   for (let i = 0; i < 2105; i++) again.record({ what: "n" + i });
-  assert.ok(again.list().length <= 2100); assert.equal(createSecurity({ dataDir: r.dir, stepUp: null, sendJson() {}, needPost() {}, readJson() {} }).list().length <= 2100, true);
+  assert.ok(again.list().length <= 2100); assert.equal(createSecurity({ dataDir: r.dir, stepUp: null, }).list().length <= 2100, true);
 });
 
 
@@ -73,7 +74,7 @@ test("observeEvent: typed step-up and gate events; the same blocked caller is wr
 const fakeTimers = () => { const q = []; return { q, setTimer: (fn, ms) => { q.push({ fn, ms }); return q.length; }, fire: () => { const due = q.splice(0); for (const x of due) x.fn(); return due.length; } }; };
 
 test("refusal limiter: one line per caller and reason a minute, the rest counted and written when the minute is over (even with nothing after it)", (t) => {
-  const r = rig(t), tm = fakeTimers(), S = createSecurity({ dataDir: r.dir, stepUp: null, sendJson() {}, needPost() {}, readJson() {}, now: () => clock, setTimer: tm.setTimer });
+  const r = rig(t), tm = fakeTimers(), S = createSecurity({ dataDir: r.dir, stepUp: null, now: () => clock, setTimer: tm.setTimer });
   let clock = Date.UTC(2026, 10, 15, 12, 0, 30);
   for (let i = 0; i < 1235; i++) S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "origin" });
   assert.equal(S.list().length, 1, "1,235 refusals, one line"); assert.equal(tm.q.length, 1, "one timer, not one per refusal"); assert.equal(tm.q[0].ms, 60000);
@@ -104,7 +105,7 @@ test("refusal limiter: callers that name themselves cannot flood it; past 20 cal
 
 test("the desktop local door: a process hammering it gets the same bare 403 every time, and the audit log one line plus a count", (t) => {
   const r = rig(t), tm = fakeTimers(); let clock = Date.UTC(2026, 10, 15, 12, 0, 0);
-  const S = createSecurity({ dataDir: r.dir, stepUp: null, sendJson() {}, needPost() {}, readJson() {}, auditOnly: true, now: () => clock, setTimer: tm.setTimer });
+  const S = createSecurity({ dataDir: r.dir, stepUp: null, auditOnly: true, now: () => clock, setTimer: tm.setTimer });
   const local = createLocalAuth({ secret: "ab".repeat(32), port: () => 47123, origins: ["tauri://localhost"], now: () => clock });
   const gate = createGate({ local }); gate.audit.attach((e) => S.observeEvent(e));
   const req = { method: "GET", url: "/", headers: { host: "127.0.0.1:47123", origin: "tauri://localhost", [SECRET_HEADER]: "wrong".repeat(8) }, socket: { remoteAddress: "127.0.0.1" } };

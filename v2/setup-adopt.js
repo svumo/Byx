@@ -805,30 +805,28 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   const recover = () => locked(async () => { try { return await doRecover(); } catch (e) { log("setup adopt: recovery failed: " + String((e && e.message) || e).slice(0, 300)); try { persist(); } catch { /* said above */ } throw fail(409, "The interrupted change could not be finished yet.", "busy"); } });
 
   // ---- routes
-  function routes(api, { readJson, sendJson, loginOf = () => "", deviceScope = () => "" }) {
+  function routes(table) {
     const A = "/api/v2/setup/adopt";
-    const answer = (res, e) => {
+    const api = table.with({ onError: (c, e) => {
       const st = (e && e.status) || (e && e.code === "too_large" ? 413 : e && e.code === "bad_json" ? 400 : 500);
       if (st === 500 && !(e && e.status)) log("setup adopt: " + ((e && e.stack) || e));
-      return sendJson(res, st, { ok: false, error: st === 500 && !(e && e.status) ? "internal error" : String((e && e.message) || e).slice(0, 200), ...(e && e.code && e.status ? { code: e.code } : {}), ...(e && "current" in e ? { current: e.current } : {}) });
-    };
-    const safe = (fn) => async (req, res, url) => { try { return await fn(req, res, url); } catch (e) { return answer(res, e); } };
-    const readOnly = (req, res) => (deviceScope(req) === "read" ? (sendJson(res, 200, { ok: true, device: true, access: "read", counts: counts() }), true) : false);      // a Read only device: counts, no items, no paths, no text
-    api.get(A, safe(async (req, res) => { if (readOnly(req, res)) return; return sendJson(res, 200, { ok: true, ...(await view()) }); }));
-    api.get("/api/v2/setup/item", safe(async (req, res, url) => { if (readOnly(req, res)) return; return sendJson(res, 200, { ok: true, ...read(url.searchParams.get("item") || "", url.searchParams.get("file") || "") }); }));
-    api.post(A, safe(async (req, res) => {
-      const m = (await readJson(req, CAP.body + 10240)) || {}, who = loginOf(req), op = String(m.op || "");
-      if (op === "adopt") return sendJson(res, 200, { ok: true, ...(await adopt([{ item: m.item, account: m.account }], who)) });
-      if (op === "adopt-all") return sendJson(res, 200, { ok: true, ...(await adopt(Array.isArray(m.entries) ? m.entries : [], who, { all: true })) });
-      if (op === "pick") return sendJson(res, 200, { ok: true, ...(await pick(m.item, m.variant, who)) });
-      if (op === "save") return sendJson(res, 200, { ok: true, ...(await save(m.item, m.file, m.text, m.base, who)) });
-      if (op === "undo") return sendJson(res, 200, { ok: true, ...(await undo(m.id, who)) });
-      if (op === "use-store") return sendJson(res, 200, { ok: true, ...(await useStore(m.key, who)) });
-      if (op === "recover") return sendJson(res, 200, { ok: true, recovered: await recover() });
+      return c.send(st, { ok: false, error: st === 500 && !(e && e.status) ? "internal error" : String((e && e.message) || e).slice(0, 200), ...(e && e.code && e.status ? { code: e.code } : {}), ...(e && "current" in e ? { current: e.current } : {}) });
+    } });
+    const readOnly = (c) => c.send(200, { ok: true, device: true, access: "read", counts: counts() });      // a Read only device: counts, no items, no paths, no text
+    api.get(A, { readOnly }, async (c) => c.send(200, { ok: true, ...(await view()) }));
+    api.get("/api/v2/setup/item", { readOnly }, (c) => c.send(200, { ok: true, ...read(c.url.searchParams.get("item") || "", c.url.searchParams.get("file") || "") }));
+    api.post(A, async (c) => {
+      const m = (await c.body(CAP.body + 10240)) || {}, who = c.login, op = String(m.op || "");
+      if (op === "adopt") return c.send(200, { ok: true, ...(await adopt([{ item: m.item, account: m.account }], who)) });
+      if (op === "adopt-all") return c.send(200, { ok: true, ...(await adopt(Array.isArray(m.entries) ? m.entries : [], who, { all: true })) });
+      if (op === "pick") return c.send(200, { ok: true, ...(await pick(m.item, m.variant, who)) });
+      if (op === "save") return c.send(200, { ok: true, ...(await save(m.item, m.file, m.text, m.base, who)) });
+      if (op === "undo") return c.send(200, { ok: true, ...(await undo(m.id, who)) });
+      if (op === "use-store") return c.send(200, { ok: true, ...(await useStore(m.key, who)) });
+      if (op === "recover") return c.send(200, { ok: true, recovered: await recover() });
       throw fail(400, "bad op: must be adopt, adopt-all, pick, save, undo, use-store or recover", "bad");
-    }));
+    });
     if (started().length) setImmediate(() => recover().catch(() => { /* logged; the map offers "Finish the interrupted change" */ }));      // a change a restart cut short is put right at the next start
-    return api;
   }
 
   return { view, read, adopt, pick, save, undo, useStore, recover, storeDir: store, routes };

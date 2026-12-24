@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), crypto = require("crypto");
 const { EventEmitter } = require("events");
 const { createSetupScan, readConsent, treeHash, codexServers } = require("../v2/setup-scan");
-const { createRoutes, readBody } = require("../server/http-kit");
+const { routesOf } = require("./helpers/routes");
 const { slugOf } = require("../v2/claude-memory");
 
 const tmp = (p = "scan-") => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -474,8 +474,7 @@ test("the folder hash: sorted lines of path and file hash, a link by its text, t
 // ---- the routes, on the same route table v2/index.js uses
 function http(r, { write = true, scope = "" } = {}) {
   const sendJson = (res, code, body) => { res.code = code; res.body = body; };
-  const api = createRoutes({ send: sendJson, needPost: (req, res) => { if (!write) { sendJson(res, 403, { ok: false, error: "forbidden" }); return false; } return true; } });
-  r.s.routes(api, { readJson: (req, max) => readBody(req, { limit: max }), sendJson, loginOf: () => "you@example.com", deviceScope: () => scope });
+  const { table: api } = routesOf(r.s.routes, { send: sendJson, write, scope });
   return (method, body) => new Promise((resolve, reject) => { const req = new EventEmitter(); req.method = method; req.headers = {}; req.destroy = () => {}; const res = {}; Promise.resolve(api.handle(req, res, new URL("/api/v2/setup", "http://x"))).then((hit) => resolve({ hit, ...res }), reject); process.nextTick(() => { if (body !== undefined) req.emit("data", Buffer.from(JSON.stringify(body))); req.emit("end"); }); });
 }
 

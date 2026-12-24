@@ -1,6 +1,6 @@
 // The HTTP route table: one ordered list of entries, tried top to bottom, and the first entry whose path matches answers.
 // server.js keeps all of its own routes in one such table (after the gate, see the request handler there); the v2 modules keep using
-// http-kit.js createRoutes for their own sub-tables. Loaded from CommonJS as require("./src/http/router.ts") (see src/platform/index.ts).
+// http-kit.js createRoutes for the one table under /api/v2/. Loaded from CommonJS as require("./src/http/router.ts") (see src/platform/index.ts).
 //
 //   const route = createRouter([ ...entries ], { send, needPost });      send: the caller's sendJson; needPost(req, res): its POST + writeAllowed check
 //   route(req, res, url)     true once an entry took the request, false when none matched (the caller answers)
@@ -16,6 +16,8 @@
 //       "next"              this entry does not take it: the table goes on with the next entry
 //   write: true           a POST that changes something: needPost(req, res) runs first and answers itself when it says no
 //                         (405 "POST only", then 403 forbidden: http-kit needPost). Cannot be combined with methods.
+//   readOnly: "same" | "by-route"      every entry that can take a GET says what a Read only paired device gets there: the same answer as everyone else, or
+//                         ("by-route") what each route behind the prefix declares in its own table (http-kit.js createRoutes). An entry without it stops the start.
 //   handler(req, res, url)   called once the checks above pass; what it returns (a promise too) is not awaited, as before the table
 //
 // Every route string in this table must be a literal in the source: the release gate (test/security-release-gate.test.js) reads them
@@ -31,6 +33,7 @@ export interface RouteEntry {
   methods?: string[];
   wrongMethod?: WrongMethod;
   write?: boolean;
+  readOnly?: "same" | "by-route";
   handler: Handler;
 }
 export interface RouterOptions {
@@ -54,6 +57,7 @@ function check(e: RouteEntry, i: number, o: RouterOptions): void {
   if (e.wrongMethod !== undefined && (!WRONG.has(e.wrongMethod) || !e.methods)) throw new Error(at + "wrongMethod needs methods and is json, empty or next");
   if (e.write && (e.methods || e.wrongMethod)) throw new Error(at + "write routes are POST only through needPost; leave methods out");
   if (e.write && !o.needPost) throw new Error(at + "a write route needs the router's needPost");
+  if (e.write || (e.methods && !e.methods.includes("GET")) ? e.readOnly !== undefined : e.readOnly !== "same" && e.readOnly !== "by-route") throw new Error(at + "an entry that takes a GET says what a Read only device gets (readOnly: same or by-route), and no other entry does");
 }
 
 const hits = (e: RouteEntry, p: string): boolean =>

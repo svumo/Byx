@@ -11,7 +11,6 @@
 // Entries are { at, kind, what, who, res }. Text from outside is cut to one short line and never rendered as markup by the UI.
 // auditOnly (the desktop profile, src/profile.ts): GET answers { profile: "desktop", audit, about } and nothing else; lock and panic are 404 (no second factor to lock, and Quit stops everything).
 const fs = require("fs"), path = require("path");
-const { createRoutes } = require("../server/http-kit");
 // stepup.js is loaded only where a cookie is cleared (lock, panic), which the desktop profile never serves (404 below): its engine never loads the second factor (spec 5 step 4).
 const clearCookie = (secure) => require("../server/stepup").clearCookie(secure);
 const { createLockedFile } = require("../server/secure-file");
@@ -89,7 +88,7 @@ function createRefusalLimiter({ windowMs = 60000, maxCallers = 20, now = Date.no
   return { admit, flush, open: () => windows.size };
 }
 
-function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, pairing = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, push = null, uptime = () => process.uptime(), setTimer = unrefTimer, clearTimer = clearTimeout }) {
+function createSecurity({ dataDir, stepUp, panic = null, pairing = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, push = null, uptime = () => process.uptime(), setTimer = unrefTimer, clearTimer = clearTimeout }) {
   const file = path.join(dataDir, "audit.jsonl");
   // When THIS process started (the Security screen says "restarted 3 min ago").
   const aboutInfo = () => ({ startedAt: Math.round(now() - uptime() * 1000) });
@@ -206,84 +205,81 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
     return { enabled, unlocked, until: exp || null, methods: stepUp && stepUp.methods ? stepUp.methods() : {} };
   }
 
-  const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => { const msg = ONE(e && e.message, 160); sendJson(res, /^bad json|too large/.test(msg) ? 400 : 500, { ok: false, error: msg }); } });
-  api.get("/api/v2/security", (req, res) => {
-    const all = load();
-    if (auditOnly) return sendJson(res, 200, { ok: true, profile: "desktop", audit: all.slice(-60).reverse(), about: aboutInfo() });
-    return sendJson(res, 200, { ok: true, unlock: unlockInfo(req), audit: all.slice(-60).reverse(), checklist: CHECKLIST, panicReady: typeof panic === "function", about: aboutInfo(), devices: devicesInfo() });
-  });
-  api.get("/api/v2/security/link-requests", (req, res) => sendJson(res, 200, { ok: true, pending: linkRequests() }));
-  // Approving a device needs a FRESH second factor, as the panic switch does: a stolen unlocked browser cannot pair a device of its own. Either one, as equals:
-  //   a code: stepUp.confirm (the active authenticator, not a replay, the same lockout);
-  //   a passkey: stepUp.confirmPasskey with a challenge minted for this one request ("pair:<id>", POST approve-options), user-verified, used once, the same lockout.
-  // The code is checked here only: the page never knows the answer, so its Approve button is always enabled.
-  const purposeOf = (id) => "pair:" + id;
-  const REFUSED_WHY = { bad: "wrong code", replay: "that code was already used", locked: "too many wrong tries", no_totp: "no authenticator code available", broken: "the secret file is unusable", no_passkey: "no passkey available", no_https: "passkeys need the https tailnet address" };
-  api.post("/api/v2/security/devices/approve-options", async (req, res) => {
-    if (!pairing) return sendJson(res, 404, { ok: false, error: "not found" });
-    const b = await readJson(req, 2048), id = String(b.id || "");
-    if (!pairing.isPending(id)) return sendJson(res, 404, { ok: false, code: "not_found", error: "that request is no longer waiting (it may have expired): ask the device to start again" });
-    const o = stepUp && stepUp.confirmPasskeyOptions ? stepUp.confirmPasskeyOptions(req, purposeOf(id)) : { ok: false, reason: "no_passkey" };
-    if (!o.ok) return sendJson(res, o.reason === "locked" ? 429 : 400, { ok: false, code: o.reason, error: o.reason === "locked" ? "Too many wrong tries. Try again in a few minutes." : o.reason === "no_https" ? "Passkeys only work on the secure https address of this Server (the one ending in .ts.net)." : "No passkey is set up on this Server." });
-    return sendJson(res, 200, { ok: true, ...o.options });
-  });
-  api.post("/api/v2/security/devices/approve", async (req, res) => {
-    if (!pairing) return sendJson(res, 404, { ok: false, error: "not found" });
-    const b = await readJson(req, 20000), id = String(b.id || "");
-    // the request first, so a code is not spent on one that ran out a moment ago
-    if (!pairing.isPending(id)) return sendJson(res, 404, { ok: false, code: "not_found", error: "that request is no longer waiting (it may have expired): ask the device to start again" });
-    const byKey = !!(b.passkey && typeof b.passkey === "object");
-    const fresh = byKey ? (stepUp && stepUp.confirmPasskey ? stepUp.confirmPasskey(req, b.passkey, purposeOf(id)) : { ok: false, reason: "no_passkey" })
-      : stepUp && stepUp.confirm ? stepUp.confirm(req, b.code) : { ok: false, reason: "no_totp" };
-    if (!fresh.ok) {
-      record({ kind: "device", what: "Pairing approval refused: " + (byKey && fresh.reason === "bad" ? "passkey not accepted" : REFUSED_WHY[fresh.reason] || "no fresh code or passkey"), who: loginOf(req) || "you", res: "blocked" });
-      const error = fresh.reason === "locked" ? "Too many wrong tries. Try again in a few minutes." : byKey ? (fresh.reason === "no_https" ? "Passkeys only work on the secure https address of this Server." : "The passkey was not accepted. Try again.")
-        : fresh.reason === "replay" ? "That code was already used. Wait for the next one." : "Enter a fresh code from your authenticator app" + (stepUp && stepUp.methods && stepUp.methods().passkey ? ", or use a passkey." : ".");
-      return sendJson(res, fresh.reason === "locked" ? 429 : 403, { ok: false, error, code: byKey ? "fresh_passkey_required" : "fresh_code_required" });
-    }
-    const r = pairing.approve(String(b.id || ""), loginOf(req) || "you", { scope: b.scope === "read" ? "read" : "full" });      // the approval card's choice: Full control unless Read only was picked
-    return sendJson(res, r.ok ? 200 : r.code === "not_found" ? 404 : r.code === "device_limit" || r.code === "already_paired" ? 409 : 500, r);
-  });
-  api.post("/api/v2/security/devices/deny", async (req, res) => {
-    if (!pairing) return sendJson(res, 404, { ok: false, error: "not found" });
-    const b = await readJson(req, 2048), r = pairing.deny(String(b.id || ""), loginOf(req) || "you");
-    return sendJson(res, r.ok ? 200 : 404, r);
-  });
-  // Revoke is immediate and needs no code: it only takes access away (its tokens stop at once and server.js closes the device's sockets).
-  api.post("/api/v2/security/devices/revoke", async (req, res) => {
-    if (!pairing) return sendJson(res, 404, { ok: false, error: "not found" });
-    const b = await readJson(req, 2048), r = pairing.revoke(String(b.id || ""), loginOf(req) || "you");
-    return sendJson(res, r.ok ? 200 : r.code === "not_found" ? 404 : 500, r);
-  });
-  api.post("/api/v2/security/lock", (req, res) => {
-    record({ kind: "unlock", what: "Locked this browser", who: loginOf(req) || "you", res: "ok" });
-    res.setHeader("Set-Cookie", clearCookie(isHttps(req)));
-    return sendJson(res, 200, { ok: true });
-  });
-  api.post("/api/v2/security/panic", async (req, res) => {
-    if (typeof panic !== "function") return sendJson(res, 501, { ok: false, error: "the panic switch is not wired on this server", code: "unsupported" });
-    const b = await readJson(req, 2048);
-    if (String(b.confirm || "").trim().toLowerCase() !== "cut off access") return sendJson(res, 400, { ok: false, error: 'type "cut off access" to confirm', code: "confirm_required" });
-    // SG-5: the panic switch also needs a FRESH code from the authenticator (not the one that unlocked this browser a moment ago, and never a replay): a stolen unlocked browser cannot pull it.
-    // (It cannot be pressed with no authenticator either: the console is closed until one exists.)
-    const fresh = stepUp && stepUp.confirm ? stepUp.confirm(req, b.code) : { ok: false, reason: "no_totp" };
-    if (!fresh.ok) {
-      record({ kind: "panic", what: "Panic switch refused: " + ({ bad: "wrong code", replay: "that code was already used", locked: "too many wrong codes", no_totp: "no authenticator code available", broken: "the secret file is unusable" }[fresh.reason] || "no fresh code"), who: loginOf(req) || "you", res: "blocked" });
-      return sendJson(res, fresh.reason === "locked" ? 429 : 403, { ok: false, error: fresh.reason === "replay" ? "That code was already used. Wait for the next one." : fresh.reason === "locked" ? "Too many wrong codes. Try again in a few minutes." : "Enter a fresh code from your authenticator app.", code: "fresh_code_required" });
-    }
-    record({ kind: "panic", what: "Panic switch pressed: access cut off", who: loginOf(req) || "you", res: "ok" });
-    let actions; try { actions = await panic({ by: loginOf(req) }); } catch (e) { record({ kind: "panic", what: "Panic switch hit an error: " + ONE(e.message, 100), res: "failed" }); return sendJson(res, 500, { ok: false, error: "the panic switch failed part way: " + ONE(e.message, 160) }); }
-    for (const a of actions || []) record({ kind: "panic", what: a, who: "panic switch", res: "ok" });
-    res.setHeader("Set-Cookie", clearCookie(isHttps(req)));
-    return sendJson(res, 200, { ok: true, actions: actions || [], checklist: CHECKLIST });
-  });
-  async function handleApi(req, res, url) {
-    if (auditOnly && url.pathname !== "/api/v2/security") return sendJson(res, 404, { ok: false, error: "not found" });
-    if (await api.handle(req, res, url)) return;
-    return sendJson(res, 404, { ok: false, error: "not found" });
-  }
-  const matches = (p) => p === "/api/v2/security" || p.startsWith("/api/v2/security/");
-  return { matches, handleApi, record, observeEvent, stop: () => limiter.flush(true), list: () => load().slice(), CHECKLIST };
+  const routes = (table) => {
+    const api = table.with({ onError: (c, e) => { const msg = ONE(e && e.message, 160); c.send(/^bad json|too large/.test(msg) ? 400 : 500, { ok: false, error: msg }); } });
+    api.get("/api/v2/security", { readOnly: "refused" }, (c) => {
+      const all = load();
+      if (auditOnly) return c.send(200, { ok: true, profile: "desktop", audit: all.slice(-60).reverse(), about: aboutInfo() });
+      return c.send(200, { ok: true, unlock: unlockInfo(c.req), audit: all.slice(-60).reverse(), checklist: CHECKLIST, panicReady: typeof panic === "function", about: aboutInfo(), devices: devicesInfo() });
+    });
+    if (auditOnly) return;      // the desktop profile: the audit log is the one route here, everything else under /api/v2/security/ is a 404
+    api.get("/api/v2/security/link-requests", { readOnly: "refused" }, (c) => c.send(200, { ok: true, pending: linkRequests() }));
+    // Approving a device needs a FRESH second factor, as the panic switch does: a stolen unlocked browser cannot pair a device of its own. Either one, as equals:
+    //   a code: stepUp.confirm (the active authenticator, not a replay, the same lockout);
+    //   a passkey: stepUp.confirmPasskey with a challenge minted for this one request ("pair:<id>", POST approve-options), user-verified, used once, the same lockout.
+    // The code is checked here only: the page never knows the answer, so its Approve button is always enabled.
+    const purposeOf = (id) => "pair:" + id;
+    const REFUSED_WHY = { bad: "wrong code", replay: "that code was already used", locked: "too many wrong tries", no_totp: "no authenticator code available", broken: "the secret file is unusable", no_passkey: "no passkey available", no_https: "passkeys need the https tailnet address" };
+    api.post("/api/v2/security/devices/approve-options", async (c) => {
+      if (!pairing) return c.send(404, { ok: false, error: "not found" });
+      const b = await c.body(2048), id = String(b.id || "");
+      if (!pairing.isPending(id)) return c.send(404, { ok: false, code: "not_found", error: "that request is no longer waiting (it may have expired): ask the device to start again" });
+      const o = stepUp && stepUp.confirmPasskeyOptions ? stepUp.confirmPasskeyOptions(c.req, purposeOf(id)) : { ok: false, reason: "no_passkey" };
+      if (!o.ok) return c.send(o.reason === "locked" ? 429 : 400, { ok: false, code: o.reason, error: o.reason === "locked" ? "Too many wrong tries. Try again in a few minutes." : o.reason === "no_https" ? "Passkeys only work on the secure https address of this Server (the one ending in .ts.net)." : "No passkey is set up on this Server." });
+      return c.send(200, { ok: true, ...o.options });
+    });
+    api.post("/api/v2/security/devices/approve", async (c) => {
+      if (!pairing) return c.send(404, { ok: false, error: "not found" });
+      const b = await c.body(20000), id = String(b.id || "");
+      // the request first, so a code is not spent on one that ran out a moment ago
+      if (!pairing.isPending(id)) return c.send(404, { ok: false, code: "not_found", error: "that request is no longer waiting (it may have expired): ask the device to start again" });
+      const byKey = !!(b.passkey && typeof b.passkey === "object");
+      const fresh = byKey ? (stepUp && stepUp.confirmPasskey ? stepUp.confirmPasskey(c.req, b.passkey, purposeOf(id)) : { ok: false, reason: "no_passkey" })
+        : stepUp && stepUp.confirm ? stepUp.confirm(c.req, b.code) : { ok: false, reason: "no_totp" };
+      if (!fresh.ok) {
+        record({ kind: "device", what: "Pairing approval refused: " + (byKey && fresh.reason === "bad" ? "passkey not accepted" : REFUSED_WHY[fresh.reason] || "no fresh code or passkey"), who: c.login || "you", res: "blocked" });
+        const error = fresh.reason === "locked" ? "Too many wrong tries. Try again in a few minutes." : byKey ? (fresh.reason === "no_https" ? "Passkeys only work on the secure https address of this Server." : "The passkey was not accepted. Try again.")
+          : fresh.reason === "replay" ? "That code was already used. Wait for the next one." : "Enter a fresh code from your authenticator app" + (stepUp && stepUp.methods && stepUp.methods().passkey ? ", or use a passkey." : ".");
+        return c.send(fresh.reason === "locked" ? 429 : 403, { ok: false, error, code: byKey ? "fresh_passkey_required" : "fresh_code_required" });
+      }
+      const r = pairing.approve(String(b.id || ""), c.login || "you", { scope: b.scope === "read" ? "read" : "full" });      // the approval card's choice: Full control unless Read only was picked
+      return c.send(r.ok ? 200 : r.code === "not_found" ? 404 : r.code === "device_limit" || r.code === "already_paired" ? 409 : 500, r);
+    });
+    api.post("/api/v2/security/devices/deny", async (c) => {
+      if (!pairing) return c.send(404, { ok: false, error: "not found" });
+      const b = await c.body(2048), r = pairing.deny(String(b.id || ""), c.login || "you");
+      return c.send(r.ok ? 200 : 404, r);
+    });
+    // Revoke is immediate and needs no code: it only takes access away (its tokens stop at once and server.js closes the device's sockets).
+    api.post("/api/v2/security/devices/revoke", async (c) => {
+      if (!pairing) return c.send(404, { ok: false, error: "not found" });
+      const b = await c.body(2048), r = pairing.revoke(String(b.id || ""), c.login || "you");
+      return c.send(r.ok ? 200 : r.code === "not_found" ? 404 : 500, r);
+    });
+    api.post("/api/v2/security/lock", (c) => {
+      record({ kind: "unlock", what: "Locked this browser", who: c.login || "you", res: "ok" });
+      c.res.setHeader("Set-Cookie", clearCookie(isHttps(c.req)));
+      return c.send(200, { ok: true });
+    });
+    api.post("/api/v2/security/panic", async (c) => {
+      if (typeof panic !== "function") return c.send(501, { ok: false, error: "the panic switch is not wired on this server", code: "unsupported" });
+      const b = await c.body(2048);
+      if (String(b.confirm || "").trim().toLowerCase() !== "cut off access") return c.send(400, { ok: false, error: 'type "cut off access" to confirm', code: "confirm_required" });
+      // SG-5: the panic switch also needs a FRESH code from the authenticator (not the one that unlocked this browser a moment ago, and never a replay): a stolen unlocked browser cannot pull it.
+      // (It cannot be pressed with no authenticator either: the console is closed until one exists.)
+      const fresh = stepUp && stepUp.confirm ? stepUp.confirm(c.req, b.code) : { ok: false, reason: "no_totp" };
+      if (!fresh.ok) {
+        record({ kind: "panic", what: "Panic switch refused: " + ({ bad: "wrong code", replay: "that code was already used", locked: "too many wrong codes", no_totp: "no authenticator code available", broken: "the secret file is unusable" }[fresh.reason] || "no fresh code"), who: c.login || "you", res: "blocked" });
+        return c.send(fresh.reason === "locked" ? 429 : 403, { ok: false, error: fresh.reason === "replay" ? "That code was already used. Wait for the next one." : fresh.reason === "locked" ? "Too many wrong codes. Try again in a few minutes." : "Enter a fresh code from your authenticator app.", code: "fresh_code_required" });
+      }
+      record({ kind: "panic", what: "Panic switch pressed: access cut off", who: c.login || "you", res: "ok" });
+      let actions; try { actions = await panic({ by: c.login }); } catch (e) { record({ kind: "panic", what: "Panic switch hit an error: " + ONE(e.message, 100), res: "failed" }); return c.send(500, { ok: false, error: "the panic switch failed part way: " + ONE(e.message, 160) }); }
+      for (const a of actions || []) record({ kind: "panic", what: a, who: "panic switch", res: "ok" });
+      c.res.setHeader("Set-Cookie", clearCookie(isHttps(c.req)));
+      return c.send(200, { ok: true, actions: actions || [], checklist: CHECKLIST });
+    });
+  };
+  return { routes, record, observeEvent, stop: () => limiter.flush(true), list: () => load().slice(), CHECKLIST };
 }
 
 module.exports = { createSecurity, createRefusalLimiter, CHECKLIST };

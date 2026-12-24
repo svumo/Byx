@@ -15,6 +15,7 @@ const { startServer, request, SECRET, sleep } = require("./helpers/server");
 // A started Server never pauses Sync for how full the test machine's real disk is (a store made here gets diskFree: () => null instead).
 const ANY_DISK = { BYX_SYNC_DISK_FLOOR_MB: "0", BYX_SYNC_DISK_FLOOR_PCT: "0" };
 const { newDevice } = require("./helpers/device-client");
+const { routesOf } = require("./helpers/routes");
 
 const R = P.DEVICE_ROUTES, APP = "http://tauri.localhost";
 const DESK = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.3.3.3" };
@@ -193,10 +194,10 @@ test("the console's synced view shows a synced picture by its hash (the Claude r
   const img = (src) => JSON.stringify({ type: "user", uuid: "u" + Math.random(), timestamp: "2026-11-27T10:00:00Z", message: { role: "user", content: [{ type: "image", source: src }, { type: "text", text: "look" }] } });
   const lines = [img({ type: "byx-image", sha256: h, media_type: "image/png", bytes: png.length }), img({ type: "omitted", media_type: "image/png", bytes: 9 }), img({ type: "byx-image", sha256: "../../etc", media_type: "image/png" }), img({ type: "byx-image", sha256: "b".repeat(64), media_type: "image/png" })];
   assert.equal(store.append(D, "claude", SID, "main", chunk(0, 0, lines), INFO).ok, true);
-  const v = createSynced({ store, sendJson, needPost: () => true, readJson: async () => ({}) });
+  const v = createSynced({ store }), handle = routesOf(v.routes, { send: sendJson, read: async () => ({}) });
   const r = v.readChat(D, "claude", SID); assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(r.chat.messages.map((m) => m.content), [[{ type: "image", sha256: h }, { type: "text", text: "look" }], [{ type: "text", text: "[image not synced]" }, { type: "text", text: "look" }], [{ type: "text", text: "[image not synced]" }, { type: "text", text: "look" }], [{ type: "text", text: "[image not synced]" }, { type: "text", text: "look" }]], "a hash that is not one, or a picture not stored here, is a note, never a link");
-  const get = async (q) => { const res = { statusCode: 200, headers: {}, body: Buffer.alloc(0), setHeader(k, val) { this.headers[k.toLowerCase()] = val; }, end(b) { if (b) this.body = Buffer.isBuffer(b) ? b : Buffer.from(b); } }; await v.handleApi({ method: "GET", headers: {} }, res, new URL("/api/v2/synced/image?" + q, "http://x")); return res; };
+  const get = async (q) => { const res = { statusCode: 200, headers: {}, body: Buffer.alloc(0), setHeader(k, val) { this.headers[k.toLowerCase()] = val; }, end(b) { if (b) this.body = Buffer.isBuffer(b) ? b : Buffer.from(b); } }; await handle({ method: "GET", headers: {} }, res, new URL("/api/v2/synced/image?" + q, "http://x")); return res; };
   const ok = await get("device=" + D + "&sha=" + h); assert.equal(ok.statusCode, 200); assert.ok(ok.body.equals(png)); assert.equal(ok.headers["content-type"], "image/png"); assert.equal(ok.headers["x-content-type-options"], "nosniff"); assert.match(ok.headers["content-security-policy"], /^sandbox; default-src 'none'/); assert.equal(ok.headers["cache-control"], "no-store", "a deleted picture does not stay in the browser");
   const { messagesOf } = require("../v2/synced");
   assert.deepEqual(messagesOf([{ type: "message", role: "user", blocks: [{ type: "text", text: "see [image: sha256:" + h + "] here" }] }])[0].content, [{ type: "text", text: "see [image] here" }], "a Codex or Copilot picture note shows as [image], not a hash");

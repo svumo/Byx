@@ -324,12 +324,12 @@ const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("C
 // name (a Server only): its own name, the host name's first label, so a linked Byx Desktop labels it as the Server calls itself (lib/linkedServers.js helloName). An extra field, so no new level.
 const HELLO = { ...PROTOCOL_HELLO({ version: require("../package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] }), ...(PAIRED && String(PLAT.hostname() || "").split(".")[0] ? { name: String(PLAT.hostname()).split(".")[0].slice(0, 60) } : {}) };
 const ROUTES = createRouter([
-  { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
-  { path: "/api/hello", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
-  { prefix: "/api/v2/", handler: (req, res, url) => V2.handleApi(req, res, url) },                 // after the identity and step-up gates above
-  { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => sendList(res, 200, { ok: true, root: projectsRoot(), roots: FOLDERS.roots(), projects: projScan() }) },
+  { path: "/ver", readOnly: "same", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
+  { path: "/api/hello", readOnly: "same", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
+  { prefix: "/api/v2/", readOnly: "by-route", handler: (req, res, url) => V2.handleApi(req, res, url) },                 // after the identity and step-up gates above
+  { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", readOnly: "same", handler: (req, res) => sendList(res, 200, { ok: true, root: projectsRoot(), roots: FOLDERS.roots(), projects: projScan() }) },
   // What is on this computer, listed or not (discover.js, chat history included): asked for by the first run, Settings and "Look again", never on its own.
-  { path: "/api/projects/discover", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => {
+  { path: "/api/projects/discover", methods: ["GET"], wrongMethod: "empty", readOnly: "same", handler: (req, res) => {
     const { candidates, notAdded, notAddedPaths, limitReached, refused, historySources } = discover({ homes: [HOME] });
     lastFound = candidates;
     sendList(res, 200, { ok: true, candidates, notAdded, notAddedPaths, limitReached, refused, lookedIn: [...FOLDERS.roots(), ...historySources], mac: PLAT.name === "darwin" });
@@ -344,7 +344,7 @@ const ROUTES = createRouter([
   // Settings › Project folders: GET the folders and added projects; POST { op, path } with op add-root, remove-root, add-extra (New chat's "Add as a project" too:
   // a project outside every folder), remove-extra or turn-on-git, or { op: "add-many", paths, hide } from the discover list. The folder check (exists, a folder,
   // not the disk's root, not ~/Library) is discover.js checkFolder.
-  { path: "/api/projects/folders", methods: ["GET"], wrongMethod: "next", handler: (req, res) => sendJson(res, 200, { ok: true, ...FOLDERS.view(), projects: projScan() }) },
+  { path: "/api/projects/folders", methods: ["GET"], wrongMethod: "next", readOnly: "same", handler: (req, res) => sendJson(res, 200, { ok: true, ...FOLDERS.view(), projects: projScan() }) },
   { path: "/api/projects/folders", write: true, handler: (req, res) => {
     readBody(req, { limit: 400000 }).then((m) => {      // add-many carries a list of paths
       const op = m && m.op, p = m && m.path;
@@ -358,13 +358,13 @@ const ROUTES = createRouter([
       sendJson(res, r.ok ? 200 : 400, r.ok ? { ...r, ...FOLDERS.view(), projects, ...(picked !== undefined ? { project: picked } : {}) } : r);
     }, (e) => replyError(res, e));
   } },
-  { path: "/api/library", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => { const out = libScan(); sendList(res, out.ok === false ? 404 : 200, out); } },
-  { path: "/api/library/item", methods: ["GET"], wrongMethod: "empty", handler: (req, res, url) => { const out = LIBRARY.read(url.searchParams.get("type"), url.searchParams.get("id")); sendList(res, out.ok === false ? 404 : 200, out); } },
-  { prefix: "/api/terminals", handler: handleTerminalsApi },                                        // GET /api/terminals, the rest POST (handleTerminalsApi above)
+  { path: "/api/library", methods: ["GET"], wrongMethod: "empty", readOnly: "same", handler: (req, res) => { const out = libScan(); sendList(res, out.ok === false ? 404 : 200, out); } },
+  { path: "/api/library/item", methods: ["GET"], wrongMethod: "empty", readOnly: "same", handler: (req, res, url) => { const out = LIBRARY.read(url.searchParams.get("type"), url.searchParams.get("id")); sendList(res, out.ok === false ? 404 : 200, out); } },
+  { prefix: "/api/terminals", readOnly: "same", handler: handleTerminalsApi },                                        // GET /api/terminals, the rest POST (handleTerminalsApi above)
   // Byx Desktop's shell asks this before Quit (desktop/src-tauri/src/main.rs): how many chats would stop. Desktop only; on a Server the path falls through to a 404.
-  ...(DESKTOP ? [{ path: "/api/local/running", methods: ["GET"], handler: (req, res) => sendJson(res, 200, { ok: true, running: runningChats() }) }] : []),
-  { path: "/api/servers", methods: ["GET"], wrongMethod: "next", handler: (req, res) => sendJson(res, 200, { ok: true, servers: SERVERS.list() }) },
-  { path: "/api/servers/detail", methods: ["GET"], handler: (req, res, url) => {      // the full result of the last check (ssh output, exit code, command) plus recent state changes
+  ...(DESKTOP ? [{ path: "/api/local/running", methods: ["GET"], readOnly: "same", handler: (req, res) => sendJson(res, 200, { ok: true, running: runningChats() }) }] : []),
+  { path: "/api/servers", methods: ["GET"], wrongMethod: "next", readOnly: "same", handler: (req, res) => sendJson(res, 200, { ok: true, servers: SERVERS.list() }) },
+  { path: "/api/servers/detail", methods: ["GET"], readOnly: "same", handler: (req, res, url) => {      // the full result of the last check (ssh output, exit code, command) plus recent state changes
     const r = SERVERS.detail(String(url.searchParams.get("alias") || ""));
     sendJson(res, r.ok ? 200 : 404, r);
   } },
@@ -382,8 +382,8 @@ const ROUTES = createRouter([
   // The console (web/, built into public/v2 by `npm run web:build`) is served at /. /v2 and /v2/ redirect to / (the query and #fragment
   // survive, so old links and push notifications still land on the right screen). It all goes through this same handler, so it gets the
   // same gates, CSP and headers.
-  { match: /^\/v2\/?$/, handler: (req, res, url) => { res.statusCode = 308; res.setHeader("Location", "/" + url.search); res.setHeader("Cache-Control", "no-store"); res.end(); } },
-  { prefix: "/", handler: serveStatic },                                                            // the console page and the files under public/; anything else is a 404
+  { match: /^\/v2\/?$/, readOnly: "same", handler: (req, res, url) => { res.statusCode = 308; res.setHeader("Location", "/" + url.search); res.setHeader("Cache-Control", "no-store"); res.end(); } },
+  { prefix: "/", readOnly: "same", handler: serveStatic },                                                            // the console page and the files under public/; anything else is a 404
 ], { send: sendJson, needPost: (req, res) => needPost(req, res, writeAllowed) });
 const NOT_BUILT = "<!doctype html><meta charset=\"utf-8\"><title>Byx: not built</title><body style=\"font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem\"><h1>The console is not built</h1><p>This deploy has no <code>public/v2</code> build. Run <code>npm run web:build</code> and reload.</p></body>";
 // The console page and the static files. With no build (a deploy that skipped the build step) / answers 503 and says how to fix it.

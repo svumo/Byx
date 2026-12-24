@@ -14,16 +14,16 @@ function table(extra = {}) {
   const seen = [];
   const h = (name) => (req, res) => { seen.push(name); res.end(name); };
   const route = createRouter([
-    { path: "/ver", handler: h("ver") },
-    { prefix: "/api/v2/", handler: h("v2") },
-    { path: "/list", methods: ["GET"], wrongMethod: "empty", handler: h("list") },
+    { path: "/ver", readOnly: "same", handler: h("ver") },
+    { prefix: "/api/v2/", readOnly: "by-route", handler: h("v2") },
+    { path: "/list", methods: ["GET"], wrongMethod: "empty", readOnly: "same", handler: h("list") },
     { path: "/new", write: true, handler: h("new") },
-    { prefix: "/api/t", handler: h("t") },
-    { path: "/srv", methods: ["GET"], wrongMethod: "next", handler: h("srv") },
-    { path: "/detail", methods: ["GET"], handler: h("detail") },
-    { path: "/both", methods: ["GET", "POST"], handler: h("both") },
-    { match: /^\/v2\/?$/, handler: h("redirect") },
-    ...(extra.noCatchAll ? [] : [{ prefix: "/", handler: h("static") }]),
+    { prefix: "/api/t", readOnly: "same", handler: h("t") },
+    { path: "/srv", methods: ["GET"], wrongMethod: "next", readOnly: "same", handler: h("srv") },
+    { path: "/detail", methods: ["GET"], readOnly: "same", handler: h("detail") },
+    { path: "/both", methods: ["GET", "POST"], readOnly: "same", handler: h("both") },
+    { match: /^\/v2\/?$/, readOnly: "same", handler: h("redirect") },
+    ...(extra.noCatchAll ? [] : [{ prefix: "/", readOnly: "same", handler: h("static") }]),
   ], { send, needPost: (req, res) => { seen.push("needPost"); if (req.method !== "POST") { send(res, 405, { ok: false, error: "POST only" }); return false; } if (extra.deny) { send(res, 403, { ok: false, error: "forbidden" }); return false; } return true; } });
   return { route, seen };
 }
@@ -71,6 +71,8 @@ test("router: a malformed table stops at startup", () => {
     [{ prefix: "a", handler: h }, /start with \//], [{ match: "/a", handler: h }, /RegExp/], [{ path: "/a" }, /handler/], [{ path: "/a", methods: ["get"], handler: h }, /upper-case/],
     [{ path: "/a", methods: [], handler: h }, /upper-case/], [{ path: "/a", wrongMethod: "next", handler: h }, /wrongMethod needs methods/], [{ path: "/a", methods: ["GET"], wrongMethod: "skip", handler: h }, /json, empty or next/],
     [{ path: "/a", write: true, methods: ["POST"], handler: h }, /leave methods out/],
+    [{ path: "/a", handler: h }, /what a Read only device gets/], [{ path: "/a", methods: ["GET", "POST"], handler: h }, /what a Read only device gets/], [{ prefix: "/a", readOnly: "all", handler: h }, /what a Read only device gets/],
+    [{ path: "/a", write: true, readOnly: "same", handler: h }, /no other entry does/], [{ path: "/a", methods: ["POST"], readOnly: "same", handler: h }, /no other entry does/],
   ]) assert.throws(() => createRouter([bad], { send, needPost: () => true }), why, JSON.stringify(bad));
   assert.throws(() => createRouter([{ path: "/a", write: true, handler: h }], { send }), /needPost/);
 });
@@ -84,6 +86,9 @@ test("server.js answers HTTP from one route table, in the order the gate needs, 
   const t = /const ROUTES = createRouter\(\[([\s\S]*?)\n\], \{/.exec(code)[1];
   const keys = [...t.matchAll(/^ {2}\{ (path|prefix|match): ("[^"]*"|\/[^,]*\/),/gm)].map((m) => m[2]);
   assert.deepEqual(keys, ['"/ver"', '"/api/hello"', '"/api/v2/"', '"/api/projects"', '"/api/projects/discover"', '"/api/projects/new"', '"/api/projects/folders"', '"/api/projects/folders"', '"/api/library"', '"/api/library/item"', '"/api/terminals"', '"/api/servers"', '"/api/servers/detail"', '"/api/servers/add"', '"/api/servers/check"', "/^\\/v2\\/?$/", '"/"'], "the order of the table");
+  const says = [...t.matchAll(/^ {2}(?:\.\.\.\(DESKTOP \? \[)?\{ (?:path|prefix|match): ("[^"]*"|\/[^,]*\/),([^\n]*?) handler:/gm)].map((m) => [m[1], (/readOnly: "([^"]+)"/.exec(m[2]) || [])[1], /write: true/.test(m[2])]);
+  assert.deepEqual(says.filter((x) => x[1] === "by-route").map((x) => x[0]), ['"/api/v2/"'], "the one prefix whose routes each say it in their own table");
+  assert.ok(says.length > keys.length && says.every(([, readOnly, write]) => (write ? readOnly === undefined : !!readOnly)), JSON.stringify(says));
   assert.ok(!/(path|prefix):\s*[^"\s]/.test(t), "every path in the table is a string literal (the release gate reads them from the source)");
 });
 
