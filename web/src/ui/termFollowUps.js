@@ -3,7 +3,7 @@
 import { h, clear } from "../lib/dom.js";
 import { queueHint } from "../lib/termQueue.js";
 
-/** v: the chat view's shared state and actions (viewContext in termView.js). queueHost: the box above the composer. */
+/** v: what it uses of the chat view's state and actions (made in termView.js): id, who, summary, rawStatus, changed, flash, redraw, outbox, queue. queueHost: the box above the composer. */
 export function createFollowUps(v, { queueHost }) {
   // "Send now" on a queued message: interrupt Claude if it is working and put this message in, ahead of the rest.
   function sendNow(qid) {
