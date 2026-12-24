@@ -26,7 +26,9 @@ const PLAT = require("../src/platform/index.ts");
 // No separators, no ":" (a git pathspec's magic prefix), no leading "." (so never "." or ".."), and no ".." anywhere. A leading "-" is safe because the name never
 // reaches git as an option: every git call puts it after "--" (rel() paths) or after "<commit>:" (show), and the file system only sees it joined onto the absolute root.
 const HUB = /^(?!.*\.\.)[A-Za-z0-9_-][A-Za-z0-9._-]{0,239}$/, FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.md$/, COMMIT = /^[0-9a-f]{7,40}$/;
-const MAX_NOTE = 64 * 1024, INDEX = "MEMORY.md";
+const MAX_NOTE = 64 * 1024, INDEX = "MEMORY.md", HUBS = "hubs.json";
+const RESERVED = new Set(["hubs.json", "memory.md", "__proto__"]);      // names the store keeps for itself (compared in lower case: some disks do not tell case apart)
+const ALIAS = (s) => typeof s === "string" && s.length <= 200 && HUB.test(s) && !RESERVED.has(s.toLowerCase());      // a project slug the alias table can hold, and a hub name a request may give
 const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex").toUpperCase();
 const fail = (status, message, extra) => Object.assign(new Error(message), { status }, extra || {});
 const one = (s, n = 200) => String(s == null ? "" : s).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
@@ -86,7 +88,7 @@ const dropIndexLines = (text, file) => String(text).split("\n").filter((l) => !l
 
 const UNMERGED = /^(DD|AU|UD|UA|DU|AA|UU)$/;      // git status: a path with a merge conflict
 const SAID = new Set();                           // commitWritten: what was logged once in this process (store folder + hub)
-function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.now, pathKey = PLAT.pathKey }) {
+function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.now, pathKey = PLAT.pathKey, home = "" }) {      // home: this machine's home folder when the caller knows it (else the OS says)
   const root = path.resolve(dir), queueKey = pathKey(root);
   const gitBase = ["-C", root, "-c", "user.name=claude-memory", "-c", "user.email=claude-memory@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
   const runGit = (args) => new Promise((resolve) => execFile("git", [...gitBase, ...args], { timeout: 15000, windowsHide: true, maxBuffer: 2 << 20, env: scrubEnv(process.env) }, (err, stdout) => resolve({ ok: !err, out: String(stdout || ""), err })));
@@ -100,11 +102,71 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
 
   // The home-folder slugs of every machine that feeds this store: the ones hubs.json lists plus this machine's own.
   function homes() {
-    const out = new Set([slugOf(require("os").homedir())]);
+    const out = new Set([slugOf(home || require("os").homedir())]);
     try { const j = JSON.parse(fs.readFileSync(path.join(root, "hubs.json"), "utf8")); for (const p of Object.values((j && j.hosts) || {})) if (typeof p === "string" && p) out.add(slugOf(p)); } catch { /* no hubs.json: this machine only */ }
     return [...out].sort((a, b) => b.length - a.length);       // the longest first, so a user name that starts with another one is not cut short
   }
   const titleOf = (id) => hubTitle(id, homes());
+
+  // ---- The path-alias table: hubs.json's "aliases": { "<project slug>": "<hub id>" }, beside "hosts". One project is named after its folder, so it has one slug per
+  // machine and per place it was cloned to; an alias makes a second name land in the first one's hub. The other keys of hubs.json are kept as they are, and the file is
+  // written in place. A hubs.json that cannot be read is never written over: the write is refused instead.
+  // A hub's folder as the alias table and the copying adopt take it: a real folder directly inside the store. A link is never followed (lstat): one that came in by a
+  // pull could lead out of the store or into a login folder. hubReal also passes a hub that does not exist yet (it is made as a real folder).
+  const hubReal = (id) => { const d = path.join(root, id); let s; try { s = fs.lstatSync(d); } catch { return true; } if (s.isSymbolicLink() || !s.isDirectory()) return false; try { return path.dirname(fs.realpathSync(d)) === fs.realpathSync(root); } catch { return false; } };
+  const isHub = (id) => { let s; try { s = fs.lstatSync(path.join(root, id)); } catch { return false; } return s.isDirectory() && hubReal(id); };
+  function readHubs() {
+    let text; try { text = fs.readFileSync(path.join(root, HUBS), "utf8"); } catch (e) { if (e && e.code === "ENOENT") return {}; throw fail(409, "hubs.json in the memory store could not be read"); }
+    let j; try { j = JSON.parse(text.replace(/^\uFEFF/, "")); } catch { throw fail(409, "hubs.json in the memory store could not be read"); }
+    if (!j || typeof j !== "object" || Array.isArray(j)) throw fail(409, "hubs.json in the memory store could not be read");
+    return j;
+  }
+  const aliasTable = (j) => (j.aliases && typeof j.aliases === "object" && !Array.isArray(j.aliases) ? j.aliases : {});
+  /** The alias table as it stands: { slug: hub }, only the entries that are well formed ({} when there is none, or hubs.json cannot be read). */
+  function aliases() {
+    const out = {}; let t; try { t = aliasTable(readHubs()); } catch { return out; }
+    for (const k of Object.keys(t)) if (ALIAS(k) && typeof t[k] === "string" && HUB.test(t[k])) out[k] = t[k];
+    return out;
+  }
+  // Set (hub: a hub id) or remove (hub: "") one alias in hubs.json. Not locked and not committed: the callers below do both. -> { prev, changed }
+  function writeAlias(slug, hub) {
+    const j = readHubs(), t = { ...aliasTable(j) }, prev = Object.hasOwn(t, slug) && typeof t[slug] === "string" ? t[slug] : "";
+    if (prev === hub) return { prev, changed: false };
+    if (hub) t[slug] = hub; else delete t[slug];
+    j.aliases = t;
+    fs.writeFileSync(path.join(root, HUBS), JSON.stringify(j, null, 2) + "\n", "utf8");      // in place (truncate and write), never a rename
+    return { prev, changed: true };
+  }
+  /** Point a project slug at a hub that exists (hub "" takes the alias away). One commit. -> { aliases, changed, committed } */
+  const setAlias = (slug, hub, { who = "" } = {}) => locked(async () => {
+    slug = String(slug || ""); hub = String(hub || "");
+    if (!ALIAS(slug)) throw fail(400, "bad project name");
+    if (!available()) throw fail(404, "no memory store");
+    if (hub && (!HUB.test(hub) || !isHub(hub))) throw fail(400, "bad hub: it is not in the memory store");
+    const w = writeAlias(slug, hub);
+    const committed = w.changed && !!stat(path.join(root, ".git")) ? await commit([HUBS], "memory: " + (hub ? "alias " + slug + " to " + hub : "remove the alias of " + slug) + (who ? " by " + one(who, 60) : "")) : false;
+    return { aliases: aliases(), changed: w.changed, committed };
+  });
+  /**
+   * The hub a project slug belongs in, first hit wins:
+   *   alias   the alias table names a hub that exists
+   *   same    a hub with exactly this name exists
+   *   home    the slug starts with a known home folder (this machine's, or a host's in hubs.json), and exactly ONE existing hub is another home folder plus the same rest
+   *   new     none of these: a new hub named after the slug
+   * Read only. -> { hub, from }
+   */
+  function hubFor(slug) {
+    slug = String(slug || ""); if (!ALIAS(slug)) throw fail(400, "bad project name");
+    const t = aliases(); if (Object.hasOwn(t, slug) && isHub(t[slug])) return { hub: t[slug], from: "alias" };
+    if (isHub(slug)) return { hub: slug, from: "same" };
+    const hs = homes(), mine = hs.find((h) => slug === h || slug.startsWith(h + "-"));
+    if (mine !== undefined) {
+      const rest = slug.slice(mine.length), hits = new Set();
+      for (const h of hs) { const c = h + rest; if (h !== mine && c !== slug && HUB.test(c) && isHub(c)) hits.add(c); }
+      if (hits.size === 1) return { hub: [...hits][0], from: "home" };
+    }
+    return { hub: slug, from: "new" };
+  }
   function hubs() {
     if (!available()) return [];
     const out = [];
@@ -234,6 +296,16 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
     if (!available()) throw fail(404, "no memory store");
     const d = path.join(root, hub); fs.mkdirSync(d, { recursive: true }); return d;
   }
+  // The MEMORY.md of the hub folder d gains the incoming lines it does not have yet. renames: [{ from, to, line }], the notes that are in the hub under a second name:
+  // an incoming line for one of them points at that name, not at the hub's own note of the first name, and a renamed note with no incoming line gets `line` (when it has one).
+  // -> the lines that were added (the file is written only when there are any)
+  function indexAdd(d, incoming, renames) {
+    const ip = path.join(d, INDEX), cur = stat(ip) ? fs.readFileSync(ip, "utf8") : "", have = new Set(cur.split("\n").map((l) => l.replace(/\s+$/, ""))), add = [], lined = new Set();
+    const theirs = String(incoming || "").split("\n").map((x) => { let l = x.replace(/\s+$/, ""); for (const n of renames) if (l.includes("](" + n.from + ")")) { l = l.split("](" + n.from + ")").join("](" + n.to + ")"); lined.add(n.to); } return l; });
+    for (const l of [...theirs, ...renames.filter((n) => !lined.has(n.to)).map((n) => n.line)]) { if (!l || have.has(l)) continue; have.add(l); add.push(l); }
+    if (add.length) { fs.mkdirSync(d, { recursive: true }); atomicWrite(ip, (cur && !cur.endsWith("\n") ? cur + "\n" : cur) + add.join("\n") + "\n"); }
+    return add;
+  }
   // adopt: move the notes of a memory folder that is outside the store (one account's own <login folder>/projects/<slug>/memory) into a hub, losing none:
   //   a name the hub does not have    moved
   //   the same name, the same bytes   the copy is dropped
@@ -244,7 +316,12 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
   // A file is copied without overwriting, compared, and only then removed from where it was. The emptied folder is removed. A hub is made only when something goes
   // into it. The commit is made only when the store is a git repo of its own (<store>/.git), never into a repo of a parent folder.
   // -> { moved, dropped, renamed, left, index, removed, committed, blocked: [what is in the way, in plain words] }
-  const adopt = (hub, fromDir, tag = "", { who = "" } = {}) => locked(async () => {
+  // keep: true (the setup map's memory adopt, v2/setup-memory.js) COPIES instead: the same look and the same plan, but the folder the notes came from is left exactly
+  // as it was (no unlink, no rmdir, no link). A note the hub already has, under its own name or as this account's <name>-<tag>.md, is counted as `same`, so a second
+  // run copies nothing. With `alias: { slug, hub }` the alias goes into hubs.json in the same commit. All or nothing here too: a copy that fails takes the others back.
+  // -> { copied, same, renamed, left, index, committed, commit, blocked, added: [{ file, hash, from }], uses: [{ file, hash }], lines: [the index lines added], indexMade, alias: { slug, hub, prev } | null }
+  //    added: the notes this call put in the hub (from: the note's name in the folder it came from). uses: the hub's notes this call counted as `same`.
+  const adopt = (hub, fromDir, tag = "", { who = "", keep = false, alias = null } = {}) => locked(async () => {
     if (!HUB.test(String(hub || ""))) throw fail(400, "bad hub");
     if (!available()) throw fail(404, "no memory store");
     const d = path.join(root, hub), from = path.resolve(String(fromDir || ""));
@@ -253,7 +330,10 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
     if (!st.isDirectory()) throw fail(400, "bad folder");                                   // lstat: a link to a folder is not taken
     const inside = path.relative(fs.realpathSync(root), fs.realpathSync(from));
     if (!inside || (!inside.startsWith("..") && !path.isAbsolute(inside))) throw fail(400, "bad folder: it is in the store already");
-    const r = { moved: 0, dropped: 0, renamed: 0, left: 0, index: 0, removed: false, committed: false, blocked: [] }, paths = [], renames = [];
+    if (keep && !hubReal(hub)) throw fail(400, "bad hub: it is a link", { code: "hub-link" });
+    if (keep && alias) { if (!ALIAS(alias.slug) || alias.hub !== hub) throw fail(400, "bad alias"); readHubs(); }      // a hubs.json that cannot be read is found before anything is copied
+    const r = keep ? { copied: 0, same: 0, renamed: 0, left: 0, index: 0, committed: false, blocked: [], added: [], uses: [], lines: [], indexMade: false, alias: null, commit: "" }
+      : { moved: 0, dropped: 0, renamed: 0, left: 0, index: 0, removed: false, committed: false, blocked: [] }, paths = [], renames = [];
     // 1. look, and plan every note: nothing is changed yet
     const blocked = new Set(), plan = [], planned = new Map();      // planned: a name this merge will take in the hub -> its hash
     const inHub = (name) => { if (planned.has(name)) return planned.get(name); let s; try { s = fs.lstatSync(path.join(d, name)); } catch { return null; } try { return s.isFile() ? sha(fs.readFileSync(path.join(d, name))) : "?"; } catch { return "?"; } };
@@ -271,12 +351,53 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
         const name = i === 0 ? e.name : base + "-" + tag + (i > 1 ? "-" + i : "") + ".md";
         if (!FILE.test(name)) break;
         const there = inHub(name);
-        if (there === null) { step = { name, renamed: i > 0 }; planned.set(name, mine); } else if (there === mine) step = { drop: true };
+        if (there === null) { step = { name, renamed: i > 0 }; planned.set(name, mine); } else if (there === mine) step = { drop: true, as: i > 0 ? name : "" };
       }
       if (!step) { blocked.add("a note the memory store already has too many copies of"); continue; }
       plan.push({ src, buf, mine, from: e.name, ...step });
     }
     if (blocked.size) { r.blocked = [...blocked]; r.left = plan.length + (hasIndex ? 1 : 0); return r; }
+    if (keep) {
+      // 2. copy (keep: the folder the notes came from is left exactly as it was). Anything that goes wrong takes back what this call put in the hub, so a hub is never
+      // left with half of a folder's notes: either every note is in, or none is and `left` says so.
+      const hubMade = !stat(d), made = [], sameAs = [];
+      const back = (er) => {
+        for (const m of made) { try { if (sha(fs.readFileSync(m.to)) === m.hash) fs.unlinkSync(m.to); } catch { /* gone, or changed meanwhile: left */ } }
+        if (hubMade) { try { fs.rmdirSync(d); } catch { /* not made, or not empty */ } }
+        log("claude-memory: the notes were not copied into " + hub + " (" + String((er && er.code) || (er && er.message) || "error").slice(0, 80) + ")");
+        Object.assign(r, { copied: 0, same: 0, renamed: 0, index: 0, added: [], uses: [], lines: [], indexMade: false, alias: null, left: plan.length + (hasIndex ? 1 : 0) });
+        return r;
+      };
+      let incoming = null;
+      try {
+        for (const p of plan) {
+          if (sha(fs.readFileSync(p.src)) !== p.mine) throw new Error("changed meanwhile");
+          if (p.drop) { r.same++; r.uses.push({ file: p.as || p.from, hash: p.mine }); if (p.as) sameAs.push({ from: p.from, to: p.as, line: "" }); continue; }      // the hub has these bytes already, under this name or as this account's own copy
+          const to = path.join(d, p.name); fs.mkdirSync(d, { recursive: true }); fs.copyFileSync(p.src, to, fs.constants.COPYFILE_EXCL);
+          if (sha(fs.readFileSync(to)) !== p.mine) { try { fs.unlinkSync(to); } catch { /* left for a look */ } throw new Error("copy differs"); }
+          made.push({ to, hash: p.mine }); r.added.push({ file: p.name, hash: p.mine, from: p.from }); paths.push(rel(hub, p.name));
+          if (p.renamed) { r.renamed++; renames.push({ from: p.from, to: p.name, line: indexLine(p.name, p.buf.toString("utf8").slice(0, 4000)) }); } else r.copied++;
+        }
+        if (hasIndex) incoming = fs.readFileSync(path.join(from, INDEX), "utf8");
+      } catch (er) { return back(er); }
+      const ip = path.join(d, INDEX), had = stat(ip) ? fs.readFileSync(ip) : null;
+      try {
+        if (incoming !== null || renames.length) {
+          const add = indexAdd(d, incoming, [...renames, ...sameAs]);
+          if (add.length) { paths.push(rel(hub, INDEX)); r.index = add.length; r.lines = add; r.indexMade = had === null; }
+        }
+        if (alias && stat(d)) { const w = writeAlias(alias.slug, hub); if (w.changed) { r.alias = { slug: alias.slug, hub, prev: w.prev }; paths.push(HUBS); } }
+      } catch (er) {
+        try { if (had === null) { if (stat(ip)) fs.unlinkSync(ip); } else if (!fs.readFileSync(ip).equals(had)) atomicWrite(ip, had); } catch { /* the index stays as it is */ }
+        return back(er);
+      }
+      const n = r.copied + r.renamed;
+      if (paths.length && stat(path.join(root, ".git"))) {
+        r.committed = await commit(paths, "memory: adopt " + n + (n === 1 ? " note" : " notes") + " into " + hub + " from " + tag + (who ? " by " + one(who, 60) : ""));
+        if (r.committed) r.commit = await head();
+      }
+      return r;
+    }
     // 2. move
     for (const p of plan) {
       try {
@@ -291,11 +412,8 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
     let incoming = null; try { if (hasIndex) incoming = fs.readFileSync(fromIndex, "utf8"); } catch { /* no index there */ }
     if (incoming !== null || renames.length) {
       try {
-        const ip = path.join(d, INDEX), cur = stat(ip) ? fs.readFileSync(ip, "utf8") : "", have = new Set(cur.split("\n").map((l) => l.replace(/\s+$/, ""))), add = [], lined = new Set();
-        // an incoming line for a note that was kept under a second name points at that name, not at the hub's own note of the first name
-        const theirs = String(incoming || "").split("\n").map((x) => { let l = x.replace(/\s+$/, ""); for (const n of renames) if (l.includes("](" + n.from + ")")) { l = l.split("](" + n.from + ")").join("](" + n.to + ")"); lined.add(n.to); } return l; });
-        for (const l of [...theirs, ...renames.filter((n) => !lined.has(n.to)).map((n) => n.line)]) { if (!l || have.has(l)) continue; have.add(l); add.push(l); }
-        if (add.length) { fs.mkdirSync(d, { recursive: true }); atomicWrite(ip, (cur && !cur.endsWith("\n") ? cur + "\n" : cur) + add.join("\n") + "\n"); paths.push(rel(hub, INDEX)); r.index = add.length; }
+        const add = indexAdd(d, incoming, renames);
+        if (add.length) { paths.push(rel(hub, INDEX)); r.index = add.length; }
         if (incoming !== null) fs.unlinkSync(fromIndex);
       } catch (er) { r.left++; log("claude-memory: the index was not merged into " + hub + " (" + String((er && er.code) || "error").slice(0, 80) + ")"); }
     }
@@ -303,6 +421,47 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
     const n = r.moved + r.renamed;
     if (paths.length && stat(path.join(root, ".git"))) r.committed = await commit(paths, "memory: merge " + n + (n === 1 ? " note" : " notes") + " into " + hub + " from " + tag + (who ? " by " + one(who, 60) : ""));
     return r;
+  });
+  // unadopt: take back what one adopt with keep put into a hub (its result's added, lines, indexMade and alias), in one commit. A note is removed only while it still
+  // has the bytes that were copied in: one edited since is kept, with its index line, and named in `kept`. An index line is dropped once per line that was added. The
+  // alias is put back only while it still says what the adopt wrote. The hub's folder stays, also when it ends up empty (an account's memory may be linked to it).
+  // Nothing is deleted that may be the only copy. A note is removed only while the folder it was copied from (`source`) is still a real folder, is not the hub
+  // itself through a link, and still holds that note as a real file with the same bytes. So after the folder was merged into the hub and linked to it (the move
+  // adopt above), or was removed, the hub's notes stay and are named in `kept`. Without a `source` every note is kept. `hold` ([{ file, hash }]) names notes another
+  // adopt still counts on: kept too.
+  // -> { removed, kept: [file], lines, alias, committed }
+  const unadopt = (hub, { added = [], lines = [], indexMade = false, alias = null, tag = "", source = "", hold = [] } = {}, { who = "" } = {}) => locked(async () => {
+    if (!HUB.test(String(hub || ""))) throw fail(400, "bad hub");
+    if (!available()) throw fail(404, "no memory store");
+    if (!hubReal(hub)) throw fail(400, "bad hub: it is a link", { code: "hub-link" });
+    const d = path.join(root, hub), paths = [], out = { removed: 0, kept: [], lines: 0, alias: false, committed: false };
+    let src = ""; try { const s = source ? path.resolve(String(source)) : ""; if (s && fs.lstatSync(s).isDirectory() && fs.realpathSync(s) !== fs.realpathSync(d)) src = s; } catch { /* gone, or the hub is: nothing can be checked, so every note is kept */ }
+    const held = new Set((Array.isArray(hold) ? hold : []).filter((h) => h && typeof h.file === "string").map((h) => h.file + "\n" + h.hash));
+    const atSource = (a) => { if (!src) return false; const name = typeof a.from === "string" && FILE.test(a.from) ? a.from : a.file; try { const p = path.join(src, name); return fs.lstatSync(p).isFile() && sha(fs.readFileSync(p)) === a.hash; } catch { return false; } };
+    for (const a of Array.isArray(added) ? added : []) {
+      if (!a || !FILE.test(String(a.file || "")) || a.file === INDEX) continue;
+      const p = path.join(d, a.file); let s; try { s = fs.lstatSync(p); } catch { continue; }      // gone already: nothing to take back
+      let same = false; try { same = s.isFile() && sha(fs.readFileSync(p)) === a.hash; } catch { /* unreadable: kept */ }
+      if (!same || held.has(a.file + "\n" + a.hash) || !atSource(a)) { out.kept.push(a.file); continue; }
+      fs.unlinkSync(p); paths.push(rel(hub, a.file)); out.removed++;
+    }
+    const ip = path.join(d, INDEX), drop = (Array.isArray(lines) ? lines : []).filter((l) => typeof l === "string" && l && !out.kept.some((f) => l.includes("](" + f + ")")));
+    if (drop.length && stat(ip)) {
+      const cur = fs.readFileSync(ip, "utf8"), left = [...drop], next = cur.split("\n").filter((x) => { const i = left.indexOf(x.replace(/\s+$/, "")); if (i < 0) return true; left.splice(i, 1); return false; }).join("\n");
+      if (next !== cur) {
+        if (indexMade && next.trim() === "") fs.unlinkSync(ip); else atomicWrite(ip, next);
+        paths.push(rel(hub, INDEX)); out.lines = drop.length - left.length;
+      }
+    }
+    if (alias && ALIAS(alias.slug) && alias.hub === hub) {
+      try {
+        const now = aliasTable(readHubs()), prev = typeof alias.prev === "string" && HUB.test(alias.prev) ? alias.prev : "";
+        if (Object.hasOwn(now, alias.slug) && now[alias.slug] === hub && writeAlias(alias.slug, prev).changed) { out.alias = true; paths.push(HUBS); }
+      } catch { log("claude-memory: hubs.json could not be read, so an alias was left as it is"); }
+    }
+    tag = String(tag).replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 40);
+    if (paths.length && stat(path.join(root, ".git"))) out.committed = await commit(paths, "memory: undo merge of " + out.removed + (out.removed === 1 ? " note" : " notes") + " into " + hub + (tag ? " from " + tag : "") + (who ? " by " + one(who, 60) : ""));
+    return out;
   });
   // Notes changed outside Byx: by a chat, through an account's memory folder that is a link to a hub, or by hand in the store. The new, changed and deleted notes
   // of these hubs, in one commit. Only where the store is a git repo of its own, only .md notes directly inside those hubs, and at most 200 a time (the rest go with
@@ -326,7 +485,7 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
     return mine.length && (await commit(mine, "memory: notes changed outside Byx")) ? mine.length : 0;
   });
 
-  return { available, hubs, notes, read, search, head, save, remove, history, at, restore, create, ensureHub, adopt, commitWritten, root, titleOf, queueKey };
+  return { available, hubs, notes, read, search, head, save, remove, history, at, restore, create, ensureHub, adopt, unadopt, aliases, setAlias, hubFor, isHub, commitWritten, root, titleOf, queueKey };
 }
 
 function createClaudeMemory({ dir, sendJson, needPost, readJson, loginOf = () => "", audit = () => {}, log = () => {}, git = true }) {
@@ -367,4 +526,4 @@ function createClaudeMemory({ dir, sendJson, needPost, readJson, loginOf = () =>
   return { matches, handleApi, store };
 }
 
-module.exports = { createClaudeMemory, createClaudeMemoryStore, hubTitle, frontMatter, sha, MAX_NOTE, HUB, FILE, slugOf, memoryDirOf };
+module.exports = { createClaudeMemory, createClaudeMemoryStore, hubTitle, frontMatter, sha, MAX_NOTE, HUB, FILE, ALIAS, slugOf, memoryDirOf };

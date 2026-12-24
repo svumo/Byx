@@ -548,6 +548,7 @@ const CLOSED = ["/", "/ver", "/2fa", "/api/projects", "/api/projects/discover", 
   "/api/v2/push/key", "/api/v2/push/status", "/api/v2/push/subscribe", "/api/v2/push/test", "/api/v2/push/unsubscribe", "/api/v2/security", "/api/v2/security/lock", "/api/v2/security/panic", "/api/v2/settings", "/api/v2/skills", "/api/v2/server-usage", "/api/v2/term", "/api/v2/term/t1/transcript", "/api/v2/term-images/a.png", "/api/v2/term-files", "/api/v2/term-files/remove", "/api/v2/files/x", "/api/v2/nothing-here",
   "/api/v2/synced", "/api/v2/synced/record", "/api/v2/synced/image", "/api/v2/synced/accept", "/api/v2/synced/delete", "/api/v2/synced/delete-device", "/api/v2/synced/continue", "/api/v2/sync-out", "/api/v2/bypass",      // the console's view of synced records (v2/synced.js)
   "/api/v2/setup",      // Setup scan (v2/setup-scan.js)
+  "/api/v2/setup/memory",      // the setup map's memory adopt (v2/setup-memory.js)
   "/v2/index.html", "/v2/assets/x.js", "/vendor/xterm/xterm.js", "/data/x", "/nonexistent", "/server.js", "/package.json", "/..%2fserver.js", "/hook/x", "/bridge", "/ws", "/term-ws", "/api/local/ws-ticket", "/api/local/running"];
 const OTHER = ["/setup", "/api/browser-agent/"];      // /setup: this computer only (SG-2 tests); /api/browser-agent/: loopback and a per-chat key (tested below)
 // A paired Byx Desktop's routes (gate.js checkDevice, devices.js): the allowed login still on every one, but no second factor (the device key is its proof; test/devices-http.test.js).
