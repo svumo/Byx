@@ -4,12 +4,12 @@
 //   POST /api/v2/setup/memory     { op: "adopt", account, slug, hub? }             -> { ok, op, hub, hubTitle, copied, same, renamed, index, blocked }
 //                                 { op: "adopt-all", entries: [{ account, slug, hub? }] } -> { ok, results: [the same per entry, or { ok: false, error, code }] }
 //                                 { op: "alias", slug, hub }   (hub "" removes it)  -> { ok, aliases }
-//                                 { op: "undo", id }                               -> { ok, undone: { removed, kept: [file], lines, alias } }
+//                                 { op: "undo", id }                               -> { ok, undone: { removed, kept: [file], lines, alias } }      (kept: edited since, no longer in the account's own folder, or counted on by another adopt)
 // What an adopt does: the notes of <account folder>/projects/<slug>/memory are COPIED into the hub the alias table resolves the slug to (store.hubFor: an alias, the
 // same name, the same project under another home folder, else a new hub), so two names for one project land in one hub. A note the hub already has is counted, not
 // copied; a note with the same name and other bytes is kept beside the hub's own as <name>-<account>.md; the MEMORY.md lines the hub does not have yet are added.
 // Nothing is deleted and the account's folder is left exactly as it was. Each adopt is one commit in the store, written down in <dataDir>/setup/memory.json so Undo
-// can take back exactly what it added: a note edited since is kept and reported.
+// can take back exactly what it added: a note edited since is kept and reported, and so is a note the account's own folder no longer holds (Undo never removes the only copy).
 // No path ever comes from a request: a request names an account id, a project slug and a hub id, and every path is built from the account table and those names.
 // Errors answered to the page are fixed sentences with a code; the file system's own words go to the log only.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
@@ -55,7 +55,7 @@ function createSetupMemory({ home, dataDir, accounts = () => [], memoryDir, cons
   }
   const save = (state) => writeSecretFile(file, JSON.stringify({ v: 1, ops: state.ops.slice(-KEEP) }, null, 1));
   const titleOf = (hub) => { try { return store.titleOf(hub) || hub; } catch { return hub; } };
-  const isHub = (id) => { try { return fs.statSync(path.join(store.root, id)).isDirectory(); } catch { return false; } };
+  const isHub = (id) => store.isHub(id);      // a real folder directly inside the store, never a link
   // What the page gets of an op: never a path, never a note's text.
   const shown = (o) => ({ id: o.id, kind: "adopt", at: o.at, who: o.who || "", account: o.account, slug: o.slug, hub: o.hub, hubTitle: titleOf(o.hub), copied: o.copied || 0, same: o.same || 0, renamed: o.renamed || 0,
     index: (o.lines || []).length, alias: !!o.alias, status: o.status === "undone" ? "undone" : "done", undoable: o.status !== "undone", ...(o.status === "undone" ? { undoneAt: o.undoneAt || 0, kept: o.kept || [] } : {}) });
@@ -70,7 +70,7 @@ function createSetupMemory({ home, dataDir, accounts = () => [], memoryDir, cons
   };
   // The account's own memory folder of one project: a real folder (a link is somebody else's, or the store's already), and really inside the account's folder.
   function sourceOf(a, slug) {
-    if (!slug || slug.length > 200 || !MEM.HUB.test(slug)) throw fail(400, "bad", SAY.slug);
+    if (!MEM.ALIAS(slug)) throw fail(400, "bad", SAY.slug);
     const dir = path.join(a.folder, "projects", slug, "memory");
     let st; try { st = fs.lstatSync(dir); } catch { throw fail(404, "missing", SAY.none); }
     if (st.isSymbolicLink()) throw fail(400, "bad", SAY.linked);
@@ -83,23 +83,28 @@ function createSetupMemory({ home, dataDir, accounts = () => [], memoryDir, cons
 
   async function adoptOne(e, who) {
     const a = accountOf(str(e && e.account)), slug = str(e && e.slug), dir = sourceOf(a, slug), asked = str(e && e.hub);
-    if (asked && (asked.length > 200 || !MEM.HUB.test(asked) || (asked !== slug && !isHub(asked)))) throw fail(400, "bad", SAY.hub);
+    if (asked && (!MEM.ALIAS(asked) || (asked !== slug && !isHub(asked)))) throw fail(400, "bad", SAY.hub);
     const hub = asked || store.hubFor(slug).hub;
     let r;
     try { r = await store.adopt(hub, dir, a.id, { who, keep: true, alias: asked || hub !== slug ? { slug, hub } : null }); }      // a hub under another name is remembered, so the next run lands there too
     catch (er) {
       if (er && er.status === 409) throw fail(409, "busy", SAY.hubs);
       if (er && er.status === 404) throw fail(404, "missing", /store/.test(String(er.message)) ? SAY.store : SAY.none);
-      if (er && er.status === 400) throw fail(400, "bad", SAY.outside);
+      if (er && er.status === 400) throw fail(400, "bad", er.code === "hub-link" ? SAY.hub : SAY.outside);
       throw er;
     }
     const out = { ok: true, op: "", account: a.id, slug, hub, hubTitle: titleOf(hub), copied: 0, same: 0, renamed: 0, index: 0, blocked: r.blocked };
     if (r.blocked.length) return out;                                  // all or nothing: something that is not a note is in the folder, so nothing was copied
     if (r.left) throw fail(500, "failed", SAY.failed);
     Object.assign(out, { copied: r.copied, same: r.same, renamed: r.renamed, index: r.index });
-    if (!r.added.length && !r.lines.length && !r.alias) return out;     // the hub has it all already: nothing was changed, so there is nothing to undo
+    // The hub has it all already: nothing was changed, so there is nothing to undo. One case is still written down: a note counted as the same is one another
+    // account's adopt put there, so that adopt's Undo knows this account counts on the note and keeps it.
+    const key = (f) => f.file + "\n" + f.hash;
+    const leans = () => { const mine = new Set((r.uses || []).map(key)), ops = load().ops.filter((o) => o.status !== "undone" && o.hub === hub);
+      return !ops.some((o) => o.account === a.id && o.slug === slug) && ops.some((o) => o.account !== a.id && (o.added || []).some((f) => f && mine.has(key(f)))); };
+    if (!r.added.length && !r.lines.length && !r.alias && !(r.uses.length && leans())) return out;
     const op = { id: crypto.randomBytes(6).toString("hex"), kind: "adopt", at: now(), who: one(who, 120), account: a.id, slug, hub, copied: r.copied, same: r.same, renamed: r.renamed,
-      added: r.added, lines: r.lines, indexMade: r.indexMade, alias: r.alias, commit: r.commit || "", status: "done" };
+      added: r.added, uses: r.uses, lines: r.lines, indexMade: r.indexMade, alias: r.alias, commit: r.commit || "", status: "done" };
     try { const state = load(); state.ops.push(op); save(state); out.op = op.id; }
     catch (er) { log("setup memory: an adopt was not written down, so it has no Undo (" + one(er && er.message, 120) + ")"); }      // the notes are in, and in the store's git history
     const n = r.copied + r.renamed;
@@ -124,21 +129,27 @@ function createSetupMemory({ home, dataDir, accounts = () => [], memoryDir, cons
   const setAlias = (slug, hub, who = "") => queued(async () => {
     if (!store.available()) throw fail(404, "missing", SAY.store);
     slug = str(slug); hub = str(hub);
-    if (!slug || slug.length > 200 || !MEM.HUB.test(slug) || slug === "__proto__") throw fail(400, "bad", SAY.slug);
-    if (hub && (hub.length > 200 || !MEM.HUB.test(hub) || !isHub(hub))) throw fail(400, "bad", SAY.hub);
+    if (!MEM.ALIAS(slug)) throw fail(400, "bad", SAY.slug);
+    if (hub && (!MEM.ALIAS(hub) || !isHub(hub))) throw fail(400, "bad", SAY.hub);
     let r; try { r = await store.setAlias(slug, hub, { who }); } catch (er) { if (er && er.status === 409) throw fail(409, "busy", SAY.hubs); throw er; }
     if (r.changed) record(hub ? "Set the memory of " + one(slug, 80) + " to go to " + one(titleOf(hub), 80) : "Removed the memory alias of " + one(slug, 80), who);
     return { ok: true, aliases: r.aliases };
   });
-  /** Take back one adopt: the notes it added (only while unchanged), its index lines and its alias. No login folder is read, so it works with consent off. */
+  /** Take back one adopt: its index lines, its alias, and the notes it added. A note goes only while it is unchanged, the account's own folder still holds it as a real
+   *  file with the same bytes, and no other adopt counts on it: Undo never removes what may be the only copy (the folder may have been merged into the hub and linked
+   *  to it since, or removed). That check reads the account's folder, so Undo needs the consent like an adopt does. */
   const undo = (id, who = "") => queued(async () => {
     const state = load(), op = state.ops.find((o) => o.id === str(id));
     if (!op) throw fail(404, "missing", SAY.unknown);
     if (op.status === "undone") throw fail(409, "undone", SAY.undone);
+    if (!granted()) throw fail(403, "consent", SAY.consent);
     if (!store.available()) throw fail(404, "missing", SAY.store);
-    const r = await store.unadopt(op.hub, { added: op.added, lines: op.lines, indexMade: op.indexMade, alias: op.alias, tag: op.account }, { who });
+    let source = ""; try { const a = accountOf(str(op.account)); if (MEM.ALIAS(str(op.slug))) source = path.join(a.folder, "projects", op.slug, "memory"); } catch { /* the account is gone: nothing can be checked, so every note is kept */ }
+    const hold = state.ops.filter((o) => o !== op && o.status !== "undone" && o.hub === op.hub).flatMap((o) => (Array.isArray(o.uses) ? o.uses : []));
+    let r; try { r = await store.unadopt(op.hub, { added: op.added, lines: op.lines, indexMade: op.indexMade, alias: op.alias, tag: op.account, source, hold }, { who }); }
+    catch (er) { if (er && er.code === "hub-link") throw fail(400, "bad", SAY.hub); throw er; }
     Object.assign(op, { status: "undone", undoneAt: now(), kept: r.kept }); save(state);
-    record("Undid adopting the memory of " + one(titleOf(op.hub), 80) + " from account " + one(op.account, 40) + (r.kept.length ? ": " + r.kept.length + (r.kept.length === 1 ? " note was" : " notes were") + " edited since and kept" : ""), who);
+    record("Undid adopting the memory of " + one(titleOf(op.hub), 80) + " from account " + one(op.account, 40) + (r.kept.length ? ": " + r.kept.length + (r.kept.length === 1 ? " note was" : " notes were") + " kept" : ""), who);
     return { ok: true, undone: { id: op.id, removed: r.removed, kept: r.kept, lines: r.lines, alias: r.alias } };
   });
 

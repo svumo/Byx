@@ -180,12 +180,87 @@ test("undo: the added notes, index lines and alias are gone in one commit; a not
   assert.match(fs.readFileSync(path.join(hub, "fresh.md"), "utf8"), /edited in the hub/, "the edited note is kept");
   assert.equal(fs.existsSync(path.join(hub, "ship-flow-a.md")), false);
   assert.deepEqual(fs.readFileSync(path.join(hub, "MEMORY.md"), "utf8").split("\n"), ["- [Ship flow](ship-flow.md) - how to ship", "- [Usage guard](usage-guard.md) - how the guard works", "- [Fresh](fresh.md) - only this account knew", "- my own line", ""]);
-  assert.deepEqual(r.S.view().history[0].kept, ["fresh.md"]); assert.match(r.audit[r.audit.length - 1].what, /1 note was edited since and kept$/);
-  // undo needs no look into a login folder: it works with consent off, and with the account's folder gone
+  assert.deepEqual(r.S.view().history[0].kept, ["fresh.md"]); assert.match(r.audit[r.audit.length - 1].what, /1 note was kept$/);
+  // an adopt that made the hub and its index: both notes go, the index goes with its last line, the empty hub folder stays
   const [z] = await r.S.adopt([{ account: "a", slug: "-srv-app" }].map((e) => (r.put("a", "-srv-app", { "only.md": "x\n", "MEMORY.md": "- [Only](only.md)\n" }), e)), "you");
-  fs.rmSync(path.join(r.dataDir, "setup", "consent.json")); fs.rmSync(r.acc[0].folder, { recursive: true });
-  const u3 = await r.S.undo(z.op, "you"); assert.deepEqual([u3.undone.removed, u3.undone.lines], [1, 1]);
-  assert.deepEqual(fs.readdirSync(path.join(r.mem, "-srv-app")), [], "the index this adopt made is gone with its last line; the empty hub folder stays");
+  const srcBefore = tree(r.memOf("a", "-srv-app"));
+  // undo checks the account's own folder, so it needs the consent like an adopt does
+  const consent = path.join(r.dataDir, "setup", "consent.json"), was = fs.readFileSync(consent);
+  fs.rmSync(consent); await assert.rejects(r.S.undo(z.op, "you"), (e) => e.status === 403 && e.code === "consent");
+  assert.equal(fs.existsSync(path.join(r.mem, "-srv-app", "only.md")), true); assert.equal(r.S.view().history[0].status, "done", "a refused undo can be tried again");
+  fs.writeFileSync(consent, was);
+  const u3 = await r.S.undo(z.op, "you"); assert.deepEqual([u3.undone.removed, u3.undone.kept, u3.undone.lines], [1, [], 1]);
+  assert.deepEqual(fs.readdirSync(path.join(r.mem, "-srv-app")), []); assert.deepEqual(tree(r.memOf("a", "-srv-app")), srcBefore, "undo never writes in the account's folder");
+});
+
+// Undo never removes what may be the only copy: a note goes only while the account's own folder still holds it as a real file with the same bytes.
+for (const git of HAS_GIT ? [true, false] : [false]) {
+  test("undo after the folder was merged into the hub and linked to it keeps every note (" + (git ? "git" : "no git") + ")", async (t) => {
+    const r = rig(t, { git }), files = { "only.md": "the only copy\n", "two.md": "second\n", "MEMORY.md": "- [Only](only.md)\n- [Two](two.md)\n" };
+    const src = r.put("a", "-srv-app", files), hub = path.join(r.mem, "-srv-app");
+    const [x] = await r.S.adopt([{ account: "a", slug: "-srv-app" }], "you"); assert.deepEqual([x.copied, x.hub], [2, "-srv-app"]);
+    // "Merge into shared" of Share my setup: the move adopt drops the account's copies (the hub has the same bytes) and removes the folder; then the folder is a link to the hub
+    const m = await r.store.adopt("-srv-app", src, "a"); assert.deepEqual([m.dropped, m.removed], [2, true]); assert.equal(fs.existsSync(src), false);
+    if (canLink) fs.symlinkSync(hub, src, process.platform === "win32" ? "junction" : "dir");
+    const before = tree(hub), u = await r.S.undo(x.op, "you");
+    assert.deepEqual([u.undone.removed, u.undone.kept.sort(), u.undone.lines], [0, ["only.md", "two.md"], 0]);
+    assert.deepEqual(tree(hub), before, "the hub still holds the notes and their index lines"); assert.equal(fs.readFileSync(path.join(hub, "only.md"), "utf8"), "the only copy\n");
+    if (canLink) assert.deepEqual(fs.readdirSync(src).sort(), ["MEMORY.md", "only.md", "two.md"], "nothing was removed through the link");
+    assert.deepEqual(r.S.view().history[0].kept.sort(), ["only.md", "two.md"]); assert.match(r.audit[r.audit.length - 1].what, /2 notes were kept$/);
+  });
+}
+
+test("undo keeps a note the account's folder no longer holds, holds under other bytes, or holds as something that is not a file; and every note when the account is gone", async (t) => {
+  const r = rig(t, { git: false }); r.put("a", "-srv-app", { "gone.md": "1\n", "changed.md": "2\n", "dir.md": "3\n", "still.md": "4\n" });
+  const hub = path.join(r.mem, "-srv-app"), [x] = await r.S.adopt([{ account: "a", slug: "-srv-app" }], "you"); assert.equal(x.copied, 4);
+  const src = r.memOf("a", "-srv-app"); fs.rmSync(path.join(src, "gone.md")); fs.writeFileSync(path.join(src, "changed.md"), "other\n"); fs.rmSync(path.join(src, "dir.md")); fs.mkdirSync(path.join(src, "dir.md"));
+  const u = await r.S.undo(x.op, "you"); assert.deepEqual([u.undone.removed, u.undone.kept.sort()], [1, ["changed.md", "dir.md", "gone.md"]]);
+  assert.deepEqual(fs.readdirSync(hub).sort(), ["changed.md", "dir.md", "gone.md"]);
+  // a side-by-side note is looked up under the name it has in the account's folder
+  r.put("b", "named-hub", { "one.md": "b's own\n" });
+  const [y] = await r.S.adopt([{ account: "b", slug: "named-hub" }], "you"); assert.equal(y.renamed, 1);
+  const [w] = await r.S.adopt([{ account: "a", slug: "-srv-two" }].map((e) => (r.put("a", "-srv-two", { "n.md": "n\n" }), e)), "you");
+  assert.deepEqual((await r.S.undo(y.op, "you")).undone.removed, 1); assert.equal(fs.existsSync(path.join(r.mem, "named-hub", "one-b.md")), false);
+  // the account is no longer in the table: nothing can be checked, so everything stays
+  r.acc.splice(0, 1);
+  const u2 = await r.S.undo(w.op, "you"); assert.deepEqual([u2.undone.removed, u2.undone.kept], [0, ["n.md"]]); assert.equal(fs.existsSync(path.join(r.mem, "-srv-two", "n.md")), true);
+});
+
+test("undo keeps a note another account's adopt counted as the same, until that adopt is undone too", async (t) => {
+  const r = rig(t, { git: false }); r.put("a", "-srv-app", { "shared.md": "both know\n", "mine.md": "a only\n" }); r.put("b", "-srv-app", { "shared.md": "both know\n" });
+  const hub = path.join(r.mem, "-srv-app");
+  const [x] = await r.S.adopt([{ account: "a", slug: "-srv-app" }], "you"), [y] = await r.S.adopt([{ account: "b", slug: "-srv-app" }], "you");
+  assert.deepEqual([y.copied, y.same], [0, 1]); assert.match(y.op, /^[0-9a-f]{12}$/, "written down, so a's Undo knows b counts on the note");
+  const [y2] = await r.S.adopt([{ account: "b", slug: "-srv-app" }], "you"); assert.equal(y2.op, "", "once only"); assert.equal(r.S.view().history.length, 2);
+  const u = await r.S.undo(x.op, "you"); assert.deepEqual([u.undone.removed, u.undone.kept], [1, ["shared.md"]]); assert.deepEqual(fs.readdirSync(hub), ["shared.md"]);
+  assert.deepEqual((await r.S.undo(y.op, "you")).undone, { id: y.op, removed: 0, kept: [], lines: 0, alias: false });
+});
+
+test("a hub that is a link is never written through: adopt, alias and undo refuse it", { skip: canLink ? false : "this PC does not allow links" }, async (t) => {
+  const r = rig(t, { git: false }), type = process.platform === "win32" ? "junction" : "dir"; r.put("a", "-srv-app", { "a.md": "one\n" });
+  const other = path.join(r.acc[1].folder, "projects", "-srv-b", "memory"); fs.mkdirSync(other, { recursive: true });
+  fs.symlinkSync(r.decoy, path.join(r.mem, "linkhub"), type); fs.symlinkSync(other, path.join(r.mem, "-srv-app"), type);
+  const [x, y] = await r.S.adopt([{ account: "a", slug: "-srv-app", hub: "linkhub" }, { account: "a", slug: "-srv-app" }], "you");
+  assert.deepEqual([x.ok, x.code, x.error], [false, "bad", "That hub is not in the memory store."]); assert.deepEqual([y.ok, y.code, y.error], [false, "bad", "That hub is not in the memory store."]);
+  await assert.rejects(r.S.setAlias("-srv-app", "linkhub", "you"), (e) => e.status === 400 && e.code === "bad");
+  assert.deepEqual(fs.readdirSync(other), [], "nothing went into the other account's folder"); assert.deepEqual(r.store.hubFor("linkhub"), { hub: "linkhub", from: "new" }, "a link is not a hub");
+  // a hub that becomes a link after an adopt: undo refuses, and removes nothing through it
+  const [z] = await r.S.adopt([{ account: "a", slug: "-srv-z" }].map((e) => (r.put("a", "-srv-z", { "z.md": "z\n" }), e)), "you"); assert.equal(z.copied, 1);
+  const real = path.join(r.root, "moved"); fs.renameSync(path.join(r.mem, "-srv-z"), real); fs.symlinkSync(real, path.join(r.mem, "-srv-z"), type);
+  await assert.rejects(r.S.undo(z.op, "you"), (e) => e.status === 400 && e.code === "bad"); assert.equal(fs.existsSync(path.join(real, "z.md")), true);
+  fs.rmSync(path.join(r.mem, "linkhub"), { recursive: false, force: true });
+});
+
+test("names the store keeps for itself are not project or hub names", async (t) => {
+  const r = rig(t, { git: false }); fs.rmSync(path.join(r.mem, "hubs.json"));
+  for (const slug of ["hubs.json", "HUBS.JSON", "MEMORY.md", "memory.md", "__proto__"]) {
+    r.put("a", slug, { "a.md": "one\n" });
+    const [x] = await r.S.adopt([{ account: "a", slug }], "you"); assert.deepEqual([x.ok, x.code, x.status], [false, "bad", 400], slug);
+    const [y] = await r.S.adopt([{ account: "a", slug: "-srv-app", hub: slug }].map((e) => (r.put("a", "-srv-app", { "a.md": "one\n" }), e)), "you"); assert.deepEqual([y.ok, y.code], [false, "bad"], "hub " + slug);
+    await assert.rejects(r.S.setAlias(slug, "named-hub", "you"), (e) => e.status === 400 && e.code === "bad");
+  }
+  assert.equal(fs.existsSync(path.join(r.mem, "hubs.json")), false, "no folder named hubs.json was made");
+  assert.deepEqual((await r.S.setAlias("-srv-app", "named-hub", "you")).aliases, { "-srv-app": "named-hub" }, "the alias table still works");
 });
 
 test("refusals: consent off, no store, an account that is not a Claude account in the table, names that are not names, a link, a folder that leads outside", async (t) => {
