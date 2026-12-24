@@ -82,13 +82,33 @@ for (const form of FORMS) {
     r.created(m); assert.deepEqual(r.log[2], ["started", "t9"]);
   });
 
-  test(form + ": stop() (the form closed mid-start): this computer's answer, error and give-up reach nobody, a Linked Server's start still says it started", async (t) => {
+  test(form + ": stop() (the form closed mid-start): how a start ends reaches nobody, here or on a Linked Server; a chat that started there is still put in its Space", async (t) => {
     clock(t); let done; const r = await make(t, form, { answer: () => new Promise((res) => { done = res; }) });
     const m = r.go({ space: "a" }); r.chat.stop(); r.created(m); r.error(m, "no"); t.mock.timers.tick(30000);
     assert.deepEqual(r.log, [["waiting", "Starting…"]]); assert.deepEqual(r.layout, []);
     const far = await make(t, form, { answer: () => new Promise((res) => { done = res; }) });
     far.go({ space: "a" }, "studio"); far.chat.stop(); done({ ok: true, id: "studio~t5" }); await settled();
-    assert.deepEqual(far.log[1], ["started", "studio~t5"]); assert.deepEqual(far.layout, [{ spaces: ["s\ta\tWork", "c\tstudio/t5\ta"] }]);
+    assert.deepEqual(far.log, [["waiting", "Starting on Studio…"]]); assert.deepEqual(far.layout, [{ spaces: ["s\ta\tWork", "c\tstudio/t5\ta"] }]);
+    for (const answer of [() => Promise.resolve({ ok: false, error: "no" }), () => Promise.reject(new Error("x"))]) {
+      const bad = await make(t, form, { answer }); bad.go({}, "studio"); bad.chat.stop(); await settled(); assert.deepEqual(bad.log, [["waiting", "Starting on Studio…"]]);
+    }
+  });
+
+  test(form + ": a mode the server does not list is not offered, here or on a Linked Server; before its list has come every mode it could have is", async (t) => {
+    const r = await make(t, form, { state: { termModes: ["plan", "default"] } }); let p = r.chat.picks("local");
+    assert.deepEqual(p.modes.map((m) => m.value), ["default"]); assert.equal(r.go().permissionMode, p.permission, "what is shown is what starts");
+    r.sess.set({ modes: ["plan", "default"] }); assert.deepEqual(r.chat.picks("studio").modes.map((m) => m.value), ["default"]);
+    const early = await make(t, form, { state: { termModes: [] } }); p = early.chat.picks("local"); assert.deepEqual(p.modes.map((m) => m.value), ["default", "acceptEdits"]);
+    p.pick({ permission: "acceptEdits" }); assert.equal(early.chat.picks("local").permission, "acceptEdits"); assert.equal(early.go().permissionMode, "acceptEdits");
+  });
+
+  test(form + ": before the model list arrives a saved Claude name is shown and sent as it is, here and on a Linked Server; another account's name is not", async (t) => {
+    const name = "claude-opus-5-5[1m]", key = "byx.v2.model.account.work";
+    const r = await make(t, form, { store: { [key]: name, [PICKS_KEY]: JSON.stringify({ models: { far: name } }) } });
+    assert.equal(r.chat.picks("local").model, name); assert.equal(r.go().model, name); r.error(r.sent[0], "x");
+    assert.equal(r.chat.picks("studio").model, name); r.go({}, "studio"); await settled(); assert.equal(r.asks[0][1].model, name);
+    for (const bad of ["glm-5.3", "claude-x; calc", "vendor/claude-x", ""]) assert.equal((await make(t, form, { store: { [key]: bad } })).go().model, "sonnet", bad);
+    const routed = await make(t, form, { store: { [key]: name }, accounts: [{ id: "work", kind: "claude", default: true, route: { provider: "Z.ai", models: ["glm-5.3"] } }] }); assert.equal(routed.go().model, "glm-5.3", "not a plain Claude login");
   });
 
   test(form + ": a start on a Linked Server sends its own picks; every other start waits for it, and a failure gives its reason", async (t) => {
@@ -159,18 +179,11 @@ test("holds: the page reads modes, projects and accounts as they are now; the qu
   }
 });
 
-test("the page's account changes only as it draws (settle) or starts, also when the account table changed", async (t) => {
+test("the account table changed: the page's picks are the account a start uses; the quick start form stays on the one it shows", async (t) => {
   const r = await make(t, "NEW_CHAT", { store: { "byx.v2.accountPref": "home" } });
-  r.A.setAccounts([{ id: "work", kind: "claude", default: true }]); assert.equal(r.chat.picks("local").account, "home"); r.chat.settle(); assert.equal(r.chat.picks("local").account, "work");
-  r.A.setAccounts([{ id: "new", kind: "claude", default: true }]); assert.equal(r.go().account, "new", "a start reads it again");
-  const q = await make(t, "QUICK_START", { account: "home" }); q.A.setAccounts([{ id: "work", kind: "claude", default: true }]); q.chat.settle(); assert.equal(q.go().account, "home", "the quick start form stays on what it shows");
-});
-
-test("keepsClaudeName: before the list arrives only the quick start form sends a saved Claude name as it is", async (t) => {
-  const store = { "byx.v2.model.account.work": "claude-opus-5-5[1m]" };
-  assert.equal((await make(t, "NEW_CHAT", { store })).go().model, "sonnet"); assert.equal((await make(t, "QUICK_START", { store })).go().model, "claude-opus-5-5[1m]");
-  for (const bad of ["glm-5.3", "claude-x; calc", "vendor/claude-x"]) assert.equal((await make(t, "QUICK_START", { store: { "byx.v2.model.account.work": bad } })).go().model, "sonnet", bad);
-  const routed = await make(t, "QUICK_START", { store, accounts: [{ id: "work", kind: "claude", default: true, route: { provider: "Z.ai", models: ["glm-5.3"] } }] }); assert.equal(routed.go().model, "glm-5.3", "not a plain Claude login");
+  r.A.setAccounts([{ id: "work", kind: "claude", default: true }]); assert.equal(r.chat.picks("local").account, "work"); assert.equal(r.go().account, "work"); r.error(r.sent[0], "x");
+  r.A.setAccounts([{ id: "new", kind: "claude", default: true }]); assert.equal(r.go().account, "new", "also with nothing drawn in between");
+  const q = await make(t, "QUICK_START", { account: "home" }); q.A.setAccounts([{ id: "work", kind: "claude", default: true }]); assert.equal(q.chat.picks("local").account, "home"); assert.equal(q.go().account, "home");
 });
 
 test("the quick start form's picked model stays when the account's list is refreshed without it being saved again", async (t) => {

@@ -211,6 +211,25 @@ test("New chat: / opens the commands and skills menu (button or typed), the pick
   assert.match(nc.el.querySelector(".hero-msg").textContent, /\/config needs an argument/);
 });
 
+test("New chat: the account chip follows the account table without anything else being redrawn, and Start uses the account it shows; a saved Claude model goes out before the model list has come", async (t) => {
+  withDom(t); const prevLs = globalThis.localStorage, mem = { "byx.v2.accountPref": "home", "byx.v2.model.account.home": "claude-opus-5-5", "byx.v2.model.account.new": "claude-opus-5-4" };
+  globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+  t.after(() => { if (prevLs) globalThis.localStorage = prevLs; else delete globalThis.localStorage; });
+  const A = await imp("lib/accounts.js"), L = await imp("lib/modelList.js"); L.forgetLists(); t.after(() => { A.setAccounts([]); L.forgetLists(); });
+  A.setAccounts([{ id: "work", kind: "claude", default: true }, { id: "home", kind: "claude" }]);
+  const sent = [], state = { route: { dest: "sessions", id: null, draft: true, project: "" }, projects: PROJECTS, sessions: [], conn: "open", switching: false, machines: [], v2terms: [] };
+  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const nc = createNewChat({ ws: { send: (m) => { if (m.type !== "v2_models") sent.push(m); return true; } }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
+  document.body.append(nc.el); nc.update(state); await flush();
+  const chips = () => nc.el.querySelectorAll(".composer .chip").map((c) => text(c).trim()).join("|");
+  assert.match(chips(), /home/); assert.match(chips(), /claude-opus-5-5/);
+  A.setAccounts([{ id: "new", kind: "claude", default: true }, { id: "work", kind: "claude" }]); nc.update(state);      // as many accounts as before: 'home' is gone
+  assert.match(chips(), /new/); assert.doesNotMatch(chips(), /home/);
+  nc.el.querySelector(".composer textarea").value = "hello"; nc.el.querySelector(".composer .send").click(); await flush();
+  assert.deepEqual([sent[0].account, sent[0].model], ["new", "claude-opus-5-4"]);
+});
+
 test("New chat with nothing to pick up hides the section", async (t) => {
   const { el } = await renderNewChat(t, { sessions: [row("c", "idle", 3), row("s", "stopped", 9)] });
   assert.equal(el.querySelector(".nc-pickup").hidden, true);

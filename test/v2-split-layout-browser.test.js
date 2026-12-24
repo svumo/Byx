@@ -47,7 +47,7 @@ async function splitPage(mux, w, h = 900) {
   await load(() => S("Page.navigate", { url: origin + "/v2/#/sessions/" + mux.ids[0] }));
   await ev("localStorage.clear(); localStorage.setItem('byx.v2.mux', " + JSON.stringify(JSON.stringify(mux)) + ")"); await load(() => S("Page.reload"));
   const end = Date.now() + 15000; while (Date.now() < end && (await ev("document.querySelectorAll('.mwin .log .row').length")) < mux.ids.length) await sleep(150);
-  return { ev, close: () => cdp.send("Target.closeTarget", { targetId }) };
+  return { ev, size: (width) => S("Emulation.setDeviceMetricsOverride", { width, height: h, deviceScaleFactor: 1, mobile: false }), close: () => cdp.send("Target.closeTarget", { targetId }) };
 }
 const muxOf = (ids, tree = null) => ({ ids, groups: ids.map((id) => ({ u: id, chats: [id], active: id })), focus: ids[0], tree, tabs: {} });
 
@@ -92,5 +92,21 @@ test("split view: windows too wide for the page still scroll (a row keeps its sm
     const before = await p.ev("(() => { const w = document.querySelector('.mwin'), x = document.createElement('div'); x.className = 'web--big'; x.id = 'test-big'; w.querySelector('.mwin-body').append(x); return [getComputedStyle(w).contain, getComputedStyle(document.querySelector('.mux-grid > .msplit')).contain]; })()");
     assert.deepEqual(before, ["none", "none"], "the window and the rows around it give up the containment while its browser is in Large view (position: fixed must cover the page)");
     assert.equal(await p.ev("document.getElementById('test-big').remove(); getComputedStyle(document.querySelector('.mwin')).contain"), "size layout", "and take it back after");
+  } finally { await p.close(); }
+});
+
+test("the quick start form fits its box at desktop and phone widths: nothing in it is wider than the box", { skip: SKIP, timeout: 60000 }, async () => {
+  const p = await splitPage(muxOf(["t1", "t4"]), 1280);
+  try {
+    await p.ev("(() => { document.querySelector('.ctab-add').click(); document.querySelector('.tp-new').click(); })()");
+    for (const w of [1280, 899, 390, 320]) {
+      await p.size(w); await sleep(200);
+      const m = await p.ev("(() => { const e = document.querySelector('.tpop'), x = e.querySelector('.tp-x').getBoundingClientRect(), b = e.getBoundingClientRect(); return { form: !!e.querySelector('.tp-form'), sw: e.scrollWidth, cw: e.clientWidth, x: x.right <= b.right }; })()");
+      assert.ok(m.form && m.sw <= m.cw && m.x, w + " px: " + JSON.stringify(m));
+    }
+    // a line under the message (here "Starting…", its create held back) makes the box taller: Start stays in view
+    await p.size(1280);
+    const s = await p.ev("(() => { const send = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { if (!String(d).includes('v2_term_create')) send.call(this, d); }; const go = document.querySelectorAll('.tp-acts button')[1]; go.click(); return { text: document.querySelector('.tp-msg').textContent, go: go.getBoundingClientRect().bottom, box: document.querySelector('.tpop').getBoundingClientRect().bottom }; })()");
+    assert.equal(s.text, "Starting…"); assert.ok(s.go <= s.box, JSON.stringify(s));
   } finally { await p.close(); }
 });

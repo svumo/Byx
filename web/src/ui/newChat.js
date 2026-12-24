@@ -113,7 +113,6 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   const modelChip = keptChip();      // one element for good: the model menu hangs from it, and the chips are redrawn while it is open (a list arriving does)
   function drawChips() {
     const c = composer.chipsEl; clear(c);
-    chat.settle();
     if (where !== LOCAL_ID) { drawRemoteChips(c); return; }      // a Linked Server: its own accounts and models (this computer's are not that Server's)
     const p = chat.picks(LOCAL_ID); p.ask();
     put(c,      // put, not append: append writes a null slot as the text "null"

@@ -166,7 +166,7 @@ export function start(root) {
     const st = store.get(), taken = isMulti(st.mux) ? muxAll(st.mux) : [curChat()];
     const near = (st.v2terms || []).find((t) => t.id === (into || curChat())), cwd = near ? near.cwd || "" : "";
     openAttachPopover(anchor, { ws, bus, getState: () => store.get(), rows: popRecent(chatRows(st), taken), project: cwd, account: near ? near.account || "" : "",
-      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)), remoteStart: store.get().switching ? remoteStart : null, sessionOf,
+      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)), remoteStart: store.get().switching ? remoteStart : null, sessionOf, onState: (fn) => store.subscribe(fn),
       setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) });
   }
   const muxCb = { ...split.cb, onTabAdd: (anchor, id) => besideMenu(anchor, id) };      // the split view's callbacks; a window's + is the popover

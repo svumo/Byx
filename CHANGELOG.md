@@ -4,6 +4,15 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- The Quick window's New chat never starts a chat somewhere you did not pick. When the Linked Server you picked is unlinked while the form is open, Start says so and starts nothing. It started the chat on this computer.
+- New chat starts on the Claude model you picked, also when you press Start before the account's model list has arrived, here and on a Linked Server. It could start on Sonnet instead.
+- The Quick window's New chat: when the Linked Server you picked drops, Model, Permissions and Account go off and the form says why. They come back with the Server. The form could show this computer's model.
+- Closing the Quick window while a chat starts on a Linked Server no longer opens that chat. It is in the sidebar.
+- New chat no longer offers Edits allowed when the server does not list that mode. Such a chat started in Asks first.
+- The Quick window's New chat fits its box on narrow windows, and Start stays in view when the form says something.
+- New chat's account chip follows a change of your accounts at once, so it always shows the account Start uses.
+
 ## [2.8.1] - 2026-12-24
 
 ### Changed

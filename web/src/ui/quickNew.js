@@ -13,7 +13,7 @@ import { openModelMenu } from "./modelMenu.js";
 import { folderIssue, contextChips } from "../lib/newChatModels.js";
 import { readSpaces } from "../lib/spaces.js";
 import { projColor, chatDot } from "../lib/projColor.js";
-import { LOCAL_ID, whereOptions, machineOf } from "../lib/machines.js";
+import { LOCAL_ID, whereOptions, machineOf, startRefusal } from "../lib/machines.js";
 import { winMeta } from "../lib/mux.js";
 
 let open = null;
@@ -32,9 +32,10 @@ export const quickNewOpen = () => open;
  * are that Server's (lib/startChat.js picks, the same as New chat's chips) and Start sends them; until its list has arrived they are off and say why.
  * setLayout(patch) (app.js): saves a sidebar setting. With at least one Space the form has a Space picker (lib/newChatModels.js contextChips, the same rule as New chat), and the chat that started is put in the chosen Space
  * through it (sidebar.spaces, lib/spaces.js moveChat), only after the start has worked: by its id here, by "<Server>/<id>" (chatKey) on a Linked Server.
+ * onState(fn) (app.js: the store's subscribe) -> stop(): fn runs when the page's state changes, so the form sees a picked Server drop, come back or be unlinked.
  * A second press on the same anchor closes it. Returns { el, close } (null when it only closed).
  */
-export function openAttachPopover(anchor, { ws, bus, getState, rows = [], project = "", account: winAccount = "", onOpen, onBeside, onStarted, remoteStart = null, sessionOf = () => null, setLayout = null }) {
+export function openAttachPopover(anchor, { ws, bus, getState, rows = [], project = "", account: winAccount = "", onOpen, onBeside, onStarted, remoteStart = null, sessionOf = () => null, setLayout = null, onState = () => () => {} }) {
   if (open && open.anchor === anchor) { open.close(true); return null; }
   closeQuickNew();
   const el = h("div", { class: "pop tpop", role: "dialog", "aria-label": "Attach a chat" });
@@ -68,7 +69,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     view = "form"; clear(el);
     const st = getState(), projects = st.projects || [];
     let mode = "agent";
-    const chat = createStartChat({ ws, bus, getState, rules: QUICK_START, account: winAccount, remoteStart, sessionOf, setLayout, changed: () => { if (!mPick.disabled) drawModel(); } });
+    const chat = createStartChat({ ws, bus, getState, rules: QUICK_START, account: winAccount, remoteStart, sessionOf, setLayout, changed: () => drawModel() });
     let folder = projects.length && folderIssue(project, projects) ? "" : project;      // a window outside every project starts at home
     // The Space the chat goes into once it has started (none by default). Shown only when a Space exists; one deleted meanwhile is ignored (moveChat leaves the entries alone)
     const spacesOf = () => readSpaces((getState().sidebar || {}).spaces).spaces;
@@ -76,50 +77,51 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const spaces = spacesOf();
     const sPick = contextChips({ spaces, space }).some((c) => c.key === "space")
       ? picker({ label: "Space", value: space, options: [{ value: "", label: "No space" }, ...spaces.map((x) => ({ value: x.id, label: x.name }))], onChange: (v) => { space = v; } }) : null;
-    // With a Linked Server picked the three pickers are that Server's: a pick is remembered for that Server and is what Start sends
+    // With a Linked Server picked the three pickers are that Server's: a pick is remembered for that Server and is what Start sends. Where stays on it when it drops or is
+    // unlinked (picksNow() is null then): the pickers go off and Start is refused, never moved to this computer
     let where = LOCAL_ID;
     const remoteM = () => (where === LOCAL_ID ? null : machineOf(getState().machines, where));
-    const at = () => (remoteM() ? where : LOCAL_ID);      // a Server that is no longer listed: the pickers, and Start, are this computer's
-    const picksNow = () => chat.picks(at());
+    const picksNow = () => chat.picks(where), take = (x) => { const p = picksNow(); if (p) p.pick(x); applyWhere(); };
     // the model field: a button that opens the one model picker (ui/modelMenu.js)
     const mText = h("span", { class: "pkb-l" });
-    const modelPicks = () => { const p = picksNow(); return p.state === "ready" ? p : chat.picks(LOCAL_ID); };      // a Server that dropped while the button was still on: this computer's model shows (applyWhere turns the button off)
     function drawModel() {
-      const p = modelPicks();
+      const p = picksNow(); if (!p || p.state !== "ready") return;      // off: applyWhere says why
       mText.textContent = p.label; mPick.value = p.model; mPick.setAttribute("aria-label", "Model: " + p.label); p.ask();
     }
     const mPick = h("button", { type: "button", class: "pkb", "aria-haspopup": "dialog", onClick: () => {
-      const p = modelPicks();
-      openModelMenu(mPick, { ...p.modelMenu(), onPick: (v) => { if (at() === LOCAL_ID) picksNow().pick({ model: v }); else if (p.origin) p.pick({ model: v }); drawModel(); } });
+      const p = picksNow(); if (!p || p.state !== "ready") return;
+      openModelMenu(mPick, { ...p.modelMenu(), onPick: (v) => { p.pick({ model: v }); drawModel(); } });
     } }, mText, h("i", { class: "pkb-c", "aria-hidden": "true" }, "▾"));
-    const pPick = picker({ label: "Permissions", options: picksNow().modes, value: picksNow().permission, onChange: (v) => picksNow().pick({ permission: v }) });
+    const pPick = picker({ label: "Permissions", options: picksNow().modes, value: picksNow().permission, onChange: (v) => take({ permission: v }) });
     const fPick = picker({ label: "Project", value: folder, onChange: (v) => { folder = v; },
       options: [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))] });
     const acctOpts = (p) => (p.accounts.length ? p.accounts : [{ value: p.account, label: p.account, dot: null }]);
-    const aPick = picker({ label: "Account", value: picksNow().account, disabled: picksNow().accounts.length < 2, options: acctOpts(picksNow()), onChange: (v) => { picksNow().pick({ account: v }); applyWhere(); } });      // another account has its own models and modes
+    const aPick = picker({ label: "Account", value: picksNow().account, disabled: picksNow().accounts.length < 2, options: acctOpts(picksNow()), onChange: (v) => take({ account: v }) });      // another account has its own models and modes
     // Where it runs (Server switching): This computer, or a connected Linked Server. On a Server the folder is one of its projects (by name) and the Model, Permissions and Account
     // pickers are that Server's own (applyWhere), off until its list has arrived.
     const wopts = st.switching && remoteStart ? whereOptions(st.machines || []) : [];
-    const folderOpts = () => { const m = remoteM(); return m ? [{ value: "", label: "Home", hint: "its home folder" }, ...(m.projects || []).map((n) => ({ value: n, label: n }))] : [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))]; };
+    const folderOpts = () => { const m = remoteM(); return where !== LOCAL_ID ? [{ value: "", label: "Home", hint: "its home folder" }, ...((m && m.projects) || []).map((n) => ({ value: n, label: n }))] : [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))]; };
     const wPick = wopts.length > 1 ? picker({ label: "Where", value: where, options: wopts.map((o) => ({ value: o.id, label: o.name, hint: o.hint, disabled: !o.ok })),
-      onChange: (v) => { where = v; folder = ""; fPick.setOptions(folderOpts()); fPick.setValue(""); watch(); applyWhere(); } }) : null;
-    let noted = false, lastSig = "", unwatch = () => {};
-    // The Server's list arriving (or its accounts changing) updates the pickers while the form is open
-    function watch() { unwatch(); unwatch = () => {}; const m = remoteM(), sess = m ? sessionOf(m.id) : null; if (sess && typeof sess.on === "function") unwatch = sess.on(() => { if (picksSig(picksNow()) !== lastSig) applyWhere(); }); }
+      onChange: (v) => { where = v; folder = ""; fPick.setOptions(folderOpts()); fPick.setValue(""); if (!chat.busy()) say("", ""); watch(); applyWhere(); } }) : null;
+    let noted = false /* the line says why the pickers are off */, lastSig = picksSig(picksNow()), unwatch = () => {};
+    // The Server's list arriving (or its accounts changing), or the Server dropping, coming back or being unlinked, updates the pickers while the form is open
+    const refresh = () => { if (picksSig(picksNow()) !== lastSig) applyWhere(); };
+    function watch() { unwatch(); unwatch = () => {}; const m = remoteM(), sess = m ? sessionOf(m.id) : null; if (sess && typeof sess.on === "function") unwatch = sess.on(refresh); }
     function applyWhere() {
       const c = picksNow(); lastSig = picksSig(c);
-      if (c.state === "ready") {
+      if (c && c.state === "ready") {
         drawModel();
         pPick.setOptions(c.modes); pPick.setValue(c.permission);
         aPick.setOptions(acctOpts(c)); aPick.setValue(c.account);
         mPick.disabled = pPick.disabled = false; aPick.disabled = c.accounts.length < 2;
-        if (noted) { noted = false; say("", ""); }
+        if (noted) say("", "");
         return;
       }
-      const word = c.state === "waiting" ? "Waiting…" : c.state === "dropped" ? "Not connected" : "Default";      // off, with the reason in the message line
+      const word = !c || c.state === "dropped" ? "Not connected" : c.state === "waiting" ? "Waiting…" : "Default";      // off, with the reason in the message line
       mText.textContent = word; mPick.value = ""; mPick.disabled = true;
       for (const p of [pPick, aPick]) { p.setOptions([{ value: "", label: word }]); p.setValue(""); p.disabled = true; }
-      noted = true; say("", c.note.text);
+      if (chat.busy() || msg.classList.contains("err")) return;      // how a start ends is said over why the pickers are off
+      say("", c ? c.note.text : startRefusal(null)); noted = true;
     }
     const field = (label, p) => h("label", { class: "tp-pk" }, h("span", null, label), p);
     const ta = h("textarea", { class: "tp-ta", rows: 3, placeholder: "First message (optional)", "aria-label": "First message (optional)" });
@@ -135,12 +137,12 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
         segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, full: true, label: "Agent or Plan", onChange: (v) => { mode = v; } }),
         h("div", { class: "tp-pkg" }, wPick ? field("Where", wPick) : null, field("Model", mPick), field("Permissions", pPick), field("Project", fPick), sPick ? field("Space", sPick) : null, field("Account", aPick)),
         ta, msg, h("div", { class: "tp-acts" }, beside, go)));
-    const say = (k, t) => { msg.className = "tp-msg" + (k ? " " + k : ""); msg.textContent = t; };
+    const say = (k, t) => { noted = false; msg.className = "tp-msg" + (k ? " " + k : ""); msg.textContent = t; place(); };      // the box grows with its line, so Start stays in view
     const lock = (on) => { for (const b of [go, beside, ta]) b.disabled = on; };
     const fail = (t) => { lock(false); say("err", t); ta.focus(); };
     function start(beside) {
       const to = remoteM();
-      chat.start(at(), { text: ta.value.trim(), project: folder || "~", plan: mode === "plan", space }, {
+      chat.start(where, { text: ta.value.trim(), project: folder || "~", plan: mode === "plan", space }, {
         refused: (t) => say("err", t),
         waiting(t) { lock(true); say("", t); },
         failed: (t) => fail(t || "Could not start the chat on " + to.name + "."),
@@ -149,13 +151,16 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     }
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(false); } });
     drawModel();
-    stop = () => { chat.stop(); unwatch(); };
+    const unstate = onState(refresh);
+    stop = () => { chat.stop(); unwatch(); unstate(); };
     api.busy = chat.busy;
     place(); ta.focus();
   }
 
   function place() {
-    const r = anchor.getBoundingClientRect(), p = placeBox(r, el.offsetWidth || 340, el.scrollHeight || el.offsetHeight, innerWidth, innerHeight);
+    const r = anchor.getBoundingClientRect();
+    if (!r.width && el.style.top) { el.style.maxHeight = innerHeight - el.getBoundingClientRect().top - 14 + "px"; return; }      // the window was made narrow and its "+" is gone: the box stays where it is
+    const p = placeBox(r, el.offsetWidth || 340, el.scrollHeight || el.offsetHeight, innerWidth, innerHeight);
     el.style.maxHeight = p.maxHeight + "px"; el.style.top = p.top + "px"; el.style.left = p.left + "px"; el.dataset.side = p.side;
   }
   const away = (e) => { if (el.contains(e.target) || anchor.contains(e.target) || (e.target.closest && e.target.closest(".menu, .mm-pop"))) return; if (!api.busy()) close(false); };

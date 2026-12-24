@@ -24,11 +24,14 @@ export const modelsFor = (kind) => {
 /** The localStorage key of the saved model choice for an account kind (the key the old new-chat screen used for Claude, so saved choices survive). */
 export const modelStorageKey = (kind) => "byx.v2.model." + (kind === "copilot" || kind === "codex" ? kind : typeof kind === "string" && kind.startsWith("api:") ? kind : "byx-claude-code-provider");
 
-/** The model id to start the terminal with: `want` if it is in the list (a provider prefix such as "zai/" is ignored), else the list's first. */
+// The Claude model names the server accepts (mirrors CLAUDE_MODEL in src/terminals/agents/claude.ts).
+const CLAUDE_MODEL = /^(?:(?:sonnet|opus|haiku|fable|opusplan|default)(?:\[1m\])?|claude-[\w.\-]{1,50}(?:\[1m\])?)$/;
+/** The model id to start the terminal with: `want` if it is in the list (a provider prefix such as "zai/" is ignored), else the list's first.
+ *  Before the account's own list has arrived (fetched: null) a well-formed Claude name is kept for a Claude account: the server checks it. */
 export function termModel(kind, want, fetched = null) {
   if (fetched) return pickFrom(fetched, String(want == null ? "" : want));      // the account's own list (lib/modelList.js): a saved id that is gone falls back to the default
   const list = modelsFor(kind), raw = String(want == null ? "" : want);
-  if (list.some((m) => m[0] === raw)) return raw;                       // an exact match first: some providers' own ids have a slash (vendor/model)
+  if (list.some((m) => m[0] === raw) || (kind === "claude" && CLAUDE_MODEL.test(raw))) return raw;      // an exact match first: some providers' own ids have a slash (vendor/model)
   const id = raw.replace(/^[\w-]+\//, "");
   return list.some((m) => m[0] === id) ? id : list[0][0];
 }
