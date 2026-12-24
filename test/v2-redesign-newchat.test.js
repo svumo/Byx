@@ -211,6 +211,27 @@ test("New chat: / opens the commands and skills menu (button or typed), the pick
   assert.match(nc.el.querySelector(".hero-msg").textContent, /\/config needs an argument/);
 });
 
+test("New chat: the account menu says who an account is signed in as, or Not signed in; a model list that arrives is drawn at once", async (t) => {
+  const A = await imp("lib/accounts.js"), L = await imp("lib/modelList.js"); L.forgetLists(); t.after(() => { A.setAccounts([]); L.forgetLists(); });
+  A.setAccounts([{ id: "work", kind: "claude", default: true, who: "a@example.com" }, { id: "alt", kind: "claude", signedIn: false }]);
+  const s = await spaceScreen(t, { store: { "byx.v2.model.account.work": "claude-opus-5-5" } }), chip = (re) => s.nc.el.querySelectorAll(".composer .chip").find((c) => re.test(text(c)));
+  assert.ok(chip(/claude-opus-5-5/)); L.putList("", { type: "v2_models", account: "work", source: "tool", fetchedAt: 1, defaults: [{ id: "sonnet", label: "Sonnet 5.5" }], models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }] });
+  assert.ok(chip(/Opus 5\.5/), "with no update of the page"); assert.ok(!chip(/claude-opus-5-5/));
+  chip(/work/).click(); assert.deepEqual(document.body.querySelector(".menu").querySelectorAll("button").map((b) => b.querySelector("small").textContent), ["a@example.com", "Not signed in"]);
+});
+
+test("New chat: a lost socket or a refusal gives the Send button back with the text and the files still there; Start sends the files, and ?tab=term opens the chat on its Terminal tab", async (t) => {
+  const s = await spaceScreen(t, { route: { tab: "term" } }), prev = globalThis.XMLHttpRequest, id = "new/1700000000000-a1b2c3-brief.md"; t.after(() => { globalThis.XMLHttpRequest = prev; });
+  globalThis.XMLHttpRequest = class { open() {} setRequestHeader() {} abort() {} send() { this.status = 200; this.responseText = JSON.stringify({ ok: true, file: { id, name: "brief.md", size: 3 } }); this.onload(); } };
+  await s.nc.composer.addFiles([{ name: "brief.md", size: 3, type: "text/markdown" }]); await flush();
+  const send = s.nc.el.querySelector(".composer .send"), ta = s.nc.el.querySelector(".composer textarea"), last = () => s.sent[s.sent.length - 1];
+  const kept = (n, words) => { assert.equal(send.disabled, false); assert.equal(ta.value, "read it"); assert.equal(s.nc.el.querySelectorAll(".composer .fchip").length, 1); assert.match(s.nc.el.querySelector(".hero-msg").textContent, words); assert.equal(s.sent.length, n); assert.deepEqual(last().files, [id]); };
+  s.send("read it"); assert.equal(send.disabled, true); s.handlers.v2_term_error({ type: "v2_term_error", rid: last().rid, error: "No room" }); kept(1, /No room/);
+  s.send("read it"); assert.equal(send.disabled, true); s.state.conn = "closed"; s.nc.update(s.state); kept(2, /Lost the connection/); s.state.conn = "open"; s.nc.update(s.state);
+  s.send("read it"); s.handlers.v2_term_created({ type: "v2_term_created", rid: last().rid, terminal: { id: "t9" } });
+  assert.equal(globalThis.location.hash, "#/sessions/t9?tab=term"); assert.equal(ta.value, ""); assert.equal(send.disabled, false);
+});
+
 test("New chat: the account chip follows the account table without anything else being redrawn, and Start uses the account it shows; a saved Claude model goes out before the model list has come", async (t) => {
   withDom(t); const prevLs = globalThis.localStorage, mem = { "byx.v2.accountPref": "home", "byx.v2.model.account.home": "claude-opus-5-5", "byx.v2.model.account.new": "claude-opus-5-4" };
   globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };

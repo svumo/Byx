@@ -158,6 +158,27 @@ for (const form of FORMS) {
   });
 }
 
+for (const form of FORMS) {
+  test(form + ": a folder is refused only against a list of projects; a message that cannot be built is refused and leaves nothing waiting", async (t) => {
+    const r = await make(t, form, { state: { projects: [] } });
+    r.go({ project: "/elsewhere" }); assert.equal(r.sent[0].cwd, "/elsewhere", "no projects listed yet: the server decides"); r.error(r.sent[0], "x"); r.log.length = 0;
+    r.go({ project: "~/x" }); assert.deepEqual(r.log, [["refused", "a folder starting with ~ cannot be sent"]]); assert.equal(r.sent.length, 1); assert.equal(r.chat.busy(), false);
+    r.go(); assert.deepEqual([r.log[1], r.sent.length], [["waiting", "Starting…"], 2], "the next start goes out");
+  });
+
+  test(form + ": the model saved per tool by an older version is the first choice of an account that has none of its own", async (t) => {
+    const store = { "byx.v2.model.byx-claude-code-provider": "opus", "byx.v2.model.account.home": "haiku" }, r = await make(t, form, { store });
+    let p = r.chat.picks("local"); assert.equal(p.model, "opus"); p.pick({ account: "home" }); p = r.chat.picks("local"); assert.equal(p.model, "haiku", "its own comes first"); assert.equal(r.go().model, "haiku");
+  });
+
+  test(form + ": a Linked Server's model: its name in that Server's list, and a menu for that account with that model ticked", async (t) => {
+    const r = await make(t, form, { store: { [PICKS_KEY]: JSON.stringify({ account: "away", models: { away: "claude-opus-5-5" } }) } });
+    r.L.putList(ORIGIN, { ...LIST, account: "away" }); r.L.putList("", { ...LIST, account: "away", models: [{ id: "claude-opus-5-5", label: "This computer's name" }] });
+    const p = r.chat.picks("studio"), m = p.modelMenu(); assert.equal(p.label, "Opus 5.5");
+    assert.deepEqual([m.account, m.current, m.link.origin], ["away", "claude-opus-5-5", ORIGIN]); assert.deepEqual(r.L.modelRows(r.L.listFor(m.link.origin, m.account), { current: m.current }).filter((x) => x.selected).map((x) => x.id), ["claude-opus-5-5"]);
+  });
+}
+
 // ---- where the two forms differ (the NEW_CHAT and QUICK_START rules)
 
 test("remembers: the page keeps the account and the mode for the next chat; the quick start form starts from the window's account and Asks first, and saves neither", async (t) => {

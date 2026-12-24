@@ -315,6 +315,23 @@ test("quick start form: closed while a start on a Linked Server waits: the chat 
   r.p.el.querySelector(".tp-x").click(); done({ ok: true, id: "studio~t1" }); await new Promise((res) => setTimeout(res, 0)); assert.deepEqual(r.calls, []);
 });
 
+test("quick start form: the Account list says who an account is signed in as, or Not signed in", async (t) => {
+  const { Q, anchor, opts } = await openPop(t); Q.closeQuickNew(); const A = await imp("lib/accounts.js"); t.after(() => A.setAccounts([]));
+  A.setAccounts([{ id: "work", kind: "claude", default: true, who: "a@example.com" }, { id: "alt", kind: "claude", signedIn: false }]);
+  const p = Q.openAttachPopover(anchor, opts); p.el.querySelector(".tp-new").click(); p.el.querySelectorAll(".pkb").find((b) => b.getAttribute("aria-label").startsWith("Account:")).click();
+  assert.deepEqual(document.body.querySelector(".menu").querySelectorAll("[role=option]").map((b) => b.querySelector("small").textContent), ["a@example.com", "Not signed in"]);
+});
+
+test("quick start form: closed while a start here waits: its answer opens nothing and nothing listens any more; a press outside does not close it while the start waits", async (t) => {
+  const { pop, bus, calls, sent, Q } = await openPop(t, { sent: [] }), subs = { n: 0 }, on = bus.on;
+  bus.on = (type, f) => { subs.n++; const off = on(type, f); return () => { subs.n--; off(); }; };
+  const outside = () => document.body.dispatchEvent(dom.makeEvent("pointerdown", { target: document.body })), startOf = (p) => { p.el.querySelector(".tp-new").click(); p.el.querySelectorAll(".tp-acts button")[1].click(); return sent[sent.length - 1]; };
+  let m = startOf(pop); outside(); assert.equal(Q.quickNewOpen(), pop, "it stays");
+  bus.emit("v2_term_error", { type: "v2_term_error", rid: m.rid, error: "no" }); outside(); assert.equal(Q.quickNewOpen(), null, "with nothing waiting it closes"); assert.equal(subs.n, 0);
+  const again = await openPop(t, { sent }); m = startOf(again.pop); again.pop.el.querySelector(".tp-x").click();
+  again.bus.emit("v2_term_created", { type: "v2_term_created", rid: m.rid, terminal: { id: "t9" } }); assert.deepEqual([calls, again.calls], [[], []]);
+});
+
 test("quick start form: Edits allowed is not offered when the server does not list it", async (t) => {
   const { Q, anchor, opts } = await openPop(t); Q.closeQuickNew();
   const p = Q.openAttachPopover(anchor, { ...opts, getState: () => ({ projects: PROJECTS, termModes: ["plan", "default"] }) }); p.el.querySelector(".tp-new").click();
