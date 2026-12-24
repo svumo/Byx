@@ -66,7 +66,7 @@ test("the tick tree's keys and which chats a change reaches; Live now says what 
 // ---- the page in the mini DOM
 dom.install();
 function browserBits(over = {}) {
-  const store = {}, posts = [];
+  const store = { "byx.v2.lib.tab": "all" }, posts = [];      // these tests are about the Library's own tabs: a new browser opens on My setup (test/v2-setup-map-web.test.js)
   const prev = { localStorage: globalThis.localStorage, fetch: globalThis.fetch, location: globalThis.location };
   const answers = { "/api/v2/skills": { ok: true, skills: SKILLS }, "/api/v2/mcp": { ok: true, file: "/home/u/mcp.json", servers: MCP }, "/api/library": LIBRARY, "/api/v2/prompts": { ok: true, prompts: PROMPTS }, ...over };
   globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
@@ -96,7 +96,7 @@ async function page(st, over) {
 }
 
 const tabBtn = (el, label) => el.querySelectorAll(".lb-tabs [role=tab]").find((b) => b.firstChild && String(b.firstChild.textContent) === label);
-const tabsOf = (el) => el.querySelectorAll(".lb-tabs [role=tab]").map((b) => [b.firstChild.textContent, b.querySelector(".tab-n").textContent]);
+const tabsOf = (el) => el.querySelectorAll(".lb-tabs [role=tab]").filter((b) => b.firstChild.textContent !== "My setup").map((b) => [b.firstChild.textContent, b.querySelector(".tab-n").textContent]);
 const rowOf = (el, name) => el.querySelectorAll(".lb-row").find((r) => r.querySelector(".lb-name").textContent === name);
 const pick = (p, name) => { click(rowOf(p.lib.el, name)); p.sync(); };
 const btn = (root, text) => root.querySelectorAll("button").find((b) => b.textContent === text);
