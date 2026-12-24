@@ -95,14 +95,14 @@ test("split view: windows too wide for the page still scroll (a row keeps its sm
   } finally { await p.close(); }
 });
 
-test("the quick start form fits its box at desktop and phone widths: nothing in it is wider than the box", { skip: SKIP, timeout: 60000 }, async () => {
+test("the quick start form fits its box at desktop and phone widths: nothing in it is wider than the box, and the box stays in view", { skip: SKIP, timeout: 60000 }, async () => {
   const p = await splitPage(muxOf(["t1", "t4"]), 1280);
   try {
     await p.ev("(() => { document.querySelector('.ctab-add').click(); document.querySelector('.tp-new').click(); })()");
     for (const w of [1280, 899, 390, 320]) {
       await p.size(w); await sleep(200);
-      const m = await p.ev("(() => { const e = document.querySelector('.tpop'), x = e.querySelector('.tp-x').getBoundingClientRect(), b = e.getBoundingClientRect(); return { form: !!e.querySelector('.tp-form'), sw: e.scrollWidth, cw: e.clientWidth, x: x.right <= b.right }; })()");
-      assert.ok(m.form && m.sw <= m.cw && m.x, w + " px: " + JSON.stringify(m));
+      const m = await p.ev("(() => { const e = document.querySelector('.tpop'), x = e.querySelector('.tp-x').getBoundingClientRect(), b = e.getBoundingClientRect(); return { form: !!e.querySelector('.tp-form'), sw: e.scrollWidth, cw: e.clientWidth, x: x.right <= b.right, box: [b.left, b.top, innerWidth - b.right, innerHeight - b.bottom] }; })()");
+      assert.ok(m.form && m.sw <= m.cw && m.x && m.box.every((n) => n >= 0), w + " px: " + JSON.stringify(m));
     }
     // a line under the message (here "Starting…", its create held back) makes the box taller: Start stays in view
     await p.size(1280);

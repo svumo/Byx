@@ -166,7 +166,7 @@ export function start(root) {
     const st = store.get(), taken = isMulti(st.mux) ? muxAll(st.mux) : [curChat()];
     const near = (st.v2terms || []).find((t) => t.id === (into || curChat())), cwd = near ? near.cwd || "" : "";
     openAttachPopover(anchor, { ws, bus, getState: () => store.get(), rows: popRecent(chatRows(st), taken), project: cwd, account: near ? near.account || "" : "",
-      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)), remoteStart: store.get().switching ? remoteStart : null, sessionOf, onState: (fn) => store.subscribe(fn),
+      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)), remoteStart: store.get().switching ? remoteStart : null, sessionOf, onState: (fn) => store.subscribe(fn), notice: (n) => toasts.notice(n),
       setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) });
   }
   const muxCb = { ...split.cb, onTabAdd: (anchor, id) => besideMenu(anchor, id) };      // the split view's callbacks; a window's + is the popover
@@ -274,7 +274,7 @@ export function start(root) {
   const views = {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
     synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
-    fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, sessionOf, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), onProjects: (list) => store.set({ projects: list }) }),
+    fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, sessionOf, notice: (n) => toasts.notice(n), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), onProjects: (list) => store.set({ projects: list }) }),
     term: createTermView({ session: engine, getState: () => store.get(), outbox: () => outbox, nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     mux: createMux({ session: engine, getState: () => store.get(), outbox: () => outbox, outboxFor, nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs, actions: panelActions, refreshAttach,
       onTogglePanel: () => onTogglePanel(), panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().splitPanel) }),      // the Context tab reads these; an update that changed nothing does not redraw the app

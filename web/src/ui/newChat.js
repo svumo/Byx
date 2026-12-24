@@ -16,7 +16,7 @@ import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { accountColor, baseName, projectOf } from "../lib/group.js";
 import { LOCAL_ID, whereOptions, machineOf, startRefusal, switchingAvailable } from "../lib/machines.js";
-import { createStartChat, picksSig, NEW_CHAT } from "../lib/startChat.js";
+import { createStartChat, picksSig, startNotice, NEW_CHAT } from "../lib/startChat.js";
 import { openModelMenu } from "./modelMenu.js";
 import { folderIssue, pickUpChats, contextChips, PICK_FIRST, openChatsTarget, pickUpBeside } from "../lib/newChatModels.js";
 import { transportMode } from "../lib/transport.js";
@@ -38,17 +38,18 @@ const firstRunNow = (st) => !!st && st.termsLoaded !== false && isFirstRun(trans
 // remoteStart(machine id, ask) -> Promise<{ ok, id } | { ok: false, error }>: a chat on a Linked Server (app.js, lib/machines.js createMachines startChat).
 // onProjects(list): the project list after "Add as a project" in the folder sheet made a repo outside the project folders a project (app.js puts it in the store).
 // sessionOf(machine id) -> that Linked Server's session (lib/linkedServers.js session(id): listed(), accounts(), modes()) or null: its own account, model and permission mode choices.
+// notice(card) (app.js: the toast corner): says why a chat did not start when the page was left by then.
 // setLayout(patch): saves a sidebar setting (app.js); a chat started with a Space chosen is put in it through it (sidebar.spaces, lib/spaces.js).
-export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = null, sessionOf = () => null, onProjects = () => {}, setLayout = null }) {
+export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = null, sessionOf = () => null, onProjects = () => {}, setLayout = null, notice = () => {} }) {
   let mode = "agent", project = ls.get("byx.v2.project", "");
   const chat = createStartChat({ ws, bus, getState, rules: NEW_CHAT, remoteStart, sessionOf, setLayout, changed: () => redraw() });
-  let routeKey = null, lastSig = "";
+  let routeKey = null, lastLink = null, lastSig = "";      // routeKey: the link that was read; null: read it again (shown again). lastLink: the same, never null after the first
   let openOn = "";      // "?tab=term": the new chat opens on its Terminal tab (Fleet's New terminal here)
   let spaceId = "";      // the Space the chat goes into once it has started (the route's, or the Space chip's); one that is not in sidebar.spaces counts as none
   let whereName = "";    // its name when it was last listed, for the Where chip once it is not
   const spacesOf = (st) => readSpaces(st && st.sidebar && st.sidebar.spaces).spaces;
   const spaceNow = (st) => (spacesOf(st).some((x) => x.id === spaceId) ? spaceId : "");
-  let where = LOCAL_ID;      // the "where" chip (Server switching on): This computer, or a Linked Server (lib/machines.js). Back to This computer each time New session opens
+  let where = LOCAL_ID;      // the "where" chip (Server switching on): This computer, or a Linked Server (lib/machines.js). Back to This computer each time New session opens, unless a message waits in the composer
   let remoteProject = "";    // with a Linked Server picked: one of its projects by name ("" = its home folder). Its folders are its own, never this computer's
   const slashTool = () => (where === LOCAL_ID ? toolOfKind(chat.picks(LOCAL_ID).kind) : "claude");      // a Linked Server starts its own default, a Claude Code terminal
 
@@ -87,7 +88,11 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     busy: (t) => flash("", t),
     refused: (t) => flash("err", t),
     waiting(t) { composer.setBusy(true); flash("", t); },
-    failed(t) { composer.setBusy(false); if (t) flash("err", t); },
+    failed(t) {
+      const why = t || "Could not start the chat.";
+      composer.setBusy(false); flash("err", why);
+      if (away) notice(startNotice(why, composer.hasContent() ? "Your message is still in New chat." : ""));
+    },
     crashed: (t) => onStart.failed(t),
     started(id) {
       spaceId = "";      // started: the next New chat starts from its own link, not from this visit's chip
@@ -236,17 +241,20 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       if (away) { away = false; routeKey = null; firstRun.reopen(); }      // shown again: read the link again, even when it is the same one (a Space or folder picked on the chip last visit is not kept)
       const key = "new:" + (st.route.project || "") + ":" + (st.route.fresh || "") + ":" + (st.route.on || "") + ":" + (st.route.tab || "") + ":" + (st.route.space || "");
       if (key !== routeKey) {
-        routeKey = key; spaceId = st.route.space || "";
+        // With a message still in the composer Where stays as it is, also when that Server was unlinked meanwhile (heldNow): only a link that names another place moves it
+        const stay = composer.hasContent() && (key === lastLink || !(st.route.on || st.route.project));
+        routeKey = lastLink = key; spaceId = st.route.space || "";
         const far = !!st.route.on;      // on=<Server>: the link's project is a project NAME on that Server (its own folders), never a folder on this computer
         if (far) { if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } }
         else if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); }
-        where = st.route.on && (st.switching || switchingAvailable(transportMode())) ? st.route.on : LOCAL_ID; whereName = ""; openOn = st.route.tab === "term" ? "?tab=term" : ""; remoteProject = where !== LOCAL_ID && st.route.project ? st.route.project : ""; composer.focus();
+        if (!stay) { where = st.route.on && (st.switching || switchingAvailable(transportMode())) ? st.route.on : LOCAL_ID; whereName = ""; remoteProject = where !== LOCAL_ID && st.route.project ? st.route.project : ""; }
+        openOn = st.route.tab === "term" ? "?tab=term" : ""; composer.focus();
         if (spaceNow(st) && !st.route.project && where === LOCAL_ID) pickFolder();      // from a Space: no folder came with the link, so the folder list opens at once (a Linked Server has its own Folder chip)
       }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
       if (st.conn !== "open") chat.lost();
       const target = targetOf(st), rows = pickUpRows(st, target);
       const here = chat.picks(LOCAL_ID, st), rsig = where !== LOCAL_ID ? picksSig(chat.picks(where, st)) : "";      // a Linked Server's list arriving (or its accounts changing) redraws the chips
-      const sig = [here.label, key, project, here.account, mode, here.model, rsig, here.accounts.length, st.projects.length, folderNeeded(transportMode(), store()), where, heldNow(st) ? heldWhy(st) : "", spaceNow(st), spacesOf(st).map((x) => x.id + ":" + x.name).join(","), remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
+      const sig = [here.label, key, project, here.account, mode, here.model, here.permission, rsig, here.accounts.length, st.projects.length, folderNeeded(transportMode(), store()), where, heldNow(st) ? heldWhy(st) : "", spaceNow(st), spacesOf(st).map((x) => x.id + ":" + x.name).join(","), remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
         firstRunNow(st), st.termsLoaded !== false, chatsOf(st).length > 0, target ? target.id + ":" + target.label : "", rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
       if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table; the cards turn into the short list once there is a chat
       if (sig === lastSig) return;               // nothing this screen shows changed: don't rebuild (keeps open menus anchored)

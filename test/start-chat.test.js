@@ -21,7 +21,8 @@ async function make(t, form, { store = {}, state = {}, accounts, account = "", a
   const prev = globalThis.localStorage, mem = { ...store };
   globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
   L.forgetLists(); A.setAccounts(accounts || [{ id: "work", kind: "claude", color: "#5db8ff", default: true }, { id: "home", kind: "claude" }]);
-  const sent = [], asks = [], log = [], layout = [], asked = [], bus = createBus();
+  const sent = [], asks = [], log = [], layout = [], asked = [], bus = createBus(), busOn = bus.on; let subs = 0;
+  bus.on = (type, fn) => { subs++; const off = busOn(type, fn); return () => { if (off()) subs--; }; };
   const st = { projects: PROJECTS, termModes: ["plan", "default", "acceptEdits", "auto"], switching: true, machines: [STUDIO], sidebar: { spaces: ["s\ta\tWork"] }, ...state };
   const sess = session === undefined ? fakeSession({ accounts: [{ name: "far" }, { name: "away" }], modes: ["plan", "default", "acceptEdits"], extra: { origin: ORIGIN, level: () => 12, access: () => "full", dropped: () => false } }) : session;
   const box = { sendOk, answer, state: st, changes: 0 };
@@ -35,7 +36,7 @@ async function make(t, form, { store = {}, state = {}, accounts, account = "", a
   const go = (ask = {}, where = "local", tag = "") => { chat.start(where, { text: "hello", ...ask }, on(tag)); return sent[sent.length - 1]; };
   const created = (m, id = "t9") => bus.emit("v2_term_created", { type: "v2_term_created", rid: m.rid, terminal: id ? { id } : undefined });
   const error = (m, text) => bus.emit("v2_term_error", { type: "v2_term_error", rid: m.rid, error: text });
-  return { S, A, L, chat, sent, asks, log, layout, asked, mem, box, sess, go, created, error, pendingFirst };
+  return { listening: () => subs, S, A, L, chat, sent, asks, log, layout, asked, mem, box, sess, go, created, error, pendingFirst };
 }
 const clock = (t) => t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1795600000000 });
 const settled = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
@@ -82,16 +83,18 @@ for (const form of FORMS) {
     r.created(m); assert.deepEqual(r.log[2], ["started", "t9"]);
   });
 
-  test(form + ": stop() (the form closed mid-start): how a start ends reaches nobody, here or on a Linked Server; a chat that started there is still put in its Space", async (t) => {
-    clock(t); let done; const r = await make(t, form, { answer: () => new Promise((res) => { done = res; }) });
-    const m = r.go({ space: "a" }); r.chat.stop(); r.created(m); r.error(m, "no"); t.mock.timers.tick(30000);
-    assert.deepEqual(r.log, [["waiting", "Starting…"]]); assert.deepEqual(r.layout, []);
-    const far = await make(t, form, { answer: () => new Promise((res) => { done = res; }) });
-    far.go({ space: "a" }, "studio"); far.chat.stop(); done({ ok: true, id: "studio~t5" }); await settled();
-    assert.deepEqual(far.log, [["waiting", "Starting on Studio…"]]); assert.deepEqual(far.layout, [{ spaces: ["s\ta\tWork", "c\tstudio/t5\ta"] }]);
-    for (const answer of [() => Promise.resolve({ ok: false, error: "no" }), () => Promise.reject(new Error("x"))]) {
-      const bad = await make(t, form, { answer }); bad.go({}, "studio"); bad.chat.stop(); await settled(); assert.deepEqual(bad.log, [["waiting", "Starting on Studio…"]]);
+  test(form + ": stop() (the form closed mid-start): a chat that starts is not opened, but its first message is parked and it goes into its Space; a failure of any kind is still told; then nothing listens", async (t) => {
+    clock(t); let done; const wait = { answer: () => new Promise((res) => { done = res; }) }, FAILED = "failed";
+    let r = await make(t, form, wait), m = r.go({ space: "a" }); r.chat.stop(); r.L.putList("", { ...LIST, account: "work" }); assert.equal(r.box.changes, 0, "a closed form is not redrawn"); assert.equal(r.listening(), 2);
+    r.created(m); assert.deepEqual(r.log, [["waiting", "Starting…"]]); assert.deepEqual(r.layout, [{ spaces: ["s\ta\tWork", "c\tt9\ta"] }]); assert.equal(r.pendingFirst.get("t9").text, "hello"); assert.equal(r.listening(), 0);
+    r = await make(t, form, wait); m = r.go(); r.chat.stop(); r.error(m, "No room"); r.error(m, "again"); assert.deepEqual(r.log.slice(1), [[FAILED, "No room"]]); assert.equal(r.listening(), 0);
+    r = await make(t, form, wait); r.go(); r.chat.stop(); t.mock.timers.tick(30000); assert.deepEqual(r.log.slice(1), [[FAILED, NO_ANSWER[form]]]); assert.equal(r.listening(), 0);
+    const far = await make(t, form, wait); far.go({ space: "a" }, "studio"); far.chat.stop(); done({ ok: true, id: "studio~t5" }); await settled();
+    assert.deepEqual(far.log, [["waiting", "Starting on Studio…"]]); assert.deepEqual(far.layout, [{ spaces: ["s\ta\tWork", "c\tstudio/t5\ta"] }]); assert.equal(far.listening(), 0);
+    for (const [answer, told] of [[() => Promise.resolve({ ok: false, error: "no" }), [FAILED, "no"]], [() => Promise.reject(new Error("x")), ["crashed", "Could not start the chat on Studio."]]]) {
+      const bad = await make(t, form, { answer }); bad.go({}, "studio"); bad.chat.stop(); await settled(); assert.deepEqual(bad.log.slice(1), [told]); assert.equal(bad.listening(), 0);
     }
+    const idle = await make(t, form); assert.equal(idle.listening(), 2); idle.chat.stop(); assert.equal(idle.listening(), 0);
   });
 
   test(form + ": a mode the server does not list is not offered, here or on a Linked Server; before its list has come every mode it could have is", async (t) => {
@@ -190,6 +193,12 @@ test("remembers: the page keeps the account and the mode for the next chat; the 
   assert.deepEqual([q.account, q.permission], ["work", "default"]); q.pick({ account: "home" }); q.pick({ permission: "auto" });
   assert.deepEqual([quick.go().account, quick.sent[0].permissionMode], ["home", "auto"]); assert.deepEqual([quick.mem["byx.v2.accountPref"], quick.mem["byx.v2.newChatPerm"]], ["home", "acceptEdits"], "as they were");
   assert.equal((await make(t, "QUICK_START", { store })).chat.picks("local").account, "home", "no window account: the one new chats start on");
+});
+
+test("remembers: a mode the account's tool cannot have (Edits allowed for a Copilot login) is shown and sent as Asks first, and stays remembered for the accounts that can", async (t) => {
+  const accounts = [{ id: "work", kind: "claude", default: true }, { id: "pilot", kind: "copilot" }], r = await make(t, "NEW_CHAT", { accounts, store: { "byx.v2.newChatPerm": "acceptEdits", "byx.v2.accountPref": "pilot" } });
+  const p = r.chat.picks("local"); assert.deepEqual([p.kind, p.permission, p.modes.map((m) => m.value)], ["copilot", "default", ["default"]]);
+  assert.equal(r.go().permissionMode, "default"); r.error(r.sent[0], "x"); p.pick({ account: "work" }); assert.equal(r.chat.picks("local").permission, "acceptEdits"); assert.equal(r.go().permissionMode, "acceptEdits");
 });
 
 test("holds: the page reads modes, projects and accounts as they are now; the quick start form keeps the ones it opened with", async (t) => {

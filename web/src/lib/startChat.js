@@ -12,7 +12,8 @@
 //                         crashed(text)   a Linked Server's start threw. Without it nobody is told, and the form keeps waiting
 //   busy()              a start still waits (rules.locks says which starts count)
 //   lost()              the socket went: a start on this computer that waits ends now, with rules.lost. The quick start form does not call it: it waits for the give-up
-//   stop()              the form is gone: nobody is told how a start ends. A Linked Server's chat still goes into its Space when it has started
+//   stop()              the form is closed. A start that waits still ends: a chat that starts goes into its Space, but started() is not called (it is in the sidebar);
+//                         failed() and crashed() still are, so the form can say so elsewhere (startNotice) and keep what was typed
 // One start at a time: the create carries a request id of its own and only the answer with that id counts (createStartTracker). An answer after the give-up opens nothing:
 // the chat is in the sidebar.
 //
@@ -65,6 +66,8 @@ export function chatName(text) {
   const name = String(text || "").replace(/\s+/g, " ").trim();
   return name.length > 40 ? name.slice(0, 40).replace(/\s\S*$/, "") + "…" : name;
 }
+/** The notice (ui/machineToasts.js) for a start that failed after its form was closed or left. kept: where what was typed is now, "" when nothing was. */
+export const startNotice = (reason, kept) => ({ key: "new-chat:" + reason, from: "New chat", title: "A chat did not start", text: (/[.!?…]$/.test(reason) ? reason : reason + ".") + (kept ? " " + kept : "") });
 /** What picks() says in one string: it changes when a picker would look different ("" for null). */
 export const picksSig = (p) => (p ? p.state + ":" + (p.state === "ready" ? p.accounts.map((a) => a.value).join(",") + ":" + p.modes.map((x) => x.value).join(",") + ":" + p.account + "/" + p.model + "/" + p.permission : "") : "");
 
@@ -84,7 +87,8 @@ export function createStartChat({ ws, bus, getState, rules, account: first = "",
   const savedModel = () => termModel(modelKind(account), picked || loadChoice(ls, account, modelStorageKey(kindNow())), listFor("", account));
   if (held) held.model = savedModel();
   const modelNow = () => (held ? held.model : savedModel());
-  const permNow = () => (rules.remembers ? startMode(ls.get(PERM_KEY, "default"), modesNow(), kindNow()) : perm);      // a remembered Auto is not carried to a Copilot, Codex or provider account
+  // a remembered mode the account cannot have (Auto for a provider, Edits allowed for a Copilot or Codex account) is not carried to it
+  const permNow = () => { if (!rules.remembers) return perm; const saved = ls.get(PERM_KEY, "default"); return modeRows(saved, modesNow(), kindNow()).some((m) => m.value === saved) ? saved : "default"; };
   const modeRows = (cur, modes, kind) => modeItems(cur, modes, kind).filter((m) => m.value !== "plan" && startMode(m.value, modes, kind) === m.value);      // never plan: the Agent | Plan switch covers it. Nor a mode a start would turn into Asks first
   const settle = () => { if (rules.remembers) account = accountOrDefault(pref); };      // the account table can have changed: what the pickers show is what a start uses
 
@@ -135,10 +139,10 @@ export function createStartChat({ ws, bus, getState, rules, account: first = "",
 
   // ---- the start
   const tracker = createStartTracker();
-  let onServer = false, giveUp = 0, gone = false;      // onServer: a start on a Linked Server waits. gone: the form is closed
+  let onServer = false, giveUp = 0, gone = false;      // onServer: a start on a Linked Server waits. gone: the form is closed (stop)
   const busy = () => onServer || (rules.locks === "all" && !!tracker.pending());
-  const end = () => { clearTimeout(giveUp); onServer = false; };
-  const fail = (on, text) => { end(); if (!gone) on.failed(text); };
+  const end = () => { clearTimeout(giveUp); onServer = false; if (gone) deafen(); };
+  const fail = (on, text) => { end(); on.failed(text); };
   const sayBusy = (on) => { if (on.busy) on.busy("Still starting your chat, one moment…"); };
   /** Put the chat that has just started (its Space key: its id here, "<Server>/<id>" on a Linked Server) in the Space chosen when it was sent. */
   function placeInSpace(key, space) {
@@ -172,7 +176,7 @@ export function createStartChat({ ws, bus, getState, rules, account: first = "",
     remoteStart(m.id, { text, ...(images ? { images } : {}), name: chatName(text) || rules.blankName, project, plan, ...remoteAsk(remoteChoices({ machine: m, sess: sessionOf(m.id) })) }).then((r) => {
       if (!r || !r.ok) { fail(on, (r && r.error) || ""); return; }
       placeInSpace(chatKey({ id: r.id, loc: { id: m.id } }), space); end(); if (!gone) on.started(r.id);
-    }, on.crashed ? () => { end(); if (!gone) on.crashed("Could not start the chat on " + m.name + "."); } : undefined);
+    }, on.crashed ? () => { end(); on.crashed("Could not start the chat on " + m.name + "."); } : undefined);
   }
 
   const offs = [
@@ -182,14 +186,15 @@ export function createStartChat({ ws, bus, getState, rules, account: first = "",
       const id = m.terminal && m.terminal.id; if (!id) { fail(w.on, rules.noId); return; }
       clearTimeout(giveUp);
       pendingFirst.park(id, { text: w.text, images: w.images.length, files: w.files.length });      // the chat shows it at once as the person's bubble, "sending…", until the transcript has it
-      placeInSpace(id, w.space); end(); w.on.started(id);
+      placeInSpace(id, w.space); end(); if (!gone) w.on.started(id);
     }),
     bus.on("v2_term_error", (m) => { const w = tracker.failure(m); if (w) fail(w.on, m.error || "Could not start the chat"); }),
-    onLists(() => { if (held) held.model = savedModel(); changed(); }),      // an account's model list arrived or was refreshed
   ];
+  const offLists = onLists(() => { if (held) held.model = savedModel(); changed(); });      // an account's model list arrived or was refreshed
+  const deafen = () => { for (const off of offs) off(); };
   return {
     picks, start, busy,
     lost() { const w = tracker.abort(); if (w) fail(w.on, rules.lost); },
-    stop() { gone = true; clearTimeout(giveUp); for (const off of offs) off(); },
+    stop() { gone = true; offLists(); if (!onServer && !tracker.pending()) deafen(); },
   };
 }

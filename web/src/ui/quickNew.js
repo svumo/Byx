@@ -8,7 +8,7 @@ import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { segmented, picker, ptag, placeBox, trapTab, focusables } from "../components.js";
 import { baseName } from "../lib/group.js";
-import { createStartChat, picksSig, QUICK_START } from "../lib/startChat.js";
+import { createStartChat, picksSig, startNotice, QUICK_START } from "../lib/startChat.js";
 import { openModelMenu } from "./modelMenu.js";
 import { folderIssue, contextChips } from "../lib/newChatModels.js";
 import { readSpaces } from "../lib/spaces.js";
@@ -17,6 +17,8 @@ import { LOCAL_ID, whereOptions, machineOf, startRefusal } from "../lib/machines
 import { winMeta } from "../lib/mux.js";
 
 let open = null;
+// Messages whose start failed after their form was closed, newest last, each with the picks it was sent with. The next form takes one back, and keeps it until it starts or is cleared
+const drafts = [];
 /** Close the popover if one is open (focus stays where it is). */
 export function closeQuickNew() { if (open) open.close(false); }
 /** The popover that is open, or null (tests, and the toggle on a second press of the same "+"). */
@@ -33,9 +35,10 @@ export const quickNewOpen = () => open;
  * setLayout(patch) (app.js): saves a sidebar setting. With at least one Space the form has a Space picker (lib/newChatModels.js contextChips, the same rule as New chat), and the chat that started is put in the chosen Space
  * through it (sidebar.spaces, lib/spaces.js moveChat), only after the start has worked: by its id here, by "<Server>/<id>" (chatKey) on a Linked Server.
  * onState(fn) (app.js: the store's subscribe) -> stop(): fn runs when the page's state changes, so the form sees a picked Server drop, come back or be unlinked.
+ * notice(card) (app.js: the toast corner): says why a chat did not start when the form was closed by then.
  * A second press on the same anchor closes it. Returns { el, close } (null when it only closed).
  */
-export function openAttachPopover(anchor, { ws, bus, getState, rows = [], project = "", account: winAccount = "", onOpen, onBeside, onStarted, remoteStart = null, sessionOf = () => null, setLayout = null, onState = () => () => {} }) {
+export function openAttachPopover(anchor, { ws, bus, getState, rows = [], project = "", account: winAccount = "", onOpen, onBeside, onStarted, remoteStart = null, sessionOf = () => null, setLayout = null, onState = () => () => {}, notice = () => {} }) {
   if (open && open.anchor === anchor) { open.close(true); return null; }
   closeQuickNew();
   const el = h("div", { class: "pop tpop", role: "dialog", "aria-label": "Attach a chat" });
@@ -43,7 +46,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
 
   // ---- the list
   function drawList() {
-    view = "list"; stop(); stop = () => {}; clear(el);
+    view = "list"; stop(); stop = () => {}; api.refill = () => false; clear(el);
     const mk = h("button", { class: "tp-new", type: "button", "data-row": "new", onClick: () => drawForm() },
       h("span", { class: "tp-plus", "aria-hidden": "true" }, icon("plus", 15)), h("span", { class: "tp-nt" }, h("b", null, "Create new chat"), h("small", null, "Opens in this window")));
     el.append(mk, h("div", { class: "sec-title tp-sec" }, "Recent"));
@@ -68,13 +71,16 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
   function drawForm() {
     view = "form"; clear(el);
     const st = getState(), projects = st.projects || [];
-    let mode = "agent";
-    const chat = createStartChat({ ws, bus, getState, rules: QUICK_START, account: winAccount, remoteStart, sessionOf, setLayout, changed: () => drawModel() });
-    let folder = projects.length && folderIssue(project, projects) ? "" : project;      // a window outside every project starts at home
+    let kept = drafts.pop() || null, closed = false;
+    let mode = kept ? kept.mode : "agent";
+    const chat = createStartChat({ ws, bus, getState, rules: QUICK_START, account: kept ? kept.account : winAccount, remoteStart, sessionOf, setLayout, changed: () => drawModel() });
+    if (kept) { const p = chat.picks(LOCAL_ID); if (p.modes.some((m) => m.value === kept.permission)) p.pick({ permission: kept.permission }); }
+    const from = !kept ? project : kept.where === LOCAL_ID ? kept.folder : "";
+    let folder = projects.length && folderIssue(from, projects) ? "" : from;      // a window outside every project starts at home
     // The Space the chat goes into once it has started (none by default). Shown only when a Space exists; one deleted meanwhile is ignored (moveChat leaves the entries alone)
     const spacesOf = () => readSpaces((getState().sidebar || {}).spaces).spaces;
-    let space = "";
     const spaces = spacesOf();
+    let space = kept && spaces.some((x) => x.id === kept.space) ? kept.space : "";
     const sPick = contextChips({ spaces, space }).some((c) => c.key === "space")
       ? picker({ label: "Space", value: space, options: [{ value: "", label: "No space" }, ...spaces.map((x) => ({ value: x.id, label: x.name }))], onChange: (v) => { space = v; } }) : null;
     // With a Linked Server picked the three pickers are that Server's: a pick is remembered for that Server and is what Start sends. Where stays on it when it drops or is
@@ -99,7 +105,8 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const aPick = picker({ label: "Account", value: picksNow().account, disabled: picksNow().accounts.length < 2, options: acctOpts(picksNow()), onChange: (v) => take({ account: v }) });      // another account has its own models and modes
     // Where it runs (Server switching): This computer, or a connected Linked Server. On a Server the folder is one of its projects (by name) and the Model, Permissions and Account
     // pickers are that Server's own (applyWhere), off until its list has arrived.
-    const wopts = st.switching && remoteStart ? whereOptions(st.machines || []) : [];
+    let wopts = st.switching && remoteStart ? whereOptions(st.machines || []) : [];
+    if (kept && kept.where !== LOCAL_ID && !wopts.some((o) => o.id === kept.where)) wopts = [...(wopts.length ? wopts : whereOptions([])), { id: kept.where, name: kept.whereName, ok: false, hint: "Not linked" }];      // unlinked meanwhile: Where stays on it and Start is refused
     const folderOpts = () => { const m = remoteM(); return where !== LOCAL_ID ? [{ value: "", label: "Home", hint: "its home folder" }, ...((m && m.projects) || []).map((n) => ({ value: n, label: n }))] : [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))]; };
     const wPick = wopts.length > 1 ? picker({ label: "Where", value: where, options: wopts.map((o) => ({ value: o.id, label: o.name, hint: o.hint, disabled: !o.ok })),
       onChange: (v) => { where = v; folder = ""; fPick.setOptions(folderOpts()); fPick.setValue(""); if (!chat.busy()) say("", ""); watch(); applyWhere(); } }) : null;
@@ -140,26 +147,43 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const say = (k, t) => { noted = false; msg.className = "tp-msg" + (k ? " " + k : ""); msg.textContent = t; place(); };      // the box grows with its line, so Start stays in view
     const lock = (on) => { for (const b of [go, beside, ta]) b.disabled = on; };
     const fail = (t) => { lock(false); say("err", t); ta.focus(); };
+    const draft = () => { const p = chat.picks(LOCAL_ID); return { text: ta.value.trim(), mode, where, whereName: (wopts.find((o) => o.id === where) || {}).name || "", folder, space, account: p.account, permission: p.permission }; };
     function start(beside) {
-      const to = remoteM();
+      const to = remoteM(), sent = draft();
+      // A failure with the form closed: a notice, and the message goes back to the form that is open (when nothing is typed there) or to the next one
+      const failed = (t) => {
+        const why = t || "Could not start the chat on " + to.name + ".";
+        if (!closed) { fail(why); return; }
+        if (sent.text) drafts.push(sent);
+        notice(startNotice(why, !sent.text ? "" : open && open.refill() ? "Your message is back in the form." : "Your message is kept: press + and Create new chat."));
+      };
       chat.start(where, { text: ta.value.trim(), project: folder || "~", plan: mode === "plan", space }, {
         refused: (t) => say("err", t),
         waiting(t) { lock(true); say("", t); },
-        failed: (t) => fail(t || "Could not start the chat on " + to.name + "."),
-        started(id) { close(false); onStarted(id, beside); },
+        failed, crashed: failed,
+        started(id) { kept = null; close(false); onStarted(id, beside); },
       });
     }
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(false); } });
-    drawModel();
+    if (kept) ta.value = kept.text;
+    if (kept && kept.where !== LOCAL_ID) {
+      where = kept.where; wPick.setValue(where);
+      const list = folderOpts(); folder = list.some((o) => o.value === kept.folder) ? kept.folder : ""; fPick.setOptions(list); fPick.setValue(folder);
+      watch(); applyWhere();
+    } else drawModel();
     const unstate = onState(refresh);
-    stop = () => { chat.stop(); unwatch(); unstate(); };
+    stop = () => { closed = true; if (kept && !chat.busy() && ta.value.trim()) drafts.push(draft()); chat.stop(); unwatch(); unstate(); };
     api.busy = chat.busy;
+    api.refill = () => { if (ta.value.trim() || chat.busy() || document.body.querySelector(".menu, .mm-pop")) return false; stop(); drawForm(); return true; };
     place(); ta.focus();
   }
 
   function place() {
     const r = anchor.getBoundingClientRect();
-    if (!r.width && el.style.top) { el.style.maxHeight = innerHeight - el.getBoundingClientRect().top - 14 + "px"; return; }      // the window was made narrow and its "+" is gone: the box stays where it is
+    if (!r.width && el.style.top) {      // the window was made narrow and its "+" is gone: the box stays where it is, moved only as far as it takes to be in view
+      const top = Math.max(8, Math.min(parseFloat(el.style.top), innerHeight - (el.scrollHeight || el.offsetHeight) - 14));
+      el.style.top = top + "px"; el.style.left = Math.max(8, Math.min(parseFloat(el.style.left), innerWidth - (el.offsetWidth || 340) - 8)) + "px"; el.style.maxHeight = innerHeight - top - 14 + "px"; return;
+    }
     const p = placeBox(r, el.offsetWidth || 340, el.scrollHeight || el.offsetHeight, innerWidth, innerHeight);
     el.style.maxHeight = p.maxHeight + "px"; el.style.top = p.top + "px"; el.style.left = p.left + "px"; el.dataset.side = p.side;
   }
@@ -178,12 +202,12 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
   };
   function close(back) {
     if (open !== api) return; open = null; stop(); el.remove();
-    document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key, true);
+    document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key, true); if (globalThis.removeEventListener) globalThis.removeEventListener("resize", place);
     if (back && anchor.isConnected !== false && typeof anchor.focus === "function") anchor.focus({ preventScroll: true });
   }
-  const api = { el, anchor, close, busy: () => false, focusables: () => focusables(el) };
+  const api = { el, anchor, close, busy: () => false, refill: () => false, focusables: () => focusables(el) };
   document.body.append(el);
-  document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key, true);
+  document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key, true); if (globalThis.addEventListener) globalThis.addEventListener("resize", place);
   open = api;
   drawList();
   return api;

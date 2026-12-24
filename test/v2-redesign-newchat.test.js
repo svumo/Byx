@@ -620,13 +620,14 @@ async function spaceScreen(t, { route = {}, spaces = ["s\ta\tWork", "s\tb\tHome"
   if (machinesLoaded !== undefined) state.machinesLoaded = machinesLoaded;
   const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
   const { createNewChat } = await imp("ui/newChat.js");
-  const sent = [], handlers = {}, layout = [], started = [];
+  const sent = [], handlers = {}, layout = [], started = [], notes = [];
   const nc = createNewChat({ ws: { send: (m) => { if (m.type !== "v2_models") sent.push(m); return true; } }, bus: { on: (type, f) => { handlers[type] = f; return () => {}; } }, getState: () => state, nav: () => {},
+    notice: (x) => notes.push(x),
     setLayout: (p) => { layout.push(p); state.sidebar = { ...state.sidebar, ...p }; },
     remoteStart: async (id, ask) => { started.push([id, ask]); return state.remoteAnswer || { ok: true, id: "studio~t5" }; } });
   document.body.append(nc.el); nc.update(state); await flush(); nc.update(state);
   const send = (text) => { nc.el.querySelector(".composer textarea").value = text; nc.el.querySelector(".composer .send").dispatchEvent(new Event("click")); };
-  return { nc, state, sent, handlers, layout, started, send, chip: () => nc.el.querySelectorAll(".hero-ctx .tag, .hero-ctx button").find((c) => /^Space: /.test(c.textContent)) };
+  return { nc, state, sent, handlers, layout, started, notes, send, chip: () => nc.el.querySelectorAll(".hero-ctx .tag, .hero-ctx button").find((c) => /^Space: /.test(c.textContent)) };
 }
 
 test("New chat: the Space chip shows only with a Space, route.space picks it, an unknown id and a plain fresh chat read none", async (t) => {
@@ -799,7 +800,7 @@ test("New chat: a link to a Linked Server that is not in the list (switching on,
   const s = await spaceScreen(t, { route: { on: "gone", space: "b", fresh: "k" }, remote: true, desktop: true, machines: [], machinesLoaded: true, store: { "byx.v2.project": PROJECTS[0].path } });
   assert.equal(noteText(s), NOT_LINKED); s.send("hello"); await flush(); assert.equal(s.sent.length, 0);
   assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[0].path, "the saved folder is left alone here too");
-  s.state.route = { ...s.state.route, on: undefined, project: "", space: "", fresh: "n2" }; s.nc.update(s.state);
+  s.nc.composer.clear(); s.state.route = { ...s.state.route, on: undefined, project: "", space: "", fresh: "n2" }; s.nc.update(s.state);
   assert.equal(noteText(s), ""); assert.match(whereText(s).join("|"), /This computer/); s.send("hello"); await flush(); assert.equal(s.sent.length, 1);
 });
 
@@ -819,6 +820,53 @@ test("New chat: the Server picked on the Where chip is unlinked, or Server switc
   }
   // Start pressed before the page has drawn the change
   const q = await spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {} }); pickWhere(q, "Studio"); q.state.machines = []; q.send("hello"); await flush(); assert.equal(heroMsg(q), NOT_LINKED); assert.equal(q.sent.length, 0);
+});
+
+test("New chat: left with a message typed (Settings, Fleet) and shown again, Where stays on the picked Server and Start goes there; with nothing typed it reads the link again", async (t) => {
+  const two = [{ id: "studio", name: "Studio", status: "connected", sshHosts: [], projects: ["api"], chats: [] }, { id: "laptop", name: "Laptop", status: "connected", sshHosts: [], projects: [], chats: [] }];
+  const page = (route = {}) => spaceScreen(t, { route, remote: true, desktop: true, machinesLoaded: true, store: {}, machines: two }), away = (s, route = {}) => { s.nc.hide(); s.state.route = { ...s.state.route, ...route }; s.nc.update(s.state); };
+  const type = (s, x) => { s.nc.el.querySelector(".composer textarea").value = x; };
+  // back by the same link (here one with a folder of this computer), and by a new plain New chat
+  for (const back of [{}, { project: "", fresh: "k9" }, { project: "", fresh: "k9", space: "a" }]) {
+    const s = await page(); pickWhere(s, "Studio"); s.nc.el.querySelectorAll(".hero-ctx .tag, .hero-ctx button")[1].click(); document.body.querySelector(".menu").querySelectorAll("button").find((b) => /api/.test(text(b))).click(); type(s, "hello"); away(s, back);
+    assert.match(whereText(s).join("|"), /Studio.*Folder: api/, JSON.stringify(back)); s.send("hello"); await flush(); assert.deepEqual([s.sent.length, s.started.length, s.started[0][0], s.started[0][1].project], [0, 1, "studio", "api"]);
+    away(s, {}); assert.match(whereText(s)[0], /This computer/, "it started: the next one is read from the link");
+  }
+  // unlinked meanwhile: still there, and refused
+  const u = await page(); pickWhere(u, "Studio"); type(u, "hello"); u.nc.hide(); u.state.machines = [two[1]]; u.nc.update(u.state); assert.match(whereText(u)[0], /Studio/); assert.equal(noteText(u), NOT_LINKED); u.send("hello"); await flush(); assert.deepEqual([u.sent, u.started], [[], []]);
+  // the other way round: This computer picked on a page a Server's link opened
+  const b = await page({ on: "studio", project: "api" }); assert.match(whereText(b)[0], /Studio/); pickWhere(b, "This computer"); type(b, "hello"); away(b); assert.match(whereText(b)[0], /This computer/);
+  // nothing typed: the link is read again
+  const e = await page(); pickWhere(e, "Studio"); away(e); assert.match(whereText(e)[0], /This computer/);
+  // a link that names a place is a pick of its own
+  const l = await page(); pickWhere(l, "Studio"); type(l, "hello"); away(l, { on: "laptop", project: "" }); assert.match(whereText(l)[0], /Laptop/); away(l, { on: undefined, project: PROJECTS[1].path }); assert.match(whereText(l).join("|"), /This computer.*Folder: notes/);
+});
+
+test("New chat: a start that fails after the page was left is told in a notice, here and on a Linked Server; the message is still there, and no notice while the page is shown", async (t) => {
+  const s = await spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {} }), kept = " Your message is still in New chat.", fail = (error) => s.handlers.v2_term_error({ type: "v2_term_error", rid: s.sent[s.sent.length - 1].rid, error });
+  s.send("hello"); fail("No room"); assert.deepEqual(s.notes, []);
+  s.send("hello"); s.nc.hide(); fail("No room"); assert.deepEqual(s.notes.map((x) => [x.from, x.title, x.text]), [["New chat", "A chat did not start", "No room." + kept]]);
+  s.nc.update(s.state); assert.equal(heroMsg(s), "No room"); assert.equal(s.nc.el.querySelector(".composer textarea").value, "hello"); assert.equal(s.nc.el.querySelector(".composer .send").disabled, false);
+  for (const [answer, words] of [[{ ok: false, error: "Studio is full" }, "Studio is full."], [{ ok: false }, "Could not start the chat."]]) {
+    s.notes.length = 0; pickWhere(s, "Studio"); s.state.remoteAnswer = answer; s.send("hello"); s.nc.hide(); await flush(); assert.deepEqual(s.notes.map((x) => x.text), [words + kept]); s.nc.update(s.state); assert.equal(heroMsg(s), words.replace(/full\.$/, "full")); assert.match(whereText(s)[0], /Studio/); pickWhere(s, "This computer");
+  }
+});
+
+test("New chat: a link to a Linked Server opened on the plain web console starts on that console's own server", async (t) => {
+  const s = await spaceScreen(t, { route: { on: "studio", project: "api" }, machines: [], store: {} }); assert.match(whereText(s)[0], /On the Server/); assert.equal(noteText(s), ""); s.send("hello"); await flush(); assert.deepEqual([s.sent.length, s.started.length], [1, 0]);
+});
+
+test("New chat: the Where chip never keeps the name of the Server picked before", async (t) => {
+  const two = ["Studio", "Laptop"].map((name) => ({ id: name.toLowerCase(), name, status: "connected", sshHosts: [], projects: [], chats: [] })), page = () => spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {}, machines: two });
+  const l = await page(); pickWhere(l, "Studio"); l.state.route = { ...l.state.route, on: "gone", project: "" }; l.nc.update(l.state); assert.match(whereText(l)[0], /That Server/); assert.doesNotMatch(whereText(l)[0], /Studio/);
+  const p = await page(); pickWhere(p, "Studio"); p.nc.el.querySelectorAll(".hero-ctx .tag, .hero-ctx button")[0].click(); const row = document.body.querySelector(".menu").querySelectorAll("button").find((b) => text(b).trim().startsWith("Laptop"));
+  p.state.machines = [two[0]]; row.click(); assert.match(whereText(p)[0], /That Server/); assert.doesNotMatch(whereText(p)[0], /Studio/);
+});
+
+test("New chat: a remembered Edits allowed shows as Asks first for a Copilot login; the chip follows the modes when they arrive", async (t) => {
+  const A = await imp("lib/accounts.js"); t.after(() => A.setAccounts([])); A.setAccounts([{ id: "pilot", kind: "copilot", default: true }]); const store = { "byx.v2.newChatPerm": "acceptEdits" };
+  const s = await spaceScreen(t, { store }); assert.match(whereText(s).join("|"), /Permissions: Asks first/); s.send("hello"); assert.equal(s.sent[0].permissionMode, "default");
+  A.setAccounts([{ id: "work", kind: "claude", default: true }]); const c = await spaceScreen(t, { store }); assert.match(whereText(c).join("|"), /Permissions: Edits allowed/); c.state.termModes = ["plan", "default"]; c.nc.update(c.state); assert.match(whereText(c).join("|"), /Permissions: Asks first/);
 });
 
 test("New chat: nobody who never picked a Server is held up when one is unlinked", async (t) => {
