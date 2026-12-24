@@ -4,7 +4,7 @@
 //   fakeSession({ terms, accounts, modes, open, listed, send, call, extra })
 // terms, accounts, modes, open and listed are values or functions (asked on every read); set(patch) changes them later. send(m) may return false (not connected);
 // call(m, ms) gives the answer (default: an ack). extra: what a Linked Server's session has beyond it (id, origin, name, access, net ...).
-// Returns { session, sent, calls, emit(m), set(patch) }: emit plays a message of the socket to the listeners.
+// Returns { session, sent, calls, emit(m), set(patch), listeners() }: emit plays a message of the socket to the listeners; listeners(): how many listen now.
 function fakeSession({ send = null, call = null, extra = {}, ...start } = {}) {
   const state = { terms: [], accounts: [], modes: [], open: true, listed: true, ...start }, subs = new Set(), sent = [], calls = [];
   const val = (k) => (typeof state[k] === "function" ? state[k]() : state[k]);
@@ -15,7 +15,7 @@ function fakeSession({ send = null, call = null, extra = {}, ...start } = {}) {
     on: (fn) => { subs.add(fn); return () => { subs.delete(fn); }; },
     ...extra,
   };
-  return { session, sent, calls, emit: (m) => { for (const f of [...subs]) f(m); }, set: (patch) => { Object.assign(state, patch); } };
+  return { session, sent, calls, emit: (m) => { for (const f of [...subs]) f(m); }, set: (patch) => { Object.assign(state, patch); }, listeners: () => subs.size };
 }
 /** A net (web/src/lib/net.js) that reaches nothing: what a Linked Server's session carries as net. */
 const deadNet = () => ({ remote: true, getJson: async () => null, postJson: async () => ({ ok: true }), request: async () => ({ ok: false }), upload: () => ({ done: Promise.resolve({ status: 0, json: null }), abort() {} }), openSocket: () => () => {}, mediaSrc() {}, getCsrf: () => "", setCsrf() {}, refreshCsrf: async () => "" });

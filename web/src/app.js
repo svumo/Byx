@@ -8,7 +8,7 @@ import { icon } from "./lib/icons.js";
 import { createStore } from "./lib/store.js";
 import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
-import { sessionVia } from "./lib/engineSession.js";
+import { sessionVia, storeCopy } from "./lib/engineSession.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
 import { putList, forgetAsked } from "./lib/modelList.js";
 import { loadAccounts } from "./lib/accounts.js";
@@ -115,10 +115,7 @@ export function start(root) {
     onMessage(m) {
       if (typeof m.type === "string" && m.type.startsWith("v2_term_")) {
         // The engine session (ws.session, lib/engineSession.js) has read the message already: the store's copy of its list is what the rest of the page draws from.
-        const next = engine.terms(), moved = next !== engineTerms; engineTerms = next;
-        const list = m.type === "v2_term_list" ? { termsLoaded: true, termAccounts: engine.accounts(), termModes: engine.modes(), termMax: (m.capacity && m.capacity.max) || 0 } : null;
-        const st = store.get(), same = !!list && st.termsLoaded && JSON.stringify([st.v2terms, st.termAccounts, st.termModes, st.termMax]) === JSON.stringify([next, list.termAccounts, list.termModes, list.termMax]);
-        if ((moved || list) && !same) store.set({ v2terms: next, ...list });     // the 20 s list poll answering what we already have does not redraw the whole app
+        const patch = engineCopy(m, store.get()); if (patch) store.set(patch);     // null: nothing the page draws changed (the 20 s list poll answering what we already have does not redraw the whole app)
         bus.emit(m.type, m); return;
       }
       if (m.type === "v2_denied") putList("", m);      // a refused Refresh of a model list
@@ -146,7 +143,7 @@ export function start(root) {
     },
   });
   const engine = ws.session;      // this computer's Engine as the chat views and the outbox read it
-  let engineTerms = engine.terms();
+  const engineCopy = storeCopy(engine);
 
   const nav = (hash) => { location.hash = hash; };
   // Flows on this computer: whether their switch is on (the sidebar entry)

@@ -49,6 +49,23 @@ export function reduceTerms(terms, m) {
   }
 }
 
+/**
+ * The page's copy of a session's list (app.js keeps it in its store, where the sidebar, Fleet and New chat read it). Returns patchFor(m, st): called for each v2_term_*
+ * message the session has read, with the store's state; it gives the fields to set ({ v2terms }, and after a v2_term_list also termsLoaded, termAccounts, termModes and
+ * termMax), or null when nothing the page draws changed: a message that left the list alone, or a list that says what the store already has.
+ * @param {EngineSession} session
+ * @returns {(m: any, st: any) => Record<string, unknown> | null}
+ */
+export function storeCopy(session) {
+  let seen = session.terms();
+  return (m, st) => {
+    const next = session.terms(), moved = next !== seen; seen = next;
+    const list = m.type === "v2_term_list" ? { termsLoaded: true, termAccounts: session.accounts(), termModes: session.modes(), termMax: (m.capacity && m.capacity.max) || 0 } : null;
+    const same = !!list && st.termsLoaded && JSON.stringify([st.v2terms, st.termAccounts, st.termModes, st.termMax]) === JSON.stringify([next, list.termAccounts, list.termModes, list.termMax]);
+    return (moved || list) && !same ? { v2terms: next, ...list } : null;      // the 20 s list poll answering what the store already has does not redraw the whole app
+  };
+}
+
 /** @param {Set<(m: any) => void>} subs @param {any} m */
 function tellAll(subs, m) {
   for (const fn of [...subs]) { try { fn(m); } catch (e) { console.error(e); } }      // one view must not stop the others

@@ -336,13 +336,17 @@ test("a Linked Server's socket as an engine session: its list, an unknown termin
   const p = sess.call({ type: "v2_term_send", id: "t1", text: "hi" }), ask = sock.sent.at(-1);
   assert.deepEqual([ask.type, ask.csrf, ask.rid], ["v2_term_send", "c1", "rs1-" + (42).toString(36)]);
   sock.say({ type: "v2_term_ack", rid: ask.rid, ok: true }); assert.equal((await p).type, "v2_term_ack"); assert.equal(heard.length, 2);
+  // an answer that carries a summary is still read into that Server's list (and its chats), though no listener hears it
+  const made = sess.call({ type: "v2_term_resume", id: "t1" }), rid2 = sock.sent.at(-1).rid; assert.match(rid2, /^rs2-/);
+  sock.say({ type: "v2_term_created", rid: rid2, terminal: { id: "t8", name: "Eight", status: "idle" } }); assert.equal((await made).type, "v2_term_created");
+  assert.ok(sess.terms().some((t) => t.id === "t8"), "read into the list"); assert.ok(list[0].chats.some((c) => c.id.endsWith("t8")), "and into the machine's chats"); assert.equal(heard.length, 2);
   // one nobody answers: the Server's name, and timeout (the outbox then says to check the transcript)
   const slow = sess.call({ type: "v2_term_send", id: "t1", text: "again" }, 777); timers.find((t) => t.ms === 777).fn();
   assert.deepEqual(await slow, { ok: false, error: "byx did not answer", timeout: true });
   // the socket goes: a call still waiting is told at once, the last list stays, and nothing can be sent
   const cut = sess.call({ type: "v2_term_stop", id: "t1" }); sock.emit("close", { code: 1006 });
   assert.deepEqual(await cut, { ok: false, error: "Lost the connection to that Server before it answered." });
-  assert.deepEqual([sess.open(), sess.listed(), sess.dropped(), sess.terms().length], [false, false, true, 2]);
+  assert.deepEqual([sess.open(), sess.listed(), sess.dropped(), sess.terms().length], [false, false, true, 3]);
   assert.deepEqual(await sess.call({ type: "v2_term_send", id: "t1" }), { ok: false, error: "not connected" }); assert.equal(sess.send({ type: "v2_term_open", id: "t1" }), false);
   // it reconnects: the session a view held is that Server's again, and still hears it
   const again = timers.find((t) => t.ms === L.RECONNECT_MS[0]); assert.ok(again, "a reconnect is waiting"); again.fn();

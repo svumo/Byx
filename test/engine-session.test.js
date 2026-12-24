@@ -105,6 +105,25 @@ test("sessionVia: no session behind it is a dropped connection; with one, every 
   cur = null; via.follow(); two.emit({ type: "v2_term_items" }); assert.equal(heard.length, 2);
 });
 
+test("storeCopy: the page's copy of the list: a change is copied, a message that left the list alone is not, and a list that says what the store has does not redraw", async () => {
+  const { storeCopy } = await lib("engineSession.js"), { session, link } = await wired(), patchFor = storeCopy(session);
+  let st = { v2terms: [], termAccounts: [], termModes: [], termMax: 0, termsLoaded: false };
+  const take = (m) => { link.read(m); const p = patchFor(m, st); if (p) st = { ...st, ...p }; return p; };
+  const LIST = { type: "v2_term_list", terminals: [T1], accounts: [{ name: "work" }], modes: ["default"], capacity: { max: 8 } };
+  assert.equal(take({ type: "v2_term_items", id: "t1", upserts: [] }), null, "before any list, a message that is not about it copies nothing");
+  assert.deepEqual(take(LIST), { v2terms: [T1], termsLoaded: true, termAccounts: [{ name: "work" }], termModes: ["default"], termMax: 8 });
+  assert.equal(take(JSON.parse(JSON.stringify(LIST))), null, "the list poll answering what the store already has: no redraw");
+  assert.deepEqual(take({ type: "v2_term_state", id: "t1", status: "running" }), { v2terms: [{ ...T1, status: "running", needs: null, failure: null, activity: null }] }, "a change that is not a list is copied, the list fields left alone");
+  assert.strictEqual(st.v2terms, session.terms(), "the store holds the session's own array");
+  assert.equal(take({ type: "v2_term_items", id: "t1", upserts: [] }), null); assert.equal(take({ type: "v2_term_error", id: "t1" }), null);
+  assert.equal(take({ type: "v2_term_list", terminals: [{ ...T1, status: "running", needs: null, failure: null, activity: null }], accounts: [{ name: "work" }], modes: ["default"], capacity: { max: 8 } }), null, "the same again, said by a list");
+  assert.deepEqual(take({ ...LIST, capacity: { max: 9 } }).termMax, 9, "a list that differs in anything is copied whole");
+  assert.deepEqual(Object.keys(take({ type: "v2_term_list", terminals: [] })).sort(), ["termAccounts", "termMax", "termModes", "termsLoaded", "v2terms"]); assert.deepEqual([st.v2terms, st.termMax], [[], 0]);
+  // a list that came while nothing was loaded yet is copied even when it is empty (the page stops saying "Loading")
+  const fresh = await wired(), p2 = storeCopy(fresh.session); fresh.link.read({ type: "v2_term_list", terminals: [] });
+  assert.equal(p2({ type: "v2_term_list", terminals: [] }, { v2terms: [], termAccounts: [], termModes: [], termMax: 0, termsLoaded: false }).termsLoaded, true);
+});
+
 test("the tests' stand-in session has the methods of a real one", async () => {
   const { session } = await wired();
   assert.deepEqual(Object.keys(fakeSession().session).sort(), Object.keys(session).sort());
@@ -120,13 +139,14 @@ function fakeWebSocket() {
 
 test("this computer's /ws as a session: the list rules run before onMessage, an answer to a call reaches neither onMessage nor a listener, and send carries the CSRF token", async () => {
   const made = fakeWebSocket(), S = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "socket.js")).href + "?t=" + Math.random());
-  const got = [], heard = [], sock = S.createSocket({ onMessage: (m) => got.push([m.type, sock.session.terms().length]), onState() {} }), { session } = sock;
-  session.on((m) => heard.push(m.type));
+  const got = [], heard = [], order = [], sock = S.createSocket({ onMessage: (m) => { got.push([m.type, sock.session.terms().length]); order.push("app"); }, onState() {} }), { session } = sock;
+  session.on((m) => { heard.push(m.type); order.push("view"); });
   assert.equal(session.open(), false); assert.equal((await session.call({ type: "v2_term_send" })).error, "not connected");
   made[0].open(); await sleep(5); assert.equal(session.open(), true); assert.strictEqual(sock.send, session.send); assert.strictEqual(sock.call, session.call);
   made[0].reply({ type: "csrf", token: "c1" });
   made[0].reply({ type: "v2_term_list", terminals: [T1], accounts: [{ name: "work" }], modes: ["default"] });
   assert.deepEqual(got, [["v2_term_list", 1]], "the session has read the message when onMessage sees it"); assert.deepEqual(heard, ["v2_term_list"]);
+  assert.deepEqual(order, ["app", "view"], "onMessage (the page's store) first, then the session's listeners (the chat views)");
   assert.deepEqual([session.listed(), session.accounts(), session.modes()], [true, [{ name: "work" }], ["default"]]);
   made[0].sent.length = 0;
   made[0].reply({ type: "v2_term_state", id: "t9", status: "running" });

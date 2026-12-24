@@ -43,7 +43,9 @@ test("connected: the chat view of a chat here, pointed at that Server: it opens 
   const sendBtn = rc.el.querySelector('.dock .sendbtn[aria-label="Send"]') || rc.el.querySelectorAll(".sendbtn").find((b) => b.getAttribute("aria-label") === "Send"); assert.ok(sendBtn, "the composer's Send"); sendBtn.click();
   await new Promise((r) => setTimeout(r, 20));
   const sendCall = f.calls.find((m) => m.type === "v2_term_send"); assert.ok(sendCall, "sent"); assert.equal(sendCall.id, "t4"); assert.equal(sendCall.text, "one more pass");
+  assert.equal(f.listeners(), 1, "the view listens to that Server while it shows its chat");
   rc.hide(); assert.ok(f.sent.some((m) => m.type === "v2_term_close" && m.id === "t4"), "leaving closes it there");
+  assert.equal(f.listeners(), 0, "and no longer listens to it");
 });
 
 test("Read only: the strip says so, the composer says why, and nothing is sent; offline falls back to the not-connected card", async (t) => {
