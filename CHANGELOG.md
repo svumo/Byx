@@ -5,15 +5,29 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
-- My setup (Library), the server side: Byx can find what your Claude Code and Codex accounts already have (skills, MCP servers, instructions, commands, agents, project memory, project folders) and show it as one map. The scan reads inside a login folder only after you press "Scan my setup"; you can take that back at any time. (As before, the Library's skill list reads the name and description of each `SKILL.md`, and Project memory reads the memory notes once you turn it on.) It never opens a login file and never stores or shows a secret. See [docs/library.md](docs/library.md) and [ADR 0006](docs/adr/0006-setup-scan-reads-login-folders.md).
+- My setup, the first tab of the Library: Byx can find what your Claude Code and Codex accounts already have (skills, MCP servers, instructions, commands, agents, project memory, project folders) and show it as one map. The scan reads inside a login folder only after you press "Scan my setup"; you can take that back at any time. (As before, the Library's skill list reads the name and description of each `SKILL.md`, and Project memory reads the memory notes once you turn it on.) It never opens a login file and never stores or shows a secret. See [docs/library.md](docs/library.md) and [ADR 0006](docs/adr/0006-setup-scan-reads-login-folders.md).
 - Adopt: one item at a time, or all that match, a skill, instructions file, command or agent is moved into the store (`~/.byx/shared`) and the original is replaced by a link, after a backup. The store is now a git repository of its own: every adopt and every edit is one commit with an Undo that puts back exactly what was there. Two accounts with different copies both keep theirs until you pick one. A change cut short by a crash is finished or put back when Byx starts.
 - When several accounts already link into one folder of yours, that folder can be used as the store instead of moving anything.
 - Adopt an MCP server an account already has into Byx's one MCP file. Secret values become `${NAME}` references or the server is refused; the account's own settings file is never written.
 - "Use only Byx's MCP servers" (turns on at the first MCP adopt, can be turned off): Claude Code and Codex chats started in Byx get Byx's servers and not the account's own. A project's `.mcp.json` server is passed only after you allow it, and again after it changes. Chats started outside Byx are not changed. See [docs/mcp.md](docs/mcp.md).
 - Adopt a memory folder into the memory store: the notes are copied into the project's hub, through an alias table so two names for one project land in one hub. Notes that differ are kept under both names. Nothing is deleted. See [docs/memory.md](docs/memory.md).
+- The map on screen (Library > My setup): what the scan found, grouped as Skills, MCP servers, Instructions, commands and agents, Memory and Project folders, each row with its accounts and its state. "Scan again" repeats the scan, "Stop scanning" takes the yes back. "Adopt" per row, "Keep both" when two accounts differ, "Merge" for a memory folder, and "Adopt all that match", which first says how many of each kind it will take. Every change has an "Undo" on its row and under "Recent changes".
+- The Library's editor: "Edit" on a skill, the instructions, a command or an agent in the store opens it as plain text. A save over a version a chat changed meanwhile is refused, with "Load the newer version" or "Keep my text"; "Undo last save" puts back what the save replaced.
+- A "Scan my setup" step on New chat, with "Not now". It says what the scan reads before anything is allowed, then what was found, with "Open the map".
 
+### Security
+- My setup: the store's history never takes a file your own ignore rules keep out (a `.gitignore` in the store or inside a skill). Such a file still moves with its skill; it is only not committed, so it cannot be pushed with the folder later.
+- My setup: a word on an MCP server's command line is shown only when it is clearly harmless (a flag, a package name, a path, a plain word). Anything else is shown as dots, and a server with such a word is not adopted, because a plain password cannot be told from it. This also holds for the MCP page's own list.
+- "Use only Byx's MCP servers": a server that a chat does not get is now always said. The log names it with the reason at chat start, the server's row names the Codex account whose own settings clash with it, and a project server's row names the variable that is not set.
 ### Changed
 - Docs: the Library, MCP and Memory pages are rewritten and no longer marked stale. New glossary terms: Store, Scan, Adopt, Setup map and others.
+
+### Fixed
+- My setup: an adopt can always be undone. An edit that can no longer be undone (a chat changed the file afterwards) no longer blocks it: the original goes back, the changed copy stays in the store, and the list says why that edit has no Undo.
+- My setup: after two memory folders of one project are merged, the map no longer says they differ. `MEMORY.md` is not counted as a note, and a note kept as `<name>-<account>.md` counts as the same.
+- My setup: with no memory store, memory folders are not counted in "Adopt all that match" and have no "Merge".
+- My setup: after "Keep both", the map shows one row for the item ("2 copies in the store") instead of two rows with the same name, and does not count it twice.
+- My setup: a long name wraps on a phone instead of being cut off.
 
 ## [2.6.0] - 2026-12-24
 

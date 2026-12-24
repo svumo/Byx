@@ -27,7 +27,7 @@
 .sm-row.on { background: var(--accbg); }
 .sm-row--plain, .sm-row--plain:hover { cursor: default; background: none; }
 .sm-row .li-t { position: relative; }
-.sm-name { margin: 0; padding: 0; border: 0; background: none; color: var(--tx); font: inherit; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.sm-name { margin: 0; padding: 0; border: 0; background: none; color: var(--tx); font: inherit; font-weight: 600; text-align: left; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }      /* a button does not wrap by default (.li-t b is one line): a long name wraps here, it is never cut off */
 .sm-name::after { content: ""; position: absolute; inset: 0; }      /* the whole text block of the row picks it, not only the name */
 .sm-name:focus-visible { outline: 0; }
 .sm-name:focus-visible::after { outline: 2px solid var(--accl); outline-offset: 2px; border-radius: var(--r-xs); }

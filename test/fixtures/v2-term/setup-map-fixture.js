@@ -6,6 +6,7 @@
 //   the fake server:  BYX_FAKE_SETUP_MAP=1 node test/fixtures/v2-term/fake-server.js      (the map then answers at #/library/map; "=scanned" starts with a scan done)
 //   a test:           createSetupFixture({ now }).answer(method, path, body) -> { status, body } | null
 const HOME = "~";
+const LONG_NAME = "weekly-customer-newsletter-draft-and-translation-checklist-for-the-web-shop-team-and-the-docs-site-reviewers-v2";
 const A = (id, kind, label, color) => ({ id, kind, label, color, inTable: true });
 const own = (account, hash, extra = {}) => ({ where: "account", account, state: "own", hash, files: 3, bytes: 5120, adoptable: true, why: "", ...extra });
 const flags = (o = {}) => ({ inStore: false, duplicate: false, differs: false, typedOnly: false, fromPlugin: false, shadowsLocal: false, adoptable: true, match: false, ...o });
@@ -22,6 +23,8 @@ function inventory(now) {
     skill("code-review", "Reviews the diff against the house rules", [own("home", "C0DE", { files: 2, bytes: 4100 }), { where: "plugin", account: "work", plugin: "review-tools", state: "plugin", hash: "C0DE", adoptable: false, why: "plugin" }], { duplicate: true, shadowsLocal: true, match: true }),
     skill("pdf-tools", "Reads and fills in PDF files", [{ where: "plugin", account: "work", plugin: "doc-tools", state: "plugin", hash: "9A9A", adoptable: false, why: "plugin" }], { fromPlugin: true, adoptable: false }),
     skill("site-audit", "Checks the shop's pages for broken links", [{ where: "project", project: "web-shop", state: "project", hash: "5151", files: 2, bytes: 1900, adoptable: false, why: "project" }], { adoptable: false }),
+    // a very long name (the scan allows 120 characters): on a phone it has to wrap inside its row, never run past the edge
+    skill(LONG_NAME, "Drafts the weekly newsletter and its checklist", [{ where: "project", project: "docs-site", state: "project", hash: "7171", files: 1, bytes: 900, adoptable: false, why: "project" }], { adoptable: false }),
     mcp("tracker", [server("work", "M1", { pkg: "tracker-mcp", env: ["TRACKER_TOKEN"], secrets: 1 }), server("home", "M1", { pkg: "tracker-mcp", env: ["TRACKER_TOKEN"], secrets: 1 })], { duplicate: true, match: true }),
     mcp("files", [server("work", "M2", { pkg: "files-mcp" }), { where: "byx", state: "byx", hash: "M2", transport: "command", hint: "npx -y files-mcp", env: [], headers: [] }], { inStore: true, duplicate: true, adoptable: true, match: true, alsoIn: ["work"] }),
     mcp("search", [{ where: "byx", state: "byx", hash: "M3", transport: "http", hint: "https://search.example.ts.net/mcp", env: [], headers: ["SEARCH_KEY"] }], { inStore: true, adoptable: false }),
@@ -45,7 +48,7 @@ function inventory(now) {
     accounts: [A("work", "claude", "Work", "#5db8ff"), A("home", "claude", "Home", "#ff8fb1"), A("cx", "codex", "Codex", "#ff9d5c"), { id: "", found: ".claude-old", kind: "claude", label: "old", inTable: false }],
     store: { dir: HOME + "/.byx/shared", exists: true, git: true, fixedByEnv: false },
     sharedFolders: [{ key: "9f2c41aa07be", dir: HOME + "/dotfiles/claude", accounts: ["work", "home"], names: ["agents"], usable: true, why: "" }],
-    counts: { skill: 7, instructions: 3, command: 2, agent: 1, mcp: 5, memory: 3, folder: 3 }, items };
+    counts: { skill: 8, instructions: 3, command: 2, agent: 1, mcp: 5, memory: 3, folder: 3 }, items };
 }
 
 function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
@@ -53,8 +56,8 @@ function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
   const id = () => "op" + String(++n).padStart(3, "0");
   const S = { consent: scanned ? { granted: true, at: now - 600000, who: "you" } : { granted: false, at: 0, who: "" }, inv: scanned ? inventory(now) : null, only: null, onlySetBy: null,
     adoptOps: scanned ? [{ op: "op000", type: "adopt", at: now - 3600000, who: "you", what: "Adopt skill ui-check from home", items: ["skill:ui-check"], status: "done", undoable: true, why: "", undo: null }] : [],
-    mcpOps: [], memOps: [], aliases: {}, storeKey: "", use: { work: "release-notes", home: "release-notes-home" }, keepOnUndo: [],
-    project: [{ project: "web-shop", name: "db", hint: "npx -y db-mcp --read-only", approved: false, changed: false, hash: "P1", transport: "command", valid: true },
+    mcpOps: [], memOps: [], aliases: {}, storeKey: "", memoryAvailable: true, use: { work: "release-notes", home: "release-notes-home" }, keepOnUndo: [],
+    project: [{ project: "web-shop", name: "db", hint: "npx -y db-mcp --read-only", approved: false, changed: false, hash: "P1", transport: "command", valid: true, missingEnv: ["DB_URL"], why: "needs DB_URL: until it is set, chats start without this server" },
       { project: "web-shop", name: "browser", hint: "npx -y browser-mcp", approved: true, changed: true, hash: "P2", transport: "command", valid: true }] };
   const item = (itemId) => (S.inv ? S.inv.items.find((x) => x.id === itemId) : null);
   const label = (acc) => ((S.inv && S.inv.accounts.find((a) => a.id === acc)) || { label: acc }).label;
@@ -69,7 +72,7 @@ function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
       items: [{ id: "skill:ui-check", kind: "skill", name: "ui-check", files: 2, hash: "F0F0", variants: [], links: ["home"], using: [{ account: "home", variant: "ui-check", folder: false }] }, ...(S.sideBySide ? [{ id: "skill:release-notes", kind: "skill", name: "release-notes", files: 3, hash: "AB12", variants: ["release-notes-home"], links: ["work", "home"], using: [{ account: "work", variant: S.use.work, folder: false }, { account: "home", variant: S.use.home, folder: false }] }] : [])],
       history: [...S.adoptOps].reverse().map(shown), candidates: S.storeKey ? [] : [{ key: "9f2c41aa07be", dir: "/home/you/dotfiles/claude", accounts: ["work", "home"], usable: true, why: "" }], recovery: null }),
     mcp: () => ({ ok: true, only: S.only, onlySetBy: S.onlySetBy, codexNeedsScan: !S.consent.granted, stateLost: null, file: "/home/you/.byx/mcp.json", servers: servers(), project: S.project, history: [...S.mcpOps].reverse().map(shown) }),
-    memory: () => ({ ok: true, available: true, aliases: S.aliases, history: [...S.memOps].reverse().map(shown) }),
+    memory: () => ({ ok: true, available: S.memoryAvailable, aliases: S.aliases, history: [...S.memOps].reverse().map(shown) }),
   };
   // Adopt one source: it becomes a link (or, for MCP and memory, the app's own copy appears) and the item is put back as it was by Undo.
   function take(it, account) {
@@ -85,12 +88,18 @@ function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
   }
   function adopt(kind, entries) {
     if (!S.consent.granted) return { status: 403, body: { ok: false, error: "Scanning is off.", code: "consent" } };
+    if (kind === "memory" && !S.memoryAvailable) return { status: 404, body: { ok: false, error: "There is no memory store yet. Create it on the Memory page.", code: "missing" } };
     const op = id(), result = [], undo = [];
     for (const e of entries) {
       const it = item(kind === "adopt" ? e.item : kind === "mcp" ? "mcp:" + e.name : "memory:" + e.slug) || (kind === "memory" && S.inv ? S.inv.items.find((x) => x.kind === "memory" && x.sources.some((s) => s.slug === e.slug)) : null);
       const t = it && take(it, e.account);
       if (!t) return { status: 400, body: { ok: false, error: "That item is not here to adopt.", code: "bad" } };
-      if (t.outcome === "side-by-side") S.sideBySide = true;
+      if (t.outcome === "side-by-side") {
+        S.sideBySide = true;
+        // as the real scan answers after "Keep both": the second folder in the store is listed as a skill of its own, under the title its SKILL.md gives it (the same one)
+        const side = it.name + "-" + e.account;
+        if (S.inv && !S.inv.items.some((x) => x.id === it.kind + ":" + side)) { S.inv.items.push({ id: it.kind + ":" + side, kind: it.kind, name: side, title: it.title, description: it.description, sources: [{ where: "store", state: "store", hash: t.source.hash }], flags: flags({ inStore: true, adoptable: false }) }); S.inv.counts[it.kind]++; }
+      }
       undo.push({ id: it.id, before: t.before }); result.push({ item: it.id, account: e.account, name: it.name, outcome: t.outcome, needsEnv: t.source.env || [], notes: t.source.notes || 0 });
     }
     const one = result.length === 1 ? item(result[0].item) : null, what = (verb, many) => (one ? verb + " " + (one.kind === "mcp" || one.kind === "memory" ? "" : one.kind + " ") + (one.title || one.name) + " from " + label(result[0].account) : many);
@@ -113,7 +122,7 @@ function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
     o.status = "undone"; o.undoable = false; o.why = "undone";
     // the memory route's own answer: what was kept sits under undone (a note edited since the merge stays)
     if (list === S.memOps) { const kept = S.keepOnUndo.slice(); o.kept = kept; delete o.why; return { status: 200, body: { ok: true, undone: { id: opId, removed: Math.max(0, (o.copied || 0) - kept.length), kept, lines: o.index || 0, alias: false } } }; }
-    if (list === S.adoptOps && o.undo && o.undo.some((u) => u.id === "skill:release-notes")) { S.sideBySide = false; S.use = { work: "release-notes", home: "release-notes-home" }; }
+    if (list === S.adoptOps && o.undo && o.undo.some((u) => u.id === "skill:release-notes")) { S.sideBySide = false; S.use = { work: "release-notes", home: "release-notes-home" }; if (S.inv) { const i = S.inv.items.findIndex((x) => x.id === "skill:release-notes-home"); if (i >= 0) { S.inv.items.splice(i, 1); S.inv.counts.skill--; } } }
     return { status: 200, body: { ok: true, undone: opId, problems: [], kept: [], history: [] } };
   }
   /** One request -> { status, body }, or null when the path is not the setup map's. */
@@ -173,4 +182,4 @@ async function handle(req, res, p, json, now) {
   json(res, a.status, a.body); return true;
 }
 
-module.exports = { createSetupFixture, inventory, handle };
+module.exports = { createSetupFixture, inventory, handle, LONG_NAME };

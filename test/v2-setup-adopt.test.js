@@ -498,7 +498,10 @@ test("without git (git: false) adopt and undo still work, with no history", { sk
     assert.deepEqual(a.problems, []); assert.equal(fs.existsSync(path.join(r.store, ".git")), false);
     const cur = r.s.read(SK); const sv = await r.s.save(SK, "", "x\n", cur.hash);
     await rejects(r.s.undo(sv.op), 409, "stale");
-    await rejects(r.s.undo(a.op), 409, "later-change");
+    // an edit that can never be undone (no history) does not hold the adopt: the original goes back and the edited copy stays in the store
+    const un = await r.s.undo(a.op);
+    assert.equal(shape(r.A), before); assert.equal(fs.readFileSync(path.join(r.store, "skills", "release-notes", "SKILL.md"), "utf8"), "x\n");
+    assert.match(un.problems[0].error, /changed copy was kept in the store/);
   } finally { r.rm(); }
 });
 

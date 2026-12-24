@@ -131,7 +131,8 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   const suffixOf = (id) => String(id).replace(/[^\w.-]/g, "_").slice(0, 60) || "account";
 
   // ---- git, on the store's own repo only: --git-dir is spelled out, so a store without a .git can never write into a repo of a parent folder
-  // The person's own git settings (signing, hooks, ignore files, line ends) must not shape the store's commits: git reads an empty file of Byx's as the global config.
+  // The person's own git settings (signing, hooks, line ends) must not shape the store's commits: git reads an empty file of Byx's as the global config.
+  // Ignore rules are the one thing that is honoured (see commit): what the person keeps out of a folder's history, Byx keeps out too.
   // (An empty file and not the null device: Git for Windows cannot open that one.)
   const noConfig = path.join(setupDir, "git-empty.cfg");
   const gitEnv = () => { if (!lst(noConfig)) { fs.mkdirSync(setupDir, { recursive: true }); fs.writeFileSync(noConfig, ""); } return gitEnvOf(); };
@@ -142,12 +143,23 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   const runGit = (s, args, buffer = false) => (hasGit(s) ? exec(["--git-dir=" + path.join(s, ".git"), "--work-tree=" + s, "-c", "user.name=byx-setup", "-c", "user.email=byx-setup@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...args], s, buffer) : Promise.resolve({ ok: false, out: "", text: "no repo", err: new Error("no repo") }));
   const headOf = async (s) => (git && hasGit(s) ? one((await runGit(s, ["rev-parse", "--short", "HEAD"])).out, 40) : "");
   const specOf = (rels) => { const u = [...new Set(rels)]; return u.length <= 40 ? u : [...new Set(u.map((r) => r.split("/")[0]))]; };      // many paths: their top names (a Windows command line is short)
-  /** Stage exactly these store paths and commit them. -> { ok, sha, nothing } */
+  /** Stage exactly these store paths and commit them. -> { ok, sha, nothing }
+   *  Never with --force: a file the folder's own ignore rules keep out (a .gitignore in the store or inside a skill, .git/info/exclude) stays out of the history. Such a
+   *  file still moves with its skill and still works; it is only not committed, so no Undo can bring it back and no push can publish it. A path that is ignored as a
+   *  whole is left out of the commit; when that leaves nothing, nothing is committed (nothing: true). */
   async function commit(s, rels, message) {
     if (!git) return { ok: true, sha: "", nothing: true };
     if (faults.commitFails) return { ok: false };
-    const spec = specOf(rels), a = await runGit(s, ["add", "-A", "-f", "--", ...spec]);
-    if (!a.ok) { if (/did not match any/.test(a.text)) return { ok: true, sha: await headOf(s), nothing: true }; log("setup adopt: git add failed: " + a.text.slice(0, 300)); return { ok: false }; }
+    let spec = specOf(rels);
+    const ig = await runGit(s, ["check-ignore", "-z", "--", ...spec]);      // names the untracked paths an ignore rule covers (a tracked path is never named); exit 1: none
+    if (ig.ok) { const out = new Set(String(ig.out).split("\0").filter(Boolean)); spec = spec.filter((p) => !out.has(p)); }
+    if (!spec.length) return { ok: true, sha: await headOf(s), nothing: true };
+    let a = await runGit(s, ["add", "-A", "--", ...spec]);
+    if (!a.ok && spec.length > 1 && /did not match any|ignored by one of your/.test(a.text)) {      // one path with nothing to stage stops the whole add: stage them one by one and keep the ones that took
+      const took = []; for (const p of spec) { const one1 = await runGit(s, ["add", "-A", "--", p]); if (one1.ok) took.push(p); else if (!/did not match any|ignored by one of your/.test(one1.text)) { a = one1; took.length = 0; break; } }
+      if (took.length) { spec = took; a = { ok: true, text: "" }; }
+    }
+    if (!a.ok) { if (/did not match any|ignored by one of your/.test(a.text)) return { ok: true, sha: await headOf(s), nothing: true }; log("setup adopt: git add failed: " + a.text.slice(0, 300)); return { ok: false }; }
     const c = await runGit(s, ["commit", "-q", "--no-verify", "-m", message, "--", ...spec]);
     if (!c.ok) { if (/nothing to commit|no changes added|nothing added/.test(c.text)) return { ok: true, sha: await headOf(s), nothing: true }; log("setup adopt: git commit failed: " + c.text.slice(0, 300)); await runGit(s, ["reset", "-q", "--", ...spec]); return { ok: false }; }
     return { ok: true, sha: await headOf(s), nothing: false };
@@ -187,7 +199,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     const entries = String(r.out).split("\0").filter(Boolean).map((l) => ({ xy: l.slice(0, 2), p: l.slice(3) }));
     if (!entries.length) return;
     if (entries.some((e) => UNMERGED.test(e.xy))) throw fail(409, "The store is in the middle of a git merge. Finish it, then try again.", "busy");
-    await commit(s, entries.map((e) => (e.p.includes("/") ? e.p.split("/")[0] : e.p)), "setup: changed outside Byx");
+    await commit(s, entries.map((e) => e.p), "setup: changed outside Byx");      // the very paths git status names, never a whole top folder: an ignored file beside them is not staged
   }
   /** Before any change: finish an interrupted one, make the store, commit what changed outside. */
   async function before() {
@@ -324,14 +336,22 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
 
   // ---- history: which changes can be undone
   const dests = (o) => (o.type === "adopt" || o.type === "pick" ? (o.steps || []).filter((x) => x.stage === "done").map((x) => PLAT.pathKey(x.dest)) : []);
-  /** The later change that has to be undone first: null when this op is the newest one on everything it touched. */
-  function laterChange(o) {
-    const i = state.ops.indexOf(o), later = state.ops.slice(i + 1).filter((x) => x.status === "done");
+  /** Why a saved edit can no longer be undone ("" while it can): the file is not what that edit wrote any more (a chat changed it through its link, or it is gone), or
+   *  the store has no history of it. Such a save is over: it stays in the list, without Undo, and it never stands in the way of undoing the adopt before it. */
+  function saveStale(o, seen = new Map()) {
+    const key = (o.store || "") + "\n" + o.item + "\n" + o.file; let cur = seen.get(key);
+    if (cur === undefined) { try { const s = path.resolve(o.store || store()); cur = sha(fs.readFileSync(fileOf(s, parseItem(o.item), o.file).p)); } catch { cur = ""; } seen.set(key, cur); }
+    if (cur !== o.after) return "This changed since that edit, so the edit cannot be undone.";
+    return !git || !o.commit ? "The store has no history here, so the edit cannot be undone." : "";
+  }
+  /** The later change that has to be undone first: null when this op is the newest one on everything it touched. A save that can no longer be undone is not one. */
+  function laterChange(o, seen = new Map()) {
+    const i = state.ops.indexOf(o), later = state.ops.slice(i + 1).filter((x) => x.status === "done" && !(x.type === "save" && saveStale(x, seen)));
     if (o.type === "use-store") return later[0] || null;
     const mine = new Set(dests(o)), made = new Set(o.type === "adopt" ? (o.steps || []).filter((x) => x.stage === "done" && x.created).map((x) => x.rel) : []);
     return later.find((x) => dests(x).some((d) => mine.has(d)) || (x.type === "save" && (o.type === "save" ? x.rel === o.rel && x.file === o.file : made.has(x.rel)))) || null;
   }
-  const history = () => state.ops.slice(-100).reverse().map((o) => { const l = o.status === "done" ? laterChange(o) : null; return { op: o.op, type: o.type, at: o.at, who: o.who || "", what: o.what || "", items: [...new Set((o.steps || []).map((x) => x.item).concat(o.item ? [o.item] : []))].slice(0, 50), status: o.status, undoable: o.status === "done" && !l, why: o.status !== "done" ? (o.why || "") : l ? "Undo the later change first: " + l.what : (o.why || "") }; });
+  const history = () => { const seen = new Map(); return state.ops.slice(-100).reverse().map((o) => { const stale = o.status === "done" && o.type === "save" ? saveStale(o, seen) : "", l = o.status === "done" && !stale ? laterChange(o, seen) : null; return { op: o.op, type: o.type, at: o.at, who: o.who || "", what: o.what || "", items: [...new Set((o.steps || []).map((x) => x.item).concat(o.item ? [o.item] : []))].slice(0, 50), status: o.status, undoable: o.status === "done" && !l && !stale, why: o.status !== "done" ? (o.why || "") : stale || (l ? "Undo the later change first: " + l.what : (o.why || "")) }; }); };
 
   async function view() {
     const s = store(), st = lst(s), rec = started()[0];
@@ -528,7 +548,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     put(next);
     const c = await commit(s, [f.rel], "setup: edit " + it.def.label + " " + it.name + (it.def.dir ? " (" + f.file + ")" : ""));
     if (!c.ok) { put(prev); throw fail(500, "The store could not record this, so nothing was changed.", "failed"); }
-    const op = { op: newId(), type: "save", at: now(), who: one(who, 120), what: "Edit " + it.def.label + " " + it.name + (it.def.dir ? " (" + f.file + ")" : ""), status: "done", store: s, item: it.id, rel: it.rel, file: f.file, before: current, after: hash, commit: c.sha };
+    const op = { op: newId(), type: "save", at: now(), who: one(who, 120), what: "Edit " + it.def.label + " " + it.name + (it.def.dir ? " (" + f.file + ")" : ""), status: "done", store: s, item: it.id, rel: it.rel, file: f.file, before: current, after: hash, commit: c.nothing ? "" : c.sha };
     state.ops.push(op); persist(); record("Edited the " + it.def.label + " " + it.name + " in the store", who);
     return { op: op.op, hash };
   });
@@ -547,7 +567,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
       try { if (is === "ours") unlink(st.dest); move(st.backup, st.dest, st.isDir, ""); tidy(st); }
       catch (e) { if (!lst(st.dest) && lst(st.backup)) { try { link(target, st.dest, st.isDir); } catch { /* reported below */ } } keep(sentence("the original could not be put back", e)); continue; }
       st.stage = "undone";
-      if (hashOf(st.dest) !== st.h0) kept.push({ item: st.item, account: st.account, error: "it was put back, but it is not what Byx backed up" });
+      if (granted() && hashOf(st.dest) !== st.h0) kept.push({ item: st.item, account: st.account, error: "it was put back, but it is not what Byx backed up" });      // a read inside the login folder: only while the scan is allowed
       if (st.created && !used(s, it, st.rel, st)) {
         if (hashOf(target) === st.h0) { try { fs.rmSync(target, { recursive: true, force: true }); gone.push(st.rel); } catch (e) { log("setup adopt: could not remove a store copy: " + e.message); } }
         else if (lst(target)) notes.push({ item: st.item, account: st.account, error: "the original was put back, and the copy in the store was changed since, so that changed copy was kept in the store" });      // an edited copy stays in the store: nothing is lost, and the person is told where it is

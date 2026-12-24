@@ -16,6 +16,23 @@ Code: `server/library.js`, `v2/skills.js`, `v2/attachments.js`, `v2/prompts.js`,
 
 Three steps, each started by you: **scan** (look), **adopt** (move one thing into the store), **undo**.
 
+### Where it is on screen
+
+**My setup** is the first tab of the Library, and the one a new browser opens on (`#/library/map`).
+
+- **Before a scan** the tab shows one card, "Scan my setup", with what the scan reads. Nothing is read until you press it.
+- **New chat** has the same step for a first run: a "Scan my setup" row under "Your setup", with "Not now" beside it. After the scan it says what was found, with "Open the map". It goes away once you allowed the scan or pressed "Not now"; the Library tab stays the way in.
+- **After a scan** the tab is the map. On top: what was found and when, "Scan again", "Adopt all that match (N)", and "Stop scanning" (takes the yes back; nothing is undone). Below, one group per kind: Skills, MCP servers, Instructions, commands and agents, Memory, Project folders.
+- **A row** is one item: its name, the accounts it was found in, and its state ("Adopted", "In the store", "Same in 2 accounts", "Differs", "From plugin", "Duplicates a local skill", "Typed only", "Not adoptable"). Its buttons: "Adopt" (a memory folder has "Merge" and a "Merge into" choice), "Undo", and "Edit" once the store holds it. When two accounts differ, "Adopt" opens a menu: one account's copy, or "Keep both".
+- **Pick a row** to see where it was found, copy by copy, and why a copy cannot be adopted. From 1100 px wide this is a pane beside the map; on a narrower screen it opens as a sheet. An item kept as two copies has "Use this copy everywhere" here, and its row says "2 copies in the store".
+- **"Adopt all that match"** first shows how many of each kind it will take. Memory folders are left out while there is no memory store; a banner then offers "Open Memory".
+- **MCP servers** has the switch "Use only Byx's MCP servers", and under "In a project's .mcp.json" one "Use in Byx chats" switch per project server ([mcp.md](mcp.md)). A row says "Needs NAME" when a variable is not set.
+- **"Recent changes"**, at the bottom, lists every change with "Undo". A change that cannot be undone says why.
+- **When several accounts already link into one folder**, a banner offers "Use this folder" as the store, or "Not now".
+- **Edit** opens the item as plain text in a sheet: a "File" choice for a skill with several files, "Save", and "Undo last save". When the file changed since you opened it ("This changed since you opened it"), your text is kept and you choose "Load the newer version" or "Keep my text".
+
+A Read only device sees counts only.
+
 ### Scan
 
 Nothing inside a login folder is read until you press **Scan my setup**. That yes is saved once per Byx install (`<data>/setup/consent.json`), goes into the audit log, and can be taken back; taking it back drops the scan result and stops every adopt, but undoes nothing. Why this is allowed, and what stays forbidden, is in [ADR 0006](adr/0006-setup-scan-reads-login-folders.md).
@@ -61,6 +78,8 @@ The store is one folder: `~/.byx/shared` (`BYX_SHARED` to use another; on Byx De
 
 It is a git repository of its own, made on first use. Every adopt and every edit is one commit. Byx's commits do not use your git settings (no signing, no hooks), and a change a chat made through a link is committed as "changed outside Byx" before the next change, so no undo swallows it.
 
+**Ignore rules are kept.** Byx never forces a file into the store's history. A file that a `.gitignore` keeps out (in the store, or inside a skill) still moves with its skill and still works, but it is not committed: no Undo can bring it back from history, and a later push of that folder does not publish it. An edit of such a file is saved, and has no Undo.
+
 **Using a folder you already have.** When two or more accounts already link into one folder of yours, the scan reports it and you can choose it as the store. Nothing is moved; the folder gets a `.git` of its own. This is not offered when `BYX_SHARED` is set, when Byx's store already holds items, when the folder is inside another git repository, or when it is a login folder, holds one, lies inside one, or is or holds your home folder. Undo goes back to Byx's own store folder and leaves the `.git` where it is.
 
 ### Adopt
@@ -92,6 +111,8 @@ If Byx is stopped half way, the unfinished change is finished or put back from w
 ### Undo
 
 Every adopt, pick, edit and store choice has an Undo. Undo of an adopt removes the link only while it is still the one Byx made, moves the backup back so the account folder is what it was, and drops the store's copy when Byx made it and nothing else uses it. A store copy that was edited since is kept, and the answer says so. Changes to one item are undone newest first: an older one answers "Undo the later change first".
+
+An adopt can always be undone. One case needs a word: you edited the item in the Library, and a chat then changed the same file through its link. That edit can no longer be undone ("This changed since that edit"), so it does not hold the adopt back: Undo of the adopt puts the original back and keeps the changed copy in the store.
 
 ### Editing a store item
 

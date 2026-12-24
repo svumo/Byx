@@ -14,7 +14,7 @@ Settings > Shared setup > "Project memory" (off by default) links each Claude ac
 
 ## Adopting a memory folder the scan found
 
-After you allowed the scan ([library.md](library.md#scan)), My setup lists each Claude account's project memory folders that hold notes of their own. Adopt **copies** the notes into the store. It is the gentle way in: the account's folder is left exactly as it was, with no move, no delete and no link.
+After you allowed the scan ([library.md](library.md#scan)), My setup lists each Claude account's project memory folders that hold notes of their own. `MEMORY.md` is the index, not a note: the row counts the notes, and says separately how many index lines the hub does not have yet. A folder is done (no "Merge") when no note is new, none differs and the index has nothing to add; a note the hub keeps as `<name>-<account>.md` from an earlier merge counts as the same. Adopt **copies** the notes into the store. It is the gentle way in: the account's folder is left exactly as it was, with no move, no delete and no link.
 
 **Which hub.** One project can have two names (the same repository under two home folders, say). The store keeps an alias table for that, in `hubs.json` beside the host names (`"aliases": { "<folder name>": "<hub>" }`). The hub for a folder is the first of:
 
