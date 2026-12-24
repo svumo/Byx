@@ -14,12 +14,14 @@ const URL_ = "/api/v2/setup";
 /** nav(hash): go to a screen. onChange(): the step changed, draw it again (view() builds what to show now).
  *  -> { view(short), state(), reload() }: view(short) is the elements to place, none when there is nothing to show. */
 export function createSetupStep({ nav = (hash) => { location.hash = hash; }, onChange = () => {} } = {}) {
-  let consent = null, readOnly = false, scanning = false, inventory = null, failed = "", skipped = false, laterHere = false, open = false, asked = false, focus = "";
+  let consent = null, readOnly = false, scanning = false, inventory = null, failed = "", skipped = false, laterHere = false, open = false, asked = false, focus = "", turnedOn = false;
   let refs = {};
   const state = () => stepState({ consent, later: laterHere || isLater(), scanning, inventory, failed, skipped, readOnly });
   function changed() { onChange(); const b = focus && refs[focus]; focus = ""; if (b && b.isConnected !== false) b.focus(); }
 
+  // Also firstRun's reopen(): a first GET that got no answer (the engine was away for a moment) is asked again when New chat is shown again, not only on a page reload.
   async function load() {
+    if (scanning) return;
     asked = true;
     const r = await getJson(URL_);
     if (r && r.ok && r.consent) { consent = { granted: r.consent.granted === true }; readOnly = r.access === "read"; }
@@ -29,13 +31,16 @@ export function createSetupStep({ nav = (hash) => { location.hash = hash; }, onC
     if (scanning) return;
     scanning = true; failed = ""; open = true; changed();
     let r = await postJson(URL_, { op: "consent", granted: true });
-    if (r && r.ok) { consent = { granted: true }; r = await postJson(URL_, { op: "scan" }); }
+    if (r && r.ok) { if (!consent || !consent.granted) turnedOn = true; consent = { granted: true }; r = await postJson(URL_, { op: "scan" }); }
     scanning = false;
     if (r && r.ok && r.inventory) { inventory = r.inventory; focus = "map"; }
     else { failed = failLine(r && r.code); focus = "retry"; }
     changed();
   }
-  function notNow() { setLater(); laterHere = true; skipped = true; failed = ""; open = false; changed(); }
+  // "Not now" after a scan that failed: the consent this step turned on a moment ago is turned off again (the person has just said no). A consent that was on before is left alone.
+  function notNow() {
+    if (turnedOn) { turnedOn = false; consent = { granted: false }; postJson(URL_, { op: "consent", granted: false }).catch(() => {}); }
+    setLater(); laterHere = true; skipped = true; failed = ""; open = false; changed(); }
 
   const lines = () => consentNodes().map((parts) => h("p", { class: "fr-p" }, ...parts));
   const said = (text, alert) => h("p", { class: "fr-p fr-setup-said", role: alert ? "alert" : "status" }, text);

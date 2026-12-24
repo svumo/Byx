@@ -137,7 +137,7 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
   }
 
   // New chat was left and is shown again: a CLI installed or signed in to meanwhile shows without Check again (the engine decides how fresh its answer is)
-  function reopen() { load(false); loadAccounts().then(() => draw()).catch(() => {}); }
+  function reopen() { load(false); setup.reload(); loadAccounts().then(() => draw()).catch(() => {}); }
 
   draw(); load(false); loadFound();
   return { el, cards: () => cards || [], refresh: () => load(true), redraw: draw, reopen };

@@ -217,6 +217,39 @@ test("the short list's row: one row, its button opens the two lines in place (no
   assert.deepEqual(went, ["#/library/map"]);
 });
 
+test("Not now after a scan that failed takes back the consent this step turned on, and leaves alone one that was on before", async (t) => {
+  const e = engine(t, { get: OFF, post: async (b) => (b.op === "scan" ? [500, { ok: false, error: "internal error" }] : [200, { ok: true, consent: { granted: b.granted, at: 1, who: "you" } }]) });
+  const m = await mounted(false);
+  m.btn("Scan my setup").click(); await tick();
+  assert.equal(m.step.state(), "failed");
+  m.btn("Not now").click(); await tick();
+  assert.deepEqual(e.calls, ["GET", { op: "consent", granted: true }, { op: "scan" }, { op: "consent", granted: false }], "the person said no: the consent goes off again");
+  assert.equal(m.step.state(), "skipped");
+  assert.equal(e.store.getItem("byx.v2.setup.later"), "1");
+});
+
+test("Not now after the engine refused the consent itself takes nothing back", async (t) => {
+  const refused = engine(t, { get: OFF, post: async () => [500, { ok: false, error: "internal error" }] });
+  const r = await mounted(false);
+  r.btn("Scan my setup").click(); await tick();
+  r.btn("Not now").click(); await tick();
+  assert.deepEqual(refused.calls.filter((c) => c !== "GET"), [{ op: "consent", granted: true }], "the consent was never on, so nothing is taken back");
+});
+
+test("a first read that got no answer is asked again when New chat is shown again (reload), not only on a page reload", async (t) => {
+  let up = false;
+  const e = engine(t, { get: () => (up ? OFF : null), post: async (b) => scanOk(b) });
+  const m = await mounted(false);
+  assert.equal(m.step.state(), "hidden"); assert.equal(m.box.childNodes.length, 0);
+  assert.deepEqual(e.calls, ["GET"], "no answer: asked once, not in a loop");
+  up = true;
+  await m.step.reload(); await tick();
+  assert.equal(m.step.state(), "ask");
+  assert.ok(m.btn("Scan my setup"));
+  assert.deepEqual(e.calls, ["GET", "GET"]);
+  assert.match(src("ui/firstRun.js"), /function reopen\(\) \{ load\(false\); setup\.reload\(\);/, "the panel asks again when it is shown again");
+});
+
 test("the short list's row: Not now takes the row away at once", async (t) => {
   const e = engine(t, { get: OFF, post: async () => { throw new Error("no POST expected"); } });
   const m = await mounted(true);
@@ -253,7 +286,7 @@ test("the step's source: text goes in as text, no em dash, every class it uses h
   for (const [f, s] of [["ui/setupStep.js", ui], ["lib/setupStep.js", lib], ["newchat.css", src("newchat.css")]]) assert.ok(!s.includes("\u2014"), f + ": no em dash");
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write/.test(ui + lib), "text only");
   assert.ok(!/setupMap|libraryEditor|ui\/library/.test(ui + lib), "the step navigates to the map, it never imports it");
-  assert.deepEqual([...ui.matchAll(/postJson\(([^)]*)\)/g)].map((m) => m[1]), ['URL_, { op: "consent", granted: true }', 'URL_, { op: "scan" }'], "its two writes: the consent, then the scan. No adopt, no link, no move.");
+  assert.deepEqual([...ui.matchAll(/postJson\(([^)]*)\)/g)].map((m) => m[1]), ['URL_, { op: "consent", granted: true }', 'URL_, { op: "scan" }', 'URL_, { op: "consent", granted: false }'], "its writes: the consent, then the scan, and the consent taken back by Not now after a failed scan. No adopt, no link, no move.");
   assert.ok(ui.indexOf('op: "consent"') < ui.indexOf('op: "scan"'));
   assert.ok(!/\/api\/v2\/setup\/|use-store|adopt-all/.test(ui), "no adopt, store or MCP route is called from here");
   assert.deepEqual([...new Set([...ui.matchAll(/op: "([\w-]+)"/g)].map((m) => m[1]))], ["consent", "scan"]);
