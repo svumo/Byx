@@ -83,3 +83,17 @@ a.li.nc-pu:only-child { border-radius: 12px; }
   .fpr { min-height: 48px; }
   .hero-ctx .tag { min-height: 32px; }
 }
+
+/* ---- "Scan my setup" on New chat (ui/setupStep.js): a card on Byx Desktop's first run, one row in the short list that opens the same two lines in place */
+.fr-setup { display: grid; gap: 10px; min-width: 0; }
+.fr-setup-c { padding: 12px 14px; display: grid; gap: 8px; justify-items: start; }
+.fr-setup-c b { font: var(--t-row); font-weight: 600; color: var(--tx); }
+.fr-setup .fr-p, .fr-setup-ask .fr-p { max-width: 68ch; overflow-wrap: anywhere; }
+.fr-setup-said { color: var(--tx); }
+.fr-setup-li .li-t small { overflow: visible; text-overflow: clip; white-space: normal; }      /* the row's second line wraps (other item rows here clip to one line) */
+.fr-setup-ask { justify-items: start; }
+@media (max-width: 599px) {
+  .fr-setup-li:has(> .btn) { grid-template-columns: minmax(0, 1fr); }
+  .fr-setup-li > .btn, .fr-setup .chipsrow > .btn, .fr-setup-ask .chipsrow > .btn { width: 100%; }
+  .fr-setup .chipsrow, .fr-setup-ask .chipsrow { width: 100%; }
+}
