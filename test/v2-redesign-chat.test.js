@@ -166,7 +166,7 @@ test("Esc stops a running turn on the Chat tab only, after any open layer, slide
   const tv = src("ui/termView.js"), i = tv.indexOf('e.key !== "Escape"'), body = tv.slice(i, i + 600);
   assert.ok(i > 0, "the full-size chat listens for Esc");
   assert.match(tv, /if \(!compact\) document\.addEventListener\("keydown"/, "split windows do not (one chat at a time)");
-  for (const re of [/e\.defaultPrevented/, /tab !== "chat"/, /openLayers\(\)/, /\.app--sheet, \.app--drawer/, /status !== "running"/, /v2_term_interrupt/]) assert.match(body, re);
+  for (const re of [/e\.defaultPrevented/, /tab !== "chat"/, /openLayers\(\)/, /\.app--sheet, \.app--drawer/, /status !== "running"/, / stop\(\);/]) assert.match(body, re);
 });
 
 test("Carry on in a new chat (public form): the account menu offers a new chat on each account, never Move; the server's answer opens it", async (t) => {
