@@ -11,6 +11,7 @@
 //     one background job. The sub-agents it starts write to files of their own, so nothing else in the chat's file says that it runs.
 //   - the end of any of them: a <task-notification> with that <task-id> and a <status> (completed, failed, stopped, killed ...), as a user line or a
 //     queue-operation line. A monitor's events are task-notifications with no <status>: they do not end it. TaskStop / KillShell on an id ends it too.
+//     A workflow paused from /workflows writes a note with no <status> ("Task ... was paused by the user"): it does not run, so it ends too; resumed, it is a new launch.
 //     Only notes Claude Code wrote count: a queue-operation, or a user line it marks (origin.kind "task-notification", or isMeta). A person who pastes such a
 //     note into a message ends nothing.
 //   - an end can come before its launch: an Agent started from a REPL call gets its async_launched result (tool_use_id "repl_...", isVirtual) only when the REPL
@@ -31,6 +32,7 @@ const KIND_OF: Record<string, Kind> = { Agent: "subagents", Task: "subagents", B
 const STOPS = new Set(["TaskStop", "KillShell", "KillBash"]);
 const ENDED = /^(completed|complete|done|failed|failure|error|errored|stopped|killed|cancelled|canceled|timeout|timed[_ ]out|finished|exited)$/i;
 const NOTE = /<task-notification>([\s\S]*?)(?:<\/task-notification>|$)/g;
+const PAUSED = /^Task\b[\s\S]* was paused by the user$/;
 const tag = (s: string, k: string) => { const m = new RegExp("<" + k + ">\\s*([^<]*?)\\s*</" + k + ">").exec(s); return m ? m[1] || "" : ""; };
 const when = (e: Any) => { const n = Date.parse(e && e.timestamp); return Number.isFinite(n) ? n : 0; };
 const textOf = (c: Any): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b: Any) => (b && typeof b.text === "string" ? b.text : typeof b === "string" ? b : "")).join("\n") : "");
@@ -55,6 +57,7 @@ export function createActivity() {
     NOTE.lastIndex = 0; let m: RegExpExecArray | null;
     while ((m = NOTE.exec(text))) {
       const body = m[1] || "", status = tag(body, "status"), id = tag(body, "task-id"), use = tag(body, "tool-use-id");
+      if (!status && PAUSED.test(tag(body, "summary")) && open.get(id)?.kind === "background") { open.delete(id); continue; }      // not `gone`: the same id may be launched again
       if (!status || !ENDED.test(status)) continue;                                        // a monitor's event, or a progress note: still running
       end(id);
       if (use) { forget(use); for (const [k, o] of open) if (o.use === use) open.delete(k); }
@@ -128,8 +131,11 @@ export type ActivityLedger = ReturnType<typeof createActivity>;
 
 const WORK = /\b(\d+)\s+(background tasks?|background jobs?|monitors?|shells?|bash(?:es)?|local agents?|agents?|sub-?agents?)\b/i;
 const BORDER = /^\s*[\u2500\u2501\u2550-]{12,}\s*$/;
-const AGENT_ROW = /^\s*\u25EF\s+\S/;
-const PROMPT = /^\s*[\u276F>](?!\s*\d+\.)(\s|$)/;      // the prompt box's first line; "❯ 1. Yes" is a dialog's choice      // "◯ general-purpose  17m 20s · ↓ 222.9k tokens": a sub-agent's row under the footer
+// "◯ general-purpose  17m 20s · ↓ 222.9k tokens": a sub-agent's or a workflow's row under the footer; "❯ ◯ ..." when it is selected, "●" when its chat is shown. "main" is the chat itself.
+const AGENT_ROW = /^\s*(?:\u276F\s*)?[\u25EF\u25CF]\s+(?!main(?:\s|$))\S/;
+// the footer's own line: "⏵⏵ bypass permissions on", "⏸ plan mode on", "? for shortcuts". Without it something else is drawn there (a selected row's keys, the ? help)
+const MODE_LINE = /^\s*(?:\u23F5\u23F5|\u23F8)\s|\? for shortcuts/;
+const PROMPT = /^\s*[\u276F>](?!\s*\d+\.)(\s|$)/;      // the prompt box's first line; "❯ 1. Yes" is a dialog's choice
 
 /**
  * What Claude Code's footer says about background work: true (it names some), false (a whole footer with none), null (no footer on the screen, or one cut short).
@@ -147,25 +153,48 @@ export function footerWork(rows: readonly unknown[] | null | undefined): boolean
   if (!foot.length) return null;
   if (foot.some((r) => WORK.test(r) || AGENT_ROW.test(r))) return true;
   if (foot.some((r) => /\u2026\s*$/.test(r))) return null;                                   // cut short: the words may be in the part not drawn
-  return false;
+  return foot.some((r) => MODE_LINE.test(r)) ? false : null;
 }
 
 // ---- the bridge's side: follow one chat's session file from where the last call stopped (a new or shorter file starts over, from its last START_BYTES),
-// and the footer guard. w: the bridge's watcher (it keeps the fields below). Returns the counts, or null when nothing runs (or the process is not running).
-export const START_BYTES = 4 << 20, READ_MAX = 8 << 20, FOOTER_QUIET_MS = 4000;
-export interface ActState { act?: ActivityLedger | null; actFile?: string | null; actOff?: number; actQuiet?: number; actFootSeen?: boolean }
+// and the footer guard. A file longer than that is also read from where this process started (startOffset), BACK_BYTES a call, into a second ledger that takes over once
+// it has caught up: work launched hours ago is counted again after a Byx restart. Until then the counts are the tail's. w: the bridge's watcher (it keeps the fields below). Returns the counts, or null when nothing runs (or the process is not running).
+export const START_BYTES = 4 << 20, READ_MAX = 8 << 20, BACK_BYTES = 2 << 20, FOOTER_QUIET_MS = 4000;
+export interface ActState { act?: ActivityLedger | null; actFile?: string | null; actOff?: number; actQuiet?: number; actFootSeen?: boolean; actBack?: { act: ActivityLedger; off: number } | null }
+
+function readAt(file: string, off: number, len: number): Buffer {
+  const fd = fs.openSync(file, "r");
+  try { const b = Buffer.alloc(len); return b.subarray(0, fs.readSync(fd, b, 0, len, off)); } finally { fs.closeSync(fd); }
+}
+/** A place in the file at or before its first line written at `since` (ms), found by halving: lines are in time order. Never after it; it can be a few MB before (a probe with no time in it looks earlier). */
+export function startOffset(file: string, size: number, since: number): number {
+  const PROBE = 256 << 10; let lo = 0, hi = size;
+  while (hi - lo > (1 << 20)) {
+    const mid = Math.floor((lo + hi) / 2), text = readAt(file, mid, PROBE).toString("latin1");
+    let last = 0; for (const m of text.matchAll(/"timestamp":"(\d{4}-[^"]{10,30})"/g)) last = Math.max(last, Date.parse(m[1]!) || 0);
+    if (last && last < since) lo = mid; else hi = mid;      // no time there (one long line): look earlier, never later
+  }
+  return lo;
+}
 // o.calm: the chat is idle with nothing asked of the person and the screen is not being restarted; only then is the footer trusted. A chat with no process
 // (o.live false) is not read at all: its work died with it, and reading every stopped chat's file would hold up the server at start.
 export function followActivity(w: ActState, file: string | null, o: { now: number; since: number; live: boolean; calm?: boolean; rows?: readonly unknown[] | null; quietMs?: number; onText?: (text: string, start: boolean) => void }): Activity | null {
-  if (!file) { w.act = null; w.actFile = null; w.actOff = 0; return null; }
+  if (!file) { w.act = null; w.actFile = null; w.actOff = 0; w.actBack = null; return null; }
   if (!o.live) { w.actQuiet = 0; return null; }
   let st: fs.Stats; try { st = fs.statSync(file); } catch { return null; }
   const fresh = !w.act || w.actFile !== file || st.size < (w.actOff || 0);
-  if (!w.act || w.actFile !== file || st.size < (w.actOff || 0)) { w.act = createActivity(); w.actFile = file; w.actOff = st.size > START_BYTES ? st.size - START_BYTES : 0; w.actQuiet = 0; }
+  if (!w.act || w.actFile !== file || st.size < (w.actOff || 0)) { w.act = createActivity(); w.actFile = file; w.actOff = st.size > START_BYTES ? st.size - START_BYTES : 0; w.actQuiet = 0; w.actBack = null;
+    if (w.actOff && o.since > 0) { try { const from = startOffset(file, w.actOff, o.since); w.actBack = { act: createActivity(), off: from }; } catch { /* the tail alone */ } }
+  }
   if (st.size > (w.actOff || 0)) {
     let fd = -1;
     try { fd = fs.openSync(file, "r"); const len = Math.min(st.size - (w.actOff || 0), READ_MAX), b = Buffer.alloc(len), n = fs.readSync(fd, b, 0, len, w.actOff || 0); w.actOff = (w.actOff || 0) + n; const text = b.slice(0, n).toString("utf8"); w.act.push(text); if (o.onText) o.onText(text, fresh); }
     catch { /* read again next time */ } finally { if (fd >= 0) fs.closeSync(fd); }
+  }
+  if (w.actBack && !fresh) {
+    const k = w.actBack, end = w.actOff || 0;
+    try { const b = readAt(file, k.off, Math.min(end - k.off, BACK_BYTES)); k.off += b.length; k.act.push(b.toString("utf8")); if (k.off >= end) { w.act = k.act; w.actBack = null; } }
+    catch { w.actBack = null; }
   }
   if (o.calm === true) w.act.dropForeground();      // idle: the main turn ended, and a foreground sub-agent is part of it
   let c = w.act.counts({ now: o.now, since: o.since });
@@ -173,7 +202,7 @@ export function followActivity(w: ActState, file: string | null, o: { now: numbe
   if (foot === true) { w.actFootSeen = true; w.actQuiet = 0; }
   else if (foot === false && w.actFootSeen && c.background + c.monitors + c.subagents > 0) {      // this Claude Code shows its background work in the footer, and now shows none
     if (!w.actQuiet) w.actQuiet = o.now;
-    else if (o.now - w.actQuiet >= (o.quietMs != null ? o.quietMs : FOOTER_QUIET_MS)) { w.act.clearBackground(); w.act.dropForeground(); w.actQuiet = 0; c = w.act.counts({ now: o.now, since: o.since }); }
+    else if (o.now - w.actQuiet >= (o.quietMs != null ? o.quietMs : FOOTER_QUIET_MS)) { w.act.clearBackground(); w.act.dropForeground(); w.actQuiet = 0; w.actBack = null; c = w.act.counts({ now: o.now, since: o.since }); }
   } else w.actQuiet = 0;
   return total(c) > 0 ? c : null;
 }

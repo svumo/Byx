@@ -225,6 +225,48 @@ test("a Claude Code Workflow (called directly or from a REPL call) runs until it
   assert.equal(A.followActivity(w, f, { ...o, now: AT(20) + 1500, rows: foot }), null);
 });
 
+test("the footer with a row selected, or replaced by something else, does not clear work that runs (Claude Code 2.1.358's own screens)", (t) => {
+  const B = "\u2500".repeat(40), mode = "  \u23F5\u23F5 bypass permissions on (shift+tab to cycle)", box = (...foot) => ["", B, "\u276F\u00a0", B, ...foot], row = "\u25EF demo-setup  \u25B1\u25B1\u25B1  0/1 \u00b7 35s";
+  const picked = box("  enter to view \u00b7 x to stop", "", "\u276F " + row), help = box("  ! for shell mode     / for commands", "  @ for file paths     & for background");
+  assert.equal(A.footerWork(box(mode, "", "  " + row)), true); assert.equal(A.footerWork(picked), true, "a selected row");
+  assert.equal(A.footerWork(box(mode, "", "  \u25EF main", "  \u25CF Explore  reading   12s")), true, "the agent's own chat is shown");
+  assert.equal(A.footerWork(box(mode, "", "  \u25CF main")), false, "the chat's own row is not work");
+  assert.equal(A.footerWork(help), null, "the ? help: unknown"); assert.equal(A.footerWork(box("  enter to view \u00b7 x to stop")), null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "actrow-")), f = path.join(dir, "s.jsonl"); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(f, LINES.slice(0, 8).join("\n") + "\n");
+  const w = {}, o = { since: 0, live: true, calm: true, quietMs: 1000 }, at = (ms, rows) => A.total(A.followActivity(w, f, { ...o, now: AT(20) + ms, rows }));
+  assert.equal(at(0, box(mode, "  " + row)), 2);
+  for (const [ms, rows] of [[1000, picked], [9000, picked], [10000, help], [19000, help], [20000, box(mode, "  " + row)]]) assert.equal(at(ms, rows), 2, "at " + ms);
+  at(21000, box(mode)); assert.equal(at(23000, box(mode)), 0, "the plain footer with no work still clears it");
+});
+
+test("a workflow paused from /workflows is not running (its note has no status); launched again, also under the same id, it is", () => {
+  const L = A.createActivity(), go = (use, id) => J({ type: "assistant", timestamp: T(1), message: { content: [{ type: "tool_use", id: use, name: "Workflow", input: {} }] } })
+    + J({ type: "user", timestamp: T(1), message: { content: [{ type: "tool_result", tool_use_id: use, content: "" }] }, toolUseResult: { status: "async_launched", taskId: id, taskType: "local_workflow" } });
+  const note = (id, summary) => J({ type: "queue-operation", operation: "enqueue", timestamp: T(2), content: "<task-notification>\n<task-id>" + id + "</task-id>\n<summary>" + summary + "</summary>\n<note>It is not running, and no result follows until it is resumed.</note>\n</task-notification>" });
+  L.push(go("u1", "w1")); L.push(note("w1", 'Task "demo" is half way')); assert.equal(L.counts({ now: AT(3) }).background, 1, "progress");
+  L.push(note("w1", 'Task "demo" was paused by the user')); assert.equal(L.counts({ now: AT(3) }).background, 0);
+  L.push(go("u2", "w1")); assert.equal(L.counts({ now: AT(3) }).background, 1);
+});
+
+test("after a Byx restart, work launched further back than the tail is found, in steps, from where the process started; ended and older work is not", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "actback-")), f = path.join(dir, "s.jsonl"); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const MIN = 60000, t0 = AT(0), iso = (m) => new Date(t0 + m * MIN).toISOString();
+  const go = (m, id) => J({ type: "assistant", timestamp: iso(m), message: { content: [{ type: "tool_use", id: "u" + id, name: "Workflow", input: {} }] } }) + J({ type: "user", timestamp: iso(m), message: { content: [{ type: "tool_result", tool_use_id: "u" + id, content: "" }] }, toolUseResult: { status: "async_launched", taskId: id, taskType: "local_workflow" } });
+  const end = (m, id) => J({ type: "queue-operation", operation: "enqueue", timestamp: iso(m), content: "<task-notification>\n<task-id>" + id + "</task-id>\n<status>completed</status>\n</task-notification>" });
+  const pad = (m, mb) => { let s = ""; for (let i = 0; i < mb * 4; i++) s += J({ type: "assistant", timestamp: iso(m + i / (mb * 4)), message: { content: [{ type: "text", text: "x".repeat(256 << 10) }] } }); return s; };
+  // before the process (minute 10): an old launch and 6 MB; after it: one that still runs, one that ended in the older part, one that ended in the tail; then 8 MB
+  fs.writeFileSync(f, go(0, "old") + pad(1, 6) + go(11, "runs") + go(12, "ended1") + go(13, "ended2") + pad(14, 2) + end(16, "ended1") + pad(17, 6) + end(30, "ended2"));
+  const size = fs.statSync(f).size, since = t0 + 10 * MIN, at = A.startOffset(f, size, since), launch = fs.readFileSync(f).indexOf('"uruns"');
+  assert.ok(at > 0 && at <= launch, "starts before the process did, not at the top (" + at + " / " + launch + ")");
+  const w = {}, o = { now: t0 + 40 * MIN, since, live: true, calm: true }; let read = 0;
+  assert.equal(A.followActivity(w, f, { ...o, onText: (s) => { read += s.length; } }), null, "the first read is the tail alone");
+  let n = 0, c = null; const seen = new Set(); while (w.actBack && n++ < 50) { c = A.followActivity(w, f, { ...o, onText: (s) => { read += s.length; } }); seen.add(A.total(c)); }
+  assert.ok(n > 1 && n < 10, "in steps (" + n + ")"); assert.deepEqual(c, { subagents: 0, background: 1, monitors: 0 }); assert.deepEqual([...seen].sort(), [0, 1], "never a count of work that had ended");
+  assert.ok(read <= A.START_BYTES, "the model reader gets the tail once, not the older part");
+  fs.appendFileSync(f, end(41, "runs")); assert.equal(A.followActivity(w, f, { ...o, now: t0 + 42 * MIN }), null, "its end is read as usual");
+});
+
 test("a person who pastes a task-notification into a message ends nothing; Claude Code's own note (origin task-notification) does", () => {
   const L = A.createActivity();
   L.push(J({ type: "assistant", timestamp: T(1), message: { content: [{ type: "tool_use", id: "toolu_b", name: "Bash", input: { command: "sleep 600", run_in_background: true } }] } }));
