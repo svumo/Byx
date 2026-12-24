@@ -18,6 +18,7 @@ import { toolName, adoptBody, identityText } from "../lib/loginsData.js";
 import { byxText } from "../lib/brand.js";
 import { cliCards, anyFound, osOf, openExternal, cliLine, setupDone, cliSummary, rememberSetup, setupLine } from "../lib/firstRun.js";
 import { createDiscoverList } from "./discoverList.js";
+import { createSetupStep } from "./setupStep.js";
 
 const URL_ = "/api/v2/clis";
 
@@ -30,6 +31,7 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
   const heading = "CLIs on " + where;
   const el = h("section", { class: "frw", "aria-label": heading });
   const projects = createDiscoverList({ first: true, onProjects });      // the first run only: looks when first shown
+  const setup = createSetupStep({ nav, onChange: () => draw() });      // "Scan my setup" (ui/setupStep.js): a card on the first run, the last row of the short list
 
   async function load(fresh) {
     if (busy) return;
@@ -124,8 +126,9 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
     el.append(...[sec(heading),
       !cards && !failed ? h("p", { class: "fr-p" }, "Looking for claude, codex and copilot…") : null,
       cards && !anyFound(list) ? h("p", { class: "fr-p" }, "None of the three CLIs is installed yet. A chat runs one of them, so install at least one, then press Check again.") : null,
-      list.length ? (short ? h("div", { class: "card list" }, ...list.flatMap(row).filter(Boolean)) : h("div", { class: "frcards" }, ...list.map(card))) : null,
+      list.length ? (short ? h("div", { class: "card list" }, ...list.flatMap(row).filter(Boolean), ...setup.view(true)) : h("div", { class: "frcards" }, ...list.map(card))) : null,
       short ? null : h("div", { class: "fr-projects" }, sec("Projects on this computer"), projects.el),
+      ...(short ? [] : setup.view(false)),
       // whose sign-in it is, said once: the CLI's own, in its own terminal (spec 9: nothing about signing in inside the chat)
       short ? null : h("p", { class: "frnote" }, h("span", { class: "ic", "aria-hidden": "true" }, "i"), h("span", null, ...byxText("Each CLI signs in its own way, in its own terminal: Sign in under Settings › Accounts starts it for you, in the right account's folder. That sign-in belongs to the CLI: Byx never sees, stores or sends it. It only shows the email each account is signed in to."))),
       short ? null : accounts(),
