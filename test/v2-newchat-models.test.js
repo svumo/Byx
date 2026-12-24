@@ -63,10 +63,7 @@ test("createStartTracker: one start at a time, only the answer with our request 
   assert.equal(new Set([a.rid, b.rid, c.rid, d.rid, e.rid]).size, 5, "every start has its own request id");
 });
 
-test("the new-chat screen takes its model list from the account's tool (it was fixed to Claude, which sent Claude's \"sonnet\" to Copilot)", async () => {
-  const fs = require("fs"), path = require("path");
-  const src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "newChat.js"), "utf8");
-  assert.match(src, /const kind = \(\) => modelKind\(account\)/); assert.doesNotMatch(src, /const kind = \(\) => "claude"/);
+test("a Claude alias is not sent to another tool (that both start forms take the list from the account's tool: test/start-chat.test.js)", async () => {
   const M = await import("../web/src/lib/newChatModels.js");
   assert.equal(M.termModel("copilot", "sonnet"), "auto", "a Claude alias is not a Copilot model"); assert.equal(M.termModel("codex", "opus"), "auto");
 });
