@@ -773,7 +773,11 @@ test("New chat: a link to a Linked Server while Server switching is off keeps Wh
   assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path);
 });
 
-test("New chat: a link to a Linked Server whose list has not arrived yet waits on it; once the list is here without it, the chat moves to This computer with the default folder and says so", async (t) => {
+const NOT_LINKED = "That Server is no longer linked. Pick where the chat runs.";
+/** Press the Where chip and take the row that starts with label. */
+const pickWhere = (s, label) => { s.nc.el.querySelectorAll(".hero-ctx .tag, .hero-ctx button")[0].click(); document.body.querySelector(".menu").querySelectorAll("button").find((b) => text(b).trim().startsWith(label)).click(); };
+
+test("New chat: a link to a Linked Server whose list has not arrived yet waits on it; once the list is here without it, Start is refused until a place is picked", async (t) => {
   const s = await spaceScreen(t, { route: { on: "studio", project: "api", space: "a" }, remote: true, desktop: true, machines: [], machinesLoaded: false, store: { "byx.v2.project": PROJECTS[1].path } });
   assert.match(whereText(s).join("|"), /That Server/, "the Servers are still loading: not 'no longer linked' yet");
   assert.match(s.nc.el.textContent, /That Server is not connected/, "switching is on: the plain not connected state, not the switching note");
@@ -781,25 +785,45 @@ test("New chat: a link to a Linked Server whose list has not arrived yet waits o
   assert.equal(noteText(s), "");
   s.state.machinesLoaded = true; s.nc.update(s.state);
   const ctx = whereText(s).join("|");
-  assert.match(ctx, /This computer/); assert.match(ctx, /Folder: Default folder/, "the folder used last is not carried over");
-  assert.match(ctx, /Space: Work/, "the Space is kept");
-  assert.equal(noteText(s), "That Server is no longer linked, so this chat starts on This computer in the default folder.");
-  assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path, "only this screen's folder is reset: the folder saved from the last visit is left alone");
-  assert.equal(document.body.querySelector(".fpl"), null, "no folder sheet opens: the default folder was asked for");
+  assert.match(ctx, /That Server/); assert.doesNotMatch(ctx, /This computer|Folder:/, "not moved to This computer");
+  assert.match(ctx, /Space: Work/, "the Space is kept"); assert.equal(noteText(s), NOT_LINKED);
+  assert.doesNotMatch(s.nc.el.querySelector(".composer").textContent, /not connected/, "one reason, not two");
   s.send("hello"); await flush();
-  assert.equal(s.started.length, 0, "not sent to a Server"); assert.equal(s.sent.length, 1);
-  assert.equal(s.sent[0].type, "v2_term_create"); assert.equal(s.sent[0].project, "~", "the home (default) folder, not the last one");
-  assert.equal(s.sent[0].cwd, undefined);
-  // a later visit by another link does not show the line again
-  s.state.route = { ...s.state.route, on: undefined, project: "", fresh: "n2" }; s.nc.update(s.state);
-  assert.equal(noteText(s), "");
+  assert.equal(noteText(s), "", "said once, on the line Start uses"); assert.equal(heroMsg(s), NOT_LINKED); assert.deepEqual([s.started, s.sent, s.layout], [[], [], []], "nothing starts, here or there");
+  assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path, "the folder used last on this computer is left alone");
+  pickWhere(s, "This computer"); assert.equal(noteText(s), ""); assert.equal(heroMsg(s), ""); assert.match(whereText(s).join("|"), /This computer/);
+  s.send("hello"); await flush(); assert.equal(s.sent.length, 1, "picked on purpose: it starts here"); assert.equal(s.started.length, 0);
 });
 
-test("New chat: a link to a Linked Server that is not in the list (switching on, list loaded) falls back at once and picking Where again clears the line", async (t) => {
+test("New chat: a link to a Linked Server that is not in the list (switching on, list loaded) says so at once; a later visit by another link does not", async (t) => {
   const s = await spaceScreen(t, { route: { on: "gone", space: "b", fresh: "k" }, remote: true, desktop: true, machines: [], machinesLoaded: true, store: { "byx.v2.project": PROJECTS[0].path } });
-  assert.match(whereText(s).join("|"), /This computer/);
-  assert.match(noteText(s), /no longer linked/);
+  assert.equal(noteText(s), NOT_LINKED); s.send("hello"); await flush(); assert.equal(s.sent.length, 0);
   assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[0].path, "the saved folder is left alone here too");
+  s.state.route = { ...s.state.route, on: undefined, project: "", space: "", fresh: "n2" }; s.nc.update(s.state);
+  assert.equal(noteText(s), ""); assert.match(whereText(s).join("|"), /This computer/); s.send("hello"); await flush(); assert.equal(s.sent.length, 1);
+});
+
+test("New chat: the Server picked on the Where chip is unlinked, or Server switching goes off: Where stays on it and Start is refused until a place is picked", async (t) => {
+  for (const [gone, words, note] of [[{ machines: [] }, NOT_LINKED, NOT_LINKED], [{ machines: [], switching: false, machinesLoaded: false }, "Server switching is off, so a chat can't start there.", ""]]) {
+    const s = await spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {} }), linked = s.state.machines;
+    pickWhere(s, "Studio"); assert.match(whereText(s)[0], /Studio/);
+    Object.assign(s.state, gone); s.nc.update(s.state);
+    assert.match(whereText(s)[0], /Studio/, "Where keeps what was picked"); assert.doesNotMatch(whereText(s).join("|"), /This computer|Folder:/); assert.equal(noteText(s), note);
+    s.send("hello"); await flush(); assert.equal(heroMsg(s), words); assert.deepEqual([s.started, s.sent], [[], []]);
+    assert.equal(s.nc.el.querySelector(".composer textarea").value, "hello", "what was typed stays");
+    pickWhere(s, "This computer"); s.send("hello"); await flush(); assert.equal(s.sent.length, 1);
+    if (!note) continue;
+    // linked again: the pick stands
+    const r = await spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {}, machines: linked }); pickWhere(r, "Studio"); r.state.machines = []; r.nc.update(r.state); r.send("hello"); assert.equal(heroMsg(r), NOT_LINKED); r.state.machines = linked; r.nc.update(r.state);
+    assert.deepEqual([noteText(r), heroMsg(r)], ["", ""]); r.send("hello"); await flush(); assert.deepEqual([r.started.length, r.sent.length], [1, 0]);
+  }
+  // Start pressed before the page has drawn the change
+  const q = await spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {} }); pickWhere(q, "Studio"); q.state.machines = []; q.send("hello"); await flush(); assert.equal(heroMsg(q), NOT_LINKED); assert.equal(q.sent.length, 0);
+});
+
+test("New chat: nobody who never picked a Server is held up when one is unlinked", async (t) => {
+  const s = await spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {} }); s.state.machines = []; s.nc.update(s.state);
+  assert.equal(noteText(s), ""); assert.match(whereText(s)[0], /This computer/); s.send("hello"); await flush(); assert.equal(s.sent.length, 1);
 });
 
 test("setupDone and cliSummary: set up once a CLI is signed in and a chat exists; the one line names the ready CLIs and counts the rest", async () => {
