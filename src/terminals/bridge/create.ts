@@ -8,6 +8,7 @@ import paths from "../../../server/paths.js";
 import A from "../../../v2/attachments.js";
 import handoff from "../../../v2/earlier-handoff.js";
 import OPS from "../../../v2/term-ops.js";
+import { cliFor } from "../agents/index.ts";
 
 const { norm, isInside: inside } = paths;        // the one "is this path inside that folder" rule
 const { earlierHandoffText, carryOnText, syncedHandoffText } = handoff;
@@ -160,7 +161,7 @@ export function createCreate(d: CreateDeps) {
   }
   // "Carry on in a new chat" from a chat of this console (any tool): a NEW terminal, on the account asked for (default: the same one), that starts with a note made from the
   // old chat's last turns and its newest compaction summary. Only when a person presses it; nothing watches a limit or moves work by itself. The old chat is not touched.
-  const toolOf = (account: string) => (ACC.isCodex(account) ? "OpenAI Codex" : ACC.isCopilot(account) ? "GitHub Copilot" : "Claude");
+  const toolOf = (account: string) => cliFor(account).product;
   async function opCarryOn(m: Any) {
     const { t, w } = d.need(m.id), info = terms.info(t);
     let cwd = "", fellBack = false;
