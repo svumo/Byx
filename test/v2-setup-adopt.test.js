@@ -515,9 +515,9 @@ test("use an existing shared folder as the store: offered, chosen, read by Share
     const [c] = (await r.s.view()).candidates;
     assert.match(c.key, /^[0-9a-f]{12}$/); assert.equal(c.dir, dot); assert.deepEqual(c.accounts, ["home", "work"]); assert.deepEqual(c.names, ["commands", "skills"]); assert.equal(c.usable, true);
     await rejects(r.s.useStore("000000000000"), 404, "missing");
-    assert.equal(chosenStore(r.dataDir), "");
+    assert.equal(chosenStore(r.dataDir), ""); assert.equal((await r.s.view()).store.chosen, false, "the app's own folder is the store until the person chooses another");
     const out = await r.s.useStore(c.key, "you");
-    assert.equal(out.store.dir, dot); assert.equal(out.store.git, true);
+    assert.equal(out.store.dir, dot); assert.equal(out.store.git, true); assert.equal((await r.s.view()).store.chosen, true);
     assert.equal(r.journal().storeDir, dot); assert.equal(chosenStore(r.dataDir), dot); assert.equal(r.s.storeDir(), dot);
     const g = (...a) => cp.execFileSync("git", ["-C", dot, ...a], { encoding: "utf8", env: { ...ENV, GIT_CONFIG_GLOBAL: NOCFG } });
     assert.deepEqual(g("ls-files").trim().split("\n").sort(), ["commands/c.md", "skills/x/SKILL.md"], "the first commit holds the managed names only");
@@ -534,7 +534,7 @@ test("use an existing shared folder as the store: offered, chosen, read by Share
     await rejects(r.s.undo(out.op), 409, "later-change");
     await r.s.undo(a.op);
     const u = await r.s.undo(out.op, "you");
-    assert.match(u.note, /stays there/); assert.equal(chosenStore(r.dataDir), ""); assert.equal(r.s.storeDir(), r.store); assert.ok(fs.existsSync(path.join(dot, ".git")), "the .git made there stays");
+    assert.match(u.note, /stays there/); assert.equal(chosenStore(r.dataDir), ""); assert.equal(r.s.storeDir(), r.store); assert.equal((await r.s.view()).store.chosen, false); assert.ok(fs.existsSync(path.join(dot, ".git")), "the .git made there stays");
     assert.equal(fs.readFileSync(path.join(dot, "private.txt"), "utf8"), "not managed\n");
   } finally { r.rm(); }
 });
@@ -582,7 +582,7 @@ test("routes: shapes, status codes and gates", { skip: SKIP }, async () => {
     const call = http(r), A = "/api/v2/setup/adopt";
     let x = await call("GET", A);
     assert.equal(x.code, 200); assert.deepEqual(Object.keys(x.body).sort(), ["candidates", "history", "items", "ok", "recovery", "store"]);
-    assert.deepEqual(x.body.store, { dir: r.store, exists: false, git: false, head: "", fixedByEnv: false });
+    assert.deepEqual(x.body.store, { dir: r.store, exists: false, git: false, head: "", fixedByEnv: false, chosen: false });
     assert.equal(fs.existsSync(r.store), false, "a GET makes nothing");
     assert.equal((await call("PUT", A)).code, 405);
     assert.equal((await call("POST", "/api/v2/setup/item")).code, 405);

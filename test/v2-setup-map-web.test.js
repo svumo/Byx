@@ -79,7 +79,8 @@ test("where it was found: accounts once each with their colour, projects, the st
   assert.equal(words({ where: "account", state: "own", scope: "project", project: "web-shop" }, "mcp"), "Set for the project web-shop"); assert.equal(words({ where: "account", state: "own", scope: "user" }, "mcp"), "Set for every project");
   assert.equal(V.sizeWords({ files: 3, bytes: 5120 }), "3 files, 5 KB"); assert.equal(V.sizeWords({ files: 1, bytes: 700 }), "1 file, 700 bytes"); assert.equal(V.sizeWords({ notes: 8, bytes: 3 * 1048576 }), "8 notes, 3.0 MB"); assert.equal(V.sizeWords({}), "");
   assert.match(V.whyWords({ adoptable: false, why: "secret-in-args" }), /could be a password or a key/); assert.match(V.whyWords({ adoptable: false, why: "database" }), /database/);
-  assert.equal(V.whyWords({ adoptable: true, why: "name" }), ""); assert.equal(V.whyWords({ adoptable: false, why: "linked" }), "", "the state already says it"); assert.equal(V.whyWords(null), "");
+  assert.equal(V.whyWords({ adoptable: true, why: "name" }), ""); assert.equal(V.whyWords({ adoptable: false, why: "linked" }), "", "the state already says it");
+  assert.equal(V.whyWords({ adoptable: false, why: "linked", state: "linked-other" }), "This is a link to another folder, so it stays where it is.", "no Adopt on a link to another folder: the detail says why"); assert.equal(V.whyWords({ adoptable: false, why: "linked", state: "linked" }), ""); assert.equal(V.whyWords({ adoptable: false, why: "linked", state: "broken" }), ""); assert.equal(V.whyWords(null), "");
   assert.deepEqual(V.rowText(get(inv, "memory:-home-you-projects-web-shop")), { title: "web-shop", sub: "8 notes: 5 new, 2 the same, 1 differs" });
   assert.equal(V.rowText(get(inv, "memory:codex:cx")).sub, "Codex keeps its memory in a database.");
   assert.equal(V.rowText(get(inv, "memory:-home-you-projects-docs-site")).sub, "3 notes: 3 new");
@@ -143,10 +144,10 @@ test("the summary, the times, the merged history and which screen shows", async 
   assert.equal(S({ inventory: { items: [] } }), "ask", "an inventory without the consent is not shown");
 });
 
-test("the shared-folder offer needs both modules to agree, and stays away after Not now; results and failures as plain sentences", async () => {
+test("the shared-folder offer needs both modules to agree; results and failures as plain sentences", async () => {
   const V = await lib("lib/setupView.js"), inv = inventory(NOW), cand = { candidates: [{ key: "9f2c41aa07be", usable: true }] };
   assert.deepEqual(V.storeOffers(inv, cand), [{ key: "9f2c41aa07be", dir: "~/dotfiles/claude", names: ["Work", "Home"] }]);
-  assert.deepEqual(V.storeOffers(inv, cand, ["9f2c41aa07be"]), []); assert.deepEqual(V.storeOffers(inv, { candidates: [{ key: "9f2c41aa07be", usable: false, why: "in-repo" }] }), []); assert.deepEqual(V.storeOffers(inv, null), []);
+  assert.deepEqual(V.storeOffers(inv, { candidates: [{ key: "9f2c41aa07be", usable: false, why: "in-repo" }] }), []); assert.deepEqual(V.storeOffers(inv, null), []);
   assert.deepEqual(V.storeOffers({ ...inv, sharedFolders: [{ key: "9f2c41aa07be", dir: "x", accounts: [], usable: false, why: "env" }] }, cand), []);
   assert.equal(V.outcomeWords("adopted", "notes", "Work"), "Adopted notes from Work."); assert.match(V.outcomeWords("linked", "notes", "Home"), /already had the same copy/);
   assert.match(V.outcomeWords("side-by-side", "notes", "Home"), /^Kept notes from Home beside the other copy/); assert.equal(V.outcomeWords("already", "notes"), "notes is already adopted."); assert.equal(V.outcomeWords("new-word", "n", ""), "Adopted n.");
@@ -315,8 +316,7 @@ test("the map's sources: no em or en dash, text goes in as text, nothing kept th
   assert.ok(!/import .* from "\.\.\/ui|document\.|localStorage|fetch\(/.test(view), "lib/setupView.js is pure: no DOM, no storage, no network");
   assert.deepEqual([...new Set([...ui.matchAll(/(?:getJson|postJson)\(([^,)]+)/g)].map((m) => m[1].trim()))].sort(), ['"/api/v2/claude-memory"', "URL_", 'URL_ + "/adopt"', 'URL_ + "/mcp"', 'URL_ + "/memory"', 'to ? URL_ + "/" + to : URL_'].sort());
   assert.match(ui, /const URL_ = "\/api\/v2\/setup"/);
-  assert.deepEqual([...ui.matchAll(/localStorage\.setItem\(([^,]+),/g)].map((m) => m[1]), ["k"], "one storage write");
-  assert.match(ui, /NOT_NOW = "byx\.v2\.setup\.nostore"/, "and what it keeps is the key of a folder offer the person waved away, nothing else");
+  assert.ok(!/localStorage/.test(ui), "the map keeps nothing in the browser");
   assert.ok(!/\.(env|headers|hint)\b[^;]*localStorage/.test(ui));
   assert.ok(!/import[^;]*libraryEditor/.test(ui), "the map never imports the editor"); assert.match(ui, /new CustomEvent\("byx:lib-edit", \{ detail: \{ item: it\.id \} \}\)/, "Edit announces itself");
   assert.equal((ui.match(/variant: "primary"/g) || []).length, 2, "one accent-filled action per screen: Scan my setup before a scan, Adopt all that match after");
@@ -386,13 +386,17 @@ test("the page before a scan: only the consent callout; Scan my setup turns the 
     assert.deepEqual(p.el.querySelectorAll(".sm-ghead .lb-gt").map((n) => n.textContent), ["Skills", "MCP servers", "Instructions, commands and agents", "Memory", "Project folders"]);
     assert.equal(p.el.querySelectorAll(".btn--primary").length, 1, "one accent-filled action"); assert.equal(p.el.querySelector(".btn--primary").textContent, "Adopt all that match (12)");
     assert.equal(p.m.count(), 23);
-    assert.match(p.el.querySelector(".sm-msg").textContent, /^Scanned\. 8 skills/);
+    assert.equal(p.el.querySelector(".sm-msg").textContent, "Scan finished.", "the result line does not say the summary again");
+    assert.equal(p.el.textContent.split("8 skills, 5 MCP servers").length - 1, 1, "what was found is said once");
+    assert.equal(p.el.querySelector(".sm-storeline").textContent, "Adopted items are kept in Byx's own folder, ~/.byx/shared."); assert.equal(p.el.querySelector(".sm-storeline .byx").textContent, "Byx"); assert.equal(p.el.querySelector(".sm-storeline .mono").textContent, "~/.byx/shared");
+    assert.ok(!p.el.querySelector(".banner"), "no banner on a fresh map: the app's own folder is the store");
     const r = rowOf(p.el, "release-notes");
     assert.deepEqual(r.querySelectorAll(".acct .tag-l").map((n) => n.textContent), ["Work", "Home"]); assert.equal(r.querySelector(".tag.pick").textContent, "Differs");
     assert.equal(rowOf(p.el, "ui-check").querySelector(".pill.p-run").textContent, "Adopted"); assert.equal(rowOf(p.el, "pdf-tools").querySelector(".tag").textContent, "From plugin");
     assert.equal(rowOf(p.el, "site-audit").querySelector(".ptag .tag-l").textContent, "web-shop"); assert.ok(!rowOf(p.el, "pdf-tools").querySelector(".sm-acts"), "a plugin skill has no action");
     assert.equal(rowOf(p.el, "web-shop").querySelector(".sm-sub").textContent.includes("8 notes: 5 new, 2 the same, 1 differs") || rowOf(p.el, "web-shop").querySelector(".sm-sub").textContent === "~/projects/web-shop", true);
-    assert.ok(p.el.querySelector(".banner .mono").textContent === "~/dotfiles/claude", "the shared-folder offer names the folder");
+    assert.ok(btn(p.el.querySelector(".sm-links"), "Use a folder you already share instead"), "a shared folder as the store is a small link under the summary");
+    assert.deepEqual(p.el.querySelectorAll(".sm-links button").map((b) => b.textContent), ["Use a folder you already share instead", "Turn off scanning"]);
     assert.ok(!p.el.textContent.includes("\u2014"));
   } finally { p.done(); }
 });
@@ -505,7 +509,7 @@ test("Adopt all that match asks first with the count per kind, then sends one re
   } finally { p.done(); }
 });
 
-test("the MCP switch, a project's own server, the shared-folder offer, Recent changes, and Stop scanning", async () => {
+test("the MCP switch, a project's own server, a shared folder as the store (a small link, no banner), Recent changes, and Turn off scanning", async () => {
   const p = await map({ scanned: true });
   try {
     const only = p.el.querySelector(".sm-only");
@@ -520,14 +524,22 @@ test("the MCP switch, a project's own server, the shared-folder offer, Recent ch
     assert.equal(proj.querySelectorAll(".sm-row")[1].querySelector(".switch").getAttribute("aria-checked"), "false", "a changed server is not used until it is allowed again");
     click(proj.querySelectorAll(".sm-row")[0].querySelector(".switch")); await settle();
     assert.deepEqual(p.b.posts().find((x) => x[1].op === "approve"), ["/mcp", { op: "approve", project: "web-shop", name: "db", on: true, hash: "P1" }], "the approval is pinned to the definition that was shown");
-    // the offer: Not now is remembered per browser; Use this folder asks the adopt module by key
-    click(btn(p.el.querySelector(".banner.i"), "Use this folder")); await settle();
+    // the store is the app's own folder; a folder the accounts already share is a small link, confirmed first, and asks the adopt module by key
+    assert.ok(!p.el.querySelector(".banner.i"), "no banner offers another store");
+    const share = btn(p.el.querySelector(".sm-links"), "Use a folder you already share instead"); assert.ok(share.classList.contains("linkbtn"));
+    click(share); await settle();
+    let dlg = document.body.querySelector(".scrim");
+    assert.match(dlg.textContent, /Use this folder as the store\?/); assert.match(dlg.textContent, /Work and Home already link to ~\/dotfiles\/claude\./); assert.match(dlg.textContent, /Nothing is moved\. You can undo it\./);
+    assert.equal(p.b.posts().find((x) => x[1].op === "use-store"), undefined, "nothing changes before the yes");
+    click(btn(dlg, "Use this folder")); await settle();
     assert.deepEqual(p.b.posts().find((x) => x[1].op === "use-store"), ["/adopt", { op: "use-store", key: "9f2c41aa07be" }]);
-    assert.ok(!p.el.querySelector(".banner.i"), "the offer is gone once taken");
+    assert.ok(!btn(p.el, "Use a folder you already share instead"), "the link is gone once taken");
+    assert.equal(p.el.querySelector(".sm-storeline").textContent, "Adopted items are kept in a folder you already share, ~/dotfiles/claude.");
     // recent changes: the one adopt of the fixture, with Undo
     const recent = p.el.querySelectorAll(".sm-card").pop();
     assert.ok(recent.querySelectorAll(".sm-row").some((r) => r.querySelector("b").textContent === "Adopt skill ui-check from home" && btn(r, "Undo")));
-    click(btn(p.el, "Stop scanning")); await settle();
+    assert.equal(btn(p.el, "Stop scanning"), undefined);
+    click(btn(p.el, "Turn off scanning")); await settle();
     assert.deepEqual(p.b.posts().find((x) => x[1].op === "consent"), ["/", { op: "consent", granted: false }]);
     assert.equal(p.el.querySelector(".callout b").textContent, "Scan my setup", "back to the consent callout");
     assert.match(p.el.querySelector(".sm-msg").textContent, /Scanning is off\. Nothing was undone/);

@@ -121,8 +121,9 @@ const WHY = {
   plugin: "It belongs to a plugin, so it stays where the plugin put it.",
   project: "It belongs to the project, so it stays in the project.",
 };
-/** Why a source cannot be adopted, as one sentence ("" when it can, or when the state already says it). */
-export const whyWords = (source) => (source && !source.adoptable && WHY[source.why]) || "";
+const LINKED_OTHER = "This is a link to another folder, so it stays where it is.";
+/** Why a source cannot be adopted, as one sentence ("" when it can, or when the state already says it: adopted, or a broken link). */
+export const whyWords = (source) => { const s = source; if (!s || s.adoptable) return ""; return s.why === "linked" && s.state === "linked-other" ? LINKED_OTHER : WHY[s.why] || ""; };
 /** "3 files, 5 KB" / "8 notes, 12 KB" / "" when the scan gave no size. */
 export function sizeWords(source) {
   const s = source || {}, kb = typeof s.bytes === "number" && s.bytes > 0 ? (s.bytes < 1024 ? s.bytes + " bytes" : s.bytes < 1048576 ? Math.round(s.bytes / 1024) + " KB" : (s.bytes / 1048576).toFixed(1) + " MB") : "";
@@ -272,10 +273,10 @@ export function mapState({ loaded, setup } = {}) {
   return setup.inventory ? "map" : "rescan";
 }
 
-/** The folders several accounts already link to, that could be the store: only the usable ones the adopt module also offers, and not one the person said "Not now" to. */
-export function storeOffers(inventory, adoptView, dismissed = []) {
+/** The folders several accounts already link to, that could be the store in place of the app's own folder: only the usable ones the adopt module also offers. */
+export function storeOffers(inventory, adoptView) {
   const can = new Set(arr(adoptView && adoptView.candidates).filter((c) => c && c.usable).map((c) => c.key));
-  return arr(inventory && inventory.sharedFolders).filter((f) => f && f.usable && can.has(f.key) && !arr(dismissed).includes(f.key))
+  return arr(inventory && inventory.sharedFolders).filter((f) => f && f.usable && can.has(f.key))
     .map((f) => ({ key: f.key, dir: str(f.dir), names: arr(f.accounts).map((id) => accountOf(inventory, { account: id }).label) }));
 }
 
