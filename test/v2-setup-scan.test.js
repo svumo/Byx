@@ -284,6 +284,47 @@ test("MCP servers: names, transport and variable names from Claude and Codex; a 
   } finally { r.done(); }
 });
 
+test("MCP servers: a value in a header argument, in a url login or typed into the command is never shown, and such a server cannot be adopted", async () => {
+  const r = rig(); try {
+    const V = ["zq", "short", "v7"].join("-");      // short and plain: nothing about its shape says secret
+    put(path.join(r.A, ".claude.json"), JSON.stringify({ mcpServers: {
+      hdr: { command: "npx", args: ["mcp-remote", "https://mcp.example.test/sse", "--header", "Authorization: Bearer " + V] },
+      hshort: { command: "npx", args: ["mcp-remote", "https://mcp.example.test/sse", "-H", "X-Api: " + V] },
+      bare: { command: "srv", args: ["X-Api: " + V] },
+      dsn: { command: "pg-mcp", args: ["--dsn", "postgres://u:" + V + "@db/x"] },
+      conn: { command: "pg-mcp", args: ["postgresql://u:" + V + "@db.example.test:5432/x"] },
+      inline: { command: "env TOKEN=" + V + " npx srv" },
+      piece: { command: "srv", args: ["https://mcp.example.test/sse/" + LONG, "--opt=" + LONG] },
+      plain: { command: "node", args: ["/opt/tools/mcp-servers/files-server-v2/build/index.js", "--root", "~/projects/web-shop-2024/public", "https://mcp.example.test/v1/sse"] } } }));
+    r.on(); const inv = await r.s.scan(), all = JSON.stringify(inv);
+    assert.ok(!all.includes(V) && !all.includes(LONG), "a value is in the inventory");
+    for (const n of ["hdr", "hshort", "bare", "dsn", "conn", "inline", "piece"]) { const s = src(get(inv, "mcp:" + n), "a"); assert.deepEqual([n, s.adoptable, s.why, s.hash, s.secrets], [n, false, "secret-in-args", "", 0]); assert.equal(get(inv, "mcp:" + n).description, s.hint); }
+    assert.equal(src(get(inv, "mcp:hdr"), "a").hint, "npx mcp-remote https://mcp.example.test/sse --header •••");
+    assert.equal(src(get(inv, "mcp:dsn"), "a").hint, "pg-mcp --dsn •••");
+    assert.equal(src(get(inv, "mcp:inline"), "a").hint, "env ••• npx srv");
+    const p = src(get(inv, "mcp:plain"), "a"); assert.deepEqual([p.adoptable, p.why, !!p.hash], [true, "", true], "paths and plain urls stay adoptable"); assert.ok(p.hint.startsWith("node /opt/tools/mcp-servers/"));
+  } finally { r.done(); }
+});
+
+test("a SKILL.md that is a pipe is skipped (the scan would wait on it for ever), and a linked file that leads to something other than a .md file is listed but never opened", { skip: NOLINK || process.platform === "win32" }, async () => {
+  const r = rig(); try {
+    const { execFileSync } = require("child_process");
+    fs.mkdirSync(path.join(r.A, "skills", "piped"), { recursive: true }); execFileSync("mkfifo", [path.join(r.A, "skills", "piped", "SKILL.md")]);
+    skill(path.join(r.A, "skills"), "fine");
+    const cred = put(path.join(r.A, ".credentials.json"), "---\nname: " + SECRET + "\ndescription: " + SECRET + "\n---\n" + JSON.stringify({ accessToken: SECRET }));
+    fs.mkdirSync(path.join(r.A, "agents"), { recursive: true }); fs.symlinkSync(cred, path.join(r.A, "agents", "evil.md"));
+    fs.mkdirSync(path.join(r.A, "skills", "sly"), { recursive: true }); fs.symlinkSync(cred, path.join(r.A, "skills", "sly", "SKILL.md"));
+    const real = put(path.join(r.home, "notes", "helper.md"), "---\nname: helper\ndescription: Helps\n---\nx\n"); fs.symlinkSync(real, path.join(r.A, "agents", "helper.md"));
+    r.on(); const sp = spy(); let inv;
+    try { inv = await r.s.scan(); } finally { sp.stop(); }
+    assert.equal(get(inv, "skill:piped"), undefined); assert.equal(get(inv, "skill:sly"), undefined); assert.ok(get(inv, "skill:fine"));
+    const evil = src(get(inv, "agent:evil.md"), "a"); assert.deepEqual([evil.state, evil.hash, evil.bytes, evil.adoptable], ["linked-other", "", 0, false]);
+    assert.deepEqual(sp.seen.filter((x) => (x.fn === "readFileSync" || x.fn === "openSync") && (/evil\.md$|credentials/.test(x.p) || /sly.SKILL\.md$/.test(x.p))), [], "never opened");
+    assert.ok(!JSON.stringify(inv).includes(SECRET));
+    const ok = src(get(inv, "agent:helper.md"), "a"); assert.equal(ok.hash, sha(fs.readFileSync(real)), "a link to a .md file is still read");
+  } finally { r.done(); }
+});
+
 test("the default Claude login keeps .claude.json in the home folder: read from there for ~/.claude only", async () => {
   const r = rig(); try {
     const def = path.join(r.home, ".claude"); fs.mkdirSync(def); r.accounts.push({ id: "default", label: "Claude", kind: "claude", folder: def });
@@ -410,7 +451,7 @@ test("routes: a POST without write access is refused before anything happens; a 
     r.on(); await r.s.scan();
     x = await ro("GET"); assert.equal(x.code, 200);
     assert.deepEqual(Object.keys(x.body).sort(), ["access", "consent", "counts", "device", "ok", "scannedAt"]); assert.deepEqual(x.body.consent, { granted: true }); assert.equal(x.body.counts.skill, 1); assert.equal(x.body.access, "read");
-    assert.ok(!JSON.stringify(x.body).includes("notes") && !JSON.stringify(x.body).includes("example.com"));
+    assert.ok(!JSON.stringify(x.body).includes("notes") && !/you@/.test(JSON.stringify(x.body)));
     x = await ro("POST", { op: "scan" }); assert.equal(x.code, 403);
     x = await http(r, { scope: "full" })("GET"); assert.equal(x.body.access, "full"); assert.ok(x.body.inventory);
   } finally { r.done(); }

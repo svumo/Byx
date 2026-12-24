@@ -90,6 +90,7 @@ function fileHash(file, max = CAP.text) {
   try { const b = fs.readFileSync(file); return { hash: sha(b), big: false, files: 1, bytes: b.length, text: b.toString("utf8") }; } catch { return null; }
 }
 function headOf(file, n = CAP.head) {
+  const st = statOf(file); if (!st || !st.isFile()) return null;      // a pipe or a device would never answer
   let fd; try { fd = fs.openSync(file, "r"); const b = Buffer.alloc(n), r = fs.readSync(fd, b, 0, n, 0); return b.toString("utf8", 0, r); } catch { return null; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
 }
 /** The names in a folder, without the hidden ones, sorted, 500 at most. */
@@ -189,6 +190,20 @@ function codexServers(text) {
   return { ...out };
 }
 
+/** Whether one word of a command line may be shown. Hidden: what follows a header flag or a secret-named flag, a "Name: value" header, a login inside a url,
+ *  NAME=value under a secret-looking name, and any word or piece of a word (between / = : ? & and the like) that looks like a secret value. */
+const HEADER_FLAG = /^(-H|--headers?)$/;
+function wordHidden(word, prev) {
+  const a = String(word), p = String(prev || "");
+  if (HEADER_FLAG.test(p) || /^[\w-]+:\s+\S/.test(a)) return true;
+  if (/^-{1,2}[\w-]+$/.test(p) && SECRETISH.test(p)) return true;
+  if (/\/\/[^/@\s]+@/.test(a) || /\b(Bearer|Basic)\s+\S/i.test(a)) return true;
+  const eq = /^(-{0,2}[\w.-]+)[=:]/.exec(a);
+  if (eq && SECRETISH.test(eq[1])) return true;
+  if (/[?&;][^=&;]*(key|token|secret|auth|passw)[^=&;]*=/i.test(a)) return true;
+  if (!/[\\/]/.test(a) && looksSecretValue(a)) return true;
+  return a.split(/[\s/\\=:,;?&#"'@]+/).some((piece) => SECRET_VALUE.test(piece) || looksSecretValue(piece));
+}
 /** What may be said about one MCP server: transport, a redacted hint, the names of its variables and headers, and how many values look like a secret.
  *  The hash is taken after every such value was replaced by a \${NAME} reference, and keyed (hmac), so no value can be worked out from it. */
 function mcpFacts(def, hmacKey) {
@@ -200,9 +215,14 @@ function mcpFacts(def, hmacKey) {
     if (SECRETISH.test(name) || looksSecretValue(val)) { d[k][name] = (/^Bearer\s/i.test(val) ? "Bearer " : "") + "${" + name.toUpperCase().replace(/[^A-Z0-9_]/g, "_") + "}"; secrets++; }
   }
   const red = redactServer(d);
-  const why = Array.isArray(d.args) && JSON.stringify(red.args) !== JSON.stringify(d.args) ? "secret-in-args" : typeof d.url === "string" && red.url !== d.url ? "secret-in-url" : "";
+  // The hint is built word by word: the command (a command line typed as one string is split) and the arguments, each shown only when nothing in it can be a value.
+  const cmd = typeof d.command === "string" ? d.command.trim().split(/\s+/).filter(Boolean) : [], args = Array.isArray(d.args) ? d.args.map(String) : [];
+  const words = cmd.length > 1 ? cmd.concat(args) : args, lead = cmd.length > 1 ? [] : cmd;
+  let hidden = Array.isArray(d.args) && JSON.stringify(red.args) !== JSON.stringify(d.args);
+  const shown = words.map((w, i) => { if (wordHidden(w, words[i - 1]) || (i >= words.length - args.length && red.args && red.args[i - (words.length - args.length)] !== w)) { hidden = true; return "•••"; } return w; });
+  const why = hidden ? "secret-in-args" : typeof d.url === "string" && red.url !== d.url ? "secret-in-url" : "";
   let hint = "";
-  if (d.url) { try { hint = new URL(d.url).host; } catch { hint = "bad url"; } } else hint = clean([d.command].concat(red.args || []).join(" "), 80);
+  if (d.url) { try { hint = new URL(d.url).host; } catch { hint = "bad url"; } } else hint = clean(lead.concat(shown).join(" "), 80);
   const canon = (o) => (Array.isArray(o) ? o.map(canon) : isObj(o) ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, canon(o[k])])) : o);
   const hash = why ? "" : crypto.createHmac("sha256", hmacKey).update(JSON.stringify(canon(d))).digest("hex").toUpperCase();
   return { transport: d.type === "stdio" ? "stdio" : d.type, hint: clean(hint, 80), env: Object.keys(d.env || {}).map((n) => clean(n, 80)), headers: Object.keys(d.headers || {}).map((n) => clean(n, 80)), secrets, hash, why };
@@ -248,12 +268,16 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
     };
 
     // What one skill folder / command / agent / instruction file says about itself.
+    // A file may be opened when it is a plain file, or a link that leads to a .md file. A link to anything else (a login file, say) is listed by name and never opened.
+    const mayOpen = (file) => { const st = lstatOf(file); if (!st) return false; if (!st.isSymbolicLink()) return st.isFile(); const real = realOf(file); return !!real && /\.md$/i.test(real); };
     const facts = (kind, p) => {
       if (kind === "skill") {
+        if (!mayOpen(path.join(p, "SKILL.md"))) return null;
         const head = headOf(path.join(p, "SKILL.md")); if (head === null) return null;
         const fm = FM.parseFrontmatter(head), h = treeHash(p);
         return { ...h, title: clean(fm.name, 120), description: clean(fm.description, 400), typedOnly: /^true$/i.test(String(fm["disable-model-invocation"] || "").trim()) };
       }
+      if (!mayOpen(p)) return lstatOf(p) ? { hash: "", big: false, files: 1, bytes: 0, title: "", description: "", typedOnly: false } : null;
       const h = fileHash(p); if (!h) return null;
       const fm = kind === "instructions" || h.big ? {} : FM.parseFrontmatter(h.text.slice(0, CAP.head));
       return { hash: h.hash, big: h.big, files: 1, bytes: h.bytes, title: clean(fm.name, 120), description: clean(fm.description, 400), typedOnly: false };
@@ -261,7 +285,7 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
     // The items one container folder holds: [{ name, p }]. skills: folders with a SKILL.md; agents: *.md; commands: *.md up to three levels (a linked sub-folder is not entered).
     const listIn = (kind, dir) => {
       const out = [];
-      if (kind === "skill") { for (const e of entriesOf(dir)) { const p = path.join(dir, e.name), st = statOf(p); if (st && st.isDirectory() && statOf(path.join(p, "SKILL.md"))) out.push({ name: e.name, p }); } return out; }
+      if (kind === "skill") { for (const e of entriesOf(dir)) { const p = path.join(dir, e.name), st = statOf(p), md = st && st.isDirectory() ? statOf(path.join(p, "SKILL.md")) : null; if (md && md.isFile()) out.push({ name: e.name, p }); } return out; }
       const walk = (d, rel, depth) => { for (const e of entriesOf(d)) {
         if (out.length >= CAP.entries) return;
         const p = path.join(d, e.name), r = rel ? rel + "/" + e.name : e.name;
@@ -321,19 +345,22 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
 
     // skills, commands, agents of one account. A whole folder that is a link: its items take the link's state and are listed once per target, not once per account.
     const parentSeen = new Map();
-    const container = (a, kind, sub) => {
+    let work = 0; const breathe = async () => { if (++work % 20 === 0) await tick(); };      // the server answers other requests between items
+    const container = async (a, kind, sub) => {
       const top = path.join(a.folder, sub), ps = stateOf(top);
       if (!ps || ps.state === "broken") return;
       if (ps.state !== "own") {
         for (const e of listIn(kind, top)) {
           const k = kind + "\n" + e.name + "\n" + PLAT.pathKey(ps.real), seen = parentSeen.get(k);
           if (seen) { if (a.inTable && !seen.accounts.includes(a.id)) seen.accounts.push(a.id); continue; }
+          await breathe();
           const f = facts(kind, e.p); if (!f) continue;
           parentSeen.set(k, push(item(kind, e.name), f, { where: "account", ...who(a), accounts: a.inTable ? [a.id] : [], state: ps.state, parent: true, ...(ps.state === "linked-other" ? viaOf(ps.real) : {}), ...sized(f), adoptable: false, why: "parent-link" }));
         }
         return;
       }
       for (const e of listIn(kind, top)) {
+        await breathe();
         const s = stateOf(e.p), f = s && s.state !== "broken" ? facts(kind, e.p) : null;
         if (!s || (!f && s.state !== "broken")) continue;
         const ok = safeName(e.name), can = s.state === "own" && a.inTable && ok;
@@ -452,8 +479,8 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
 
     for (const a of rows) {
       if (!statOf(a.folder)) continue;
-      container(a, "skill", "skills");
-      if (a.kind === "claude") { plugins(a); container(a, "command", "commands"); container(a, "agent", "agents"); }
+      await container(a, "skill", "skills");
+      if (a.kind === "claude") { plugins(a); await container(a, "command", "commands"); await container(a, "agent", "agents"); }
       instructions(a); mcp(a); memory(a);
       await tick();
     }
