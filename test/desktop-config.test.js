@@ -268,7 +268,7 @@ test("a chat's BROWSER and its marker reach the chat's CLI; only the relayed for
   assert.strictEqual(env.BROWSER, "C:\\PROGRA~1\\BYXDES~1\\byx.exe");
   assert.strictEqual(env[marker], "1");
   assert.strictEqual(env.BYX_LAUNCH_SECRET, undefined);
-  // that the marker is set together with BROWSER is a Rust unit test on Windows (src/engine/tests.rs the_engine_hands_its_chats_this_program_as_browser)
+  // that the marker is set together with BROWSER is a Rust unit test (src/engine/tests.rs on_windows_the_engine_hands_its_chats_this_program_as_browser_with_the_marker)
   const main = rust("main.rs");
   assert.match(main, /var_os\(policy::CHAT_MARKER\)/, "a one-argument start is a browser open only with the marker");
   assert.match(main, /fn on_second_launch[\s\S]*?start_kind\(args\.get\(1\.\.\)\.unwrap_or\(&\[\]\), false\)/, "the running shell never trusts the marker of a hand-off");
@@ -287,8 +287,9 @@ test("macOS: the .app is ad-hoc signed for 13.5 and up (the bundled node's minim
   const A = require("../desktop/scripts/assemble");
   for (const f of ["x/prebuilds/darwin-x64/pty.node", "x/prebuilds/darwin-x64/spawn-helper"]) assert.ok(A.isMacNative(f), f);
   for (const f of ["x/lib/index.js", "x/spawn-helper.c"]) assert.ok(!A.isMacNative(f), f);
-  // the PATH and LANG rules are Rust unit tests (src/engine/rules.rs mac_env); these two parts are compiled on macOS only, so they are read here
-  assert.match(rust("engine.rs"), /rules::mac_env\(&home, process::login_shell_path\(\), &path, /);
+  // the PATH and LANG rules, and that the engine is started with them, are Rust unit tests (src/engine/rules.rs mac_env, src/engine/tests.rs); the
+  // read of the login shell is compiled on macOS only, so it is read here
+  assert.match(rust("engine/process.rs"), /login_path: login_shell_path\(\)\.map\(str::to_string\)/);
   // nvm / custom npm prefix CLIs: the login shell's PATH, read once per app start (a OnceLock), with a time limit
   assert.match(rust("engine/process.rs"), /static PATH: std::sync::OnceLock<Option<String>>/);
   assert.match(rust("engine/process.rs"), /\.args\(\["-l", "-i", "-c", rules::LOGIN_PATH_SCRIPT\]\)[\s\S]*?recv_timeout\(LOGIN_SHELL_WAIT\)/);

@@ -212,7 +212,7 @@ pub enum Start<'a> {
 
 /// Set beside BROWSER on the engine (and so on its chats): a start of this program that has it comes from a chat's browser open. Not BYX_-prefixed:
 /// child-env.js drops every BYX_ name from a chat's environment, and this one must reach the chat's CLI.
-#[cfg(windows)]
+#[cfg(any(test, windows))]
 pub const CHAT_MARKER: &str = "BYXDESKTOP_CHAT_BROWSER";
 /// The first argument of the relayed start that carries a chat's address to the running shell.
 #[cfg(any(test, windows))]

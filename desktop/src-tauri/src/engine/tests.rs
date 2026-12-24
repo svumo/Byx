@@ -112,7 +112,7 @@ struct Fake {
 }
 
 impl Spawn for Arc<Fake> {
-    fn spawn(&self, launch: &Launch) -> Result<Started, String> {
+    fn spawn(&self, launch: &Launch, _note: &dyn Fn(&str)) -> Result<Started, String> {
         let n = {
             let mut l = self.launches.lock().unwrap();
             l.push(launch.clone());
@@ -137,7 +137,6 @@ impl Spawn for Arc<Fake> {
             stdout: Some(Box::new(Pipe { rx, buf: Vec::new() })),
             stderr: None,
             tree: Some(Box::new(Tree(child))),
-            warning: None,
         })
     }
 }
@@ -155,7 +154,7 @@ impl Rig {
         let _ = fs::remove_dir_all(&root);
         let fake = Arc::new(Fake { plan: Box::new(plan), heeds_eof, launches: Mutex::new(Vec::new()), children: Mutex::new(Vec::new()) });
         let layout = Layout { node: root.join("node").join("node"), engine: root.join("engine"), root: root.clone() };
-        let eng = Arc::new(Engine::with(layout, Box::new(Arc::clone(&fake)), ready_timeout).unwrap());
+        let eng = Arc::new(Engine::with(layout, Box::new(Arc::clone(&fake)), Box::new(bare), ready_timeout).unwrap());
         Rig { eng, fake, root }
     }
 
@@ -382,11 +381,20 @@ fn nothing_is_started_after_quit() {
     assert_eq!(rig.launches(), 0);
 }
 
+/// A machine with nothing of its own: no inherited variable, not macOS, no BROWSER to hand on.
+fn bare() -> Host {
+    Host { names: Vec::new(), mac: None, browser: None }
+}
+
+fn set_names(l: &Launch) -> Vec<String> {
+    l.env.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect()
+}
+
 #[test]
 fn the_engine_gets_a_clean_environment_and_the_startup_contract() {
     let rig = Rig::new("env", true, LONG, |_, _| Ok(()));
     let inherited = ["PATH", "HOME", "USERPROFILE", "PORT", "port", "BYX_DATA", "BYX_PROFILE", "byx_Secret", "NODE_OPTIONS", "NODE_PATH", "node_env", "NODE_EXTRA_CA_CERTS", "CLAUDE_CONFIG_DIR", "COPILOT_HOME", "CODEX_HOME", "BYXDESKTOP_CHAT_BROWSER", "BROWSER"];
-    let l = rig.eng.launch("s3cret", inherited.iter().map(|k| OsString::from(*k)));
+    let l = rig.eng.launch("s3cret", &Host { names: inherited.iter().map(|k| OsString::from(*k)).collect(), ..bare() });
     // a Server's settings and node flags on the same account do not reach Desktop's engine; the CLIs' own login folders and the CA file do
     let removed: Vec<String> = l.env_remove.iter().map(|k| k.to_string_lossy().into_owned()).collect();
     assert_eq!(removed, ["PORT", "port", "BYX_DATA", "BYX_PROFILE", "byx_Secret", "NODE_OPTIONS", "NODE_PATH", "node_env"]);
@@ -394,11 +402,8 @@ fn the_engine_gets_a_clean_environment_and_the_startup_contract() {
     assert_eq!(var(&l, "PORT").as_deref(), Some("0"), "never a fixed port");
     assert_eq!(var(&l, "BYX_LAUNCH_SECRET").as_deref(), Some("s3cret"));
     assert_eq!(var(&l, "BYX_DATA"), Some(rig.root.join("data").to_string_lossy().into_owned()));
-    for own in ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "COPILOT_HOME", "CODEX_HOME"] {
-        assert_eq!(var(&l, own), None, "{own} stays the person's own");
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    assert_eq!(l.env.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["BYX_PROFILE", "BYX_DATA", "BYX_LAUNCH_SECRET", "PORT"], "nothing else is set");
+    // on every OS: HOME, USERPROFILE and the CLIs' login folders stay the person's own, no placeholder, no private home
+    assert_eq!(set_names(&l), ["BYX_PROFILE", "BYX_DATA", "BYX_LAUNCH_SECRET", "PORT"], "nothing else is set");
     assert_eq!(l.program, rig.root.join("node").join("node"), "the bundled node by its full path");
     assert_eq!(l.dir, rig.root.join("engine"));
     // no desktop-engine.json and no hook file: the size flags alone
@@ -407,23 +412,40 @@ fn the_engine_gets_a_clean_environment_and_the_startup_contract() {
     let engine = rig.root.join("engine");
     fs::create_dir_all(&engine).unwrap();
     fs::write(engine.join(rules::HOOK), "").unwrap();
-    let l = rig.eng.launch("s3cret", std::iter::empty());
+    let l = rig.eng.launch("s3cret", &bare());
     assert_eq!(l.args, [rules::SIZE_FLAGS[0].to_string(), rules::SIZE_FLAGS[1].to_string(), "--require".to_string(), engine.join(rules::HOOK).display().to_string(), "server.js".to_string()]);
     assert!(l.env_remove.is_empty());
 }
 
-#[cfg(windows)]
 #[test]
-fn the_engine_hands_its_chats_this_program_as_browser() {
+fn on_macos_the_engine_gets_the_login_shells_path_and_a_locale() {
+    let rig = Rig::new("mac-env", true, LONG, |_, _| Ok(()));
+    let node_dir = rig.root.join("node").display().to_string();
+    let mac = |login_path: Option<&str>, lang: Option<&str>| Host {
+        mac: Some(MacHost { home: "/Users/you".into(), login_path: login_path.map(str::to_string), path: "/usr/bin:/bin".into(), lang: lang.map(str::to_string), lc_all: None, lc_ctype: None }),
+        ..bare()
+    };
+    // started from the Dock: the login shell's PATH first (nvm), then launchd's, the fixed folders, the bundled node last; and a UTF-8 locale
+    let l = rig.eng.launch("s", &mac(Some("/Users/you/.nvm/bin"), None));
+    assert_eq!(set_names(&l), ["BYX_PROFILE", "BYX_DATA", "BYX_LAUNCH_SECRET", "PORT", "PATH", "LANG"], "nothing else is set");
+    let path = var(&l, "PATH").unwrap();
+    assert_eq!(path, rules::mac_path("/Users/you", "/Users/you/.nvm/bin:/usr/bin:/bin", &node_dir));
+    assert!(path.starts_with("/Users/you/.nvm/bin:") && path.ends_with(&format!(":{node_dir}")), "{path}");
+    assert_eq!(var(&l, "LANG").as_deref(), Some("en_US.UTF-8"));
+    // no login shell PATH could be read, and the person named a locale: the inherited PATH alone, no LANG
+    let l = rig.eng.launch("s", &mac(None, Some("de_DE.UTF-8")));
+    assert_eq!(set_names(&l), ["BYX_PROFILE", "BYX_DATA", "BYX_LAUNCH_SECRET", "PORT", "PATH"]);
+    assert_eq!(var(&l, "PATH").unwrap(), rules::mac_path("/Users/you", "/usr/bin:/bin", &node_dir));
+}
+
+#[test]
+fn on_windows_the_engine_hands_its_chats_this_program_as_browser_with_the_marker() {
     let rig = Rig::new("browser", true, LONG, |_, _| Ok(()));
-    let l = rig.eng.launch("00", std::iter::empty());
-    let var = |name: &str| l.env.iter().find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case(name)).map(|(_, v)| v.clone());
-    let (browser, marker) = (var("BROWSER"), var(policy::CHAT_MARKER));
-    match std::env::var_os("BROWSER") {
-        None => {
-            assert_eq!(browser, job::short_path(dunce::simplified(&std::env::current_exe().unwrap())));
-            assert_eq!(marker.is_some(), browser.is_some(), "the chat marker goes with BROWSER");
-        }
-        Some(_) => assert_eq!((browser, marker), (None, None), "a BROWSER the person set is left as it is"),
-    }
+    let l = rig.eng.launch("s", &Host { browser: Some(OsString::from(r"C:\PROGRA~1\BYXDES~1\byx.exe")), ..bare() });
+    assert_eq!(set_names(&l), ["BYX_PROFILE", "BYX_DATA", "BYX_LAUNCH_SECRET", "PORT", "BROWSER", policy::CHAT_MARKER], "nothing else is set");
+    assert_eq!(var(&l, "BROWSER").as_deref(), Some(r"C:\PROGRA~1\BYXDES~1\byx.exe"));
+    assert_eq!(var(&l, policy::CHAT_MARKER).as_deref(), Some("1"), "the marker goes with BROWSER, and its value is 1");
+    // a BROWSER the person set (process::host then hands none on): neither is set
+    let l = rig.eng.launch("s", &bare());
+    assert_eq!((var(&l, "BROWSER"), var(&l, policy::CHAT_MARKER)), (None, None));
 }

@@ -106,21 +106,41 @@ impl Launch {
     }
 }
 
-/// The process seam: how the supervisor starts an engine run. Behind a trait so the supervisor is tested without a process (process.rs: the real
-/// one; tests.rs: a fake). Err is the reason the run could not start, in words for the log.
-trait Spawn: Send + Sync {
-    fn spawn(&self, launch: &Launch) -> Result<Started, String>;
+/// What launch() takes from the machine the shell runs on (process::host reads the real one): the names of the shell's own environment variables and
+/// what the rules of one OS need. Passed in, so the rules are checked on any OS and a test never starts the person's login shell.
+struct Host {
+    names: Vec<OsString>,
+    /// Some on macOS: the app's own environment and the login shell's PATH (rules::mac_env).
+    #[cfg(any(test, target_os = "macos"))]
+    mac: Option<MacHost>,
+    /// Windows: this program without spaces in its path, to hand the chats as BROWSER; None when the person set a BROWSER, or off Windows.
+    #[cfg(any(test, windows))]
+    browser: Option<OsString>,
 }
 
-/// One started engine run: the process, its three streams, what must end with it (`tree`: the Windows job object, closed by dropping it), and a
-/// line for the log when it started with something missing.
+#[cfg(any(test, target_os = "macos"))]
+struct MacHost {
+    home: String,
+    login_path: Option<String>,
+    path: String,
+    lang: Option<String>,
+    lc_all: Option<String>,
+    lc_ctype: Option<String>,
+}
+
+/// The process seam: how the supervisor starts an engine run. Behind a trait so the supervisor is tested without a process (process.rs: the real
+/// one; tests.rs: a fake). Err is the reason the run could not start, in words for the log; `note` writes a line to the log on the way.
+trait Spawn: Send + Sync {
+    fn spawn(&self, launch: &Launch, note: &dyn Fn(&str)) -> Result<Started, String>;
+}
+
+/// One started engine run: the process, its three streams, and what must end with it (`tree`: the Windows job object, closed by dropping it).
 struct Started {
     child: Arc<dyn Child>,
     stdin: Option<Box<dyn Write + Send>>,
     stdout: Option<Box<dyn Read + Send>>,
     stderr: Option<Box<dyn Read + Send>>,
     tree: Option<Box<dyn Send>>,
-    warning: Option<String>,
 }
 
 /// What the supervisor asks of a running engine process.
@@ -147,6 +167,7 @@ struct State {
 pub struct Engine {
     layout: Layout,
     spawner: Box<dyn Spawn>,
+    host: Box<dyn Fn() -> Host + Send + Sync>,
     ready_timeout: Duration,
     state: Mutex<State>,
     /// Signalled when the connection changes (an engine got ready or stopped) and on Quit.
@@ -156,18 +177,18 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(layout: Layout) -> std::io::Result<Engine> {
-        Engine::with(layout, Box::new(process::Process), READY_TIMEOUT)
+        Engine::with(layout, Box::new(process::Process), Box::new(process::host), READY_TIMEOUT)
     }
 
-    /// An engine started through `spawner`, with `ready_timeout` as the longest wait for the ready line.
-    fn with(layout: Layout, spawner: Box<dyn Spawn>, ready_timeout: Duration) -> std::io::Result<Engine> {
+    /// An engine started through `spawner`, on the machine `host` describes (asked before every start), with `ready_timeout` as the longest wait for the ready line.
+    fn with(layout: Layout, spawner: Box<dyn Spawn>, host: Box<dyn Fn() -> Host + Send + Sync>, ready_timeout: Duration) -> std::io::Result<Engine> {
         // main.rs ends the start with this error, so each step says what it tried and where (policy::fs_context)
         let at = |action: &str, path: &Path, e: std::io::Error| std::io::Error::new(e.kind(), policy::fs_context(action, path, e));
         let logs = layout.root.join("data").join("logs");
         fs::create_dir_all(&logs).map_err(|e| at("could not create the data folder", &logs, e))?;
         let log_file = layout.log_file();
         let log = LogFile::open(log_file.clone()).map_err(|e| at("could not open the log file", &log_file, e))?;
-        Ok(Engine { layout, spawner, ready_timeout, state: Mutex::new(State::default()), changed: Condvar::new(), log: Arc::new(Mutex::new(log)) })
+        Ok(Engine { layout, spawner, host, ready_timeout, state: Mutex::new(State::default()), changed: Condvar::new(), log: Arc::new(Mutex::new(log)) })
     }
 
     /// The running engine's port and secret, when it is up.
@@ -313,11 +334,10 @@ impl Engine {
         let mut secret = [0u8; 32];
         if let Err(e) = getrandom::getrandom(&mut secret) { return fail(format!("no randomness for the launch secret ({e})")); }
         let secret = policy::hex(&secret);
-        let Started { child, stdin, stdout, stderr, tree, warning } = match self.spawner.spawn(&self.launch(&secret, std::env::vars_os().map(|(k, _)| k))) {
+        let Started { child, stdin, stdout, stderr, tree } = match self.spawner.spawn(&self.launch(&secret, &(self.host)()), &|s| self.note(s)) {
             Ok(s) => s,
             Err(why) => return fail(why),
         };
-        if let Some(w) = warning { self.note(&w); }
         {
             let mut s = self.state.lock().unwrap();
             if s.quitting {
@@ -366,9 +386,8 @@ impl Engine {
 
     /// What the engine is started with: full path to the bundled node, a clean environment and the startup contract (spec 4.2, 4.4): the desktop
     /// profile, its own data folder, the per-launch secret and PORT=0. HOME and USERPROFILE are the person's own: the CLIs' logins, the library and
-    /// memory live there (the desktop profile keeps Byx's own state in BYX_DATA and never reads a Server's 2FA files from HOME). `inherited`: the names of
-    /// the shell's own environment variables.
-    fn launch(&self, secret: &str, inherited: impl Iterator<Item = OsString>) -> Launch {
+    /// memory live there (the desktop profile keeps Byx's own state in BYX_DATA and never reads a Server's 2FA files from HOME).
+    fn launch(&self, secret: &str, host: &Host) -> Launch {
         let l = &self.layout;
         let mut args = node_args(&l.engine);
         args.push("server.js".into());
@@ -377,37 +396,35 @@ impl Engine {
         // CLAUDE_CONFIG_DIR, COPILOT_HOME and CODEX_HOME are kept on purpose: each names the folder of the login the CLI itself would use when the
         // person runs it, so removing them would quietly move someone who set one to a different login (docs/accounts.md). The engine never opens the
         // credential files in those folders.
-        for k in inherited {
+        for k in &host.names {
             let u = k.to_string_lossy().to_ascii_uppercase();
-            if u == "PORT" || u.starts_with("BYX_") || (u.starts_with("NODE_") && u != "NODE_EXTRA_CA_CERTS") { launch.env_remove.push(k); }
+            if u == "PORT" || u.starts_with("BYX_") || (u.starts_with("NODE_") && u != "NODE_EXTRA_CA_CERTS") { launch.env_remove.push(k.clone()); }
         }
         launch.set("BYX_PROFILE", "desktop");
         launch.set("BYX_DATA", l.root.join("data"));
         launch.set("BYX_LAUNCH_SECRET", secret);
         launch.set("PORT", "0");
-        // macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale (rules::mac_env)
-        #[cfg(target_os = "macos")]
+        // macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale (rules::mac_env). The login shell's PATH comes
+        // first (nvm, a custom npm prefix: read once per app start), then what launchd or the terminal gave the app.
+        #[cfg(any(test, target_os = "macos"))]
         {
-            let var = |k: &str| std::env::var(k).ok();
-            let home = var("HOME").unwrap_or_default();
-            let node_dir = l.node.parent().map(|d| d.display().to_string()).unwrap_or_default();
-            // the login shell's PATH first (nvm, a custom npm prefix: read once per app start), then what launchd or the terminal gave the app
-            let path = var("PATH").unwrap_or_default();
-            for (k, v) in rules::mac_env(&home, process::login_shell_path(), &path, &node_dir, var("LANG").as_deref(), var("LC_ALL").as_deref(), var("LC_CTYPE").as_deref()) { launch.set(k, v); }
+            if let Some(m) = &host.mac {
+                let node_dir = l.node.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                for (k, v) in rules::mac_env(&m.home, m.login_path.as_deref(), &m.path, &node_dir, m.lang.as_deref(), m.lc_all.as_deref(), m.lc_ctype.as_deref()) { launch.set(k, v); }
+            }
         }
-        #[cfg(windows)]
+        // Windows (host.browser is this program there, unless the person set a BROWSER of their own):
+        // A page a chat's CLI opens (a sign-in) goes through this program, which hands it to the running shell to open (main.rs,
+        // policy::start_kind), so the browser is not started inside the job and does not end with it. The chats inherit it (child-env.js keeps
+        // BROWSER and the marker). CHAT_MARKER tells this program that a one-argument start comes from a chat, so a plain launch with one
+        // argument is never taken as a browser open. A BROWSER the person set is theirs and stays (its browser is then in the job, as before).
+        // Only CLIs that honour BROWSER benefit: Claude Code and gh do. Codex ignores BROWSER and opens pages with ShellExecute in its own
+        // process, so a page Codex opens is still in the job and closes with Byx. How Copilot CLI opens pages is not known.
+        #[cfg(any(test, windows))]
         {
-            // A page a chat's CLI opens (a sign-in) goes through this program, which hands it to the running shell to open (main.rs,
-            // policy::start_kind), so the browser is not started inside the job and does not end with it. The chats inherit it (child-env.js keeps
-            // BROWSER and the marker). CHAT_MARKER tells this program that a one-argument start comes from a chat, so a plain launch with one
-            // argument is never taken as a browser open. A BROWSER the person set is theirs and stays (its browser is then in the job, as before).
-            // Only CLIs that honour BROWSER benefit: Claude Code and gh do. Codex ignores BROWSER and opens pages with ShellExecute in its own
-            // process, so a page Codex opens is still in the job and closes with Byx. How Copilot CLI opens pages is not known.
-            if std::env::var_os("BROWSER").is_none() {
-                if let Some(b) = std::env::current_exe().ok().and_then(|me| job::short_path(dunce::simplified(&me))) {
-                    launch.set("BROWSER", b);
-                    launch.set(policy::CHAT_MARKER, "1");
-                }
+            if let Some(b) = &host.browser {
+                launch.set("BROWSER", b.clone());
+                launch.set(policy::CHAT_MARKER, "1");
             }
         }
         launch
