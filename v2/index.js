@@ -31,7 +31,7 @@ const { createServerUsage } = require("./server-usage");                    // S
 const MCPS = require("../server/mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 const CRED = require("../server/credentials");                         // Library > Credentials: references into a password manager, never values (credentials.js)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -192,6 +192,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   }
   // MCP servers: names, transport, the environment variable names each needs and which of them this server lacks. Never a value.
   api.get("/api/v2/mcp", (req, res) => { const f = mcpPath(), all = MCPS.readServers(f); return sendJson(res, 200, { ok: true, file: f, servers: Object.entries(all).map(([name, def]) => MCPS.describe(name, def, process.env)) }); });
+  if (setupMcp) setupMcp.routes(api, { readJson, sendJson, loginOf, deviceScope });      // Library > My setup: adopt a server, "Use only Byx's MCP servers" (v2/setup-mcp.js, /api/v2/setup/mcp)
   // Providers added from Settings (v2/custom-providers.js): the list never has a key in it; every change needs writeAllowed (api.post does that) and is audited.
   if (customProviders) {
     api.get("/api/v2/custom-providers", (req, res) => sendJson(res, 200, { ok: true, presets: customProviders.presets(), providers: customProviders.list() }));
