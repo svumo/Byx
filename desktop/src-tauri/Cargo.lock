@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "byx-desktop"
-version = "2.7.1"
+version = "2.8.0"
 dependencies = [
  "base64 0.22.1",
  "dunce",

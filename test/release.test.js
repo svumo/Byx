@@ -68,7 +68,7 @@ test("latest.json's notes are the What's new line for that version, without the 
   assert.match(L.changelogNotes("2.1.1"), /^Every project in your project folders is listed/);
   assert.ok(!/^version/i.test(L.changelogNotes("2.1.1")), "the banner names the version itself");
   assert.equal(L.changelogNotes("9.9.9"), "", "no entry for that version");
-  for (const v of ["2.0.1", "2.0.2", "2.1.0", "2.1.1", "2.2.0", "2.2.1", "2.3.0", "2.3.1", "2.3.2", "2.4.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1"]) assert.ok(L.changelogNotes(v).length > 20 && L.changelogNotes(v).length <= 300, v + " has a line the app can show");
+  for (const v of ["2.0.1", "2.0.2", "2.1.0", "2.1.1", "2.2.0", "2.2.1", "2.3.0", "2.3.1", "2.3.2", "2.4.0", "2.5.0", "2.6.0", "2.7.0", "2.7.1", "2.8.0"]) assert.ok(L.changelogNotes(v).length > 20 && L.changelogNotes(v).length <= 300, v + " has a line the app can show");
   const sigsFor = (v) => Object.fromEntries(L.allArtefacts(CFG, v).map((a) => [a.name, "c2ln" + a.name.length]));
   const date = new Date("2026-11-27T10:00:00.123Z");
   const plain = L.buildManifest({ cfg: CFG, version: "2.1.1", sigs: sigsFor("2.1.1"), date });
