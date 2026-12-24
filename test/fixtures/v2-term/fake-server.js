@@ -422,6 +422,7 @@ const server = http.createServer(async (req, res) => {
     tools: { claude: { found: true }, copilot: { found: true }, codex: { found: false, error: "codex executable not found (npm i -g @openai/codex, or set BYX_CODEX_BIN)" } } });
   if (p === "/api/v2/shared") return json(res, 200, { ok: true, enabled: false, items: { instructions: true, skills: true, commands: true, agents: true, mcp: true }, dir: HOME_ + "\\.byx\\shared", sources: { instructions: false, skills: 0, commands: 0, agents: 0 }, instructions: "",
     accounts: [{ id: "default", label: "Claude", kind: "claude", folder: HOME_ + "\\.claude", rows: [] }, { id: "work", label: "work", kind: "claude", folder: HOME_ + "\\.claude-work", rows: [] }], mcp: { file: HOME_ + "\\.byx\\mcp.json", servers: [] } });
+  if (process.env.BYX_FAKE_SETUP_EDITOR === "1" && await require("./setup-editor-fixture.js").handle(req, res, u, json)) return;      // the Library's editor: a small store (setup-editor-fixture.js). Off by default.
   if (p === "/api/v2/mcp") return json(res, 200, { ok: true, file: HOME_ + "\\.byx\\mcp.json", servers: [] });
   if (p === "/api/v2/prompts") return json(res, 200, { ok: true, prompts: [] });
   if (p === "/api/v2/changelog") return json(res, 200, { ok: true, generatedAt: null, entries: [] });
