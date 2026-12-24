@@ -16,7 +16,7 @@ export function createTermChips(v, { composer }) {
   const lastAgent = new Map();      // terminal id -> its last mode that was not plan (Agent goes back to it; R9)
   const modelChip = keptChip();      // one element for good: the model menu hangs from it, and the chips are redrawn while it is open
   // The rows of the mode menu for a chat (termControls.js chatModeItems): on a Linked Server (v.accounts is set) that Server's own list for the chat's account decides when it sent one.
-  const modeRows = (s) => { const st = (v.getState && v.getState()) || {}; return chatModeItems(s.permissionMode, st.termModes, st.termAccounts, s.account || "", !!v.accounts, modelKind(s.account || "")); };
+  const modeRows = (s) => { const e = v.session; return chatModeItems(s.permissionMode, e ? e.modes() : undefined, e ? e.accounts() : undefined, s.account || "", !!v.accounts, modelKind(s.account || "")); };
   // Agent | Plan (spec 5.6 item 12): Plan is the plan permission mode, Agent the mode it had before. A change goes through today's mode change (the terminal
   // restarts in the new mode and the conversation carries on); while a turn runs it is refused with today's words.
   function planSeg(s, kind, modeWhy) {

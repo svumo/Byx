@@ -159,7 +159,7 @@ test("outbox: the 1 s pump runs only while a chat has queued messages that can g
   fakeDom(); t.mock.timers.enable({ apis: ["setInterval"] }); const c = countTimers(t);
   const { createOutbox } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "outbox.js")).href);
   let asked = 0;
-  const box = createOutbox({ call: async () => null, terms: () => { asked++; return [{ id: "t1", status: "running", createdAt: 5 }]; } }), q = box.queue;
+  const box = createOutbox({ session: require("./helpers/fake-session.js").fakeSession({ call: () => null, terms: () => { asked++; return [{ id: "t1", status: "running", createdAt: 5 }]; } }).session }), q = box.queue;
   box.arm(); t.mock.timers.tick(5000);
   assert.equal(c.set, 0, "an empty queue starts no timer"); assert.equal(asked, 0);
   q.add("t1", { text: "a" }); box.arm(); box.arm(); assert.equal(c.set, 1, "a queued message starts one"); assert.equal(asked, 1, "asked once, for which chat the message is for");

@@ -24,6 +24,10 @@ _Avoid_: Wizard, bootstrapper, updater
 A Server that a Byx Desktop has been paired with and can open.
 _Avoid_: Remote, tenant, connection
 
+**Engine session**:
+The Web console's live connection to one Engine, this computer's or a Linked Server's: that Engine's terminals, accounts and modes as last listed, and the way to send it a message and get the answer. In the code: `web/src/lib/engineSession.js`. It is not a CLI session: it is not a chat, has no PTY and no Session owner.
+_Avoid_: Engine link, connection, a bare "session" where a chat could be meant
+
 **Linked agent**:
 A Fleet agent row that belongs to a Linked Server chat. It can be opened from Fleet; Stop and Details stay with this computer's own agents.
 _Avoid_: Remote agent

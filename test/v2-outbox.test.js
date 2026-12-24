@@ -4,11 +4,14 @@ const assert = require("node:assert/strict");
 const path = require("path"), { pathToFileURL } = require("url");
 const imp = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", f)).href);
 const tickAll = () => new Promise((r) => setTimeout(r, 0));
+const { fakeSession } = require("./helpers/fake-session.js");
+// the Engine of an outbox under test: its terminals are list() (null: not connected), and every call goes to call
+const engine = (list, call) => fakeSession({ open: () => !!list(), terms: list, call }).session;
 
 async function make(o = {}) {
   const { createOutbox } = await imp("lib/outbox.js");
   const s = { t: 1000, list: [{ id: "t1", status: "running" }, { id: "t2", status: "idle" }], sent: [], failed: [], fn: null, reply: () => ({ type: "v2_term_ack" }) };
-  s.box = createOutbox({ now: () => s.t, terms: () => s.list, call: async (m) => { s.sent.push([m.id, m.text]); return s.reply(m); }, onFail: (id, why) => s.failed.push([id, why]), setTimer: (fn) => { s.fn = fn; return 1; }, clearTimer: () => { s.fn = null; }, ...o });
+  s.box = createOutbox({ now: () => s.t, session: engine(() => s.list, (m) => { s.sent.push([m.id, m.text]); return s.reply(m); }), onFail: (id, why) => s.failed.push([id, why]), setTimer: (fn) => { s.fn = fn; return 1; }, clearTimer: () => { s.fn = null; }, ...o });
   s.tick = async () => { if (s.fn) s.fn(); await tickAll(); };
   return s;
 }
@@ -85,7 +88,7 @@ test("outbox: a paused or failed queue (no timer) is dropped with a notice by on
 test("outboxes: a Server that is unlinked loses its outbox: its queue is dropped and counted, its timer stops, and nothing of it is left waiting", async () => {
   const { createOutbox, createOutboxes, outboxGoneNotice } = await imp("lib/outbox.js");
   const timers = new Set(), sent = [], lists = { home: [{ id: "t1", status: "running" }], lab: [{ id: "t1", status: "running" }] };
-  const boxes = createOutboxes((mid) => createOutbox({ terms: () => lists[mid], call: async (m) => { sent.push([mid, m.id, m.text]); return { type: "v2_term_ack" }; }, setTimer: (fn) => { timers.add(fn); return fn; }, clearTimer: (x) => { timers.delete(x); } }));
+  const boxes = createOutboxes((mid) => createOutbox({ session: engine(() => lists[mid], (m) => { sent.push([mid, m.id, m.text]); return { type: "v2_term_ack" }; }), setTimer: (fn) => { timers.add(fn); return fn; }, clearTimer: (x) => { timers.delete(x); } }));
   const any = () => boxes.all().some((b) => b.queue.ids().length > 0);
   const home = boxes.for("home"); assert.equal(boxes.for("home"), home, "one outbox a Server");
   home.queue.add("t1", { text: "a" }); home.queue.add("t1", { text: "b" }); home.arm();
@@ -112,7 +115,7 @@ test("outboxes: a Server that revoked this device is still listed, but its queue
   const { createOutbox, createOutboxes, outboxGoneNotice } = await imp("lib/outbox.js"), { machineOf, normalizeMachines } = await imp("lib/machines.js"), { serverLinked } = await imp("lib/features.js");
   const src = require("fs").readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8").replace(/\r\n/g, "\n");
   const code = /\n {2}let boxTerms = null[\s\S]*?\n {2}\}\);\n/.exec(src); assert.ok(code, "the subscriber in app.js");
-  const outboxes = createOutboxes(() => createOutbox({ terms: () => null, call: async () => ({ type: "v2_term_ack" }), setTimer: () => 1, clearTimer: () => {} })), notices = []; let run = null;
+  const outboxes = createOutboxes(() => createOutbox({ session: engine(() => null, () => ({ type: "v2_term_ack" })), setTimer: () => 1, clearTimer: () => {} })), notices = []; let run = null;
   new Function("store", "outbox", "outboxes", "machineOf", "serverLinked", "outboxGoneNotice", "toasts", code[0])({ subscribe: (f) => { run = f; } }, { pump() {} }, outboxes, machineOf, serverLinked, outboxGoneNotice, { notice: (n) => notices.push(n) });
   const show = (home, lab) => run({ switching: true, machinesLoaded: true, v2terms: null, machines: normalizeMachines([{ id: "home", name: "Home", status: home }, { id: "lab", name: "Lab", status: lab }]) });
   show("connected", "connected");
@@ -122,6 +125,24 @@ test("outboxes: a Server that revoked this device is still listed, but its queue
   assert.deepEqual(outboxes.all().map((b) => b.queue.size("t1")), [1], "only the other Server's queue is left");
   assert.deepEqual(notices, [{ key: "queue-gone", from: "Home", title: "2 queued messages were not sent", text: "They were dropped: this Server is no longer linked." }]);
   show("revoked", "offline"); assert.equal(notices.length, 1, "said once");
+});
+
+test("outbox: an Engine that is connected but has not listed its chats yet is not known: nothing is dropped or sent until the list is there", async () => {
+  const { createOutbox } = await imp("lib/outbox.js");
+  const eng = fakeSession({ terms: [], listed: false }), failed = [];
+  const box = createOutbox({ session: eng.session, onFail: (id, why) => failed.push([id, why]), setTimer: () => 1, clearTimer: () => {} });
+  box.queue.add("t1", { text: "wait for the list" }); box.arm(); box.pump(); await tickAll();
+  assert.equal(box.queue.size("t1"), 1, "an empty list that is no list yet closes no chat"); assert.deepEqual([failed, eng.calls], [[], []]);
+  eng.set({ terms: [{ id: "t1", status: "idle", createdAt: 1 }], listed: true }); box.pump(); await tickAll();
+  assert.deepEqual(eng.calls.map((m) => [m.type, m.id, m.text]), [["v2_term_send", "t1", "wait for the list"]]); assert.equal(box.queue.size("t1"), 0);
+});
+
+test("app.js: this computer's outbox, chat view and split view get this computer's engine session, and the store's copy of the list comes from it", () => {
+  const src = require("fs").readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
+  assert.match(src, /const engine = ws\.session;/); assert.match(src, /const outbox = createOutbox\(\{ session: engine,/);
+  assert.match(src, /term: createTermView\(\{ session: engine, /); assert.match(src, /mux: createMux\(\{ session: engine, /);
+  assert.match(src, /createOutboxes\(\(mid\) => createOutbox\(\{ session: sessionVia\(\(\) => sessionOf\(mid\)\)\.session,/, "a Linked Server's outbox: that Server's session, asked for each time");
+  assert.match(src, /const engineCopy = storeCopy\(engine\);/); assert.match(src, /const patch = engineCopy\(m, store\.get\(\)\); if \(patch\) store\.set\(patch\);/, "lib/engineSession.js storeCopy decides what is copied (test/engine-session.test.js)");
 });
 
 // ---- through the real chat view (ui/termView.js) in mini-dom
@@ -138,11 +159,12 @@ async function withView(t, o = {}) {
   globalThis.setInterval = (f, ms, ...a) => { const x = realInterval(f, ms, ...a); x.unref(); return x; };
   t.after(() => { globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval; restore(); if (had) Object.defineProperty(globalThis, "window", had); else delete globalThis.window; });
   const s = await make(o); s.list = [term("t1", "running"), term("t2", "idle")];
-  const { createTermView } = await imp("ui/termView.js"), { createBus } = await imp("lib/bus.js");
-  s.direct = []; s.bus = createBus();
-  s.st = () => ({ route: s.route, v2terms: s.list, termsLoaded: true, conn: "open", termAccounts: [], termModes: [] });
+  const { createTermView } = await imp("ui/termView.js");
+  s.direct = [];
+  s.st = () => ({ route: s.route });
   s.route = { id: "t1" };
-  s.view = createTermView({ ws: { send: () => true, call: async (m) => { s.direct.push([m.type, m.id]); return { type: "v2_term_ack", ok: true }; } }, bus: s.bus, getState: s.st, compact: true, outbox: () => s.box });
+  s.eng = fakeSession({ terms: () => s.list, call: (m) => { s.direct.push([m.type, m.id]); return { type: "v2_term_ack", ok: true }; } });
+  s.view = createTermView({ session: s.eng.session, getState: s.st, compact: true, outbox: () => s.box });
   document.body.append(s.view.el);
   s.show = (id, tab) => { s.route = tab ? { id, tab } : { id }; s.view.update(s.st()); };
   s.type = async (text) => { const ta = s.view.el.querySelector("textarea"); ta.value = text; ta.dispatchEvent(dom.makeEvent("input")); s.view.el.querySelector(".cbar .sendbtn").click(); await tickAll(); };
@@ -188,7 +210,7 @@ test("chat view + outbox: while the server says the chat waits for an answer not
   // the server takes no message while it reports needs_you (it answers "busy"), so the outbox goes by that status even when the view has dropped a stale card
   const s = await withView(t); s.list = [term("t1", "needs_you", { needs: { kind: "permission", at: 100, via: "hook", tool: "Bash" } }), term("t2", "idle")];
   s.show("t1"); s.box.queue.add("t1", { text: "go on" }); s.box.arm();
-  s.bus.emit("v2_term_snapshot", { id: "t1", items: [{ id: "i1", n: 1, type: "message", role: "assistant", at: 150, blocks: [{ type: "text", text: "Done." }] }, { id: "i2", n: 2, type: "turn_end", at: 200 }], truncatedBefore: 0, stats: null });
+  s.eng.emit({ type: "v2_term_snapshot", id: "t1", items: [{ id: "i1", n: 1, type: "message", role: "assistant", at: 150, blocks: [{ type: "text", text: "Done." }] }, { id: "i2", n: 2, type: "turn_end", at: 200 }], truncatedBefore: 0, stats: null });
   await s.tick(); await s.tick();
   assert.equal(s.view.el.querySelector(".tneeds-host").textContent, "", "the transcript has gone past the request: no card");
   assert.deepEqual(s.sent, [], "not sent, and not tried over and over");
@@ -202,9 +224,29 @@ test("chat view + outbox: while the server says the chat waits for an answer not
   assert.deepEqual(s.sent, [["t1", "go on"]], "the server's question is over: sent");
   // a card that is still open: the usual words
   const u = await withView(t); u.list = [term("t1", "needs_you", { needs: { kind: "permission", at: 300, via: "hook", tool: "Bash" } }), term("t2", "idle")];
-  u.show("t1"); u.bus.emit("v2_term_snapshot", { id: "t1", items: [{ id: "i1", n: 1, type: "turn_end", at: 200 }], truncatedBefore: 0, stats: null });
+  u.show("t1"); u.eng.emit({ type: "v2_term_snapshot", id: "t1", items: [{ id: "i1", n: 1, type: "turn_end", at: 200 }], truncatedBefore: 0, stats: null });
   u.box.queue.add("t1", { text: "wait" }); u.box.arm(); await u.tick(); u.show("t1");
   assert.deepEqual(u.sent, []); assert.equal(u.view.el.querySelector(".tqueue-t").textContent, "Waiting for your answer above.");
   const { queueHint } = await imp("lib/termQueue.js");
   assert.match(queueHint({ status: "idle" }), /Sent when Claude finishes/); assert.match(queueHint({ status: "idle", waits: true, paused: true }), /Paused/, "a pause or an error is said first");
+});
+
+test("chat view: after a reconnect the chat is opened again on the Engine, once, with how far back the person had paged", async (t) => {
+  const s = await withView(t), opens = () => s.eng.sent.filter((m) => m.type === "v2_term_open").map((m) => [m.id, m.limit]);
+  assert.deepEqual(opens(), [["t1", 300]]); s.show("t1"); assert.equal(opens().length, 1, "a redraw does not open it again");
+  // the person pages back once: 500 more items than the one the transcript holds
+  s.eng.emit({ type: "v2_term_snapshot", id: "t1", items: [{ id: "i1", n: 1, type: "message", role: "assistant", at: 150, blocks: [{ type: "text", text: "Done." }] }], truncatedBefore: 900, stats: null });
+  const more = s.view.el.querySelector(".tmore button"); assert.ok(more, "Show earlier items"); more.click(); await tickAll();
+  s.eng.set({ open: false }); s.show("t1"); assert.equal(opens().length, 1, "not connected: nothing is sent");
+  s.eng.set({ open: true }); s.show("t1"); s.show("t1");
+  assert.deepEqual(opens(), [["t1", 300], ["t1", 501]], "the new socket knows nothing of the chat: opened again, once, as far back as the person had paged");
+});
+
+test("chat view: a note parked for a chat that is not on screen is dropped only once the Engine's list says the chat is gone, not while there is no list", async (t) => {
+  const s = await withView(t), all = s.list;
+  s.view.flashFor("t2", "", "Started in t2."); s.view.flashFor("t9", "", "For a chat that is gone.");
+  s.eng.set({ listed: false }); s.list = []; s.show("t1");      // a reconnect: the list is not there yet
+  s.eng.set({ listed: true }); s.list = all; s.show("t1");      // the list: t1 and t2, no t9
+  s.show("t2"); assert.equal(s.flash(), "Started in t2.", "kept through the time without a list");
+  s.list = [...all, term("t9", "idle")]; s.show("t9"); assert.equal(s.flash(), "", "the note of a chat the list did not have was dropped");
 });

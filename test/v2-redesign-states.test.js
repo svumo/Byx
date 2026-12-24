@@ -75,12 +75,13 @@ test("watchdog, sign-in screen and the old-browser restart: needs-you banners wi
   for (const b of all) assert.ok(["e", "need", "i", "n"].includes(b.kind), "a kind banner() knows");
 });
 
+const { fakeSession } = require("./helpers/fake-session.js");
 /** A chat view context like termView.js gives its parts. */
 function ctx(sum, o = {}) {
   let s = sum; const calls = [], navs = [], flashes = [];
   const v = { summary: () => s, who: () => "Claude", id: () => "t1", changed: () => true, setTab: (x) => calls.push(["tab", x]), nav: (x) => navs.push(x), flash: (k, x) => flashes.push([k, x]),
     call: async (m) => { calls.push(["call", m.type]); return { type: "v2_term_ack" }; }, errText: (r) => (r && r.error) || "error", redraw() {},
-    ws: { call: async (m, ms) => { calls.push(["ws", m, ms]); return o.reply ? o.reply(m) : { type: "v2_term_ack" }; } }, queue: o.queue };
+    session: fakeSession({ call: (m, ms) => { calls.push(["ws", m, ms]); return o.reply ? o.reply(m) : { type: "v2_term_ack" }; } }).session, queue: o.queue };
   return { v, set: (x) => { s = x; }, calls, navs, flashes };
 }
 
@@ -120,7 +121,7 @@ test("queued box: Queued (N) with the hint, Send now (stops the turn while it ru
   const document = withDom(t);
   const { createFollowUps } = await imp("ui/termFollowUps.js");
   const { createOutbox } = await imp("lib/outbox.js");
-  const box0 = createOutbox({ call: (m, ms) => c.v.ws.call(m, ms), terms: () => null, setTimer: () => 0 }), queue = box0.queue;
+  const box0 = createOutbox({ session: fakeSession({ open: false, call: (m, ms) => c.v.session.call(m, ms) }).session, setTimer: () => 0 }), queue = box0.queue;
   const c = ctx({ id: "t1", status: "running" }, { queue }); c.v.outbox = () => box0;
   const host = document.createElement("div");
   c.v.redraw = () => fu.draw();
