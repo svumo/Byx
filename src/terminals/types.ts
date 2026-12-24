@@ -87,6 +87,10 @@ export interface Core {
   info: (t: Term) => Record<string, unknown>;
   persist: () => void;
   onEvent: (t: Term, ev: HookEvent) => void;
+  /** status.ts: the CLI's own screen shows it is at its prompt (a CLI with no hook for it) */
+  screenReady: (t: Term) => void;
+  /** status.ts: the screen says the CLI is, or is no longer, signed out */
+  signedOut: (t: Term, on: boolean, o?: { unstarted?: boolean }) => void;
   modes: () => string[];
   allowBypass: boolean;
 }

@@ -61,6 +61,16 @@ export function createStatus(d: StatusDeps) {
     else if (k === "SessionEnd") { /* the process exit handler does the cleanup */ }
     state(t);
   }
+  // What an adapter read off the screen (agents/*.ts): it says so here, and this file changes the record.
+  /** The CLI's own screen shows it is at its prompt: Copilot and Codex have no SessionStart before the first message. */
+  function screenReady(t: Term): void { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; state(t); } }
+  /** The screen says the CLI is signed out (on), or no longer. unstarted: the sign-in screen came after the session was thought to have started (Codex draws its
+   *  footer under a splash first), so the terminal is starting again. */
+  function signedOut(t: Term, on: boolean, { unstarted = false }: { unstarted?: boolean } = {}): void {
+    if (on === t.needsLogin) return;
+    t.needsLogin = on; if (unstarted) { t.sessionStarted = false; if (t.status === "idle") t.status = "starting"; }
+    state(t);
+  }
   // node-pty on Windows reports pid 0 right after spawn and the real pid a few hundred ms later: keep t.pid equal to the live child's pid.
   function syncPid(t: Term): boolean {
     const live = t.p && t.p.pid > 0 ? t.p.pid : null;
@@ -152,5 +162,5 @@ export function createStatus(d: StatusDeps) {
   }
   function interrupt(id: unknown, opts: { person?: boolean; settleMs?: number; onSettled?: () => void } = {}): boolean { const t = get(id); if (!t || !t.p) return false; pressEsc(t, opts); return true; }
 
-  return { onEvent, syncPid, permPoll, answerPermission, permRequest, settleNeeds, settleInterrupted, flagNeeds, clearNeeds, setChanging, takeInterrupted, interrupt };
+  return { onEvent, screenReady, signedOut, syncPid, permPoll, answerPermission, permRequest, settleNeeds, settleInterrupted, flagNeeds, clearNeeds, setChanging, takeInterrupted, interrupt };
 }

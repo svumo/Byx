@@ -19,10 +19,8 @@ import jsonlTail from "../../server/jsonl-tail.js";
 import PERM from "../../server/terminal-perm.js";
 import * as PLAT from "../platform/index.ts";
 import type { Env, ProcRow } from "../platform/types.ts";
-import { createClaude } from "./agents/claude.ts";
 import type { BrowserGrant } from "./agents/claude.ts";
-import { createCodex } from "./agents/codex.ts";
-import { createCopilot } from "./agents/copilot.ts";
+import { createAgents } from "./agents/index.ts";
 import type { Agent, Launch } from "./agents/types.ts";
 import { cleanEnv } from "./env.ts";
 import { createInput } from "./input.ts";
@@ -40,9 +38,8 @@ import { createScheduler, slotOf } from "./scheduler.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 import { fail } from "./text.ts";
 import LISTS from "../../v2/model-lists.js";
-import { applyModel, lastRun, pickModel, resumeChoice, settleNote } from "./bridge/model.ts";
+import { applyModel, pickModel, resumeChoice, settleNote } from "./bridge/model.ts";
 import type { ModelEvent } from "./bridge/model.ts";
-import { CLAUDE_ONLY_MODEL } from "./agents/types.ts";
 import { imagesDirOf, removeChatImages } from "./imagesDir.ts";
 import type { Core, Lazy, Msg, PtyLib, Screen, Term } from "./types.ts";
 
@@ -145,17 +142,10 @@ export function createTerminals(o: TerminalsOpts) {
   const audit = o.audit || (() => {});
   const bins: Record<string, string | null> = { claude: o.claudeBin || null, copilot: o.copilotBin || null, codex: o.codexBin || null };
 
-  // Where Claude Code keeps a conversation: <config dir>/projects/<the folder, every character but a letter or a digit as "-">/<sid>.jsonl, when that file is there.
-  // Otherwise a row's session file is only known from its hook events, so a row imported from another machine (no events) or carried over from another OS (events that
-  // name a path that does not exist here) would show no history until it is resumed. Claude Code shortens a folder name over 200 characters with a hash: not guessed.
-  function claudeTranscript(t: Term): string | null {
-    if (agentFor(t.account).kind !== "claude" || !/^[0-9a-f-]{36}$/i.test(String(t.sid || "")) || !t.cwd) return null;
-    const slug = String(t.cwd).replace(/[^A-Za-z0-9]/g, "-"); if (slug.length > 200) return null;
-    const dir = accountDir(t.account || ACC.defaultId()) || path.join(envHome(), ".claude");
-    const f = path.join(dir, "projects", slug, t.sid + ".jsonl");
-    try { return fs.statSync(f).isFile() ? f : null; } catch { return null; }
-  }
-  const store = createSessionStore({ dataDir, stateFile, log, transcriptOf: claudeTranscript });
+  // The folder the terminal's CLI keeps its conversations in, as its adapter is told it: the account's own, null for a default login the CLI finds itself.
+  const sessionDir = (t: Term) => accountDir(t.account || ACC.defaultId());
+  // A stopped row's session file, where its CLI's adapter can find it without the hook events (agents/claude.ts sessionFile)
+  const store = createSessionStore({ dataDir, stateFile, log, transcriptOf: (t) => { const a = agentOf(t); return a.sessionFile ? a.sessionFile(t, sessionDir(t)) : null; } });
   const credHints = new Map<string, { project?: string | null; attach?: unknown[] }>();      // a new chat's project and own ticks until its first launch has read them (Library > Credentials); memory only
   // ---- the tmux backend (tmux.ts): Linux and macOS, never with a test's own pty, and only for the one Byx that holds the instance lock of this data folder
   let tmux: Tmux | null = null, instance: { release(): void } | null = null, inSlice = false;
@@ -184,12 +174,8 @@ export function createTerminals(o: TerminalsOpts) {
 
   const permDir = (t: Term) => path.join(dataDir, t.id + ".perm");
   const imagesDir = o.imagesDir || imagesDirOf(dataDir);
-  const agents: Record<string, Agent> = {
-    claude: createClaude({ nodeBin, hookScript, permScript, permHook, permDir, modes, allowBypass: bypassOn, accountEnv, browser: o.browserGrant ? (t: Term, ext: boolean) => o.browserGrant!(t, ext, { keyFile: !!tmux }) : null, log, fail }),
-    copilot: createCopilot({ imagesDir, modes, fail }),
-    codex: createCodex({ modes, bin: () => bins.codex!, fail }),
-  };
-  const agentFor = (account: string): Agent => (account && ACC.isCodex(account) ? agents.codex! : account && ACC.isCopilot(account) ? agents.copilot! : agents.claude!);
+  const agents = createAgents({ nodeBin, hookScript, permScript, permHook, permDir, modes, allowBypass: bypassOn, accountEnv, browser: o.browserGrant ? (t: Term, ext: boolean) => o.browserGrant!(t, ext, { keyFile: !!tmux }) : null, home: envHome, log, fail, imagesDir, bin: () => bins.codex! });
+  const agentFor = (account: string): Agent => agents.of(account);      // the account's CLI (agents/index.ts: the one place that decides it)
   const agentOf = (t: Term): Agent => agentFor(t.account);
 
   const available = (account?: string) => {
@@ -219,7 +205,7 @@ export function createTerminals(o: TerminalsOpts) {
     if (!was && t.sessionStarted && t.p && !replaying && (!ev.t || Date.now() - Number(ev.t) < 60000)) refreshModels(t.account, t.signedInAt && !t.turns ? "signin" : "start");
   };
   let signedIn: (account: string) => void = () => {};      // the host tells the open pages (setSignedIn): a sign-in terminal ended, whatever came of it
-  const core: Core = { T, dataDir, env: envOf, log, notify, info, persist, onEvent, modes, get allowBypass() { return bypassOn(); } };
+  const core: Core = { T, dataDir, env: envOf, log, notify, info, persist, onEvent, screenReady: status.screenReady, signedOut: status.signedOut, modes, get allowBypass() { return bypassOn(); } };
   const pollEvents = (t: Term, o?: Lazy) => agentOf(t).poll(t, core, o);
   const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault, enterCheckMs });
 
@@ -351,21 +337,6 @@ export function createTerminals(o: TerminalsOpts) {
   const ensureTimer = () => { if (!timer) timer = scheduler.add(pollMs, (slice, slices) => tick(true, slice, slices)); };
 
   // ---- process
-  // A Claude chat saved by an earlier Byx has no record of the model it ran: read from the end of its session file (256 KB, then 4 MB) before its first resume.
-  function readLastRun(t: Term) {
-    if (t.modelAt || t.pinned || t.running || t.waitLabel || !t.model || agentOf(t).kind !== "claude") return;
-    let fd = -1;
-    try {
-      const file = t.transcript || claudeTranscript(t); if (!file) return;
-      fd = fs.openSync(file, "r"); const size = fs.fstatSync(fd).size;
-      for (const max of [256 << 10, 4 << 20]) {
-        const b = Buffer.alloc(Math.min(size, max)), n = fs.readSync(fd, b, 0, b.length, size - b.length);
-        if (lastRun(t, b.toString("utf8", 0, n)) || size <= max) return;
-      }
-    } catch { /* not readable: the saved choice, as it is */ }
-    finally { if (fd >= 0) try { fs.closeSync(fd); } catch { /* closed */ } }
-  }
-
   function launch(t: Term, { resume, made }: { resume: boolean; made?: boolean }) {      // made: just created here, so its model was asked for now and no running session can be its own
     const ag = agentOf(t);
     const a = available(t.account); if (!a.ok) throw fail(a.error!, { noRetry: true });
@@ -374,7 +345,7 @@ export function createTerminals(o: TerminalsOpts) {
     // tmux: a session of this terminal that is still running is picked up, never started a second time; one that is not this terminal's own (its lock does not match) is refused.
     if (tmux && tmux.alive("byx-" + t.id)) {
       const p = tmux.pane("byx-" + t.id);
-      if (p && !made && tmux.lockMatches(p, tmux.readLock(t.id), ag.kind === "codex" ? null : t.sid)) { reattach(t, p); return; }
+      if (p && !made && tmux.lockMatches(p, tmux.readLock(t.id), ag.lockSid(t))) { reattach(t, p); return; }
       throw fail("a tmux session byx-" + t.id + " is still running and is not this terminal's own; stop it in Fleet first", { code: "running_tmux", noRetry: true });
     }
     // Every way of starting or resuming a conversation ends here (the Fleet and chat buttons, a take-over, a restart in another mode), so this is the one place
@@ -397,7 +368,7 @@ export function createTerminals(o: TerminalsOpts) {
     const l: Launch = { resume, dir: t.account ? accountDir(t.account) : null, remote: !isDesktop(envOf()) };
     if (ag.begin) ag.begin(t, l);
     // a resume uses the version the pick ran on (bridge/model.ts); one the tool no longer offers gives way to the family's current default, and the chat says so
-    if (resume && !login && !made) readLastRun(t);
+    if (resume && !login && !made && ag.recallModel) ag.recallModel(t, sessionDir(t));
     settleNote(t);
     let model = t.waitLabel ? "" : t.model;      // a /model name not matched to an id yet: no flag, or the pick before it would come back
     if (resume && !login && t.pinned) { const r = resumeChoice(t, LISTS.lists().forResume(t.account)); model = r.model; if (r.note) { pickModel(t, r.model); t.resumeNote = r.note; } }
@@ -443,7 +414,7 @@ export function createTerminals(o: TerminalsOpts) {
     if (!tmux) return;
     for (const p of tmux.list()) {
       const t = p.id ? T.get(p.id) : null;
-      if (t && !t.p && tmux.lockMatches(p, tmux.readLock(t.id), agentOf(t).kind === "codex" ? null : t.sid)) { try { reattach(t, p); } catch (e) { t.status = "stopped"; t.p = null; log("terminals: could not re-attach " + p.name + ": " + (e as Error).message); } }
+      if (t && !t.p && tmux.lockMatches(p, tmux.readLock(t.id), agentOf(t).lockSid(t))) { try { reattach(t, p); } catch (e) { t.status = "stopped"; t.p = null; log("terminals: could not re-attach " + p.name + ": " + (e as Error).message); } }
       else log("terminals: tmux session " + p.name + " (pid " + p.pid + ") has no terminal of its own here: listed as an orphan");
     }
   }
@@ -471,7 +442,7 @@ export function createTerminals(o: TerminalsOpts) {
     const addDirs = (Array.isArray(c.addDirs) ? c.addDirs : []).map((d) => path.resolve(String(d))).filter((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } }).slice(0, 4);
     const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (a take-over of one running outside Byx)
     // the one model check, against the account's own list. A Claude alias on a Copilot or Codex chat is left out at launch, so it is not refused here.
-    if (model && c.login !== true && !resumeSid && !(CLAUDE_ONLY_MODEL.test(model) && ["copilot", "codex"].includes(OPS.kindOf(account)))) { const r = OPS.checkModel(model, account); if (!r.ok) throw fail((r as { error: string }).error, { noRetry: true }); }
+    if (model && c.login !== true && !resumeSid && !agentFor(account).ignoresModel(model)) { const r = OPS.checkModel(model, account); if (!r.ok) throw fail((r as { error: string }).error, { noRetry: true }); }
     const t = blank({ id: store.nextId((id) => !!tmux && tmux.alive("byx-" + id)), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account, allowedTools: tools, disallowedTools: denied, addDirs, source: c.login === true ? "login" : "ui" });
     T.set(t.id, t);
     if (c.credHint && typeof c.credHint === "object") credHints.set(t.id, c.credHint as { project?: string | null; attach?: unknown[] });      // the project and own ticks of a new chat, before they are saved (Library > Credentials)

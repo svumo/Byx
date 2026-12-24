@@ -20,7 +20,7 @@ export interface SessionStore {
   get(id: unknown): Term | null;
 }
 
-/** transcriptOf: a stopped row's session file when it can be found without its hook events (index.ts: where Claude Code keeps it), or null. */
+/** transcriptOf: a stopped row's session file when it can be found without its hook events (agents/claude.ts sessionFile: where Claude Code keeps it), or null. */
 export function createSessionStore(o: { dataDir: string; stateFile: string; log: (s: string) => void; transcriptOf?: (t: Term) => string | null }): SessionStore {
   const { dataDir, stateFile, log } = o;
   const T = new Map<string, Term>();
