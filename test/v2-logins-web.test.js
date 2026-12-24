@@ -260,7 +260,7 @@ test("Find Chrome browsers: the words for every answer", async () => {
   assert.deepEqual(D.chromeLines({ state: "ok", browsers: [b] }), ["device-a · Windows · On the computer Byx runs on · Connected since " + new Date(at).toLocaleString()]);
   assert.equal(D.chromeBrowserText({ ...b, local: false, connectedAt: "" }), "device-a · Windows · On another computer");
   assert.equal(D.chromeBrowserText({ name: "", os: "", local: null, connectedAt: "" }), "Unnamed browser");
-  const said = { none: "No connected browser found. Check that Chrome is open and the Claude extension is signed in to this same account.", signed_out: "Not checked: no Claude sign-in found in this account's folder.", skipped: "Not checked: this account uses an API key or another service.", timeout: "Claude Code did not answer in time. Try again.", unsupported: "This Claude Code could not list browsers. Updating it may help.", not_installed: "Claude Code was not found on the computer Byx runs on." };
+  const said = { none: "No connected browser found. Check that Chrome is open and the Claude extension is signed in to this same account.", unreachable: "Claude Code could not reach Chrome. Check that Chrome is open and the Claude extension is signed in to this same account, then try again.", signed_out: "Not checked: no Claude sign-in found in this account's folder.", skipped: "Not checked: this account uses an API key or another service.", timeout: "Claude Code did not answer in time. Try again.", unsupported: "This Claude Code could not list browsers. Updating it may help.", not_installed: "Claude Code was not found on the computer Byx runs on." };
   for (const [state, text] of Object.entries(said)) assert.deepEqual(D.chromeLines({ state, browsers: [] }), [text]);
   assert.deepEqual(D.chromeLines(undefined), []);
   assert.equal(D.canFindChrome([{ kind: "claude" }], { claude: { found: true } }), true);
@@ -288,4 +288,31 @@ test("Settings > Accounts asks for browsers only on a press, and shows a browser
   find().click(); await wait();
   assert.equal(calls.filter((u) => u.includes("chrome-browsers")).length, 1);
   assert.ok(view.el.textContent.includes("<img src=x>")); assert.equal(view.el.querySelectorAll("img").length, 0);
+});
+
+test("a browser check that ends while a name is being typed leaves the box alone, and shows once it closes", async (t) => {
+  const mini = require("./helpers/mini-dom"), restore = mini.install(), realFetch = globalThis.fetch;
+  t.after(() => { restore(); globalThis.fetch = realFetch; });
+  const reply = (j) => ({ ok: true, status: 200, json: async () => j });
+  let answer;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/chrome-browsers")) return new Promise((r) => { answer = () => r(reply({ ok: true, accounts: [{ id: "work", state: "none", browsers: [] }] })); });
+    if (String(url).endsWith("/api/v2/logins")) return reply({ ok: true, accounts: [{ id: "work", kind: "claude", label: "Work", color: "#8b7bff", signedIn: true, sameAs: [], removable: true }], found: [], tools: { claude: { found: true } } });
+    return reply({ ok: true, csrf: "x", accounts: [] });
+  };
+  const { createLogins } = await import("../web/src/ui/logins.js");
+  const view = createLogins();
+  const wait = () => new Promise((r) => setTimeout(r, 50));
+  view.update(); await wait();
+  const btn = (text) => view.el.querySelectorAll("button").find((b) => b.textContent === text);
+  btn("Find Chrome browsers").click(); await wait();
+  btn("Rename").click(); await wait();
+  const input = view.el.querySelector("input");
+  input.value = "half typ";
+  answer(); await wait();
+  assert.equal(view.el.querySelector("input"), input, "the box is not rebuilt");
+  assert.equal(input.value, "half typ");
+  mini.key(input, "Escape"); await wait();
+  assert.ok(view.el.textContent.includes("No connected browser found."), "shown once the box closes");
+  assert.ok(btn("Find Chrome browsers"), "and the button is back");
 });

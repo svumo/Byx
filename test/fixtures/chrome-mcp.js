@@ -7,6 +7,9 @@ const dir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME || proce
 let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(path.join(dir, "stand-in.json"), "utf8")); } catch { /* none: an empty list */ }
 const mode = cfg.mode || "ok";
 const log = (o) => { if (process.env.FAKE_CHROME_LOG) fs.appendFileSync(process.env.FAKE_CHROME_LOG, JSON.stringify({ pid: process.pid, ...o }) + "\n"); };
+// claude's own wording for "cannot get to Chrome" (its first sentence only)
+const NOT_CONNECTED = { content: [{ type: "text", text: "Browser extension is not connected. Please ensure the Claude browser extension is installed and running." }] };
+let calls = 0;
 log({ start: true, args: process.argv.slice(2), cwd: process.cwd(), configDir: process.env.CLAUDE_CONFIG_DIR || null, envNames: Object.keys(process.env) });
 if (mode === "unknown-flag") { process.stderr.write("error: unknown option '--claude-in-chrome-mcp'\n"); process.exit(1); }
 const send = (o) => process.stdout.write(JSON.stringify(o) + "\n");
@@ -27,6 +30,9 @@ process.stdin.on("data", (d) => {
       const list = (cfg.browsers || []).map((b, n) => ({ deviceId: "secret-device-id-" + n, inUse: true, ...b }));
       const content = [{ type: "text", text: mode === "shape" ? JSON.stringify({ devices: 3 }) : JSON.stringify(list) }];
       if (list.length > 1) content.push({ type: "text", text: list.length + " browsers are connected and none is selected for this session." });
+      calls++;
+      if (mode === "not-connected" || (mode === "late" && calls === 1)) { send({ jsonrpc: "2.0", id: m.id, result: NOT_CONNECTED }); continue; }
+      if (mode === "empty-sentence") { send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "No browsers are connected. Open Chrome with the Claude extension." }] } }); continue; }
       send({ jsonrpc: "2.0", id: m.id, result: mode === "error" ? { isError: true, content: [{ type: "text", text: "not available" }] } : { content } });
     }
   }

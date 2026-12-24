@@ -25,8 +25,10 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     forgetChrome(); const mine = round; checking = true; draw();
     const r = await postJson(CHROME_URL, {}); checking = false;
     if (mine === round) { if (r && r.ok && Array.isArray(r.accounts)) chrome = new Map(r.accounts.map((a) => [a.id, a])); else chromeBad = true; }
-    draw();
+    chromeDraw.ask();
   }
+  // the check can take a while: its redraw waits while a rename box or the add form is open (the typed text and the focus would be lost)
+  const chromeDraw = deferWhile(() => !!renaming || !!form, () => draw());
   const names = new Map();      // a found folder -> the name typed for it before Add
   // a reload asked for by another page's change waits while a rename box or the add form is open (it would be rebuilt mid-typing), and runs when they close
   const reload = deferWhile(() => !!renaming || !!form || busy, () => { loadedAt = 0; load(true); });
@@ -193,6 +195,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
       el.append(h("div", { class: "prov-btns" }, button("Add an account", { icon: "plus", variant: "primary", onClick: () => openForm("claude") })));
       if (note) el.append(h("div", { class: "prov-note" + (noteBad ? " prov-note--bad" : ""), role: "status" }, note));
     }
+    chromeDraw.closed();
     reload.closed();
   }
   draw();

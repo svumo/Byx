@@ -11,11 +11,11 @@ import { findClaude } from "../terminals/agents/claude.ts";
 import { killTree as platformKill } from "../platform/index.ts";
 import type { Env } from "../platform/types.ts";
 
-export type ChromeState = "ok" | "none" | "signed_out" | "skipped" | "timeout" | "unsupported" | "not_installed";
+export type ChromeState = "ok" | "none" | "unreachable" | "signed_out" | "skipped" | "timeout" | "unsupported" | "not_installed";
 export interface ChromeBrowser { name: string; os: string; local: boolean | null; connectedAt: string }
 export interface ChromeRow { id: string; state: ChromeState; browsers: ChromeBrowser[] }
 interface Account { id: string; kind: string; signedIn?: boolean | null; route?: unknown }
-interface Limits { ms: number; bytes: number; browsers: number; atOnce: number; exitMs: number }
+interface Limits { ms: number; bytes: number; browsers: number; atOnce: number; exitMs: number; retries: number; retryMs: number }
 export interface Options {
   accounts: () => Account[];
   /** the account's folder as a terminal gets it, "" or null for the default login (CLAUDE_CONFIG_DIR then stays unset) */
@@ -33,7 +33,10 @@ export interface Options {
 
 const FLAG = "--claude-in-chrome-mcp";
 const TOOL = "list_connected_browsers";
-const LIMITS: Limits = { ms: 10000, bytes: 256 * 1024, browsers: 20, atOnce: 4, exitMs: 2000 };
+const LIMITS: Limits = { ms: 10000, bytes: 256 * 1024, browsers: 20, atOnce: 4, exitMs: 2000, retries: 3, retryMs: 1000 };
+// What claude's Chrome server says instead of a list when it cannot get to Chrome (wording read from Claude Code 2.1.358, not captured from a run). It may still be
+// connecting right after its start, so the same call is made again a few times.
+const UNREACHABLE = /^(Browser extension is not connected\b|Authentication error occurred\b)/i;
 
 // Text from another program: no control or direction characters, and a length cap.
 const clean = (v: unknown, n: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, "").trim().slice(0, n) : "");
@@ -55,10 +58,12 @@ function leadingArray(text: string): unknown {
   }
   return undefined;
 }
+const textsOf = (result: any): string[] =>
+  (Array.isArray(result?.content) ? result.content : []).filter((c: any) => c && c.type === "text" && typeof c.text === "string").map((c: any) => c.text);
 // The list in a tools/call result: structuredContent or a text item, an array or { browsers: [...] }. null: an error answer or a shape we do not know.
 function listOf(result: any): unknown[] | null {
   if (!result || typeof result !== "object" || result.isError) return null;
-  const texts: string[] = (Array.isArray(result.content) ? result.content : []).filter((c: any) => c && c.type === "text" && typeof c.text === "string").map((c: any) => c.text);
+  const texts = textsOf(result);
   const tries: unknown[] = [result.structuredContent];
   for (const t of texts) { try { tries.push(JSON.parse(t)); } catch { tries.push(leadingArray(t)); } }
   for (const v of tries) {
@@ -102,7 +107,7 @@ export function createChromeBrowsers(o: Options) {
       let child: cp.ChildProcess | null;
       try { child = start(bin, childEnv); } catch { child = null; }
       if (!child) return resolve(failed("unsupported"));
-      let done = false, out = "", bytes = 0, step = 1, exited = false;
+      let done = false, out = "", bytes = 0, step = 1, exited = false, retried = 0;
       const kill = async () => { if (child.pid && !exited) { await killTree(child.pid, { env }).catch(() => false); try { child.kill("SIGKILL"); } catch { /* gone */ } } };
       const send = (m: object) => { try { child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n"); } catch { /* closed: the exit or the timeout answers */ } };
       // graceful: claude answered, so it gets its input closed and a moment to leave by itself
@@ -116,7 +121,8 @@ export function createChromeBrowsers(o: Options) {
         resolve(r);
       };
       const stopper = (state: ChromeState) => { end(failed(state)); };
-      const timer = setTimeout(() => stopper("timeout"), limits.ms);
+      const timer = setTimeout(() => stopper(retried ? "unreachable" : "timeout"), limits.ms);
+      const call = () => send({ id: step, method: "tools/call", params: { name: TOOL, arguments: {} } });
       live.add(stopper);
       const line = (text: string) => {
         if (!text.trim()) return;
@@ -126,7 +132,12 @@ export function createChromeBrowsers(o: Options) {
           if (!m.result || typeof m.result !== "object") return stopper("unsupported");      // no proper hello: nothing more is sent, an older claude might take it for a prompt
           step = 2;
           send({ method: "notifications/initialized" });
-          return send({ id: 2, method: "tools/call", params: { name: TOOL, arguments: {} } });
+          return call();
+        }
+        if (textsOf(m.result).some((t) => UNREACHABLE.test(t.trim()))) {
+          if (retried >= limits.retries) return void end(failed("unreachable"), true);
+          retried++; step++;
+          return void setTimeout(() => { if (!done) call(); }, limits.retryMs);
         }
         const list = listOf(m.result); if (!list) return stopper("unsupported");
         const browsers = list.slice(0, limits.browsers).map(browserOf);

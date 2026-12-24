@@ -73,6 +73,17 @@ test("a bad answer is timeout or unsupported for that account only, never none, 
   goneAll(w);
 });
 
+test("Chrome not reached yet: the same call is made again; still not reached is unreachable, never unsupported; a sentence for an empty list is none", async (t) => {
+  const w = world(t, { default: { mode: "late", browsers: [BROWSER] }, off: { mode: "not-connected" }, empty: { mode: "empty-sentence" } }, { limits: { retryMs: 20 } });
+  const got = byId(await w.chrome.check());
+  assert.deepEqual(got.default, { id: "default", state: "ok", browsers: [SHOWN] });
+  assert.deepEqual(got.off, { id: "off", state: "unreachable", browsers: [] });
+  assert.equal(got.empty.state, "none");
+  const calls = (id) => { const pid = w.log().find((l) => l.start && l.configDir === w.dirs[id]).pid; return w.log().filter((l) => l.pid === pid && l.got && l.got.method === "tools/call").length; };
+  assert.deepEqual([calls("default"), calls("off"), calls("empty")], [2, 4, 1]);
+  goneAll(w);
+});
+
 test("skipped, signed-out and other tools' accounts start nothing; no claude at all says so", async (t) => {
   const w = world(t, { default: { signedIn: false }, routed: { route: { provider: "x" } }, keyed: {}, gpt: { kind: "codex" } }, { ownKey: (dir) => !!dir && dir.endsWith("keyed") });
   const got = await w.chrome.check();

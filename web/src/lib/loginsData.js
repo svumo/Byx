@@ -132,6 +132,7 @@ export const CHROME_HINT = "Starts Claude Code for a few seconds in each signed-
 export const CHROME_FAILED = "Could not check for browsers. Try again.";
 const CHROME_STATE = {
   none: "No connected browser found. Check that Chrome is open and the Claude extension is signed in to this same account.",
+  unreachable: "Claude Code could not reach Chrome. Check that Chrome is open and the Claude extension is signed in to this same account, then try again.",
   signed_out: "Not checked: no Claude sign-in found in this account's folder.",
   skipped: "Not checked: this account uses an API key or another service.",
   timeout: "Claude Code did not answer in time. Try again.",

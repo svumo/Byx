@@ -136,13 +136,14 @@ The **account chip** under the composer (the coloured name next to the model) op
 
 ## Find Chrome browsers
 
-**Settings → Accounts → Find Chrome browsers** lists, under each Claude account, the Chrome browsers connected to it through the Claude in Chrome extension: name, OS, whether it is on the computer Byx runs on (left out when Claude Code does not say) and since when. It only lists; it does not pick, open or drive a browser.
+**Settings → Accounts → Find Chrome browsers** lists, under each Claude account, the Chrome browsers connected to it through the Claude in Chrome extension: name, OS, whether it is on the computer Byx runs on and since when (each left out when Claude Code does not say). It only lists; it does not pick, open or drive a browser.
 
 Only when you press it, Byx starts the official `claude` with `--claude-in-chrome-mcp` in each signed-in account's folder for a few seconds, without a terminal, and asks for that one list. No prompt is sent. `claude` itself contacts Anthropic with that account's login, and Byx reads no token. The answers stay in the open page and are not saved.
 
 | It says | What it means |
 |---|---|
 | No connected browser found | Claude Code answered with an empty list. Check that Chrome is open and the extension is signed in to this same account. |
+| Claude Code could not reach Chrome | `claude` said the extension is not connected, or asked for a new extension sign-in. Byx asks a few times first, as `claude` may still be connecting. |
 | Not checked: no Claude sign-in | The account's folder holds no login, so nothing was started. |
 | Not checked: API key or another service | The folder has its own key, key helper, Bedrock, Vertex or another endpoint, or its settings cannot be read, so nothing was started. |
 | Claude Code did not answer in time | No answer within 10 seconds. Try again. |
