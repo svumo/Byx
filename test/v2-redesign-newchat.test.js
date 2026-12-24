@@ -864,9 +864,10 @@ test("New chat: the Where chip never keeps the name of the Server picked before"
 });
 
 test("New chat: a remembered Edits allowed shows as Asks first for a Copilot login; the chip follows the modes when they arrive", async (t) => {
-  const A = await imp("lib/accounts.js"); t.after(() => A.setAccounts([])); A.setAccounts([{ id: "pilot", kind: "copilot", default: true }]); const store = { "byx.v2.newChatPerm": "acceptEdits" };
-  const s = await spaceScreen(t, { store }); assert.match(whereText(s).join("|"), /Permissions: Asks first/); s.send("hello"); assert.equal(s.sent[0].permissionMode, "default");
-  A.setAccounts([{ id: "work", kind: "claude", default: true }]); const c = await spaceScreen(t, { store }); assert.match(whereText(c).join("|"), /Permissions: Edits allowed/); c.state.termModes = ["plan", "default"]; c.nc.update(c.state); assert.match(whereText(c).join("|"), /Permissions: Asks first/);
+  const A = await imp("lib/accounts.js"); t.after(() => A.setAccounts([])); const store = { "byx.v2.newChatPerm": "acceptEdits" };
+  // the account table is set with the page there, with nothing awaited after it: a list an earlier page still loads cannot replace it
+  const s = await spaceScreen(t, { store }); A.setAccounts([{ id: "pilot", kind: "copilot", default: true }]); s.nc.update(s.state); assert.match(whereText(s).join("|"), /Permissions: Asks first/); s.send("hello"); assert.equal(s.sent[0].permissionMode, "default");
+  const c = await spaceScreen(t, { store }); A.setAccounts([{ id: "work", kind: "claude", default: true }]); c.nc.update(c.state); assert.match(whereText(c).join("|"), /Permissions: Edits allowed/); c.state.termModes = ["plan", "default"]; c.nc.update(c.state); assert.match(whereText(c).join("|"), /Permissions: Asks first/);
 });
 
 test("New chat: nobody who never picked a Server is held up when one is unlinked", async (t) => {
