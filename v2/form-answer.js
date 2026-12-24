@@ -6,12 +6,13 @@
 //   review page    lists every answer; "1" submits (answerForm presses it by itself after the last answer; submitReview does it for a review page that is already open)
 // Every step waits for the screen to show the step happened. If it does not, nothing more is sent (the form stays open for the Terminal tab).
 // The review page is checked against what the person chose BEFORE "1" is sent.
-const { parseScreen } = require("./dialog.js");
+const { readingOf } = require("./screen-reading.js");
 
 const RIGHT = "\x1b[C", LEFT = "\x1b[D", UP = "\x1b[A", DOWN = "\x1b[B";
 class FormError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
 const same = (a, b) => { a = norm(a); b = norm(b); return !!a && !!b && (a.startsWith(b) || b.startsWith(a)); };      // the screen may show a long question cut or wrapped
+const pageOn = (io) => { const r = readingOf(io.rows()); return r ? r.dialog : null; };      // the dialog on the screen now
 const typed = (s) => String(s || "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 500);
 
 /** The answers must fit the questions before a single key is sent. -> void | throws FormError("bad_answer") */
@@ -35,7 +36,7 @@ function check(questions, answers) {
 async function answerForm(io, spec, opt = {}) {
   const { questions, answers } = spec, poll = opt.pollMs != null ? opt.pollMs : 40, limit = opt.timeoutMs != null ? opt.timeoutMs : 5000, now = opt.now || Date.now;
   check(questions, answers);
-  const screen = () => { const r = io.rows(); return r ? parseScreen(r) : null; };
+  const screen = () => pageOn(io);
   const waitFor = async (pred) => { const t0 = now(); for (;;) { const d = screen(); if (pred(d)) return { ok: true, d }; if (now() - t0 > limit) return { ok: false, d }; await io.sleep(poll); } };
   const lost = (what) => new FormError("screen_changed", "the question on the screen is no longer what was expected (" + what + "); finish it in the Terminal tab");
   const isQ = (d) => d && d.kind === "question";
@@ -113,7 +114,7 @@ async function answerForm(io, spec, opt = {}) {
  */
 async function submitReview(io, opt = {}, verify) {
   const poll = opt.pollMs != null ? opt.pollMs : 40, limit = opt.timeoutMs != null ? opt.timeoutMs : 5000, now = opt.now || Date.now;
-  const screen = () => { const r = io.rows(); return r ? parseScreen(r) : null; };
+  const screen = () => pageOn(io);
   const waitFor = async (pred) => { const t0 = now(); for (;;) { const d = screen(); if (pred(d)) return { ok: true, d }; if (now() - t0 > limit) return { ok: false, d }; await io.sleep(poll); } };
   const lost = (what) => new FormError("screen_changed", "the question on the screen is no longer what was expected (" + what + "); finish it in the Terminal tab");
   const rv = await waitFor((d) => d && d.kind === "review");
@@ -135,7 +136,7 @@ async function submitReview(io, opt = {}, verify) {
  */
 async function surveyForm(io, opt = {}) {
   const poll = opt.pollMs != null ? opt.pollMs : 40, limit = opt.timeoutMs != null ? opt.timeoutMs : 5000, now = opt.now || Date.now;
-  const screen = () => { const r = io.rows(); return r ? parseScreen(r) : null; };
+  const screen = () => pageOn(io);
   const waitFor = async (pred) => { const t0 = now(); for (;;) { const d = screen(); if (pred(d)) return d; if (now() - t0 > limit) return null; await io.sleep(poll); } };
   const first = screen();
   if (!first || first.kind !== "question" || first.tabs.length < 2 || first.tabs.some((x) => x.done)) return null;
