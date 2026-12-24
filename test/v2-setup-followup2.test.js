@@ -107,7 +107,7 @@ test("a headers helper goes through the command line's rule: a word that could b
     assert.equal(MCPS.shownServer(defs.bare).headersHelper, "get-headers " + DOTS); assert.equal(MCPS.shownServer(defs.shortp).headersHelper, "get-headers " + DOTS);
     for (const name of ["bare", "shortp", "user"]) {
       const a = MCPS.adoptable(defs[name]); assert.equal(a.code, "secret-in-args", name); assert.match(a.problem, /headers helper/); assert.equal(a.def, undefined);
-      const f = mcpFacts(defs[name], "k"); assert.deepEqual([f.why, f.hash], ["secret-in-args", ""], name + ": the scan says what adopt says");
+      const f = mcpFacts(defs[name], "k"); assert.deepEqual([f.why, f.hash], ["secret-in-helper", ""], name + ": the scan offers no Adopt, and says it is the helper");
       assert.ok(!JSON.stringify([a, f]).includes(W2) && !JSON.stringify([a, f]).includes(W3));
     }
     for (const name of ["ok", "ps"]) { const a = MCPS.adoptable(defs[name]); assert.equal(a.problem, undefined, name); assert.equal(a.def.headersHelper, defs[name].headersHelper); assert.equal(mcpFacts(defs[name], "k").why, "", name); }
@@ -123,7 +123,7 @@ test("a headers helper goes through the command line's rule: a word that could b
     const scan = createSetupScan({ home: root, dataDir: data, accounts, mcpFile: () => mcp, env: {} }); scan.setConsent(true, "you");
     const inv = await scan.scan(), src = (n) => inv.items.find((i) => i.id === "mcp:" + n).sources[0];
     for (const w of [W2, W3]) assert.ok(!JSON.stringify(inv).includes(w));
-    assert.deepEqual([src("bare").adoptable, src("bare").why], [false, "secret-in-args"]); assert.deepEqual([src("ok").adoptable, src("ps").adoptable], [true, true]);
+    assert.deepEqual([src("bare").adoptable, src("bare").why], [false, "secret-in-helper"]); assert.match((await view()).whyWords(src("bare")), /^Its headers helper command has a value that could be a password or a key\./); assert.deepEqual([src("ok").adoptable, src("ps").adoptable], [true, true]);
     const logs = [], m = createSetupMcp({ home: root, dataDir: data, accounts, mcpFile: () => mcp, termsDir: path.join(root, "terms"), env: {}, consent: () => true, log: (x) => logs.push(x) });
     for (const name of ["bare", "shortp", "user"]) assert.throws(() => m.adopt([{ account: "work", name, scope: "user" }], "you"), (e) => e.status === 400 && /headers helper/.test(e.message + " " + e.code) && !/Winter|horse/.test(e.message), name);
     assert.equal(fs.existsSync(mcp), false, "nothing was copied");
@@ -203,6 +203,7 @@ test("the store's list: an item over the cheap limit is counted whole by name, a
     const V = await view();
     assert.equal(V.sizeWords({ files: 321, bytes: 5120, big: true }), "321 files, 5 KB");
     assert.equal(V.sizeWords({ files: 5001, bytes: 3 * 1048576, big: true, over: true }), "5,000+ files, 3.0+ MB"); assert.equal(V.sizeWords({ files: 37, bytes: 201 * 1048576, big: true, over: true }), "37+ files, 201.0+ MB");
+    assert.equal(V.sizeWords({ files: 5001, bytes: 65, big: true, over: true }), "5,000+ files", "a size that had hardly begun when the count stopped is not said");
   } finally { r.rm(); }
 });
 

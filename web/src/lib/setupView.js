@@ -117,6 +117,7 @@ const WHY = {
   "parent-link": "This account's whole folder is a link to another folder. Use that folder as the store, or unlink it.",
   "not-account": "This folder is not an account yet. Add it under Settings, Accounts first.",
   "secret-in-args": "Its command line has a value that could be a password or a key. Add this one by hand, with that value as a ${NAME} reference.",
+  "secret-in-helper": "Its headers helper command has a value that could be a password or a key. Add this one by hand.",
   "secret-in-url": "A secret sits in its address. Add this one by hand, with the secret as a ${NAME} reference.",
   unreadable: "Its settings could not be read.",
   database: "Codex keeps its memory in a database.",
@@ -126,10 +127,10 @@ const WHY = {
 const LINKED_OTHER = "This is a link to another folder, so it stays where it is.";
 /** Why a source cannot be adopted, as one sentence ("" when it can, or when the state already says it: adopted, or a broken link). */
 export const whyWords = (source) => { const s = source; if (!s || s.adoptable) return ""; return s.why === "linked" && s.state === "linked-other" ? LINKED_OTHER : WHY[s.why] || ""; };
-/** "3 files, 5 KB" / "8 notes, 12 KB" / "" when the scan gave no size. over: the count stopped at adopt's own limit, so both numbers are said as "or more" ("5,000+ files, 200.0+ MB"). */
+/** "3 files, 5 KB" / "8 notes, 12 KB" / "" when the scan gave no size. over: the count stopped at adopt's own limit, so both numbers are said as "or more" ("5,000+ files, 200.0+ MB"); a size that had hardly begun is left out. */
 export function sizeWords(source) {
   const s = source || {}, more = s.over === true ? "+" : "";
-  const kb = typeof s.bytes === "number" && s.bytes > 0 ? (s.bytes < 1024 ? s.bytes + more + " bytes" : s.bytes < 1048576 ? Math.round(s.bytes / 1024) + more + " KB" : (s.bytes / 1048576).toFixed(1) + more + " MB") : "";
+  const kb = typeof s.bytes === "number" && s.bytes > 0 && !(more && s.bytes < 1048576) ? (s.bytes < 1024 ? s.bytes + more + " bytes" : s.bytes < 1048576 ? Math.round(s.bytes / 1024) + more + " KB" : (s.bytes / 1048576).toFixed(1) + more + " MB") : "";
   const files = typeof s.files !== "number" ? "" : more ? (s.files >= 5000 ? "5,000" : String(s.files)) + "+ files" : plural(s.files, "file");
   return [typeof s.notes === "number" ? plural(s.notes, "note") : files, kb].filter(Boolean).join(", ");
 }
