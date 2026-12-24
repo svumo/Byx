@@ -86,6 +86,9 @@ test("server.js answers HTTP from one route table, in the order the gate needs, 
   const t = /const ROUTES = createRouter\(\[([\s\S]*?)\n\], \{/.exec(code)[1];
   const keys = [...t.matchAll(/^ {2}\{ (path|prefix|match): ("[^"]*"|\/[^,]*\/),/gm)].map((m) => m[2]);
   assert.deepEqual(keys, ['"/ver"', '"/api/hello"', '"/api/v2/"', '"/api/projects"', '"/api/projects/discover"', '"/api/projects/new"', '"/api/projects/folders"', '"/api/projects/folders"', '"/api/library"', '"/api/library/item"', '"/api/terminals"', '"/api/servers"', '"/api/servers/detail"', '"/api/servers/add"', '"/api/servers/check"', "/^\\/v2\\/?$/", '"/"'], "the order of the table");
+  const says = [...t.matchAll(/^ {2}(?:\.\.\.\(DESKTOP \? \[)?\{ (?:path|prefix|match): ("[^"]*"|\/[^,]*\/),([^\n]*?) handler:/gm)].map((m) => [m[1], (/readOnly: "([^"]+)"/.exec(m[2]) || [])[1], /write: true/.test(m[2])]);
+  assert.deepEqual(says.filter((x) => x[1] === "by-route").map((x) => x[0]), ['"/api/v2/"'], "the one prefix whose routes each say it in their own table");
+  assert.ok(says.length > keys.length && says.every(([, readOnly, write]) => (write ? readOnly === undefined : !!readOnly)), JSON.stringify(says));
   assert.ok(!/(path|prefix):\s*[^"\s]/.test(t), "every path in the table is a string literal (the release gate reads them from the source)");
 });
 

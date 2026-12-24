@@ -144,6 +144,12 @@ test("HTTP: the folder comes from the server's record of the terminal; the page 
   } finally { rm(d); }
 });
 
+test("HTTP: an error while the chat's folder is looked up is the usual fixed refusal; its text reaches neither the page nor, with a path in it, the log", async () => {
+  const logs = [], files = F.createFiles({ rootOf: () => { throw new Error("cannot open /srv/private/list.json"); }, log: (m) => logs.push(m) });
+  for (const what of ["files", "file", "changes", "diff"]) { const r = await call(files, "/api/v2/term/t1/" + what); assert.deepEqual([r.status, r.json, r.headers["cache-control"]], [500, { ok: false, error: "failed", code: "failed" }, "no-store"], what); }
+  assert.equal(logs.length, 4); assert.ok(logs.every((m) => /files: error cannot open <path>/.test(m)), logs[0]);
+});
+
 test("HTTP: only GET; anything else is 405", async () => {
   const files = F.createFiles({ rootOf: () => null }); const res = { headers: {}, setHeader() {}, end() {} };
   let got = null; await routesOf(files.routes, { send: (r, s, o) => { got = [s, o.code]; } })({ method: "POST" }, res, new URL("http://x/api/v2/term/t1/files"));

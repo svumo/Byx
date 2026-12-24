@@ -186,9 +186,9 @@ function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined 
   const refuse = (c, code) => { log("files: refused " + code + " (" + c.match[2] + " in " + c.match[1] + ")"); c.res.setHeader("Cache-Control", "no-store"); return c.send(STATUS[code] || 500, { ok: false, error: MESSAGE[code] || "failed", code }); };
   async function show(c) {
     const { res, url, match: m } = c, fail = (code) => refuse(c, code);
-    const root = rootOf(m[1]); if (!root) return fail("no_such_terminal");
     const rel = url.searchParams.get("path") || "";
     try {
+      const root = rootOf(m[1]); if (!root) return fail("no_such_terminal");
       res.setHeader("Cache-Control", "no-store");
       if (m[2] === "files") return c.send(200, { ok: true, ...browse(root, rel, protectNow()) });
       if (m[2] === "changes" || m[2] === "diff") {      // the chat's changes against HEAD (v2/file-changes.js): a project folder only, as for reading a file

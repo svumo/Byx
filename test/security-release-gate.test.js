@@ -29,6 +29,8 @@ const ROOT = path.join(__dirname, "..");
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
 // Source files are JavaScript and, under src/, TypeScript that Node runs by type stripping. Every source scan below reads both, so nothing escapes the gate by moving to .ts.
 const SOURCE = /\.[cm]?[jt]s$/;
+// everything the engine runs that can register a route or read a body: server/, v2/ (its folders too) and the TypeScript under src/
+const ENGINE = () => ["server", "v2"].flatMap((d) => fs.readdirSync(path.join(ROOT, d), { recursive: true }).map((n) => d + "/" + String(n).replace(/\\/g, "/")).filter((n) => SOURCE.test(n))).concat(srcTs());
 const srcTs = () => { const out = []; const walk = (d) => { for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) { const r = d + "/" + e.name; if (e.isDirectory()) walk(r); else if (/\.[cm]?ts$/.test(e.name)) out.push(r); } }; walk("src"); return out; };
 const step = () => Math.floor(Date.now() / 30000);
 const codeFor = (secret, off = 0) => hotp(secret, step() + off);
@@ -548,6 +550,9 @@ const CLOSED = ["/", "/ver", "/2fa", "/api/projects", "/api/projects/discover", 
   "/api/passkey/enrol-options", "/api/passkey/reg-options", "/api/passkey/register", "/api/passkey/remove", "/api/v2/accounts", "/api/v2/attachments", "/api/v2/changelog", "/api/v2/claude-memory", "/api/v2/claude-memory/note", "/api/v2/custom-providers", "/api/v2/logins", "/api/v2/clis", "/api/v2/shared", "/api/v2/mcp", "/api/v2/setup/mcp", "/api/v2/credentials", "/api/v2/credentials/status", "/api/v2/earlier-chats", "/api/v2/prompts",
   "/api/v2/push/key", "/api/v2/push/status", "/api/v2/push/subscribe", "/api/v2/push/test", "/api/v2/push/unsubscribe", "/api/v2/security", "/api/v2/security/lock", "/api/v2/security/panic", "/api/v2/settings", "/api/v2/skills", "/api/v2/server-usage", "/api/v2/term", "/api/v2/term/t1/transcript", "/api/v2/term-images/a.png", "/api/v2/term-files", "/api/v2/term-files/remove", "/api/v2/files/x", "/api/v2/nothing-here",
   "/api/v2/synced", "/api/v2/synced/record", "/api/v2/synced/image", "/api/v2/synced/accept", "/api/v2/synced/delete", "/api/v2/synced/delete-device", "/api/v2/synced/continue", "/api/v2/sync-out", "/api/v2/bypass",      // the console's view of synced records (v2/synced.js)
+  "/api/v2/flows", "/api/v2/flows/run",      // Workflows (v2/flows/)
+  "/api/v2/security/link-requests", "/api/v2/security/devices/approve", "/api/v2/security/devices/approve-options", "/api/v2/security/devices/deny", "/api/v2/security/devices/revoke",
+  "/api/v2/claude-memory/notes", "/api/v2/claude-memory/history", "/api/v2/claude-memory/search", "/api/v2/claude-memory/create",
   "/api/v2/setup",      // Setup scan (v2/setup-scan.js)
   "/api/v2/setup/memory",      // the setup map's memory adopt (v2/setup-memory.js)
   "/api/v2/setup/adopt", "/api/v2/setup/item",      // the setup store and Adopt (v2/setup-adopt.js)
@@ -561,11 +566,16 @@ const METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
 test("gate: every route the source mentions is in the route list this test walks (a new route cannot be added without being listed here)", () => {
   const known = [...OPEN, ...CLOSED, ...OTHER, ...DEVICE];
   const found = new Set();
-  for (const f of ["server/server.js", "server/gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => SOURCE.test(n)).map((n) => "v2/" + n), ...srcTs()]) {
+  const engine = ENGINE(); for (const f of ["server/server.js", "server/gate.js", "server/credentials.js", "server/mcp.js", "server/earlier-history.js", "v2/index.js", "v2/flows/index.js", "src/terminals/bridge/http.ts"]) assert.ok(engine.includes(f), f + " is scanned");
+  for (const f of engine) {
     for (const m of read(f).matchAll(/["'`](\/(?:api|ws|term-ws|setup|unlock|2fa|ver|v2|passkey|hook|bridge)[A-Za-z0-9_./:\-]*)/g)) found.add(m[1]);
   }
   const missing = [...found].filter((p) => !known.some((k) => k === p || k.startsWith(p) || (p.endsWith("/") && k.startsWith(p.slice(0, -1))) || p.startsWith(k + "/")));
   assert.deepEqual(missing, [], "add these routes to OPEN/CLOSED in test/security-release-gate.test.js so they are walked");
+  // a route registered in the table under /api/v2/ is listed under its own path: one below a listed path does not count
+  const own = engine.flatMap((f) => [...read(f).matchAll(/\b(?:api|table)\.(?:get|post)\(\s*["'`](\/[^"'`]+)["'`]/g)].map((m) => ({ f, p: m[1] })));
+  assert.ok(own.length >= 50, "the scan sees the registered routes: " + own.length);
+  assert.deepEqual(own.filter(({ p }) => !known.includes(p)), [], "add these routes to CLOSED in test/security-release-gate.test.js so they are walked");
   // server.js answers from one route table (src/http/router.ts). Every entry names its path as a string literal the scan above reads, so a new entry fails here until it is listed.
   const table = /const ROUTES = createRouter\(\[([\s\S]*?)\n\], \{/.exec(read("server/server.js"));
   assert.ok(table, "server.js has its route table");
@@ -697,10 +707,16 @@ test("limits: request bodies are capped (413), a stalled upload is dropped, and 
   const ws = wsConnect(s.port, "/ws"); await new Promise((r, j) => { ws.on("open", r); ws.on("error", j); });
   const closed = new Promise((r) => ws.on("close", (c) => r(c))); ws.send(Buffer.alloc(13 << 20, 97).toString()); assert.equal(await closed, 1009, "a 13 MB message closes the socket (limit 12 MB)");
   // every body read in the code states a limit or takes the default; nothing reads a body by hand
-  for (const f of ["server/server.js", "server/gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => SOURCE.test(n)).map((n) => "v2/" + n), ...srcTs()]) {
-    const code = read(f); assert.ok(!/req\.on\(["']data["']/.test(code), f + " reads a request body by hand");
-    for (const m of code.matchAll(/readBody\(req(?:, \{([^}]*)\})?/g)) assert.ok(!m[1] || /limit:\s*[\w.]+/.test(m[1]) || /as:/.test(m[1]), f + ": readBody with a strange option " + m[0]);
+  // (http-kit.js is where the body is read; sync-store.js reads through read(limit), and names a limit each time)
+  const sync = [...read("server/sync-store.js").matchAll(/await read\(([^)]*)\)/g)].map((m) => m[1]); assert.ok(sync.length >= 3 && sync.every((a) => /^[A-Z][A-Z_]*(?:, "raw")?$/.test(a)), "sync-store.js: " + sync);
+  let bodies = 0;
+  for (const f of ENGINE()) {
+    const code = read(f); assert.ok(f === "server/http-kit.js" || !/req\.on\(["']data["']/.test(code), f + " reads a request body by hand");
+    if (f !== "server/http-kit.js" && f !== "server/sync-store.js") for (const m of code.matchAll(/readBody\(req(?:, \{([^}]*)\})?/g)) assert.ok(!m[1] || /limit:\s*[\w.]+/.test(m[1]) || /as:/.test(m[1]), f + ": readBody with a strange option " + m[0]);
+    // the route table's c.body(limit, as): the default, or a number or a named size
+    for (const m of code.matchAll(/\bc\.body\(([^)]*)\)/g)) { bodies++; assert.ok(/^(?:(?:\d+ \* )?(?:\d+|[A-Z][\w.]*)(?: \+ \d+)?(?:, "raw")?)?$/.test(m[1]) && !/Infinity|MAX_SAFE/.test(m[1]), f + ": c.body with a strange limit " + m[0]); }
   }
+  assert.ok(bodies >= 25, "the scan sees the route table's body reads: " + bodies);
 });
 
 // ===================================================================================================== child_process hygiene

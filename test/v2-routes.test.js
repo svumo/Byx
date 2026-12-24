@@ -93,3 +93,35 @@ test("the desktop profile has the audit log only under /api/v2/security and no p
   const got = rig(t).v2.routes().map((r) => String(r.pattern)).filter((p) => /security|push/.test(p));
   assert.deepEqual(got, ["/api/v2/security"]);
 });
+
+// ---- one table, the modules' own error mappings
+const { routesOf } = require("./helpers/routes");
+const ask = async (handle, method, p, body = {}) => { const res = { statusCode: 200, setHeader() {}, end(b) { this.raw = String(b); } }; await handle(Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method, headers: {} }), res, new URL(p, "http://x")); return { status: res.statusCode, body: JSON.parse(res.raw) }; };
+
+test("the terminal bridge answers its own errors with their code and hands every other one on to the table's mapping", async () => {
+  const { createHttp } = require("../src/terminals/bridge/http.ts");
+  class BridgeError extends Error { constructor(code, m) { super(m); this.code = code; } }
+  let e; const d = { dataDir: os.tmpdir(), files: { remove: () => { throw e; } }, summaries: () => [], accountRows: () => [], modeList: () => [], snapshot: () => { throw e; }, BridgeError };
+  const handle = routesOf(createHttp(d).routes), get = () => ask(handle, "GET", "/api/v2/term/t1/transcript");
+  e = new BridgeError("busy", "it is working"); assert.deepEqual(await get(), { status: 409, body: { ok: false, error: "it is working", code: "busy" } });
+  e = new BridgeError("odd", "x"); assert.equal((await get()).status, 500);
+  e = new Error("bad limit"); assert.deepEqual(await get(), { status: 400, body: { ok: false, error: "bad limit" } });
+  e = new Error("disk"); assert.deepEqual(await get(), { status: 500, body: { ok: false, error: "disk" } });
+  assert.deepEqual(await ask(handle, "POST", "/api/v2/term-files/remove", { id: "x" }), { status: 500, body: { ok: false, error: "disk" } });
+});
+
+test("an internal error's own text is not sent by a change to the logins, a custom provider or the shared setup, nor by memory or workflows", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2r-err-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const SECRET = "cannot open /srv/private/list.json", boom = () => { throw new Error(SECRET); }, coded = () => { throw Object.assign(new Error(SECRET), { code: "ENOENT" }); };
+  const memory = require("../v2/claude-memory").createClaudeMemory({ dir, git: false }); memory.store.available = boom; memory.store.create = coded;
+  const flows = require("../v2/flows").createFlows({ dataDir: dir, accounts: require("../server/accounts"), lookup: () => null, allowBypass: () => false, worktreeRoot: dir }); flows._store.settings.get = boom; t.after(() => flows.stop());
+  const { loginRoutes } = require("../v2/account-store"), { customProviderRoutes } = require("../v2/custom-providers"), { sharedSetupRoutes } = require("../v2/shared-setup");
+  for (const [routes, method, p, body, status, error] of [
+    [loginRoutes({ accountStore: { add: boom } }), "POST", "/api/v2/logins", { op: "add" }, 400, "could not change the accounts"],
+    [customProviderRoutes({ saveProviderChecked: boom }), "POST", "/api/v2/custom-providers", { op: "save" }, 400, "could not save that provider"],
+    [sharedSetupRoutes({ set: boom }), "POST", "/api/v2/shared", { op: "set" }, 400, "could not change the shared setup"],
+    [sharedSetupRoutes({ set: coded }), "POST", "/api/v2/shared", { op: "set" }, 400, "could not change the shared setup"],
+    [memory.routes, "GET", "/api/v2/claude-memory", {}, 500, "internal error"], [memory.routes, "POST", "/api/v2/claude-memory/create", {}, 500, "internal error"],
+    [flows.routes, "GET", "/api/v2/flows", {}, 500, "that did not work"],
+  ]) { const r = await ask(routesOf(routes), method, p, body); assert.deepEqual([r.status, r.body], [status, { ok: false, error }], method + " " + p); }
+});

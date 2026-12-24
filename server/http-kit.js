@@ -115,7 +115,7 @@ function createRoutes({ send = sendJson, read = readBody, writeAllowed = null, l
   return view(onError);
 }
 
-// The error -> status mappings more than one module shares; a module whose answers differ (security, flows, claude-memory, the setup modules, the terminal bridge) has its own.
+// The error -> status mappings more than one module shares; a module whose answers differ (security, flows, claude-memory, setup-adopt, setup-memory, the terminal bridge) has its own.
 //   answerError       the table's usual one: 413 and 400 for the codes above, 400 for a message that starts "bad " or says "must be", else 500 with the message
 //   answerShort(...)  every refused body is a 400 (an oversize one too), and so is an error with one of these codes; else 500
 const answerError = (c, e) => { const msg = String((e && e.message) || e).slice(0, 200), st = statusOf(e); return c.send(st !== 500 ? st : /^bad |must be/.test(msg) ? 400 : 500, { ok: false, error: msg }); };
