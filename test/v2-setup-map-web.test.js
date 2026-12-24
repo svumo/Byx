@@ -178,7 +178,7 @@ function rig() {
   put(path.join(A, "skills", "notes", "SKILL.md"), skillText("notes", "take notes")); put(path.join(B, "skills", "notes", "SKILL.md"), skillText("notes", "take notes"));
   put(path.join(A, "skills", "diff", "SKILL.md"), skillText("diff", "one way")); put(path.join(B, "skills", "diff", "SKILL.md"), skillText("diff", "another way"));
   put(path.join(A, "CLAUDE.md"), "be brief\n"); put(path.join(A, "commands", "git", "tidy.md"), "tidy the branch\n"); put(path.join(B, "agents", "reviewer.md"), "review it\n");
-  put(path.join(A, ".claude.json"), JSON.stringify({ mcpServers: { tracker: { command: "tracker-mcp", args: ["serve"], env: { TRACKER_TOKEN: SECRET, MODE: "fast" } }, leaky: { command: "x", args: ["--api-key", SECRET] } } }));
+  put(path.join(A, ".claude.json"), JSON.stringify({ mcpServers: { tracker: { command: "tracker-mcp", args: ["serve"], env: { TRACKER_TOKEN: SECRET, MODE: "fast" } }, leaky: { command: "x", args: ["-k", SECRET] } } }));      // after a short flag nothing names the value, so the server is refused (after --api-key it would become a reference)
   put(path.join(A, ".credentials.json"), JSON.stringify({ token: SECRET })); put(path.join(CX, "auth.json"), JSON.stringify({ token: SECRET }));
   const slug = "-made-up-projects-web-shop";
   put(path.join(A, "projects", slug, "memory", "invoice-numbers.md"), "---\nname: Invoice numbers\ndescription: never reused\n---\n\nbody\n"); put(path.join(A, "projects", slug, "memory", "MEMORY.md"), "- [Invoice numbers](invoice-numbers.md) - never reused\n");

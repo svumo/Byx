@@ -19,7 +19,7 @@ const CODEX_TOML = [
   "[mcp_servers.tracker]", 'command = "tracker-mcp"', "args = []", "[mcp_servers.tracker.env]", 'TRACKER_TOKEN = "' + MARK + '"', 'MODE = "fast"', "",
   '[mcp_servers."docs"]', "url = 'https://docs.example/mcp'", 'bearer_token_env_var = "DOCS_TOKEN"', "",
   "[mcp_servers.odd]", 'command = """multi', 'line"""', "",
-  "[mcp_servers.leaky]", 'command = "x"', 'args = ["--api-key", "' + MARK3 + '"]', "",
+  "[mcp_servers.leaky]", 'command = "x"', 'args = ["-k", "' + MARK3 + '"]', "",
   "[profiles.work]", 'model = "y"', "",
 ].join("\n");
 function rig(extra = {}) {
@@ -39,7 +39,7 @@ function rig(extra = {}) {
     github: { command: "gh-mcp", args: ["serve"], env: { GITHUB_TOKEN: MARK, MODE: "fast" }, oauth: { clientSecret: MARK3 } },
     web: { type: "http", url: "https://web.example/mcp", headers: { Authorization: "Bearer " + MARK } },
     db: { command: "db-mcp", env: { DATABASE_URL: "postgres://you:" + MARK2 + "@db.example/shop" } },
-    leaky: { command: "x", args: ["--api-key", MARK3] }, leakyurl: { url: "https://x.example/mcp?api_key=" + MARK3 },
+    leaky: { command: "x", args: ["-k", MARK3] }, leakyurl: { url: "https://x.example/mcp?api_key=" + MARK3 },
     "bad name": { command: "x" }, __proto__x: { command: "x" },
   }, projects: { [shop]: { mcpServers: { shopdb: { command: "shop-mcp", env: { SHOP_KEY: MARK } } } }, [path.join(root, "elsewhere", "notes")]: { mcpServers: { notes: { command: "notes-mcp" } } } } }, null, 2));
   fs.writeFileSync(path.join(root, "cw", ".claude.json"), JSON.stringify({ mcpServers: { files: { command: "npx", args: ["-y", "files-mcp", "--other"] }, github: { command: "gh-mcp", args: ["serve"], env: { GITHUB_TOKEN: MARK, MODE: "fast" } } } }));
@@ -271,7 +271,7 @@ function leakRig(extra) {
 
 test("adopt never copies a secret from the command line, the url or the headers helper: a url login, a positional token, -p and --pwd, a token in a url path", () => {
   const r = leakRig(); try {
-    for (const [account, name, why] of [["lk", "pg", "secret-in-args"], ["lk", "positional", "secret-in-args"], ["lk", "shortflag", "secret-in-args"], ["lk", "pwdflag", "secret-in-args"], ["lk", "eqflag", "secret-in-args"],
+    for (const [account, name, why] of [["lk", "pg", "secret-in-args"], ["lk", "positional", "secret-in-args"], ["lk", "shortflag", "secret-in-args"], ["lk", "pwdflag", "secret-in-args"],
       ["lk", "incommand", "secret-in-args"], ["lk", "helper", "secret-in-args"], ["lk", "pathurl", "secret-in-url"], ["lcx", "sql", "secret-in-args"]]) {
       const c = code(() => r.m.adopt([{ account, name }], "you")); assert.equal(c && c.status, 400, name); assert.equal(c.code, why, name); r.none(c, "the refusal of " + name);
     }
@@ -279,6 +279,8 @@ test("adopt never copies a secret from the command line, the url or the headers 
     // all at once: each is a problem with its code, the plain one is adopted
     const all = r.none(r.m.adopt([{ account: "lk", name: "pg" }, { account: "lk", name: "positional" }, { account: "lcx", name: "sql" }, { account: "lcx", name: "plain" }], "you"), "the answer");
     assert.deepEqual(all.problems.map((p) => p.code), ["secret-in-args", "secret-in-args", "secret-in-args"]); assert.deepEqual(Object.keys(r.byx()), ["plain"]);
+    // a long flag whose name ends in the secret's own word names the value: it becomes a reference, as an env secret does, and the value is still nowhere
+    const eq = r.none(r.m.adopt([{ account: "lk", name: "eqflag" }], "you"), "the answer"); assert.deepEqual(eq.needsEnv, ["DB_PASS"]); assert.deepEqual(r.byx().eqflag.args, ["--db-pass=$" + "{DB_PASS}"]);
     r.nowhere(); r.check();
   } finally { r.rm(); }
 });

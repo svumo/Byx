@@ -4,8 +4,15 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- My setup: on an MCP server's command line, the word after a long flag that names a secret (`--pw`, `--password`, `--token`, `--api-key`, `--auth` and the like, also as `--flag=value`) is shown as dots and becomes a `${NAME}` reference when you adopt the server, as a secret variable does. Such a server was refused before. See [docs/mcp.md](docs/mcp.md).
+
 ### Fixed
 - The Quick window starts a chat on the Claude model you picked, also when you press Start before the account's model list has arrived. It could start on Sonnet instead.
+- My setup: a big skill can be adopted. Adopt now takes a skill of up to 5,000 files and 200 MB (it was 200 files and 2 MB, while the map still offered Adopt). It reads the skill file by file when you press Adopt and checks the whole copy before it makes the link; Undo works as before.
+- My setup: an item adopt would refuse for its size has no Adopt any more. The map says it is too big (a skill over 5,000 files or 200 MB, an instructions, command or agent file over 64 KB).
+- A plain password after a flag such as `--pw` or `--db-pw=` on an MCP server's command line is no longer shown, and is no longer copied when the server is adopted.
+- The Library's own list of MCP servers shows a command line by the same rule as the map: a word that could be a password is dots, and an address is shown without what follows `?`. Adding a server to a project now also refuses a secret after `--pw` and the like, and one in a command typed as one line.
 
 ## [2.8.0] - 2026-12-24
 
