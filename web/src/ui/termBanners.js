@@ -41,13 +41,13 @@ export function createTermBanners(v, { banners }) {
   // "Sign in again": the same as Settings › Accounts › Sign in: a sign-in terminal for this account (the CLI's own sign-in command in its folder), opened at its Terminal tab.
   // again: the chat the button is on, when it is an ended sign-in chat with no usable login: its own sign-in runs again (Resume), so no second sign-in chat is made.
   async function signIn(acct, again = null) {
-    const open = liveSignIn(typeof v.getState === "function" ? v.getState().v2terms : [], acct);      // one sign-in per account: the one that still runs is opened
+    const open = liveSignIn(v.session ? v.session.terms() : [], acct);      // one sign-in per account: the one that still runs is opened
     if (open && open !== v.id()) { v.nav(signInHash(open)); return; }
     const re = signInAgain(again);
     if (re) { v.call(re, "Starting the sign-in…"); if (typeof v.setTab === "function") v.setTab("term"); return; }
-    if (signing || !acct || !v.ws) return;
+    if (signing || !acct || !v.session) return;
     signing = true;
-    const r = await v.ws.call(signInMessage({ id: acct, kind: accountKind(acct), label: accountLabel(acct), rid: "" }), 20000);
+    const r = await v.session.call(signInMessage({ id: acct, kind: accountKind(acct), label: accountLabel(acct), rid: "" }), 20000);
     signing = false;
     const id = r && r.type === "v2_term_created" && r.terminal ? r.terminal.id : "";
     if (id) v.nav(signInHash(id)); else v.flash("err", (r && r.error) || "Could not open the sign-in chat.");

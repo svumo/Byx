@@ -22,7 +22,7 @@ for (const [view, files] of Object.entries(VIEWS)) {
 
 test("the views keep their exports", () => {
   const tv = fs.readFileSync(path.join(UI, "termView.js"), "utf8");
-  assert.match(tv, /export function createTermView\(\{ ws, bus, getState, nav = /);
+  assert.match(tv, /export function createTermView\(\{ session, getState, nav = /);
   assert.match(tv, /flashFor, attachNote,\r?\n/);
   const sb = fs.readFileSync(path.join(UI, "sidebar.js"), "utf8");
   assert.match(sb, /export function createSidebar\(\{ store, nav, newChat, refreshLists, setLayout, createProject, openBeside = /);

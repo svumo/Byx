@@ -4,11 +4,14 @@ const assert = require("node:assert/strict");
 const path = require("path"), { pathToFileURL } = require("url");
 const imp = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", f)).href);
 const tickAll = () => new Promise((r) => setTimeout(r, 0));
+const { fakeSession } = require("./helpers/fake-session.js");
+// the Engine of an outbox under test: its terminals are list() (null: not connected), and every call goes to call
+const engine = (list, call) => fakeSession({ open: () => !!list(), terms: list, call }).session;
 
 async function make(o = {}) {
   const { createOutbox } = await imp("lib/outbox.js");
   const s = { t: 1000, list: [{ id: "t1", status: "running" }, { id: "t2", status: "idle" }], sent: [], failed: [], fn: null, reply: () => ({ type: "v2_term_ack" }) };
-  s.box = createOutbox({ now: () => s.t, terms: () => s.list, call: async (m) => { s.sent.push([m.id, m.text]); return s.reply(m); }, onFail: (id, why) => s.failed.push([id, why]), setTimer: (fn) => { s.fn = fn; return 1; }, clearTimer: () => { s.fn = null; }, ...o });
+  s.box = createOutbox({ now: () => s.t, session: engine(() => s.list, (m) => { s.sent.push([m.id, m.text]); return s.reply(m); }), onFail: (id, why) => s.failed.push([id, why]), setTimer: (fn) => { s.fn = fn; return 1; }, clearTimer: () => { s.fn = null; }, ...o });
   s.tick = async () => { if (s.fn) s.fn(); await tickAll(); };
   return s;
 }
@@ -85,7 +88,7 @@ test("outbox: a paused or failed queue (no timer) is dropped with a notice by on
 test("outboxes: a Server that is unlinked loses its outbox: its queue is dropped and counted, its timer stops, and nothing of it is left waiting", async () => {
   const { createOutbox, createOutboxes, outboxGoneNotice } = await imp("lib/outbox.js");
   const timers = new Set(), sent = [], lists = { home: [{ id: "t1", status: "running" }], lab: [{ id: "t1", status: "running" }] };
-  const boxes = createOutboxes((mid) => createOutbox({ terms: () => lists[mid], call: async (m) => { sent.push([mid, m.id, m.text]); return { type: "v2_term_ack" }; }, setTimer: (fn) => { timers.add(fn); return fn; }, clearTimer: (x) => { timers.delete(x); } }));
+  const boxes = createOutboxes((mid) => createOutbox({ session: engine(() => lists[mid], (m) => { sent.push([mid, m.id, m.text]); return { type: "v2_term_ack" }; }), setTimer: (fn) => { timers.add(fn); return fn; }, clearTimer: (x) => { timers.delete(x); } }));
   const any = () => boxes.all().some((b) => b.queue.ids().length > 0);
   const home = boxes.for("home"); assert.equal(boxes.for("home"), home, "one outbox a Server");
   home.queue.add("t1", { text: "a" }); home.queue.add("t1", { text: "b" }); home.arm();
@@ -112,7 +115,7 @@ test("outboxes: a Server that revoked this device is still listed, but its queue
   const { createOutbox, createOutboxes, outboxGoneNotice } = await imp("lib/outbox.js"), { machineOf, normalizeMachines } = await imp("lib/machines.js"), { serverLinked } = await imp("lib/features.js");
   const src = require("fs").readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8").replace(/\r\n/g, "\n");
   const code = /\n {2}let boxTerms = null[\s\S]*?\n {2}\}\);\n/.exec(src); assert.ok(code, "the subscriber in app.js");
-  const outboxes = createOutboxes(() => createOutbox({ terms: () => null, call: async () => ({ type: "v2_term_ack" }), setTimer: () => 1, clearTimer: () => {} })), notices = []; let run = null;
+  const outboxes = createOutboxes(() => createOutbox({ session: engine(() => null, () => ({ type: "v2_term_ack" })), setTimer: () => 1, clearTimer: () => {} })), notices = []; let run = null;
   new Function("store", "outbox", "outboxes", "machineOf", "serverLinked", "outboxGoneNotice", "toasts", code[0])({ subscribe: (f) => { run = f; } }, { pump() {} }, outboxes, machineOf, serverLinked, outboxGoneNotice, { notice: (n) => notices.push(n) });
   const show = (home, lab) => run({ switching: true, machinesLoaded: true, v2terms: null, machines: normalizeMachines([{ id: "home", name: "Home", status: home }, { id: "lab", name: "Lab", status: lab }]) });
   show("connected", "connected");
@@ -138,11 +141,12 @@ async function withView(t, o = {}) {
   globalThis.setInterval = (f, ms, ...a) => { const x = realInterval(f, ms, ...a); x.unref(); return x; };
   t.after(() => { globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval; restore(); if (had) Object.defineProperty(globalThis, "window", had); else delete globalThis.window; });
   const s = await make(o); s.list = [term("t1", "running"), term("t2", "idle")];
-  const { createTermView } = await imp("ui/termView.js"), { createBus } = await imp("lib/bus.js");
-  s.direct = []; s.bus = createBus();
-  s.st = () => ({ route: s.route, v2terms: s.list, termsLoaded: true, conn: "open", termAccounts: [], termModes: [] });
+  const { createTermView } = await imp("ui/termView.js");
+  s.direct = [];
+  s.st = () => ({ route: s.route });
   s.route = { id: "t1" };
-  s.view = createTermView({ ws: { send: () => true, call: async (m) => { s.direct.push([m.type, m.id]); return { type: "v2_term_ack", ok: true }; } }, bus: s.bus, getState: s.st, compact: true, outbox: () => s.box });
+  s.eng = fakeSession({ terms: () => s.list, call: (m) => { s.direct.push([m.type, m.id]); return { type: "v2_term_ack", ok: true }; } });
+  s.view = createTermView({ session: s.eng.session, getState: s.st, compact: true, outbox: () => s.box });
   document.body.append(s.view.el);
   s.show = (id, tab) => { s.route = tab ? { id, tab } : { id }; s.view.update(s.st()); };
   s.type = async (text) => { const ta = s.view.el.querySelector("textarea"); ta.value = text; ta.dispatchEvent(dom.makeEvent("input")); s.view.el.querySelector(".cbar .sendbtn").click(); await tickAll(); };
@@ -188,7 +192,7 @@ test("chat view + outbox: while the server says the chat waits for an answer not
   // the server takes no message while it reports needs_you (it answers "busy"), so the outbox goes by that status even when the view has dropped a stale card
   const s = await withView(t); s.list = [term("t1", "needs_you", { needs: { kind: "permission", at: 100, via: "hook", tool: "Bash" } }), term("t2", "idle")];
   s.show("t1"); s.box.queue.add("t1", { text: "go on" }); s.box.arm();
-  s.bus.emit("v2_term_snapshot", { id: "t1", items: [{ id: "i1", n: 1, type: "message", role: "assistant", at: 150, blocks: [{ type: "text", text: "Done." }] }, { id: "i2", n: 2, type: "turn_end", at: 200 }], truncatedBefore: 0, stats: null });
+  s.eng.emit({ type: "v2_term_snapshot", id: "t1", items: [{ id: "i1", n: 1, type: "message", role: "assistant", at: 150, blocks: [{ type: "text", text: "Done." }] }, { id: "i2", n: 2, type: "turn_end", at: 200 }], truncatedBefore: 0, stats: null });
   await s.tick(); await s.tick();
   assert.equal(s.view.el.querySelector(".tneeds-host").textContent, "", "the transcript has gone past the request: no card");
   assert.deepEqual(s.sent, [], "not sent, and not tried over and over");
@@ -202,7 +206,7 @@ test("chat view + outbox: while the server says the chat waits for an answer not
   assert.deepEqual(s.sent, [["t1", "go on"]], "the server's question is over: sent");
   // a card that is still open: the usual words
   const u = await withView(t); u.list = [term("t1", "needs_you", { needs: { kind: "permission", at: 300, via: "hook", tool: "Bash" } }), term("t2", "idle")];
-  u.show("t1"); u.bus.emit("v2_term_snapshot", { id: "t1", items: [{ id: "i1", n: 1, type: "turn_end", at: 200 }], truncatedBefore: 0, stats: null });
+  u.show("t1"); u.eng.emit({ type: "v2_term_snapshot", id: "t1", items: [{ id: "i1", n: 1, type: "turn_end", at: 200 }], truncatedBefore: 0, stats: null });
   u.box.queue.add("t1", { text: "wait" }); u.box.arm(); await u.tick(); u.show("t1");
   assert.deepEqual(u.sent, []); assert.equal(u.view.el.querySelector(".tqueue-t").textContent, "Waiting for your answer above.");
   const { queueHint } = await imp("lib/termQueue.js");

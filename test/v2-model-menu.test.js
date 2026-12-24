@@ -39,7 +39,7 @@ test("Refresh ends in every case: the answer, a refusal, no connection, a connec
     ask(); L.forgetAsked("https://other.example"); assert.deepEqual(ended, []); L.forgetAsked(O); assert.deepEqual(ended.splice(0), ["Not connected"], "a new connection: the old one's answer never comes");
     ask(link, 5); await new Promise((r) => setTimeout(r, 40)); assert.deepEqual(ended.splice(0), ["No answer"]);
     const stop = ask(link, 5); stop(); await new Promise((r) => setTimeout(r, 40)); assert.deepEqual(ended, [], "the menu closed");
-    const sess = (access) => ({ origin: O, level: () => 12, access: () => access, ws: { send: () => true } });
+    const sess = (access) => ({ origin: O, level: () => 12, access: () => access, send: () => true });
     assert.equal(R.linkOf(sess("read")).readOnly, true); assert.equal(R.linkOf(sess("full")).readOnly, false);
   } finally { L.forgetLists(); }
 });
@@ -77,7 +77,7 @@ test("one name for a model everywhere: the chip and Details, a dated id, a 1M id
 
 test("a Server is asked once per connection, one below level 12 never; a level 12 Server's own list decides the model a chat there starts on", async () => {
   const L = await lib("modelList.js"), R = await lib("remoteChoices.js"), O = "https://byx.example.ts.net", sent = [];
-  const sess = (level) => ({ origin: O, level: () => level, ws: { send: (m) => { sent.push(m); return true; } }, listed: () => true, dropped: () => false, open: () => true, accounts: () => [{ name: "work" }], modes: () => ["default"], terms: () => [] });
+  const sess = (level) => ({ origin: O, level: () => level, send: (m) => { sent.push(m); return true; }, listed: () => true, dropped: () => false, open: () => true, accounts: () => [{ name: "work" }], modes: () => ["default"], terms: () => [] });
   try {
     assert.equal(R.linkOf(sess(11)), null); assert.equal(R.linkOf(null), null); L.askList(R.linkOf(sess(11)), "work"); assert.deepEqual(sent, []);
     const link = R.linkOf(sess(12)); L.askList(link, "work"); L.askList(link, "work"); assert.deepEqual(sent, [{ type: "v2_models", account: "work" }]);

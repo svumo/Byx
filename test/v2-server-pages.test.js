@@ -258,8 +258,8 @@ test("a chat on that Server (ui/remoteChat.js): its actions only through chatAct
   withDom(t);
   const { createRemoteChat } = await imp("ui/remoteChat.js"), P = await imp("lib/serverPages.js"), F = await imp("lib/features.js");
   const net = { remote: true, getJson: async () => null, postJson: async () => ({ ok: true }), request: async () => ({ ok: false }), upload: () => ({ done: Promise.resolve({ status: 0, json: null }), abort() {} }), openSocket: () => () => {}, mediaSrc() {}, getCsrf: () => "", setCsrf() {}, refreshCsrf: async () => "" };
-  const sess = { id: "home", origin: ORIGIN, name: "home", open: () => true, ws: { send: () => true, call: async () => ({ ok: true }) }, on: () => () => {}, access: () => "full", net,
-    terms: () => [{ id: "t4", name: "A chat", title: "", status: "idle", cwd: "/home/demo/x", project: "x", account: "", createdAt: 1, lastActiveAt: 2 }], accounts: () => [], modes: () => [] };
+  const sess = require("./helpers/fake-session.js").fakeSession({ terms: [{ id: "t4", name: "A chat", title: "", status: "idle", cwd: "/home/demo/x", project: "x", account: "", createdAt: 1, lastActiveAt: 2 }], call: () => ({ ok: true }),
+    extra: { id: "home", origin: ORIGIN, name: "home", access: () => "full", net } }).session;
   const mm = { ...machine(), chats: [{ id: "home~t4", term: "t4", name: "A chat", status: "idle", cwd: "/home/demo/x", project: "x" }] };
   const got = { [ORIGIN]: P.readPages(ANSWER) };
   for (const on of [false, true]) {

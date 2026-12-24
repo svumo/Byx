@@ -113,7 +113,7 @@ async function view(t, { prefs = null } = {}) {
   const tabPrefs = { get: () => st.panelTabs, set() {}, toggle() {}, reset() {}, openSettings() {} };
   const cb = new Proxy({}, { get: (_, k) => (...a) => { calls.push([k, ...a]); if (k === "onPanel") { const [id, tab, toId, side, before] = a; mux = M.openPanel(mux, id, tab, toId, side, { hidden: PT.hiddenFor(st.panelTabs, id), before }); mx.update(st, mux); }
     if (k === "onTabSplit") { mux = M.splitTabAt(mux, a[0], a[1], a[2]); mx.update(st, mux); } } });
-  const mx = createMux({ ws: { send() {} }, bus: { on: () => () => {}, emit() {} }, getState: () => st, nav() {}, refreshTerms() {}, openAttach() {}, web: null, cb, tabPrefs });
+  const mx = createMux({ session: require("./helpers/fake-session.js").fakeSession({ terms: () => st.v2terms || [] }).session, getState: () => st, nav() {}, refreshTerms() {}, openAttach() {}, web: null, cb, tabPrefs });
   document.body.append(mx.el); mx.update(st, mux);
   const win = (id) => mx.el.querySelectorAll(".mwin").find((w) => (w.querySelector(".ctab.on") || { dataset: {} }).dataset.id === id);
   const mtab = (id, label) => win(id).querySelectorAll(".mtab").find((b) => b.textContent === label);

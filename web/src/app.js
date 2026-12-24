@@ -8,6 +8,7 @@ import { icon } from "./lib/icons.js";
 import { createStore } from "./lib/store.js";
 import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
+import { sessionVia } from "./lib/engineSession.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
 import { putList, forgetAsked } from "./lib/modelList.js";
 import { loadAccounts } from "./lib/accounts.js";
@@ -42,7 +43,7 @@ import { createClaudeMemory } from "./ui/claudeMemory.js";
 import { openAttachPicker } from "./ui/attachPicker.js";
 import { createTermView } from "./ui/termView.js";
 import { createOutbox, createOutboxes, outboxGoneNotice } from "./lib/outbox.js";
-import { isTermId, reduceTerms, termRows, viewAccount } from "./lib/termData.js";
+import { isTermId, termRows, viewAccount } from "./lib/termData.js";
 import { terminalPanelData } from "./lib/termPanel.js";
 import { setMentionSource } from "./ui/mention.js";
 import { composerFiles, setAttachOpener } from "./ui/composer.js";
@@ -113,11 +114,11 @@ export function start(root) {
       if (conn === "open") { forgetAsked(""); loadFlowsOn(); ws.send({ type: "v2_term_list" }); if (syncPrefs) syncPrefs.load(); loadLinkRequests(); } },
     onMessage(m) {
       if (typeof m.type === "string" && m.type.startsWith("v2_term_")) {
-        const prev = store.get().v2terms, next = reduceTerms(prev, m);
-        const list = m.type === "v2_term_list" ? { termsLoaded: true, termAccounts: m.accounts || [], termModes: m.modes || [], termMax: (m.capacity && m.capacity.max) || 0 } : null;
-        const st = store.get(), same = !!list && st.termsLoaded && JSON.stringify([prev, st.termAccounts, st.termModes, st.termMax]) === JSON.stringify([next, list.termAccounts, list.termModes, list.termMax]);
-        if ((next !== prev || list) && !same) store.set({ v2terms: next, ...list });     // the 20 s list poll answering what we already have does not redraw the whole app
-        if (m.type === "v2_term_state" && !prev.some((t) => t.id === m.id)) ws.send({ type: "v2_term_list" });   // a terminal we have not heard of: fetch the full list
+        // The engine session (ws.session, lib/engineSession.js) has read the message already: the store's copy of its list is what the rest of the page draws from.
+        const next = engine.terms(), moved = next !== engineTerms; engineTerms = next;
+        const list = m.type === "v2_term_list" ? { termsLoaded: true, termAccounts: engine.accounts(), termModes: engine.modes(), termMax: (m.capacity && m.capacity.max) || 0 } : null;
+        const st = store.get(), same = !!list && st.termsLoaded && JSON.stringify([st.v2terms, st.termAccounts, st.termModes, st.termMax]) === JSON.stringify([next, list.termAccounts, list.termModes, list.termMax]);
+        if ((moved || list) && !same) store.set({ v2terms: next, ...list });     // the 20 s list poll answering what we already have does not redraw the whole app
         bus.emit(m.type, m); return;
       }
       if (m.type === "v2_denied") putList("", m);      // a refused Refresh of a model list
@@ -144,6 +145,8 @@ export function start(root) {
       bus.emit(m.type, m);
     },
   });
+  const engine = ws.session;      // this computer's Engine as the chat views and the outbox read it
+  let engineTerms = engine.terms();
 
   const nav = (hash) => { location.hash = hash; };
   // Flows on this computer: whether their switch is on (the sidebar entry)
@@ -241,9 +244,9 @@ export function start(root) {
   // Queued follow-ups (lib/outbox.js): one outbox for the chats here and one per Linked Server, so a queued message is sent when its chat finishes even while another one is on screen.
   // One that could not be sent while its chat was not on screen is a card with the reason; the message stays in that chat's queue with Retry.
   const notSent = (key, from, title, why) => toasts.notice({ key: "queue:" + key, from, title: "A queued message was not sent" + (title ? ": " + title : ""), text: why });
-  const outbox = createOutbox({ call: (m, ms) => ws.call(m, ms), terms: () => { const st = store.get(); return st.termsLoaded && st.conn === "open" ? st.v2terms || [] : null; },
+  const outbox = createOutbox({ session: engine,
     onFail: (id, why) => { const t = (store.get().v2terms || []).find((x) => x.id === id); notSent(id, "Queued message", chatName(id) || (t && t.name) || "", why); } });
-  const outboxes = createOutboxes((mid) => createOutbox({ call: (m, ms) => { const s = sessionOf(mid); return s ? s.ws.call(m, ms) : Promise.resolve({ ok: false, error: "not connected" }); }, terms: () => { const s = sessionOf(mid); return s && s.open() ? s.terms() : null; },
+  const outboxes = createOutboxes((mid) => createOutbox({ session: sessionVia(() => sessionOf(mid)).session,
     onFail: (id, why) => { const s = sessionOf(mid), t = s && s.terms().find((x) => x.id === id), m = machineOf(store.get().machines, mid); notSent(mid + "~" + id, m ? m.name : "Server", (t && t.name) || "", why); } }));
   queuedAny = () => [outbox, ...outboxes.all()].some((x) => x.queue.ids().length > 0);      // a new server version does not reload the page over messages still waiting to be sent
   const outboxFor = (mid) => outboxes.for(mid);
@@ -320,8 +323,8 @@ export function start(root) {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
     synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
     fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, sessionOf, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), onProjects: (list) => store.set({ projects: list }) }),
-    term: createTermView({ ws, bus, getState: () => store.get(), outbox: () => outbox, nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
-    mux: createMux({ ws, bus, getState: () => store.get(), outbox: () => outbox, outboxFor, nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs, actions: panelActions, refreshAttach,
+    term: createTermView({ session: engine, getState: () => store.get(), outbox: () => outbox, nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
+    mux: createMux({ session: engine, getState: () => store.get(), outbox: () => outbox, outboxFor, nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs, actions: panelActions, refreshAttach,
       onTogglePanel: () => onTogglePanel(), panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().splitPanel) }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced(), setLayout: (p) => setLayout(p), machines: machineActions }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), sessionOf }),

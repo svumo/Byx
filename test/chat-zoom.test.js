@@ -245,13 +245,14 @@ function page(t) {
   t.after(() => { restore(); for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } });
 }
 const imp = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", f)).href);
+const { fakeSession, deadNet } = require("./helpers/fake-session.js");
 const term = (id, createdAt) => ({ id, name: "Tidy " + id, title: "", status: "idle", cwd: "/home/demo/projects/demo-app", project: "demo-app", account: "", createdAt, lastActiveAt: createdAt });
 async function chatView(id, terms, o = {}) {
-  const { createTermView } = await imp("ui/termView.js"), { createBus } = await imp("lib/bus.js");
-  let st = { route: { id }, v2terms: terms, termsLoaded: true, conn: "open", termAccounts: [], termModes: [] };
-  const view = createTermView({ ws: { send: () => true, call: async () => ({ type: "v2_term_ack", ok: true }) }, bus: createBus(), getState: () => st, compact: true, ...o });
+  const { createTermView } = await imp("ui/termView.js"), eng = fakeSession({ terms });
+  const st = { route: { id } };
+  const view = createTermView({ session: eng.session, getState: () => st, compact: true, ...o });
   document.body.append(view.el); view.update(st);
-  return { view, log: view.el.querySelector(".tpane").children[1], level: () => { const c = view.el.querySelector(".chd-zoomchip"); return c ? c.textContent : "100%"; }, set: (patch) => { st = { ...st, ...patch }; view.update(st); } };
+  return { view, log: view.el.querySelector(".tpane").children[1], level: () => { const c = view.el.querySelector(".chd-zoomchip"); return c ? c.textContent : "100%"; }, set: (patch) => { eng.set(patch); view.update(st); } };
 }
 /** A key press where the focus is. Returns the event, to see whether the page may still zoom. */
 function press(key, o = {}) {
@@ -294,11 +295,11 @@ test("a chat that reuses an old number opens at 100%, also when its list arrives
   const a = await chatView("t3", [term("t3", 1000)]);
   a.view.el.focus(); for (let i = 0; i < 5; i++) press("=");
   assert.equal(a.level(), "150%");
-  a.view.hide(); a.set({ v2terms: [term("t3", 1000)] }); assert.equal(a.level(), "150%", "the same chat keeps it");
-  a.view.hide(); a.set({ v2terms: [term("t3", 2000)] }); assert.equal(a.level(), "100%", "a new t3");
+  a.view.hide(); a.set({ terms: [term("t3", 1000)] }); assert.equal(a.level(), "150%", "the same chat keeps it");
+  a.view.hide(); a.set({ terms: [term("t3", 2000)] }); assert.equal(a.level(), "100%", "a new t3");
   assert.equal(a.log.style.zoom, "");
-  a.view.hide(); a.set({ v2terms: [], termsLoaded: false });      // a reload: the route is known before the list
-  a.set({ v2terms: [term("t3", 3000)], termsLoaded: true }); assert.equal(a.level(), "100%", "the stamp arrives late: the old levels are dropped then");
+  a.view.hide(); a.set({ terms: [], listed: false });      // a reload: the route is known before the list
+  a.set({ terms: [term("t3", 3000)], listed: true }); assert.equal(a.level(), "100%", "the stamp arrives late: the old levels are dropped then");
 });
 
 test("a Linked Server chat is stored under <machine>~<id>, with its createdAt from that Server's list", async (t) => {
@@ -307,8 +308,7 @@ test("a Linked Server chat is stored under <machine>~<id>, with its createdAt fr
   const local = await chatView("t1", [term("t1", 10)]);
   local.view.el.focus(); for (let i = 0; i < 5; i++) press("=");
   let terms = [term("t1", 777)];
-  const sess = { id: "s1", name: "device-a", origin: "https://device-a.example.ts.net", open: () => true, ws: { send: () => true, call: async () => ({ type: "v2_term_ack", ok: true }) }, on: () => () => {}, terms: () => terms, accounts: () => [], modes: () => [], access: () => "full",
-    net: { remote: true, getJson: async () => null, openSocket: () => () => {}, mediaSrc() {}, getCsrf: () => "", setCsrf() {} } };
+  const sess = fakeSession({ terms: () => terms, extra: { id: "s1", name: "device-a", origin: "https://device-a.example.ts.net", access: () => "full", net: deadNet() } }).session;
   const st = { route: { id: "device-a~t1" }, machines: [{ id: "device-a", name: "device-a", status: "connected", lastSeen: 1, chats: [{ id: "device-a~t1", term: "t1", name: "Tidy", status: "idle", cwd: "", project: "" }] }], projects: [] };
   const rc = createRemoteChat({ getState: () => st, sessionOf: () => sess, compact: true });
   document.body.append(rc.el); rc.update(st);

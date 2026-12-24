@@ -1,7 +1,8 @@
 "use strict";
 // web/src/lib/engineSession.js: one Engine as a chat view, an outbox and the pickers read it. The rules it holds once, through its interface: the terminal list with its
 // accounts and modes, "a state for a terminal this list does not have asks for the whole list", and request/reply by rid (not connected, no answer, a lost socket).
-// Then sessionVia (a session that follows another) and the tests' stand-in session.
+// Then sessionVia (a session that follows another), this computer's adapter (lib/socket.js createSocket) on a stand-in WebSocket, and the tests' stand-in session.
+// The Linked Server adapter is covered in test/linked-servers.test.js and, against a real Server, test/desktop-remote-chat.test.js.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
@@ -9,6 +10,7 @@ const { pathToFileURL } = require("url");
 const { fakeSession } = require("./helpers/fake-session.js");
 
 const lib = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const T1 = { id: "t1", name: "One", status: "idle", createdAt: 1 };
 
 /** A session on a wire played by hand: posted holds what went out, up says whether anything can go, timers are run by fire(). */
@@ -106,4 +108,33 @@ test("sessionVia: no session behind it is a dropped connection; with one, every 
 test("the tests' stand-in session has the methods of a real one", async () => {
   const { session } = await wired();
   assert.deepEqual(Object.keys(fakeSession().session).sort(), Object.keys(session).sort());
+});
+
+// ---- this computer's adapter: lib/socket.js createSocket on a stand-in WebSocket
+function fakeWebSocket() {
+  const made = [];
+  class WS { constructor() { this.readyState = 0; this.sent = []; made.push(this); } send(s) { this.sent.push(JSON.parse(s)); } close() { this.readyState = 3; } open() { this.readyState = 1; this.onopen && this.onopen(); } reply(m) { this.onmessage({ data: JSON.stringify(m) }); } }
+  global.WebSocket = WS; global.location = { protocol: "https:", host: "x" }; global.fetch = () => Promise.resolve({ json: () => ({}) });
+  return made;
+}
+
+test("this computer's /ws as a session: the list rules run before onMessage, an answer to a call reaches neither onMessage nor a listener, and send carries the CSRF token", async () => {
+  const made = fakeWebSocket(), S = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "socket.js")).href + "?t=" + Math.random());
+  const got = [], heard = [], sock = S.createSocket({ onMessage: (m) => got.push([m.type, sock.session.terms().length]), onState() {} }), { session } = sock;
+  session.on((m) => heard.push(m.type));
+  assert.equal(session.open(), false); assert.equal((await session.call({ type: "v2_term_send" })).error, "not connected");
+  made[0].open(); await sleep(5); assert.equal(session.open(), true); assert.strictEqual(sock.send, session.send); assert.strictEqual(sock.call, session.call);
+  made[0].reply({ type: "csrf", token: "c1" });
+  made[0].reply({ type: "v2_term_list", terminals: [T1], accounts: [{ name: "work" }], modes: ["default"] });
+  assert.deepEqual(got, [["v2_term_list", 1]], "the session has read the message when onMessage sees it"); assert.deepEqual(heard, ["v2_term_list"]);
+  assert.deepEqual([session.listed(), session.accounts(), session.modes()], [true, [{ name: "work" }], ["default"]]);
+  made[0].sent.length = 0;
+  made[0].reply({ type: "v2_term_state", id: "t9", status: "running" });
+  assert.deepEqual(made[0].sent, [{ type: "v2_term_list", csrf: "c1" }], "a terminal it has not heard of: the whole list is asked for");
+  const p = session.call({ type: "v2_term_send", id: "t1", text: "hi" }), rid = made[0].sent.at(-1).rid;
+  made[0].reply({ type: "v2_term_created", rid, terminal: { id: "t5" } });
+  assert.equal((await p).type, "v2_term_created"); assert.deepEqual([got.length, heard.length], [2, 2], "the answer went to the call only");
+  assert.ok(!session.terms().some((t) => t.id === "t5"), "and is not read into the list (the Engine's own broadcast brings it)");
+  made[0].close(); assert.equal(session.open(), false); assert.equal(session.listed(), true, "the last list stays while it reconnects");
+  sock.close();
 });

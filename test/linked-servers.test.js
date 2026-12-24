@@ -311,6 +311,50 @@ test("review fixes: machine ids never move to another Server; Sync is off again 
   store.stop();
 });
 
+test("a Linked Server's socket as an engine session: its list, an unknown terminal asks for the whole list, calls by rid, a lost socket, and a held session lives through a reconnect", async () => {
+  const L = await load("linkedServers.js");
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
+  const socks = [];
+  global.WebSocket = class { constructor() { this.l = {}; this.sent = []; socks.push(this); setImmediate(() => this.emit("open")); }
+    addEventListener(t, fn) { (this.l[t] = this.l[t] || []).push(fn); } emit(t, ev = {}) { for (const fn of this.l[t] || []) fn(ev); }
+    say(m) { this.emit("message", { data: JSON.stringify(m) }); }
+    send(d) { const m = JSON.parse(d); this.sent.push(m);
+      if (m.type === "hello") this.say({ type: "csrf", token: "c1" });
+      if (m.type === "v2_term_list" && !this.listed) { this.listed = true; this.say({ type: "v2_term_list", terminals: [{ id: "t1", name: "One", status: "idle" }], accounts: [{ name: "a" }], modes: ["default", "plan"] }); } }
+    close() {} };
+  const timers = [], pr = L.createLinkedProvider({ shell, now: () => 42, setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: () => {} });
+  let list = []; pr.start((l) => { list = l; }); await pr.refresh();
+  const sess = pr.session("byx"), heard = []; sess.on((m) => heard.push(m.type));
+  assert.deepEqual([sess.open(), sess.listed(), sess.terms().map((t) => t.id), sess.accounts(), sess.modes()], [true, true, ["t1"], [{ name: "a" }], ["default", "plan"]]);
+  const sock = socks[0]; sock.sent.length = 0;
+  sock.say({ type: "v2_term_state", id: "t1", status: "running" }); assert.deepEqual(sock.sent, [], "a chat it lists: no ask");
+  assert.equal(list[0].chats[0].status, "running", "the machine's chats follow the session's list");
+  sock.say({ type: "v2_term_state", id: "t7", status: "running" }); assert.deepEqual(sock.sent, [{ type: "v2_term_list", csrf: "c1" }], "a chat its list does not have yet: the whole list is asked for");
+  assert.deepEqual(heard, ["v2_term_state", "v2_term_state"]);
+  // a call: sent with that socket's CSRF token and a request id, answered by the message that echoes it, which no listener hears
+  const p = sess.call({ type: "v2_term_send", id: "t1", text: "hi" }), ask = sock.sent.at(-1);
+  assert.deepEqual([ask.type, ask.csrf, ask.rid], ["v2_term_send", "c1", "rs1-" + (42).toString(36)]);
+  sock.say({ type: "v2_term_ack", rid: ask.rid, ok: true }); assert.equal((await p).type, "v2_term_ack"); assert.equal(heard.length, 2);
+  // one nobody answers: the Server's name, and timeout (the outbox then says to check the transcript)
+  const slow = sess.call({ type: "v2_term_send", id: "t1", text: "again" }, 777); timers.find((t) => t.ms === 777).fn();
+  assert.deepEqual(await slow, { ok: false, error: "byx did not answer", timeout: true });
+  // the socket goes: a call still waiting is told at once, the last list stays, and nothing can be sent
+  const cut = sess.call({ type: "v2_term_stop", id: "t1" }); sock.emit("close", { code: 1006 });
+  assert.deepEqual(await cut, { ok: false, error: "Lost the connection to that Server before it answered." });
+  assert.deepEqual([sess.open(), sess.listed(), sess.dropped(), sess.terms().length], [false, false, true, 2]);
+  assert.deepEqual(await sess.call({ type: "v2_term_send", id: "t1" }), { ok: false, error: "not connected" }); assert.equal(sess.send({ type: "v2_term_open", id: "t1" }), false);
+  // it reconnects: the session a view held is that Server's again, and still hears it
+  const again = timers.find((t) => t.ms === L.RECONNECT_MS[0]); assert.ok(again, "a reconnect is waiting"); again.fn();
+  for (let i = 0; i < 100 && !sess.open(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual([sess.open(), sess.terms().map((t) => t.id)], [true, ["t1"]]); assert.equal(socks.length, 2);
+  socks[1].say({ type: "v2_term_status", summary: { id: "t1", status: "idle" } }); assert.equal(heard.at(-1), "v2_term_status");
+  // unlinked: nothing of it is kept
+  w.servers = []; await pr.refresh();
+  assert.deepEqual([sess.open(), sess.terms(), sess.accounts(), sess.modes()], [false, [], [], []]);
+  pr.stop();
+});
+
 test("startChat on a Linked Server sends the picked account, model and permission mode, only when that Server offers them; plan always wins", async () => {
   const L = await load("linkedServers.js");
   const { w, shell } = world();
