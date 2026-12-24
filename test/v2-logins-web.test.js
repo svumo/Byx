@@ -251,3 +251,41 @@ test("Settings > Accounts: a reload asked for while a rename or the add form is 
   assert.equal(g.closed(), true); assert.equal(runs, 2, "one reload for both asks");
   assert.equal(g.closed(), false); assert.equal(runs, 2, "and no more");
 });
+
+test("Find Chrome browsers: the words for every answer", async () => {
+  const D = await import("../web/src/lib/loginsData.js");
+  assert.equal(D.CHROME_BUTTON, "Find Chrome browsers");
+  assert.equal(D.CHROME_HINT, "Starts Claude Code for a few seconds in each signed-in account and asks which browsers are connected. No prompt is sent.");
+  const at = "2026-01-02T03:04:05.000Z", b = { name: "device-a", os: "Windows", local: true, connectedAt: at };
+  assert.deepEqual(D.chromeLines({ state: "ok", browsers: [b] }), ["device-a · Windows · On the computer Byx runs on · Connected since " + new Date(at).toLocaleString()]);
+  assert.equal(D.chromeBrowserText({ ...b, local: false, connectedAt: "" }), "device-a · Windows · On another computer");
+  assert.equal(D.chromeBrowserText({ name: "", os: "", local: null, connectedAt: "" }), "Unnamed browser");
+  const said = { none: "No connected browser found. Check that Chrome is open and the Claude extension is signed in to this same account.", signed_out: "Not checked: no Claude sign-in found in this account's folder.", skipped: "Not checked: this account uses an API key or another service.", timeout: "Claude Code did not answer in time. Try again.", unsupported: "This Claude Code could not list browsers. Updating it may help.", not_installed: "Claude Code was not found on the computer Byx runs on." };
+  for (const [state, text] of Object.entries(said)) assert.deepEqual(D.chromeLines({ state, browsers: [] }), [text]);
+  assert.deepEqual(D.chromeLines(undefined), []);
+  assert.equal(D.canFindChrome([{ kind: "claude" }], { claude: { found: true } }), true);
+  assert.equal(D.canFindChrome([{ kind: "claude" }], { claude: { found: false } }), false);
+  assert.equal(D.canFindChrome([{ kind: "codex" }], {}), false);
+});
+
+test("Settings > Accounts asks for browsers only on a press, and shows a browser name as text", async (t) => {
+  const restore = require("./helpers/mini-dom").install(), realFetch = globalThis.fetch, calls = [];
+  t.after(() => { restore(); globalThis.fetch = realFetch; });
+  const reply = (j) => ({ ok: true, status: 200, json: async () => j });
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).endsWith("/chrome-browsers")) return reply({ ok: true, accounts: [{ id: "default", state: "ok", browsers: [{ name: "<img src=x>", os: "", local: null, connectedAt: "" }] }] });
+    if (String(url).endsWith("/api/v2/logins")) return reply({ ok: true, accounts: [{ id: "default", kind: "claude", label: "Claude", color: "#8b7bff", signedIn: true, sameAs: [] }], found: [], tools: { claude: { found: true } } });
+    return reply({ ok: true, csrf: "x", accounts: [] });
+  };
+  const { createLogins } = await import("../web/src/ui/logins.js");
+  const view = createLogins();
+  const wait = () => new Promise((r) => setTimeout(r, 50));
+  view.update(); await wait();
+  const find = () => view.el.querySelectorAll("button").find((b) => b.textContent === "Find Chrome browsers");
+  assert.ok(find(), "the button is there");
+  assert.ok(!calls.some((u) => u.includes("chrome-browsers")), "loading the page asks nothing");
+  find().click(); await wait();
+  assert.equal(calls.filter((u) => u.includes("chrome-browsers")).length, 1);
+  assert.ok(view.el.textContent.includes("<img src=x>")); assert.equal(view.el.querySelectorAll("img").length, 0);
+});

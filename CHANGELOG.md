@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Settings → Accounts: **Find Chrome browsers** lists the Chrome browsers connected to each signed-in Claude account. Only on a press; no prompt is sent. See [docs/accounts.md](docs/accounts.md#find-chrome-browsers).
+
 ## [2.8.1] - 2026-12-24
 
 ### Changed

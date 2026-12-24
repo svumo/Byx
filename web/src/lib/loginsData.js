@@ -1,5 +1,6 @@
 // Settings > Accounts: the words and the small pure helpers behind the screen (tested in node, test/v2-logins-web.test.js). The server checks everything again (v2/account-store.js).
 import { termModel } from "./newChatModels.js";
+import { NAME } from "./brand.js";
 import { cliOf } from "./firstRun.js";
 
 /** The three tools an account can be a login of, in the order the add form offers them. */
@@ -122,6 +123,34 @@ export const readyHidden = (id, store = defaultStore()) => hiddenIds(store).incl
 export function hideReady(id, store = defaultStore()) {
   const ids = hiddenIds(store).filter((x) => x !== String(id)); ids.push(String(id));
   try { if (store) store.setItem(READY_KEY, JSON.stringify(ids.slice(-200))); } catch { /* storage full or off: hidden for this page only */ }
+}
+
+// ---- Find Chrome browsers (Settings › Accounts; engine: src/accounts/chrome-browsers.ts). The page shows these lines through byxText (ui/logins.js).
+export const CHROME_URL = "/api/v2/logins/chrome-browsers";
+export const CHROME_BUTTON = "Find Chrome browsers";
+export const CHROME_HINT = "Starts Claude Code for a few seconds in each signed-in account and asks which browsers are connected. No prompt is sent.";
+export const CHROME_FAILED = "Could not check for browsers. Try again.";
+const CHROME_STATE = {
+  none: "No connected browser found. Check that Chrome is open and the Claude extension is signed in to this same account.",
+  signed_out: "Not checked: no Claude sign-in found in this account's folder.",
+  skipped: "Not checked: this account uses an API key or another service.",
+  timeout: "Claude Code did not answer in time. Try again.",
+  unsupported: "This Claude Code could not list browsers. Updating it may help.",
+  not_installed: "Claude Code was not found on the computer " + NAME + " runs on.",
+};
+/** Whether the button shows: there is a Claude account and claude is installed. */
+export const canFindChrome = (accounts, tools) => (accounts || []).some((a) => a.kind === "claude") && !(tools && tools.claude && tools.claude.found === false);
+/** One browser as a line: name, OS, where it is (left out when claude does not say) and since when, in this device's local time. */
+export function chromeBrowserText(b) {
+  const at = b.connectedAt ? new Date(b.connectedAt) : null;
+  const place = b.local === true ? "On the computer " + NAME + " runs on" : b.local === false ? "On another computer" : "";
+  return [b.name || "Unnamed browser", b.os, place, at && !Number.isNaN(at.getTime()) ? "Connected since " + at.toLocaleString() : ""].filter(Boolean).join(" · ");
+}
+/** The lines under an account's row, from its answer ({ state, browsers }); none for an account that was not part of the check. */
+export function chromeLines(r) {
+  if (!r) return [];
+  if (r.state === "ok") return (r.browsers || []).map(chromeBrowserText);
+  return [CHROME_STATE[r.state] || CHROME_STATE.unsupported];
 }
 
 /** The body that adds a folder found on this computer as an account (POST /api/v2/logins). */

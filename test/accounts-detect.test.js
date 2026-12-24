@@ -7,6 +7,26 @@ const D = require("../src/accounts/detect.ts");
 
 const HIDDEN = ["fake", "api", "key", "never", "shown"].join("-"), TOKEN = ["fake", "token", "never", "shown"].join("_");      // built at run time: no key-shaped text in the tree
 const oauth = (email, acc, org, orgName) => ({ numStartups: 3, primaryApiKey: HIDDEN, projects: { "/x": { history: ["hello"] } }, oauthAccount: { accountUuid: acc, emailAddress: email, organizationUuid: org, organizationName: orgName, displayName: "Someone" } });
+test("ownKey: yes or no only, a key of any kind or a settings file that cannot be read counts as yes", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "byx-own-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = (name, settings, claude) => {
+    const d = path.join(home, name); fs.mkdirSync(d, { recursive: true });
+    if (settings !== undefined) fs.writeFileSync(path.join(d, "settings.json"), typeof settings === "string" ? settings : JSON.stringify(settings));
+    if (claude) fs.writeFileSync(path.join(d, ".claude.json"), JSON.stringify(claude));
+    return d;
+  };
+  assert.equal(D.ownKey(dir("plain"), { home }), false, "no settings.json");
+  assert.equal(D.ownKey(dir("other", { env: { FOO: "1" } }, { oauthAccount: {} }), { home }), false);
+  for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"]) assert.equal(D.ownKey(dir(k, { env: { [k]: "1" } }), { home }), true, k);
+  assert.equal(D.ownKey(dir("helper", { apiKeyHelper: "x" }), { home }), true);
+  assert.equal(D.ownKey(dir("primary", {}, { primaryApiKey: HIDDEN }), { home }), true);
+  assert.equal(D.ownKey(dir("broken", "{ not json"), { home }), true);
+  dir(".claude", {}); assert.equal(D.ownKey(null, { home }), false);
+  fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ primaryApiKey: HIDDEN }));
+  assert.equal(D.ownKey(null, { home }), true, "the default login reads ~/.claude.json");
+});
+
 function fakeHome(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "byx-detect-"));
   t.after(() => { try { fs.chmodSync(path.join(home, ".codex-work", "auth.json"), 0o600); } catch {} fs.rmSync(home, { recursive: true, force: true }); D._forget(); });

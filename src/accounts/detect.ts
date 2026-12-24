@@ -134,6 +134,26 @@ export function ownAccessOf(dir: string | null, { home = "" }: { home?: string }
   access.set(f, { size: st.size, mtime: st.mtimeMs, v }); return v;
 }
 
+/**
+ * Whether a Claude folder has a key or another service of its own, so that Find Chrome browsers (chrome-browsers.ts) does not ask it: apiKeyHelper, or a key, token, Bedrock
+ * or Vertex in env of settings.json, or primaryApiKey in .claude.json. Only yes or no: no value is returned, kept or logged. A file that is there but cannot be read or
+ * parsed counts as yes. dir null: the default login.
+ */
+export function ownKey(dir: string | null, { home = "" }: { home?: string } = {}): boolean {
+  const base = dir || (home ? path.join(home, ".claude") : ""); if (!base) return true;
+  const read = (file: string): Record<string, any> | null => {      // {} when there is no file, null when it cannot be read
+    try {
+      if (fs.statSync(file).size > MAX_JSON) return null;
+      const j = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+      return j && typeof j === "object" ? j : null;
+    } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? {} : null; }
+  };
+  const settings = read(path.join(base, "settings.json")), claude = read(claudeFile(dir, home));
+  if (!settings || !claude) return true;
+  const env = settings.env && typeof settings.env === "object" ? settings.env : {};
+  return !!settings.apiKeyHelper || !!claude.primaryApiKey || ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"].some((k) => !!env[k]);
+}
+
 /** The organisation id of a Claude login, for naming its model catalogue file (v2/model-sources.js). Server only: it never goes into an API answer. */
 export function orgIdOf(dir: string | null, { home = "" }: { home?: string } = {}): string {
   try {

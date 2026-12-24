@@ -319,6 +319,10 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true });
   }
   if (p === "/fake/browser-key") return json(res, 200, { key: LB.keyFor(u.searchParams.get("id") || "t4") });      // so a driver can speak as that chat's MCP server
+  // Find Chrome browsers (src/accounts/chrome-browsers.ts), made-up names, the same answer for both data sets
+  if (p === "/api/v2/logins/chrome-browsers" && req.method === "POST") return json(res, 200, { ok: true, accounts: [
+    { id: DEMO && D.logins[0] ? D.logins[0].id : "default", state: "ok", browsers: [{ name: "device-a", os: "Windows", local: true, connectedAt: new Date(now - 3600e3).toISOString() }, { name: "device-b", os: "macOS", local: false, connectedAt: "" }] },
+    { id: DEMO && D.logins[1] ? D.logins[1].id : "work", state: "none", browsers: [] }] });
   // BYX_FAKE_DEMO=1: the README pictures (demo-data.js). Accounts, projects, the terminal list and the logins come from the demo set; there is no usage, limit or guard data anywhere.
   if (DEMO) {
     if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: D.accountsApi });

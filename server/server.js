@@ -168,6 +168,9 @@ built.terms = TERMS;
 const ACCOUNT_STORE = require("../v2/account-store").createAccountStore({ home: HOME, env: process.env, busy: (id) => TERMS.list().some((t) => t.account === id && t.live),
   tools: () => Object.fromEntries([["claude", "default"], ["copilot", "copilot"], ["codex", "codex"]].map(([k, a]) => { const r = TERMS.available(a); return [k, r.ok ? { found: true } : { found: false, error: String(r.error || "") }]; })),
   audit, log: LOG.scoped("accounts") });
+// Settings > Accounts > Find Chrome browsers (src/accounts/chrome-browsers.ts): on a press only, one short claude per signed-in Claude account, started in the data folder.
+const CHROME_BROWSERS = require("../src/accounts/chrome-browsers.ts").createChromeBrowsers({ accounts: () => ACCOUNT_STORE.list(), env: process.env, cwd: DATA,
+  dirOf: (id) => ACC.terminalDir(id, HOME, process.env), ownKey: (dir) => require("../src/accounts/detect.ts").ownKey(dir, { home: HOME }), log: LOG.scoped("accounts") });
 // Settings > Accounts > Share my setup (v2/shared-setup.js): one set of instructions, skills and MCP servers for every account; links for named items, launch flags for MCP. Writes data/shared-setup.json.
 const SHARED = require("../v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
   dir: () => process.env.BYX_SHARED || require("../v2/setup-adopt").chosenStore(DATA) || OWN.shared, mcpFile: () => MCP_FILE, memoryDir: require("../v2/claude-memory").memoryDirOf(HOME), audit, log: LOG.scoped("shared-setup") });
@@ -293,6 +296,7 @@ const V2 = require("../v2").createV2({
   customProviders: CUSTOM,                                                               // Settings: providers added by the person (/api/v2/custom-providers)
   sharedSetup: SHARED,
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
+  chromeBrowsers: CHROME_BROWSERS,                                                       // Settings > Accounts: Find Chrome browsers (/api/v2/logins/chrome-browsers)
   clis: require("../src/desktop/clis.ts").createCliCheck(),              // which CLIs are on PATH (/api/v2/clis): Byx Desktop's first run, and New chat's "CLIs on this Server" list
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state

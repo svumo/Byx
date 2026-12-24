@@ -31,7 +31,7 @@ const { createServerUsage } = require("./server-usage");                    // S
 const MCPS = require("../server/mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 const CRED = require("../server/credentials");                         // Library > Credentials: references into a password manager, never values (credentials.js)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, chromeBrowsers = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -233,6 +233,15 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
       } catch (e) { return sendJson(res, e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not change the accounts" }); }
     });
   }
+  // Find Chrome browsers (src/accounts/chrome-browsers.ts): it starts programs, so it needs the write check. The body is ignored. The audit line has no browser names.
+  if (chromeBrowsers) {
+    api.post("/api/v2/logins/chrome-browsers", async (req, res) => {
+      const who = loginOf(req), accounts = await chromeBrowsers.check();
+      const asked = accounts.filter((a) => !["skipped", "signed_out", "not_installed"].includes(a.state)).length;
+      try { security.record({ kind: "account", what: "Asked " + asked + " Claude account" + (asked === 1 ? "" : "s") + " which Chrome browsers are connected", who, res: "ok" }); } catch { /* the audit tap must never break an answer */ }
+      return sendJson(res, 200, { ok: true, accounts });
+    });
+  }
   // Share my setup between accounts (v2/shared-setup.js). The body never carries a path: the server builds every one from the account table and fixed names.
   if (sharedSetup) {
     const SHARED_CODES = ["bad", "off", "missing", "exists", "failed"];
@@ -311,7 +320,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     return true;
   }
 
-  return { credentialEnv, record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); flows.stop(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
+  return { credentialEnv, record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); flows.stop(); if (chromeBrowsers) chromeBrowsers.stop(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
 }
 
 module.exports = { createV2 };

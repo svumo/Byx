@@ -8,7 +8,7 @@ import { button, armedButton, segmented, card, item, acct } from "../components.
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
-import { signInWait, deferWhile, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, notSignedIn, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
+import { signInWait, deferWhile, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, notSignedIn, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText, CHROME_URL, CHROME_BUTTON, CHROME_HINT, CHROME_FAILED, canFindChrome, chromeLines } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/logins";
 
@@ -17,6 +17,16 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   let data = null, form = null, note = "", noteBad = false, busy = false, loadedAt = 0, fresh = null, renaming = null;
   // one sign-in is waited for at a time; an answer that never comes (a dropped connection) gives the buttons back after 20 s
   const wait = signInWait({ onTimeout: () => say("No answer from the server. Try again.", true) });
+  // Find Chrome browsers: the answers live only here, and go when an account is added, removed or signed in again. round: an answer for accounts that changed meanwhile is dropped.
+  let chrome = null, checking = false, chromeBad = false, round = 0;
+  const forgetChrome = () => { chrome = null; chromeBad = false; round++; };
+  async function findChrome() {
+    if (checking) return;
+    forgetChrome(); const mine = round; checking = true; draw();
+    const r = await postJson(CHROME_URL, {}); checking = false;
+    if (mine === round) { if (r && r.ok && Array.isArray(r.accounts)) chrome = new Map(r.accounts.map((a) => [a.id, a])); else chromeBad = true; }
+    draw();
+  }
   const names = new Map();      // a found folder -> the name typed for it before Add
   // a reload asked for by another page's change waits while a rename box or the add form is open (it would be rebuilt mid-typing), and runs when they close
   const reload = deferWhile(() => !!renaming || !!form || busy, () => { loadedAt = 0; load(true); });
@@ -37,12 +47,12 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   async function add() {
     const issue = addIssue(form, data.accounts); if (issue) { say(issue, true); return; }
     busy = true; say("Adding…"); const r = await postJson(URL_, addBody(form)); busy = false;
-    if (await after(r)) { fresh = { ...r.account, shared: r.shared }; form = null; note = ""; draw(); } 
+    if (await after(r)) { forgetChrome(); fresh = { ...r.account, shared: r.shared }; form = null; note = ""; draw(); } 
   }
   // A folder found on this computer becomes an account as it is (nothing in it is touched); the list is read again so it leaves "Found".
   async function adopt(f) {
     busy = true; say("Adding " + f.name + "…"); const r = await postJson(URL_, adoptBody(f, names.get(f.folder))); busy = false;
-    if (await after(r)) { names.delete(f.folder); loadedAt = 0; await load(true); say("Added " + ((r.account && r.account.label) || f.label) + ". " + (r.account && (r.account.signedIn || r.account.ownAccess) ? identityText(r.account) + "." : "Sign in to use it.")); }
+    if (await after(r)) { forgetChrome(); names.delete(f.folder); loadedAt = 0; await load(true); say("Added " + ((r.account && r.account.label) || f.label) + ". " + (r.account && (r.account.signedIn || r.account.ownAccess) ? identityText(r.account) + "." : "Sign in to use it.")); }
   }
   async function rename(a, text) {
     const label = String(text || "").trim(); renaming = null;
@@ -51,20 +61,21 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   }
   async function remove(a) {
     busy = true; const r = await postJson(URL_, { op: "remove", id: a.id }); busy = false;
-    if (await after(r)) { if (fresh && fresh.id === a.id) fresh = null; say("Removed " + a.label + ". Its folder and the login in it were left alone, so adding the same name again brings the login back."); }
+    if (await after(r)) { forgetChrome(); if (fresh && fresh.id === a.id) fresh = null; say("Removed " + a.label + ". Its folder and the login in it were left alone, so adding the same name again brings the login back."); }
   }
 
   // Open a sign-in terminal for the account (the tool's own sign-in command in its folder), at its Terminal tab.
   function signIn(a) {
     if (!ws || !bus) { say("Not connected to the server. Try again in a moment.", true); return; }
     const rid = wait.begin(a.id);
+    forgetChrome();
     say("Starting the sign-in for " + a.label + "…");
     if (!ws.send(signInMessage({ id: a.id, kind: modelKind(a.id) || a.kind, label: a.label, rid }))) { wait.cancel(); say("Not connected to the server. Try again in a moment.", true); }
   }
   if (bus) {
     bus.on("v2_term_created", (m) => { if (!m || !wait.take(m.rid)) return; const id = m.terminal && m.terminal.id; loadedAt = 0; if (id) { note = ""; nav(signInHash(id)); } else say("The server did not say which terminal it opened.", true); });
     bus.on("v2_term_error", (m) => { if (!m || !wait.take(m.rid)) return; say(m.error || "Could not start the sign-in.", true); });
-    bus.on("v2_accounts_changed", () => { loadedAt = 0; if (el.isConnected) reload.ask(); });      // an account signed in, or the table changed on another page: Sign in / Sign in again follow
+    bus.on("v2_accounts_changed", () => { forgetChrome(); loadedAt = 0; if (el.isConnected) reload.ask(); });      // an account signed in, or the table changed on another page: Sign in / Sign in again follow
   }
 
   const field = (label, input, hint) => h("label", { class: "prov-f" }, h("span", null, label), input, hint ? h("small", null, hint) : null);
@@ -111,7 +122,8 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
         who ? h("small", { class: "lg-who" + (notSignedIn(a) ? " lg-who--off" : "") }, who) : null,
         via && via.models ? h("small", { class: "lg-who" }, via.models) : null,
         same ? h("small", { class: "lg-same", role: "status" }, same) : null,
-        a.installed === false ? h("small", { class: "lg-who lg-who--off" }, toolName(a.kind) + " is not installed on this computer: install it (its row below), then sign in.") : null),
+        a.installed === false ? h("small", { class: "lg-who lg-who--off" }, toolName(a.kind) + " is not installed on this computer: install it (its row below), then sign in.") : null,
+        ...chromeLines(chrome && chrome.get(a.id)).map((line) => h("small", { class: "lg-who lg-chrome-line" }, ...byxText(line)))),
       h("div", { class: "lg-acts" },
         via ? null : a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: notSignedIn(a) || same ? "primary" : undefined, onClick: () => signIn(a), disabled: wait.busy(), title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
         a.removable ? (edit ? button("Save name", { variant: "primary", onClick: (e) => rename(a, e.currentTarget.closest(".lg-row").querySelector("input").value) }) : button("Rename", { variant: "ghost", onClick: () => { renaming = a.id; draw(); } })) : null,
@@ -167,6 +179,10 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     const split = splitAccounts(data.accounts, data.tools), kinds = new Set(data.accounts.map((a) => a.kind));
     const notAdded = TOOLS.filter((t) => t.kind !== "claude" && !kinds.has(t.kind) && !split.missing.includes(t.kind));
     if (split.rows.length || notAdded.length || split.missing.length) el.append(card([...split.rows.map(row), ...split.missing.map(missingRow), ...notAdded.map(toolRow)], { list: true }));
+    if (canFindChrome(data.accounts, data.tools)) el.append(h("div", { class: "lg-chrome" },
+      button(checking ? "Checking..." : CHROME_BUTTON, { onClick: findChrome, disabled: checking }),
+      h("small", null, CHROME_HINT),
+      chromeBad ? h("div", { class: "prov-note prov-note--bad", role: "status" }, CHROME_FAILED) : null));
     const found = Array.isArray(data.found) ? data.found : [];
     if (found.length) el.append(h("h4", { class: "lg-h4" }, "Found on this computer"),
       h("p", { class: "d" }, "Login folders of these tools that are already here and not added yet. Add one to use it as it is: nothing inside it is copied, moved or changed."),
