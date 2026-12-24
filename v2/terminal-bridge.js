@@ -27,7 +27,7 @@ const { createRestarts } = require("./term-restarts");          // the model and
 const { spendOf } = require("./term-spend");                 // tokens used and the API-equivalent cost, from the chat's items
 const { loadPrices } = require("../server/prices");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
-const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
+const { readingOf, createTwice } = require("./screen-reading");      // what the screen shows (here: the permission mode of Claude Code's footer line)
 const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type
 const { readTail, scanTitle, movedOnAt, interruptedAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
 const { followActivity, total: workTotal } = require("../src/terminals/bridge/activity.ts");     // sub-agents, background jobs and monitors still running (every running chat, open in a page or not)
@@ -75,7 +75,7 @@ function createBridge(o) {
     let w = W.get(id); if (w) return w;
     const t = terms.get(id); if (!t) return null;
     w = { id, cop: ACC.isCopilot(t.account) || ACC.isCodex(t.account), cli: ACC.isCodex(t.account) ? "codex" : ACC.isCopilot(t.account) ? "copilot" : null, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
-      markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "",
+      markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "", modeSeen: createTwice(),
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
     w.image = (buf, type) => images.saveToolImage(id, buf, type);      // a tool's pictures in its transcript: saved next to the pasted ones, served by name (bridge/images.ts)
     w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") return dropWatcher(id); setImmediate(() => update(w)); };
@@ -115,11 +115,11 @@ function createBridge(o) {
   // a restart, and the launch mode in terminals.js would stay behind. The footer line is the truth while it is on the screen (two reads in a row, so a half-painted frame
   // changes nothing); a hook's permission_mode says the same when there is no emulator. Never while the bridge itself is restarting the terminal for a mode change.
   function followMode(w, t) {
-    if (w.cop || !t.p || restarts.busy(t.id)) { w.modeSeen = null; return; }
-    const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null, seen = !rows ? null : rows === w.modeRows ? w.modeOf : modeOfRows(rows);      // the same rows (an unchanged screen): the same footer
-    w.modeRows = rows; w.modeOf = seen;
+    if (w.cop || !t.p || restarts.busy(t.id)) { w.modeSeen.forget(); return; }
+    const r = readingOf(typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null), seen = r ? r.mode : null;      // (an unchanged screen is the same reading: the footer is not read again)
+    w.modeRows = r ? r.rows : null;      // the rows the footer was read from: the background work under it is read from the same ones (bridge/activity.ts)
     let m = null;
-    if (seen) { if (seen === w.modeSeen) m = seen; w.modeSeen = seen; } else { w.modeSeen = null; m = w.permMode; }       // no footer on the screen (a dialog is open, or no emulator): the hook's value
+    if (seen) { if (w.modeSeen.see(seen)) m = seen; } else { w.modeSeen.forget(); m = w.permMode; }       // no footer on the screen (a dialog is open, or no emulator): the hook's value
     if (!m) return;
     w.permMode = m;
     if (m !== t.permissionMode && typeof terms.noteMode === "function") {
@@ -247,7 +247,7 @@ function createBridge(o) {
   // ---- the model and mode chips: v2/term-restarts.js. A model is typed into the idle TUI as /model, a mode restarts the terminal with a new launch flag.
   const hasTranscript = (t) => { try { return !!t.transcript && fs.existsSync(t.transcript); } catch { return false; } };
   const restarts = createRestarts({ terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs,
-    notify: (w, msg) => toSubs(w, msg), statusNow: (w, t) => statusOf(w, t), watcher: (id) => watcherFor(id), footerMode: (t) => { const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null; return rows ? modeOfRows(rows) : null; },
+    notify: (w, msg) => toSubs(w, msg), statusNow: (w, t) => statusOf(w, t), watcher: (id) => watcherFor(id), footerMode: (t) => { const r = readingOf(typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null); return r ? r.mode : null; },
     ...(o.pendTickMs != null ? { pendTickMs: o.pendTickMs } : {}), ...(o.liveStepMs != null ? { liveStepMs: o.liveStepMs } : {}) });
   // the cap and idle closing (src/terminals/capacity.ts) never close a terminal something here is about to type into
   if (typeof terms.setQueued === "function") terms.setQueued((id) => lockTail.has(id) || notes.owes(id) || restarts.busy(id));
