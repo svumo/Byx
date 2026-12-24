@@ -3,7 +3,7 @@
 //   instructions.md, skills/<name>/, commands/<path>.md, agents/<name>.md, and a differing copy kept side by side as <name>-<account>.
 // It is a git repo of its own (its own .git only, never a parent folder's): every adopt and every edit is one commit, and each has an Undo.
 //
-//   GET  /api/v2/setup/adopt                 { ok, store, items, history, candidates, recovery }      the store is Byx's own folder: no consent needed
+//   GET  /api/v2/setup/adopt                 { ok, store, items, history, candidates, recovery }      the store is Byx's own folder: no consent needed (store.chosen: a shared folder the person chose is the store)
 //   GET  /api/v2/setup/item?item=&file=      { ok, item, file, text, hash, files, editable }          one text file of a store item
 //   POST /api/v2/setup/adopt                 { op: "adopt", item, account } | { op: "adopt-all", entries: [{ item, account }] } | { op: "pick", item, variant }
 //                                            | { op: "save", item, file, text, base } | { op: "undo", id } | { op: "use-store", key } | { op: "recover" }
@@ -355,7 +355,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
 
   async function view() {
     const s = store(), st = lst(s), rec = started()[0];
-    return { store: { dir: s, exists: !!st && st.isDirectory(), git: hasGit(s), head: await headOf(s), fixedByEnv: fixedByEnv() }, items: storeItems(s), history: history(), candidates: candidates(), recovery: rec ? { op: rec.op, what: rec.what || "" } : null };
+    return { store: { dir: s, exists: !!st && st.isDirectory(), git: hasGit(s), head: await headOf(s), fixedByEnv: fixedByEnv(), chosen: !val(storeDir) && !fixedByEnv() && !!chosen() }, items: storeItems(s), history: history(), candidates: candidates(), recovery: rec ? { op: rec.op, what: rec.what || "" } : null };
   }
   const counts = () => { const c = { skill: 0, instructions: 0, command: 0, agent: 0 }; for (const i of storeItems(store())) c[i.kind]++; return c; };
 

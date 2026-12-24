@@ -4,7 +4,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- My setup: Byx's own folder is the store, said in one line under the summary. A folder your accounts already share is now a small link ("Use a folder you already share instead") that asks first, not a banner. "Stop scanning" is now "Turn off scanning", and the summary is no longer said twice after a scan.
+
 ### Fixed
+- My setup: a skill no longer shows "Differs" against itself. An account's own copy and another account's link to it (or to the whole skills folder) are one copy, also when the skill is too big to compare. A link to another folder now says why it has no Adopt.
 - A chat with a Claude Code workflow still going no longer shows as Idle. The workflow counts as a background job ("Running · 1 background job"): the chat's "Finished" notice waits for the workflow, and Byx does not close the chat as idle meanwhile.
 
 ## [2.7.0] - 2026-12-24

@@ -3,6 +3,7 @@
 //
 //   Five things are listed: skills, MCP servers, instructions / commands / agents, memory folders and project folders. Plugin skills are listed as "from plugin".
 //   Each item says where it was found (sources) and carries flags: in the store, duplicate, differs, typed only, from plugin, shadows a local one, adoptable, match.
+//   Two sources that are the same real folder or file (a link and what it leads to) are one copy: they are not compared, so nothing differs from itself.
 //   A shared folder that several accounts already link into is reported (sharedFolders), so it can be offered as the store.
 //
 //   Consent. Nothing inside a login folder is read until the person presses "Scan my setup". The answer is kept in <dataDir>/setup/consent.json
@@ -271,6 +272,9 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
       return { state: "own", real: p };
     };
 
+    // Where a copy really is, as a key: two sources with the same key are ONE copy (an account's own folder and another account's link to it, two links to one folder),
+    // so they are never compared with each other. A hard link is told by its file, and only when its content says the same. The key stays in this module: it is taken off each source before the inventory is answered.
+    const atOf = (p, hash) => { const st = statOf(p); if (st && st.isFile() && st.nlink > 1 && st.ino) return "i:" + inoKey(st) + ":" + hash; const real = realOf(p); return real ? "p:" + PLAT.pathKey(real) : ""; };
     // What one skill folder / command / agent / instruction file says about itself.
     // A file may be opened when it is a plain file, or a link that leads to a .md file. A link to anything else (a login file, say) is listed by name and never opened.
     const mayOpen = (file) => { const st = lstatOf(file); if (!st) return false; if (!st.isSymbolicLink()) return st.isFile(); const real = realOf(file); return !!real && /\.md$/i.test(real); };
@@ -279,12 +283,12 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
         if (!mayOpen(path.join(p, "SKILL.md"))) return null;
         const head = headOf(path.join(p, "SKILL.md")); if (head === null) return null;
         const fm = FM.parseFrontmatter(head), h = treeHash(p);
-        return { ...h, title: clean(fm.name, 120), description: clean(fm.description, 400), typedOnly: /^true$/i.test(String(fm["disable-model-invocation"] || "").trim()) };
+        return { ...h, at: atOf(p, ""), title: clean(fm.name, 120), description: clean(fm.description, 400), typedOnly: /^true$/i.test(String(fm["disable-model-invocation"] || "").trim()) };
       }
-      if (!mayOpen(p)) return lstatOf(p) ? { hash: "", big: false, files: 1, bytes: 0, title: "", description: "", typedOnly: false } : null;
+      if (!mayOpen(p)) return lstatOf(p) ? { hash: "", at: atOf(p, ""), big: false, files: 1, bytes: 0, title: "", description: "", typedOnly: false } : null;
       const h = fileHash(p); if (!h) return null;
       const fm = kind === "instructions" || h.big ? {} : FM.parseFrontmatter(h.text.slice(0, CAP.head));
-      return { hash: h.hash, big: h.big, files: 1, bytes: h.bytes, title: clean(fm.name, 120), description: clean(fm.description, 400), typedOnly: false };
+      return { hash: h.hash, at: atOf(p, h.hash), big: h.big, files: 1, bytes: h.bytes, title: clean(fm.name, 120), description: clean(fm.description, 400), typedOnly: false };
     };
     // The items one container folder holds: [{ name, p }]. skills: folders with a SKILL.md; agents: *.md; commands: *.md up to three levels (a linked sub-folder is not entered).
     const listIn = (kind, dir) => {
@@ -302,7 +306,7 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
     const safeName = (name) => name.split("/").every((s) => SAFE.test(s));
     const who = (a) => (a.inTable ? { account: a.id } : { account: "", found: a.found });
     const push = (it, f, src) => { if (f) { if (f.title && it.title === it.name) it.title = f.title; if (f.description && !it.description) it.description = f.description; } it.sources.push(src); return src; };
-    const sized = (f) => ({ hash: f.hash, files: f.files, bytes: f.bytes, ...(f.big ? { big: true } : {}), ...(f.typedOnly ? { typedOnly: true } : {}) });
+    const sized = (f) => ({ hash: f.hash, ...(f.at ? { at: f.at } : {}), files: f.files, bytes: f.bytes, ...(f.big ? { big: true } : {}), ...(f.typedOnly ? { typedOnly: true } : {}) });
 
     // ---- the store's own copies
     const storeHas = { skill: new Map(), command: new Map(), agent: new Map(), instructions: new Map() };
@@ -501,7 +505,7 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
         }
         const okName = MEM.HUB.test(slug), can = a.inTable && okName;
         counted.memory++;
-        memItem(hub, slug).sources.push({ where: "account", ...who(a), state: "own", slug, notes: notes.size, bytes, hash: notesHash(notes), hub, hubTitle: hub ? titleOf(hub) : "", same, new: fresh, differ, index, aliasFrom, adoptable: can, why: can ? "" : !okName ? "name" : "not-account" });
+        memItem(hub, slug).sources.push({ where: "account", ...who(a), state: "own", slug, notes: notes.size, bytes, hash: notesHash(notes), at: atOf(dir, ""), hub, hubTitle: hub ? titleOf(hub) : "", same, new: fresh, differ, index, aliasFrom, adoptable: can, why: can ? "" : !okName ? "name" : "not-account" });
       }
     };
 
@@ -533,9 +537,11 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
     // ---- flags
     for (const it of items.values()) {
       const src = it.sources, mine = src.filter((s) => s.where === "store" || s.where === "byx"), acct = src.filter((s) => s.where === "account"), plug = src.filter((s) => s.where === "plugin");
-      const can = acct.filter((s) => s.adoptable), compared = [...acct, ...mine].filter((s) => s.hash !== undefined);
-      const hashes = compared.map((s) => s.hash), distinct = new Set(hashes.filter(Boolean)).size + hashes.filter((h) => !h).length;      // one that could not be hashed counts as different
-      const all = src.filter((s) => s.hash !== undefined).map((s) => s.hash);
+      // Sources at the same real place are one copy: only the first of them is compared, so an item never differs from itself and is no duplicate of itself.
+      const copies = (list) => { const seen = new Set(); return list.filter((s) => !s.at || (!seen.has(s.at) && !!seen.add(s.at))); };
+      const can = acct.filter((s) => s.adoptable), compared = copies([...acct, ...mine].filter((s) => s.hash !== undefined));
+      const hashes = compared.map((s) => s.hash), distinct = new Set(hashes.filter(Boolean)).size + hashes.filter((h) => !h).length;      // one that could not be hashed counts as different from a copy somewhere else
+      const all = copies(src.filter((s) => s.hash !== undefined)).map((s) => s.hash);
       const f = it.flags = { inStore: mine.length > 0, duplicate: false, differs: false, typedOnly: false, fromPlugin: false, shadowsLocal: false, adoptable: can.length > 0, match: false };
       if (it.kind === "folder") continue;
       f.duplicate = all.length >= 2 && all.every((h) => h && h === all[0]);
@@ -547,12 +553,12 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
       f.match = can.length > 0 && !!want && can.every((s) => s.hash === want);
       if (it.kind === "memory") {
         // A folder whose every note is in its hub already has nothing left to merge: it is neither a match nor a difference, whatever another account merged there.
-        const left = can.filter((s) => !s.hub || s.new > 0 || s.differ > 0 || s.index > 0);
+        const left = copies(can.filter((s) => !s.hub || s.new > 0 || s.differ > 0 || s.index > 0));
         f.match = left.length > 0 && left.every((s) => s.differ === 0) && (left.length === 1 || left.every((s) => s.hash && s.hash === left[0].hash));
         f.differs = left.some((s) => s.differ > 0) || (left.length >= 2 && !left.every((s) => s.hash && s.hash === left[0].hash));
       }
       if (it.kind === "mcp" && mine.length) f.alsoIn = [...new Set(acct.map((s) => s.account).filter(Boolean))];
-      for (const s of src) delete s.typedOnly;
+      for (const s of src) { delete s.typedOnly; delete s.at; }
     }
 
     const list = [...items.values()].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.title.localeCompare(b.title, "en", { sensitivity: "base" }) || (a.id < b.id ? -1 : 1));

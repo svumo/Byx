@@ -1,6 +1,7 @@
 // The setup map: the front of the Library ("My setup"). What the scan found in every account, grouped by kind, each item with where it was found and a state chip
 // (adopted, in the store, same in N accounts, differs, from plugin, duplicates a local skill, typed only), and what can be done with it: Adopt, Adopt all that match,
-// Undo, the copy to use, and "Use only the app's MCP servers". Nothing is read before the person presses Scan my setup, and Stop scanning takes that back.
+// Undo, the copy to use, and "Use only the app's MCP servers". Nothing is read before the person presses Scan my setup, and Turn off scanning takes that back.
+// The store is the app's own folder, said in one line under the summary; a folder the accounts already share can be used in its place, as a small link there.
 // Sources: GET/POST /api/v2/setup (consent, scan), /api/v2/setup/adopt, /api/v2/setup/mcp, /api/v2/setup/memory. A secret's value never reaches this page:
 // the scan answers only the NAMES of the variables a server needs. Text goes in as text. Pure shaping: lib/setupView.js.
 // The Library puts el in its list card and detail in its detail pane (from 1100 px); below that a picked item opens as a sheet.
@@ -14,8 +15,7 @@ import { projColor } from "../lib/projColor.js";
 import { groupsOf, rowText, rowTags, rowAccounts, rowProjects, rowActions, matchEntries, foldCopies, summaryLine, countsLine, mergeHistory, mapState, storeOffers, stateWords, whyWords, sizeWords, agoWords,
   accountOf, outcomeWords, errorWords, copyOptions, keptOf, KIND_WORD } from "../lib/setupView.js";
 
-const URL_ = "/api/v2/setup", NOT_NOW = "byx.v2.setup.nostore", MAX_ROWS = 150;
-const ls = { get(k) { try { return JSON.parse(localStorage.getItem(k) || "[]") || []; } catch { return []; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } } };
+const URL_ = "/api/v2/setup", MAX_ROWS = 150;
 const isWide = () => { try { return typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches; } catch { return false; } };
 const plural = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
 const listWords = (a) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
@@ -82,7 +82,7 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
   const scan = () => run("scan", async () => {
     if (!granted()) { const c = await send("", { op: "consent", granted: true }); if (!c || !c.ok) return fail(c, "turn scanning on"); S.setup = { ...(S.setup || {}), ok: true, consent: c.consent }; }
     await reload(true);
-    if (inv() && !S.problems.length) say("Scanned. " + countsLine(inv().counts));
+    if (inv() && !S.problems.length) say("Scan finished.");      // what was found is the summary line's to say, once
   });
   const stop = () => run("stop", async () => {
     const r = await send("", { op: "consent", granted: false });
@@ -186,7 +186,19 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
     if (!r || !r.ok) return fail(r, "use that folder");
     await reload(true); say("That folder is the store now. Nothing was moved.", r.op ? { src: "adopt", op: r.op } : null);
   });
-  const notNow = (key) => { ls.set(NOT_NOW, [...new Set([...ls.get(NOT_NOW), key])].slice(-20)); render(); };
+  // The store is the app's own folder unless the person asks for a folder the accounts already share: asked from the small link under the summary, confirmed first.
+  async function offerStore(from) {
+    const offers = storeOffers(inv(), S.adopt);
+    if (!offers.length || S.busy) return;
+    const ask = async (o) => {
+      const yes = await confirmDialog({ title: "Use this folder as the store?", confirm: "Use this folder", text: [
+        h("p", null, listWords(o.names) + " already link to ", h("span", { class: "mono" }, o.dir), "."),
+        h("p", null, byxText("Adopted items are then kept there, not in Byx's own folder. Nothing is moved. You can undo it."))] });
+      if (yes) useStore(o.key);
+    };
+    if (offers.length === 1) return ask(offers[0]);
+    menu(from, offers.map((o, i) => ({ label: o.dir, value: i, hint: listWords(o.names) })), (p) => ask(offers[p.value]));
+  }
   const recover = () => run("recover", async () => {
     const r = await send("adopt", { op: "recover" });
     if (!r || !r.ok) return fail(r, "finish it");
@@ -318,11 +330,17 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
   function offers() {
     const out = [], rec = S.adopt && S.adopt.recovery;
     if (rec) out.push(lift(banner("need", "A change was interrupted", rec.what ? String(rec.what) : "Finish it before anything else is changed.", [fk(off(button("Finish it", { size: "sm", onClick: recover })), "recover")])));
-    for (const o of storeOffers(inv(), S.adopt, ls.get(NOT_NOW))) out.push(lift(banner("info", listWords(o.names) + " already link to one folder.", [h("span", { class: "mono" }, o.dir), " Use it as the store? Nothing is moved."],
-      [fk(off(button("Use this folder", { size: "sm", onClick: () => useStore(o.key) })), "store:" + o.key), fk(button("Not now", { variant: "ghost", size: "sm", onClick: () => notNow(o.key) }), "later:" + o.key)])));
     if (S.memory && S.memory.available === false && inv() && inv().items.some((x) => x.kind === "memory" && x.flags && x.flags.adoptable)) out.push(lift(banner("info", "There is no memory store yet.", "Create it on the Memory page, then merge these folders.", [h("a", { class: "btn sm", href: "#/memory" }, "Open Memory")])));
     if (S.mcp && S.mcp.stateLost) out.push(lift(banner("info", "The MCP setting started again.", "Its saved state could not be read. Set the switch below the way you want it.")));
     return out;
+  }
+  const stopLink = () => fk(off(h("button", { type: "button", class: "linkbtn sm-link sm-stop", title: "Takes back your yes to scanning. Nothing is undone.", onClick: stop }, "Turn off scanning")), "stop");
+  // Under the summary, quiet: where adopted items are kept (the app's own folder unless the person chose otherwise), and the two small ways out.
+  function storeLine() {
+    const dir = (inv().store && inv().store.dir) || "", st = (S.adopt && S.adopt.store) || {};
+    const where = byxText(st.chosen ? "Adopted items are kept in a folder you already share, " : st.fixedByEnv ? "Adopted items are kept in the folder BYX_SHARED names, " : "Adopted items are kept in Byx's own folder, ");
+    const share = storeOffers(inv(), S.adopt).length ? fk(off(h("button", { type: "button", class: "linkbtn sm-link sm-share", "aria-haspopup": "dialog", onClick: (e) => offerStore(e.currentTarget) }, "Use a folder you already share instead")), "share") : null;
+    return h("div", { class: "sm-store" }, dir ? h("p", { class: "sm-storeline" }, where, h("span", { class: "mono" }, dir), ".") : null, h("div", { class: "sm-links" }, share, stopLink()));
   }
   function onlyBlock() {
     const v = S.mcp; if (!v) return null;
@@ -384,15 +402,14 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
       put(el, h("div", { class: "sm-ask" }, callout({ title: first ? "Scan my setup" : "Scan again to see the map", icon: "search",
         text: first ? consentText() : "A scan is kept only while the app runs, so the last one is gone. Nothing was changed.",
         action: fk(off(button(busy === "scan" ? "Scanning\u2026" : first ? "Scan my setup" : "Scan again", { variant: "primary", onClick: scan })), "scan") })),
-        first ? null : fk(off(h("button", { type: "button", class: "linkbtn sm-link sm-stop", onClick: stop }, "Stop scanning")), "stop"),
+        first ? null : h("div", { class: "sm-links" }, stopLink()),
         status(), S.mcp && S.mcp.only != null ? [head("map:mcp", "MCP servers", (S.mcp.servers || []).length, false), onlyBlock()] : null, recent(history));
     } else {
       const m = matches();
       put(el, h("div", { class: "sm-sum" }, h("p", { class: "sm-sumline" }, summaryLine(inv().counts, S.setup.scannedAt || inv().scannedAt, now())),
         h("div", { class: "sm-sumacts" }, fk(off(button(busy === "scan" ? "Scanning\u2026" : "Scan again", { icon: "refresh", onClick: scan })), "scan"),
           m.total ? fk(off(button("Adopt all that match (" + m.total + ")", { variant: "primary", onClick: adoptAll })), "all") : null)),
-        fk(off(h("button", { type: "button", class: "linkbtn sm-link sm-stop", onClick: stop }, "Stop scanning")), "stop"),
-        status(), offers(), groups(history), recent(history));
+        storeLine(), status(), offers(), groups(history), recent(history));
     }
     drawDetail();
     onCount(inv() ? inv().items.length : null);
