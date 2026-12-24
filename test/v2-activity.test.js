@@ -231,6 +231,7 @@ test("the footer with a row selected, or replaced by something else, does not cl
   assert.equal(A.footerWork(box(mode, "", "  " + row)), true); assert.equal(A.footerWork(picked), true, "a selected row");
   assert.equal(A.footerWork(box(mode, "", "  \u25EF main", "  \u25CF Explore  reading   12s")), true, "the agent's own chat is shown");
   assert.equal(A.footerWork(box(mode, "", "  \u25CF main")), false, "the chat's own row is not work");
+  assert.equal(A.footerWork(box("  -- INSERT -- \u23F5\u23F5 bypass permissions on")), false, "vim mode"); assert.equal(A.footerWork(box("  \u25CF feature/x", mode)), false, "a statusline that starts with a dot is not work");
   assert.equal(A.footerWork(help), null, "the ? help: unknown"); assert.equal(A.footerWork(box("  enter to view \u00b7 x to stop")), null);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "actrow-")), f = path.join(dir, "s.jsonl"); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(f, LINES.slice(0, 8).join("\n") + "\n");

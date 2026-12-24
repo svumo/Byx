@@ -131,10 +131,10 @@ export type ActivityLedger = ReturnType<typeof createActivity>;
 
 const WORK = /\b(\d+)\s+(background tasks?|background jobs?|monitors?|shells?|bash(?:es)?|local agents?|agents?|sub-?agents?)\b/i;
 const BORDER = /^\s*[\u2500\u2501\u2550-]{12,}\s*$/;
-// "◯ general-purpose  17m 20s · ↓ 222.9k tokens": a sub-agent's or a workflow's row under the footer; "❯ ◯ ..." when it is selected, "●" when its chat is shown. "main" is the chat itself.
-const AGENT_ROW = /^\s*(?:\u276F\s*)?[\u25EF\u25CF]\s+(?!main(?:\s|$))\S/;
-// the footer's own line: "⏵⏵ bypass permissions on", "⏸ plan mode on", "? for shortcuts". Without it something else is drawn there (a selected row's keys, the ? help)
-const MODE_LINE = /^\s*(?:\u23F5\u23F5|\u23F8)\s|\? for shortcuts/;
+// "◯ general-purpose  17m 20s · ↓ 222.9k tokens": a sub-agent's or a workflow's row under the footer; "❯ ◯ ..." when it is selected, "●" when its chat is shown (then "◯ main", the chat itself, is there too: a statusline may start with ● as well).
+const AGENT_ROW = /^\s*(?:\u276F\s*)?\u25EF\s+(?!main(?:\s|$))\S/, MAIN_ROW = /^\s*(?:\u276F\s*)?\u25EF\s+main(?:\s|$)/, SHOWN_ROW = /^\s*(?:\u276F\s*)?\u25CF\s+\S/;
+// the footer's own line (in vim mode after "-- INSERT --"): "⏵⏵ bypass permissions on", "⏸ plan mode on", "? for shortcuts". Without it something else is drawn there (a selected row's keys, the ? help)
+const MODE_LINE = /(?:^|\s)(?:\u23F5\u23F5|\u23F8)\s|\? for shortcuts/;
 const PROMPT = /^\s*[\u276F>](?!\s*\d+\.)(\s|$)/;      // the prompt box's first line; "❯ 1. Yes" is a dialog's choice
 
 /**
@@ -151,7 +151,7 @@ export function footerWork(rows: readonly unknown[] | null | undefined): boolean
   if (t < 0 || !PROMPT.test(String(rows[t + 1] || ""))) return null;
   const foot = rows.slice(b + 1, i + 1).map((r) => String(r || ""));
   if (!foot.length) return null;
-  if (foot.some((r) => WORK.test(r) || AGENT_ROW.test(r))) return true;
+  if (foot.some((r) => WORK.test(r) || AGENT_ROW.test(r)) || (foot.some((r) => MAIN_ROW.test(r)) && foot.some((r) => SHOWN_ROW.test(r)))) return true;
   if (foot.some((r) => /\u2026\s*$/.test(r))) return null;                                   // cut short: the words may be in the part not drawn
   return foot.some((r) => MODE_LINE.test(r)) ? false : null;
 }
