@@ -42,6 +42,13 @@ test("an idle screen: no dialog, the footer's mode, an empty input box that talk
   assert.equal(r.dialog, null); assert.equal(r.live, null); assert.equal(r.mode, "default"); assert.equal(r.target, "main"); assert.equal(r.placeholder, null);
   assert.equal(r.movedOn, true); assert.equal(r.inputEmpty, true); assert.equal(inputBox(r.rows), "");
 });
+test("text typed in the input box, or a turn at work: the dialog is over, but the box is not empty", () => {
+  const typed = rows("idle-after-answer").map((l) => (/^❯\s*$/.test(l) ? "❯ half a sentence" : l)), r = readingOf(typed);
+  assert.notDeepEqual(typed, rows("idle-after-answer"), "the capture has an empty input line to type on");
+  assert.equal(r.movedOn, true); assert.equal(r.inputEmpty, false); assert.equal(inputBox(typed), "halfasentence");
+  const working = readingOf(["● Reading the files", "", "✻ Working… (12s · esc to interrupt)"]); assert.equal(working.movedOn, true); assert.equal(working.inputEmpty, false);
+  const blank = readingOf(["", ""]); assert.equal(blank.movedOn, false, "nothing readable proves nothing"); assert.equal(blank.inputEmpty, false);
+});
 test("a permission prompt: a live dialog with its words, no input box, no footer", () => {
   const r = readingOf(rows("permission-bash-footer"));
   assert.equal(r.dialog.kind, "permission"); assert.equal(r.dialog.options.length, 4); assert.equal(r.live, r.dialog);
@@ -85,9 +92,10 @@ test("rows that can still change are read again each time", () => {
   assert.notEqual(readingOf(L), first); assert.equal(readingOf(L).dialog, null);
 });
 test("a held request is matched once per request on one reading", () => {
-  const r = readingOf(frozen("permission-bash-footer")), a = r.matchRequest(REQ);
-  assert.ok(["yes", "maybe", "no"].includes(a)); assert.equal(r.matchRequest({ ...REQ }), a);
+  const r = readingOf(frozen("permission-bash-four")), a = r.matchRequest(REQ);
+  assert.equal(a, "yes", "the screen shows this request's command"); assert.equal(a, matchRequest(REQ, r.rows)); assert.equal(r.matchRequest({ ...REQ }), "yes");
   assert.equal(r.matchRequest({ rid: "bbbbbb", tool: "Write", input: { file_path: "/tmp/never-on-this-screen.txt", content: "x" } }), "no", "another request is asked again");
+  assert.equal(r.matchRequest(REQ), "yes", "and the first one's answer is still its own");
 });
 test("the emulator's rows: the same reading until the screen changes, then a new one", { skip: !available() }, async () => {
   const s = createScreen(140, 60), draw = (name) => "\x1b[2J\x1b[H" + rows(name).join("\r\n"), wait = async (ok) => { for (const end = Date.now() + 5000; Date.now() < end && !ok();) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok()); };
@@ -113,13 +121,16 @@ test("two reads in a row confirm, two misses in a row end, and a change starts a
 });
 
 // the needs logic over a fake terminal that shows a captured screen
-function needs(first) {
-  const state = { rows: first }, term = { id: "t1", p: { pid: 1 }, needsInput: null };
-  const terms = { screenLines: () => state.rows, permRequest: () => null, write: () => true,
+function needs(first, over = {}, onKey = () => {}) {
+  const state = { rows: first }, term = { id: "t1", p: { pid: 1 }, needsInput: null, ...over };
+  const terms = { screenLines: () => state.rows, permRequest: () => null, write: (id, k) => { onKey(k, state); return true; },
     flagNeeds: (id, f) => { if (term.needsInput) return false; term.needsInput = f; return true; },
     clearNeeds: (id, o) => { if (!term.needsInput || (o && o.screenOnly && !/^screen_/.test(term.needsInput.type))) return false; term.needsInput = null; return true; } };
-  const sn = createScreenNeeds({ terms, now: () => 1000, formHoldMs: 0, sleep: async () => {} });
-  return { sn, term, state, w: { id: "t1", scr: sn.newState(), norm: null } };
+  const sn = createScreenNeeds({ terms, now: () => 1000, formHoldMs: 0, sleep: async () => {}, formOpts: { timeoutMs: 0, pollMs: 0 } });
+  const b = { sn, term, state, w: { id: "t1", scr: sn.newState(), norm: null } };
+  b.scan = (next) => { if (next) state.rows = next; sn.scan(b.w, term); return term.needsInput ? term.needsInput.type : null; };
+  b.settled = async () => { for (const end = Date.now() + 5000; b.w.scr.busy && Date.now() < end;) await new Promise((r) => setImmediate(r)); assert.equal(b.w.scr.busy, false, "the keys are done"); };
+  return b;
 }
 test("the needs logic reads an unchanged screen once, however often it looks", (t) => {
   const b = needs(frozen("permission-bash-footer"));
@@ -135,4 +146,32 @@ test("a dialog shows after two reads and goes after two misses; one odd frame ch
   b.state.rows = plan; b.sn.scan(b.w, b.term); b.state.rows = idle; b.sn.scan(b.w, b.term); assert.equal(kind(), "screen_plan", "the misses were not in a row");
   b.sn.scan(b.w, b.term); assert.equal(kind(), null, "two misses in a row end it");
   b.state.rows = plan; b.sn.scan(b.w, b.term); assert.equal(kind(), null); b.sn.scan(b.w, b.term); assert.equal(kind(), "screen_plan", "and it needs two reads again");
+});
+test("a startup question shows after two reads and goes after two misses in a row", () => {
+  const theme = frozen("firstrun-theme"), banner = Object.freeze(["  Welcome back", ""]), b = needs(theme, { status: "starting", sessionStarted: false, lastOutAt: 1000 });
+  assert.equal(b.scan(), null, "one read is not enough"); assert.equal(b.scan(), "screen_startup");
+  assert.equal(b.scan(banner), "screen_startup", "one miss does not end it"); assert.equal(b.scan(theme), "screen_startup");
+  assert.equal(b.scan(banner), "screen_startup", "the misses were not in a row"); assert.equal(b.scan(), null, "two misses in a row end it");
+  assert.equal(b.scan(theme), null, "and it needs two reads again"); assert.equal(b.scan(), "screen_startup");
+  assert.equal(b.sn.needsOf(b.w, b.term).prompt, "setup");
+});
+test("a startup question ends on the first read once the chat is no longer starting", () => {
+  const b = needs(frozen("firstrun-theme"), { status: "starting", sessionStarted: false, lastOutAt: 1000 });
+  b.scan(); assert.equal(b.scan(), "screen_startup");
+  b.term.status = "idle"; b.term.sessionStarted = true;
+  assert.equal(b.scan(), null, "the session started: the words left on the screen are no question, and no second read is waited for");
+});
+test("after the pages of a form were read, its card needs two reads again", async () => {
+  const keys = [], b = needs(frozen("question-multiq-first"), {}, (k) => keys.push(k));
+  assert.equal(b.scan(), null); assert.equal(b.scan(), null, "confirmed, but the form's other pages are read first"); assert.equal(b.w.scr.busy, true);
+  assert.equal(b.scan(), null, "nothing is scanned while the pages are read");
+  await b.settled(); assert.ok(keys.length >= 1, "the pages were asked for");
+  assert.equal(b.scan(), null, "the first read after it is one read"); assert.equal(b.scan(), "screen_question");
+});
+test("after the review page was submitted by itself, the next form needs two reads again", async () => {
+  const next = frozen("question-single-fullscreen"), keys = [], b = needs(frozen("review-answers"), {}, (k, state) => { keys.push(k); if (k === "1") state.rows = next; });
+  b.sn.arm(b.w);
+  assert.equal(b.scan(), null); assert.equal(b.scan(), null, "confirmed: Submit is pressed, no card"); assert.equal(b.w.scr.busy, true);
+  await b.settled(); assert.deepEqual(keys, ["1"], "Submit pressed once");
+  assert.equal(b.scan(), null, "the question that follows is read once: not a card yet"); assert.equal(b.scan(), "screen_question");
 });

@@ -44,14 +44,14 @@ const KEYS = {
   "explore-cursor-agent": { [UP]: "explore-cursor-main" },
   "explore-cursor-main": { "\r": "main-cursor-main" },
 };
-// `ignore`: screens whose keys do nothing; `pasteShows: false`: the paste never appears on the input line
-function withScreen(t, start, { ignore = [], pasteShows = true, account } = {}) {
+// `ignore`: screens whose keys do nothing; `pasteShows: false`: the paste never appears on the input line; `pasteOn`: the screen whose input line the paste appears on
+function withScreen(t, start, { ignore = [], pasteShows = true, pasteOn = "main", account } = {}) {
   const cur = { rows: fixture(start), name: start };
   const S = setup(t, () => ({ write() {}, resize() {}, dispose() {}, lines: () => cur.rows }));
   const term = S.m.create({ cwd: S.cwd, name: "x", account: account || "" }), h = S.pty.spawned[0];
   const go = (name, rows = fixture(name)) => { cur.name = name; cur.rows = rows; setImmediate(() => h.dataCb(".")); };
   h.onWrite = (w) => {
-    if (w === PASTE) { if (pasteShows) go("typed", fixture("main").map((r) => (/^❯\s*$/.test(r) ? "❯ hello main" : r))); return; }
+    if (w === PASTE) { if (pasteShows) go("typed", fixture(pasteOn).map((r) => (/^❯\s*(?:Message @\S+…)?\s*$/.test(r) ? "❯ hello main" : r))); return; }
     if (cur.name === "typed" && w === "\r") return go("main");
     const next = !ignore.includes(cur.name) && KEYS[cur.name] && KEYS[cur.name][w];
     if (next) go(next);
@@ -114,6 +114,13 @@ test("on main with the keyboard still on the agent list: Enter only once the pas
   const no = await send(t, "main-cursor-main", { pasteShows: false });
   await assert.rejects(no.sent, (e) => e.code === "busy" && /Terminal tab/.test(e.message));
   assert.deepEqual(no.h.written, [PASTE]);
+});
+
+test("the keyboard was on the agent list and the paste shows on an agent's line, not main's: no Enter", async (t) => {
+  // the capture of the line on @Explore with the agent list under it; the paste takes the placeholder's place, so only the list's ● row says whose line it is
+  const no = await send(t, "main-cursor-main", { pasteOn: "explore" });
+  await assert.rejects(no.sent, (e) => e.code === "busy" && /Terminal tab/.test(e.message));
+  assert.deepEqual(no.h.written, [PASTE], "the text is in a box, but the box is an agent's: Enter would send it there");
 });
 
 test("input line on main: no switch key, and Enter only when the paste shows", async (t) => {
