@@ -139,3 +139,32 @@ test("Keep: the chat in preview is kept (its mark goes), and keeping one that is
   r.nav.keepChat("t1"); assert.equal(r.st.mux.preview, ""); assert.equal(JSON.parse(r.mem[r.N.MUX_KEY]).preview || "", "");
   const n = r.sets.length; r.nav.keepChat("t1"); assert.equal(r.sets.length, n);
 });
+
+test("phone tabs: a chat that is open only as a panel window is picked through that window", async () => {
+  const M = await lib("mux.js"), m = { ...M.openPanel(await two(), "t3", "files", "t2", "r"), focus: "t1" }, r = await rig(m, { route: "#/sessions/t1" });
+  assert.ok(!M.allIds(m).includes("t3"), "t3 has no window of its own");
+  r.nav.phone.onSelect("t3");
+  assert.equal(r.st.mux.focus, "t3:files", "its Files window comes forward"); assert.equal(r.location.hash, "#/sessions/t3"); assert.equal(r.st.route.id, "t3");
+});
+
+test("Open into a named window: the chat becomes a tab of that window, not of the focused one", async () => {
+  const r = await rig(await two(), { route: "#/sessions/t2" });      // t2 has the focus
+  r.nav.openHere("t3", "t1");
+  assert.deepEqual(r.M.groupsOf(r.st.mux).map((g) => g.chats), [["t1", "t3"], ["t2"]]); assert.equal(r.location.hash, "#/sessions/t3");
+});
+
+test("a panel window dropped on a tab row lands before the tab it was dropped on", async () => {
+  const M = await lib("mux.js"), r = await rig(M.openPanel(await two(), "t1", "files", "t2", "r"), { route: "#/sessions/t1" });
+  r.nav.cb.onPanel("t1", "files", "t2", "", "t2");
+  assert.deepEqual(r.M.groupsOf(r.st.mux).find((g) => g.chats.includes("t2")).chats, ["t1:files", "t2"], "before t2, not at the end of the row");
+});
+
+test("a browser that refuses to store: the windows still change, the page still moves and the shared tabs are still told", async () => {
+  const N = await lib("splitNav.js"), M = await lib("mux.js"), G = await lib("group.js");
+  let st = { mux: await two(), route: G.parseRoute("#/sessions/t2"), v2terms: [] }, told = 0; const location = { hash: "" };
+  const nav = N.createSplitNav({ state: { get: () => st, set: (p) => { st = { ...st, ...p }; } }, storage: { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } }, location, onShared: () => told++ });
+  assert.doesNotThrow(() => nav.cb.onFocus("t1"));
+  assert.equal(st.mux.focus, "t1"); assert.equal(location.hash, "#/sessions/t1"); assert.equal(told, 1);
+  assert.doesNotThrow(() => nav.setMux(M.setTab(st.mux, "t1", "files"))); assert.equal(M.tabOf(st.mux, "t1"), "files");
+  assert.doesNotThrow(() => nav.besideLast("t3")); assert.ok(M.allIds(st.mux).includes("t3"), "no last chat can be read: beside the chat on screen");
+});

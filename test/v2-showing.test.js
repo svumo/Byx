@@ -84,7 +84,10 @@ test("the windows follow the route and a chat that is gone closes its window, on
 
 test("a Linked Server's chat: its own screen while Server switching is on; its window waits for the Server only until the first push", async () => {
   const { S, M, base, studio } = await kit();
-  assert.equal(S.whatShows(base("#/sessions/studio~t1", { switching: true, machines: studio, machinesLoaded: true }), { prevRouteId: "studio~t1" }).key, "remote");
+  const remote = S.whatShows(base("#/sessions/studio~t1", { switching: true, machines: studio, machinesLoaded: true }), { prevRouteId: "studio~t1" });
+  assert.equal(remote.key, "remote"); assert.equal(remote.last, null, "only a chat of this computer is remembered as the last one open"); assert.deepEqual(remote.onScreen, ["studio~t1"]);
+  const inSplit = S.whatShows(base("#/sessions/studio~t1", { switching: true, machines: studio, machinesLoaded: true, mux: M.open(M.emptyMux(), "studio~t1", "t1") }), { prevRouteId: "studio~t1" });
+  assert.equal(inSplit.key, "mux"); assert.equal(inSplit.last, null, "in the split view too");
   assert.deepEqual(S.whatShows(base("#/sessions/studio~t1")), { replace: "#/sessions/t1" }, "switching off: not a chat here");
   const mux = M.open(M.emptyMux(), "studio~t1", "t1");
   const st = (o) => base("#/sessions/t1", { mux: { ...mux, focus: "t1" }, switching: true, ...o });
@@ -126,6 +129,7 @@ test("the slide-over below 1100 px: it belongs to the chat it was opened on; ano
 test("the tab title: how many chats wait for you (ready and needing an answer, here and on Linked Servers), then the chat's name", async () => {
   const { S, base, studio } = await kit();
   assert.equal(S.titleOf(base("#/fleet"), { key: "fleet", id: null }), "", "the draw adds the app's name after it");
+  assert.match(require("fs").readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8"), /document\.title = titleOf\(st, \{ key, id: r\.id, ready: seen\.count\([^\n]*\) \}\) \+ "Byx";/, "app.js sets the title as this text and then the name");
   assert.equal(S.titleOf(base("#/sessions/t1"), { key: "term", id: "t1" }), "Chat t1 \u00b7 ");
   assert.equal(S.titleOf(base("#/sessions/t1", { v2terms: [{ id: "t1", name: "probe" }] }), { key: "term", id: "t1" }), "probe \u00b7 "); assert.equal(S.titleOf(base("#/sessions/t1", { v2terms: [{ id: "t1" }] }), { key: "term", id: "t1" }), "Terminal \u00b7 ");
   assert.equal(S.titleOf(base("#/sessions/t1", { v2terms: [term("t1", { status: "needs_you" }), term("t2", { status: "needs_you" })] }), { key: "mux", id: "t1", ready: 1 }), "(3) Chat t1 \u00b7 ");
