@@ -297,10 +297,21 @@ async function early(t, account = {}) {
 
 test("quick start form: Start before the model list arrives sends the saved Claude model", async (t) => {
   const { run } = await early(t), OPS = require("../v2/term-ops.js");
-  for (const name of ["claude-opus-5-5", "claude-opus-5-5[1m]", "opus[1m]", "opusplan", "default"]) {
+  const names = ["sonnet", "opus", "haiku", "fable", "opusplan", "default", "claude-opus-5-5"].flatMap((n) => [n, n + "[1m]"]);      // every name form the form passes on
+  for (const name of names) {
     assert.equal(run(name), name);
     assert.equal(OPS.checkModel(name).ok, true, "the server takes " + name);
   }
+});
+
+test("quick start form: the Model button shows the raw id until the list arrives, then the friendly name, and the choice stays", async (t) => {
+  const { L, open, start } = await early(t);
+  localStorage.setItem(L.choiceKey("acc"), "claude-opus-5-5");
+  const p = open(), model = p.el.querySelectorAll(".pkb")[0];
+  assert.match(model.textContent, /claude-opus-5-5/);
+  L.putList("", { type: "v2_models", account: "acc", source: "tool", fetchedAt: 1, ...LISTS.claude });
+  assert.match(model.textContent, /Opus 5\.5/); assert.doesNotMatch(model.textContent, /claude-opus-5-5/);
+  assert.equal(start(p).model, "claude-opus-5-5");
 });
 
 test("quick start form: Start before the model list arrives sends the model picked in the form, not the one saved before", async (t) => {
