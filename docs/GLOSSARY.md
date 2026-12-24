@@ -103,6 +103,45 @@ _Avoid_: selected model, default model
 **Running model**:
 The model that answered the chat last. The chat shows it, after "Auto · " when the picked model is Auto. When it differs from the picked model, the model menu ticks the picked one and marks this one "running now".
 _Avoid_: current model, active model
+**Store**:
+The one folder every account reads its shared instructions, skills, commands and agents from, through links (`~/.byx/shared`, `BYX_SHARED`, or a shared folder the person chose). A git repository of its own: every adopt and edit is one commit.
+_Avoid_: Shared folder (that is a folder of the person's that accounts already link into, which can become the store), library (the Library is the page), vault
+
+**Memory store**:
+The folder of memory notes the Memory page edits (`~/byx-memory`, `BYX_MEMORY`): one hub per project.
+_Avoid_: Store (that is the setup store), memory folder (that is one account's `projects/<project>/memory`)
+
+**Hub**:
+One project's folder of notes in the memory store.
+_Avoid_: Project memory (that is the Share my setup item that links accounts to hubs)
+
+**Alias (memory)**:
+A saved pairing of a memory folder's name with a hub, so two names for one project land in one hub (`aliases` in the store's `hubs.json`).
+_Avoid_: Mapping, redirect
+
+**Scan**:
+The read-only look into every Claude Code and Codex account folder that lists skills, MCP servers, instructions, commands, agents, memory and project folders. It runs only after the person pressed "Scan my setup", and changes nothing.
+_Avoid_: Import, sync, discovery (that is finding projects and accounts)
+
+**Scan consent**:
+The person's one yes to the scan, saved per Byx install and revocable. Without it nothing inside a login folder is read for the setup.
+_Avoid_: Permission (that is a chat's permission mode), opt-in
+
+**Setup map**:
+The scan's result as one list: each item, where it was found, and its state (in the store, duplicate, differs, from plugin, typed only). The page calls it My setup.
+_Avoid_: Inventory (that is the data behind it), dashboard
+
+**Adopt**:
+To move one found item into the store on the person's button press: copy, commit, back the original up, replace it with a link, verify. For an MCP server: copy it into Byx's MCP file with secrets as `${NAME}` references. For memory: copy the notes into a hub. Always undoable, never automatic.
+_Avoid_: Import, migrate, sync, merge ("Merge into shared" is Share my setup's move of memory notes)
+
+**Side by side**:
+Two differing copies of one item kept in the store under two names (`<name>` and `<name>-<account>`), until the person picks one.
+_Avoid_: Conflict, fork
+
+**Pick**:
+To point every link of an item at one of its side by side copies. The other copy stays in the store, unused.
+_Avoid_: Resolve, merge
 
 ## Workflows
 

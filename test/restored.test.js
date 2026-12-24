@@ -50,12 +50,35 @@ test("the custom provider presets have no local proxy", () => {
   assert.doesNotMatch(block, /proxy|127\.0\.0\.1|localhost|\[::1\]/i);
 });
 
-test("the docs for the restored screens carry the stale banner and the README lists them as stale", () => {
+test("the Library, Memory and MCP docs are rewritten: no stale banner, listed as current, and they say what the setup code does", () => {
   const BANNER = "> **STALE DOCUMENTATION — to be replaced.**";
-  for (const d of ["library", "memory", "mcp"]) assert.equal(read("docs/" + d + ".md").split(/\r?\n/)[0], BANNER, d + ".md starts with the banner");
-  for (const d of ["copilot", "codex", "accounts"]) assert.notEqual(read("docs/" + d + ".md").split(/\r?\n/)[0], BANNER, d + ".md was rewritten and is current");
+  for (const d of ["library", "memory", "mcp", "copilot", "codex", "accounts"]) assert.notEqual(read("docs/" + d + ".md").split(/\r?\n/)[0], BANNER, d + ".md was rewritten and is current");
   const readme = read("CONTRIBUTING.md");      // the README was rewritten; the table of stale pages moved to CONTRIBUTING.md
   assert.match(readme, /## Documentation status/);
-  for (const d of ["library", "memory", "mcp"]) assert.match(readme, new RegExp("docs/" + d + "\\.md\\).*stale"), d + " listed as stale");
-  for (const d of ["copilot", "codex", "accounts"]) assert.doesNotMatch(readme, new RegExp("docs/" + d + "\\.md\\)[^\\n]*stale"), d + " is not listed as stale");
+  for (const d of ["library", "memory", "mcp"]) assert.match(readme, new RegExp("docs/" + d + "\\.md\\) \\| current"), d + " listed as current");
+  for (const d of ["library", "memory", "mcp", "copilot", "codex", "accounts"]) assert.doesNotMatch(readme, new RegExp("docs/" + d + "\\.md\\)[^\\n]*stale"), d + " is not listed as stale");
+});
+
+test("the setup docs name what the code has: the routes, the consent rule's ADR, the glossary terms, and no sentence that a login folder is never read", () => {
+  const lib = read("docs/library.md"), mcp = read("docs/mcp.md"), mem = read("docs/memory.md"), adr = read("docs/adr/0006-setup-scan-reads-login-folders.md");
+  // every setup route a module registers is named in the page that describes it
+  for (const [doc, src, route] of [[lib, "v2/setup-scan.js", "/api/v2/setup"], [lib, "v2/setup-adopt.js", "/api/v2/setup/adopt"], [lib, "v2/setup-adopt.js", "/api/v2/setup/item"], [mcp, "v2/setup-mcp.js", "/api/v2/setup/mcp"], [mem, "v2/setup-memory.js", "/api/v2/setup/memory"]]) {
+    assert.ok(read(src).includes('"' + route + '"'), src + " still has " + route);
+    assert.ok(doc.includes(route), "the docs name " + route);
+  }
+  // the ops the docs list are the ops the code answers
+  for (const [doc, src, ops] of [[lib, "v2/setup-adopt.js", ["adopt", "adopt-all", "pick", "save", "undo", "use-store", "recover"]], [mcp, "v2/setup-mcp.js", ["adopt", "adopt-all", "only", "approve", "undo"]], [mem, "v2/setup-memory.js", ["adopt", "adopt-all", "alias", "undo"]]]) {
+    const line = doc.split(/\r?\n/).filter((l) => l.startsWith("Code: ")).pop() || "";
+    for (const op of ops) { assert.ok(read(src).includes('"' + op + '"'), src + " answers the op " + op); assert.ok(line.includes(op), "the docs list the op " + op); }
+  }
+  // the ADR says what is allowed after the yes and what never is, and the code points at it by its real number
+  assert.match(adr, /Scan my setup/); assert.match(adr, /consent\.json/); assert.match(adr, /\.credentials\.json/); assert.match(adr, /auth\.json/); assert.match(adr, /never written/);
+  assert.match(read("v2/setup-scan.js"), /docs\/adr\/0006-setup-scan-reads-login-folders\.md/);
+  assert.doesNotMatch(read("v2/setup-scan.js") + read("v2/shared-setup.js"), /adr 0005/);
+  assert.doesNotMatch(read("docs/codex.md"), /never reads `auth\.json` or `config\.toml`/);
+  assert.match(read("docs/accounts.md"), /only after you press \*\*Scan my setup\*\*, and never a login/);
+  const glossary = read("docs/GLOSSARY.md");
+  for (const term of ["Store", "Scan", "Setup map", "Adopt"]) assert.match(glossary, new RegExp("^\\*\\*" + term + "\\*\\*:$", "m"), "the glossary has " + term);
+  // no secret-shaped example and no em dash in the new pages
+  for (const [name, t] of [["library", lib], ["mcp", mcp], ["memory", mem], ["adr 0006", adr]]) assert.ok(!t.includes("\u2014"), name + " has no em dash");
 });

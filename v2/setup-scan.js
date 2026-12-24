@@ -8,7 +8,7 @@
 //   Consent. Nothing inside a login folder is read until the person presses "Scan my setup". The answer is kept in <dataDir>/setup/consent.json
 //   ({ v: 1, granted, at, who }); a missing file or granted: false means off. Turning it off drops the kept inventory. It can be turned off at any time.
 //
-//   What is read, only after consent (docs/adr 0005): skills/*/SKILL.md and the files of a skill folder (for a content hash), plugins/installed_plugins.json and
+//   What is read, only after consent (docs/adr/0006-setup-scan-reads-login-folders.md): skills/*/SKILL.md and the files of a skill folder (for a content hash), plugins/installed_plugins.json and
 //   the skills of an installed plugin, CLAUDE.md / AGENTS.md, commands/**/*.md, agents/*.md, the two mcpServers keys of .claude.json, the [mcp_servers.*] tables of
 //   config.toml, and the notes in projects/<slug>/memory. Never opened: a tool's own login files (its credentials file, auth.json), session or transcript files, token files.
 //   What leaves this module: names, descriptions, counts, sizes and content hashes. An MCP server's values never do: only the NAMES of its variables and headers,

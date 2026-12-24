@@ -4,6 +4,17 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- My setup (Library), the server side: Byx can find what your Claude Code and Codex accounts already have (skills, MCP servers, instructions, commands, agents, project memory, project folders) and show it as one map. Nothing inside a login folder is read until you press "Scan my setup"; you can take that back at any time. It never opens a login file and never stores or shows a secret. See [docs/library.md](docs/library.md) and [ADR 0006](docs/adr/0006-setup-scan-reads-login-folders.md).
+- Adopt: one item at a time, or all that match, a skill, instructions file, command or agent is moved into the store (`~/.byx/shared`) and the original is replaced by a link, after a backup. The store is now a git repository of its own: every adopt and every edit is one commit with an Undo that puts back exactly what was there. Two accounts with different copies both keep theirs until you pick one. A change cut short by a crash is finished or put back when Byx starts.
+- When several accounts already link into one folder of yours, that folder can be used as the store instead of moving anything.
+- Adopt an MCP server an account already has into Byx's one MCP file. Secret values become `${NAME}` references or the server is refused; the account's own settings file is never written.
+- "Use only Byx's MCP servers" (turns on at the first MCP adopt, can be turned off): Claude Code and Codex chats started in Byx get Byx's servers and not the account's own. A project's `.mcp.json` server is passed only after you allow it, and again after it changes. Chats started outside Byx are not changed. See [docs/mcp.md](docs/mcp.md).
+- Adopt a memory folder into the memory store: the notes are copied into the project's hub, through an alias table so two names for one project land in one hub. Notes that differ are kept under both names. Nothing is deleted. See [docs/memory.md](docs/memory.md).
+
+### Changed
+- Docs: the Library, MCP and Memory pages are rewritten and no longer marked stale. New glossary terms: Store, Scan, Adopt, Setup map and others.
+
 ## [2.6.0] - 2026-12-24
 
 ### Added
