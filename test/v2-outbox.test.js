@@ -234,9 +234,12 @@ test("chat view + outbox: while the server says the chat waits for an answer not
 test("chat view: after a reconnect the chat is opened again on the Engine, once, with how far back the person had paged", async (t) => {
   const s = await withView(t), opens = () => s.eng.sent.filter((m) => m.type === "v2_term_open").map((m) => [m.id, m.limit]);
   assert.deepEqual(opens(), [["t1", 300]]); s.show("t1"); assert.equal(opens().length, 1, "a redraw does not open it again");
+  // the person pages back once: 500 more items than the one the transcript holds
+  s.eng.emit({ type: "v2_term_snapshot", id: "t1", items: [{ id: "i1", n: 1, type: "message", role: "assistant", at: 150, blocks: [{ type: "text", text: "Done." }] }], truncatedBefore: 900, stats: null });
+  const more = s.view.el.querySelector(".tmore button"); assert.ok(more, "Show earlier items"); more.click(); await tickAll();
   s.eng.set({ open: false }); s.show("t1"); assert.equal(opens().length, 1, "not connected: nothing is sent");
   s.eng.set({ open: true }); s.show("t1"); s.show("t1");
-  assert.deepEqual(opens(), [["t1", 300], ["t1", 300]], "the new socket knows nothing of the chat: opened again, once");
+  assert.deepEqual(opens(), [["t1", 300], ["t1", 501]], "the new socket knows nothing of the chat: opened again, once, as far back as the person had paged");
 });
 
 test("chat view: a note parked for a chat that is not on screen is dropped only once the Engine's list says the chat is gone, not while there is no list", async (t) => {
