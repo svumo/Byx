@@ -84,7 +84,8 @@ test("#/security redirects to Settings › Approvals and audit; every new sectio
     assert.equal(r.sub, sec); assert.equal(r.redirect, undefined); assert.equal(G.routeHash(r), "#/settings/" + sec);
   }
   const app = rd("web/src/app.js");
-  assert.match(app, /if \(r\.redirect\) \{ location\.replace\(r\.redirect\); return; \}/, "the address bar is replaced, then it draws again");
+  assert.deepEqual((await lib("lib/showing.js")).whatShows({ route: G.parseRoute("#/security") }), { replace: "#/settings/approvals" }, "the draw's decision is to replace the address");
+  assert.match(app, /if \(d\.replace\) \{ location\.replace\(d\.replace\); return; \}/, "the address bar is replaced, then it draws again");
   assert.doesNotMatch(app, /createSecurity|createUsage|"security" \? "security"/, "no Security or Server usage page of its own any more");
 });
 

@@ -149,7 +149,8 @@ test("Machines: the person's Linked Server order (machineOrder) orders the machi
   assert.deepEqual(orderMachines([{ id: "a" }, { id: "b" }, { id: "c" }], ["c", "gone"]).map((x) => x.id), ["c", "a", "b"]);
   const S = require("../v2/settings");
   assert.equal(S.validate({ sidebar: { machineOrder: ["s3", "s1"] } }).ok, true, "the settings store accepts it, so it is kept per login");
-  assert.match(rd("web/src/app.js"), /machineOrder: list\(v\.machineOrder\)/, "and the console reads it back");
+  const { readSidebar } = await lib("lib/syncedSettings.js");
+  assert.deepEqual(readSidebar(JSON.stringify({ machineOrder: ["s3", 7, "s1"] })).machineOrder, ["s3", "s1"], "and the console reads it back from its cached copy");
 });
 
 test("details panel: a tab is dragged onto one of the four places; the zones show only while dragging; redraws wait", async (t) => {

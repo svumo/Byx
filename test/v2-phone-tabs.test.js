@@ -126,14 +126,25 @@ test("CSS: the strip scrolls sideways inside max-width 599px, 44 px targets; hid
   assert.match(rule(outside, ".ptabs"), /display: none/, "never shows on a desktop or in the 600-899 px stacked split");
 });
 
-test("app.js wiring: the strip sits after linkBar, shows only on a phone with 2+ chats; follow and prune run on a phone, key mux stays wide-only", () => {
+test("app.js wiring: the strip sits after linkBar, shows only on a phone with 2+ chats; follow and prune run on a phone, key mux stays wide-only", async () => {
   const app = src("app.js");
   assert.match(app, /main\.replaceChildren\(connBar\.el, linkBar\.el, phoneTabs\.el, views\[key\]\.el\)/);
-  assert.match(app, /muxOff\.matches && \(key === "term" \|\| key === "remote"\) && isMulti\(st\.mux\)/, "the strip is gated on muxOff, the chat key and isMulti");
-  assert.match(app, /if \(\(key === "term" \|\| key === "remote"\) && isMulti\(st\.mux\)\) \{/, "follow and prune no longer wait for a wide window");
-  assert.match(app, /if \(!muxOff\.matches\) key = "mux"/, "only the split view itself is wide-only");
-  assert.match(app, /onSelect: \(id\) => \{[^\n]*go\(hashOf\(id\), muxActivate\(m, phoneEntryOf\(m, id\)\)\)/);
-  assert.match(app, /closeOnPhone/);
+  // what the draw decides (lib/showing.js), with muxOff (under 600 px) as its `phone`
+  const S = await imp("lib/showing.js"), X = await imp("lib/mux.js"), N = await imp("lib/splitNav.js");
+  assert.match(app, /whatShows\(st, \{[^\n]*phone: muxOff\.matches,/); assert.match(app, /if \(d\.phoneTabs\) phoneTabs\.update\(st, r\.id\); else phoneTabs\.hide\(\);/);
+  const st = (id, o = {}) => ({ route: { dest: id ? "sessions" : "fleet", id }, mux: X.open(X.emptyMux(), "t2", "t1"), v2terms: terms, termsLoaded: true, switching: false, machines: [], panelTabs: { def: [], chats: {} }, ...o });
+  const phone = S.whatShows(st("t2"), { prevRouteId: "t2", phone: true });
+  assert.equal(phone.phoneTabs, true, "a phone, a chat on screen, 2+ chats open"); assert.equal(phone.key, "term", "only the split view itself is wide-only");
+  assert.equal(S.whatShows(st("t2"), { prevRouteId: "t2", phone: false }).phoneTabs, false, "not from 600 px up"); assert.equal(S.whatShows(st("t2"), { prevRouteId: "t2", phone: false }).key, "mux");
+  assert.equal(S.whatShows(st(null), { phone: true }).phoneTabs, false, "not off a chat"); assert.equal(S.whatShows(st("t1", { mux: X.emptyMux() }), { prevRouteId: "t1", phone: true }).phoneTabs, false, "not with one chat");
+  assert.ok(X.allIds(S.whatShows(st("t3"), { prevRouteId: "t2", phone: true }).mux).includes("t3"), "the windows follow the route on a phone too");
+  assert.equal(X.isMulti(S.whatShows(st("t2", { v2terms: terms.filter((t) => t.id !== "t1") }), { prevRouteId: "t2", phone: true }).mux), false, "and a chat that is gone closes there too");
+  // the strip's callbacks (lib/splitNav.js phone)
+  assert.match(app, /createPhoneTabs\(\{\s*\.\.\.split\.phone,/);
+  let cur = st("t2", { mux: X.openPanel(X.open(X.emptyMux(), "t2", "t1"), "t1", "files", "t2", "r") }); const loc = { hash: "" };
+  const nav = N.createSplitNav({ state: { get: () => cur, set: (p) => { cur = { ...cur, ...p }; } }, storage: { getItem: () => null, setItem() {} }, location: loc });
+  nav.phone.onSelect("t2"); assert.equal(loc.hash, "#/sessions/t2"); assert.equal(cur.mux.focus, "t2"); assert.equal(cur.route.id, "t2");
+  nav.phone.onClose("t1"); assert.equal(X.isMulti(cur.mux), false, "the X closes the chat with its panel window"); assert.equal(loc.hash, "#/sessions/t2");
   assert.match(app, /besideMenu\(anchor, store\.get\(\)\.mux\.focus\)/);
 });
 
@@ -185,7 +196,7 @@ test("ui/phoneTabs: scrolls the active tab into view, hides with one chat, and d
   p.hide(); assert.equal(p.el.hidden, true);
   p.update({ v2terms: terms, machines: [], mux: m }, "t1");
   assert.equal(p.el.hidden, false); assert.notEqual(p.el.querySelector("button.ptab"), before, "rebuilt after hide()"); assert.equal(scrolls.length, n + 1, "scrolled to the active tab again");
-  assert.match(src("app.js"), /else phoneTabs\.hide\(\);/, "app.js hides through hide()");
+  assert.match(src("app.js"), /if \(d\.phoneTabs\) phoneTabs\.update\(st, r\.id\); else phoneTabs\.hide\(\);/, "app.js hides through hide()");
 });
 
 test("ui/phoneTabs: the open-chats sheet follows the open chats while it shows (a closed chat leaves it, a new one joins), and closes with the strip", async (t) => {

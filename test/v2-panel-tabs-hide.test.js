@@ -75,7 +75,14 @@ test("fallback: a hidden tab that was open gives way (split window: to Chat; det
   assert.match(mx, /visibleTabs\(WIN_TABS, hidden\)/, "and only the visible tabs");
   assert.match(mx, /visibleTabs\(WIN_TABS, hiddenOf\(w\.id\)\)/, "arrows, Home and End skip hidden tabs");
   assert.match(mx, /hiddenOf = \(id\) => \(tabPrefs \? hiddenFor\(tabPrefs\.get\(\), id\)/, "keyed by chat id, so the choice follows the chat into any window");
-  assert.match(src("app.js"), /muxTabOf\(m, id\) === tab\) setMux\(muxSetTab\(m, id, "chat"\)\)/, "hiding the tab a window shows moves that window to Chat");
+  {
+    const N = await imp("lib/splitNav.js"), X = await imp("lib/mux.js");
+    let st = { mux: X.setTab(X.open(X.emptyMux(), "t2", "t1"), "t1", "files"), route: { dest: "sessions", id: "t1" } }, prefs = P.readPanelTabs(null);
+    const nav = N.createSplitNav({ state: { get: () => st, set: (p) => { st = { ...st, ...p }; } }, storage: { getItem: () => null, setItem() {} }, location: {}, hidden: (id) => P.hiddenFor(prefs, id) });
+    prefs = P.setChatTab(prefs, "t1", "files", false); nav.tabHidden("t1", "files");
+    assert.equal(X.tabOf(st.mux, "t1"), "chat", "hiding the tab a window shows moves that window to Chat");
+    assert.match(src("app.js"), /if \(!show\) split\.tabHidden\(id, tab\);/, "the prefs' toggle tells the split view");
+  }
   // the details panel
   withDom(t);
   const P2 = await imp("lib/panelTabs.js");
@@ -223,14 +230,23 @@ test("server: panelTabs is checked strictly, kept per login and read back from t
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("wiring: the panel, the split windows and Settings get the same prefs; saved on the server like the sidebar, cached for the first paint", () => {
+test("wiring: the panel, the split windows and Settings get the same prefs; saved on the server like the sidebar, cached for the first paint", async () => {
   const app = src("app.js");
   assert.match(app, /createPanel\(\{[^\n]*tabPrefs, actions: panelActions, refreshAttach \}\)/);
   assert.match(app, /createMux\(\{[^\n]*tabPrefs, actions: panelActions, refreshAttach,/);
   assert.match(app, /panelTabs: \{ tp: tabPrefs, existing:/);
-  assert.match(app, /postJson\("\/api\/v2\/settings", \{ panelTabs:/);
-  assert.match(app, /s\.panelTabs\) setPanelTabs\(readPanelTabs\(s\.panelTabs\), false\)/, "loaded from the server");
-  assert.match(app, /m\.settings\.panelTabs\) setPanelTabs/, "and from v2_settings");
-  assert.match(app, /ls\.set\(PANEL_TABS_KEY/);
+  // saved, loaded and cached by lib/syncedSettings.js (test/v2-synced-settings.test.js drives it)
+  const S = await imp("lib/syncedSettings.js"), P = await imp("lib/panelTabs.js");
+  const mem = {}, posts = [], root = { getAttribute: () => null, setAttribute() {}, style: { setProperty() {} } };
+  let st = { panelTabs: P.readPanelTabs(null), sidebar: {} };
+  const s = S.createSyncedSettings({ storage: { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = v; } }, post: (p) => posts.push(p), state: { get: () => st, set: (p) => { st = { ...st, ...p }; } }, win: {}, doc: { documentElement: root, querySelector: () => null } });
+  s.setPanelTabs(P.setChatTab(st.panelTabs, "t1", "web", false), true);
+  assert.deepEqual(posts, [{ panelTabs: { def: [], chats: { t1: ["web"] } } }], "saved on the server"); assert.equal(mem[P.CACHE_KEY], P.savePanelTabs(st.panelTabs), "cached for the first paint");
+  s.heard({ panelTabs: { def: ["files"], chats: {} } });
+  assert.deepEqual(st.panelTabs, { def: ["files"], chats: {} }, "the server's copy is taken"); assert.equal(posts.length, 1, "and not sent back"); assert.deepEqual(s.cached().panelTabs, st.panelTabs);
+  assert.match(app, /post: \(patch\) => postJson\("\/api\/v2\/settings", patch\)/);
+  assert.match(app, /getJson\("\/api\/v2\/settings"\)\.then\(\(j\) => synced\.heard\(j && j\.settings\)\)/, "loaded from the server");
+  assert.match(app, /m\.type === "v2_settings"\) \{\s*synced\.heard\(m\.settings\);/, "and from v2_settings");
+  assert.match(app, /panelTabs: firstPaint\.panelTabs,/, "the app state starts from the cached copy");
   assert.doesNotMatch(src("ui/panelTabsMenu.js") + src("ui/settingsPanelTabs.js"), /"[^"]*\bByx\b[^"]*"/, "no bare Byx in what shows");
 });
