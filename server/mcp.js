@@ -23,10 +23,10 @@ function strings(def) {
   for (const k of ["env", "headers"]) if (def[k] && typeof def[k] === "object") Object.values(def[k]).forEach(add);
   return out;
 }
-/** Names of the ${VAR} references a definition uses (names only). */
-function envRefs(def) {
+/** Names of the ${VAR} references a definition uses (names only). required: leave out a name every use of which carries a default (${NAME:-x}), since nothing has to set it. */
+function envRefs(def, { required = false } = {}) {
   const seen = new Set();
-  for (const s of strings(def)) for (const m of s.matchAll(ENV_REF)) seen.add(m[1]);
+  for (const s of strings(def)) for (const m of s.matchAll(ENV_REF)) if (!required || !m[0].includes(":-")) seen.add(m[1]);
   return [...seen];
 }
 /** The definition in Claude Code's format: an explicit transport, and only the fields Claude Code understands. */
@@ -81,6 +81,7 @@ function noRetry(m) { return Object.assign(new Error(m), { noRetry: true }); }
 // ---- Secrets in a definition (moved here from library.js, which still exports redactServer): what is hidden when one is shown, and what becomes a reference when one is copied.
 const SECRETISH = /(key|token|secret|passw|auth|bearer|cookie|credential)/i;
 const SECRET_VALUE = /^(sk-|ghp_|gho_|xox[abp]-|eyJ|AKIA|AIza|Bearer\s)/;
+const URL_LOGIN = /\/\/[^/@\s]+@/, URL_LOGIN_ALL = /\/\/[^/@\s]+@/g;
 const looksSecretValue = (v) => typeof v === "string" && (SECRET_VALUE.test(v) || (v.length >= 24 && /^[\w.\-+/=]+$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)));
 
 /** A copy that is safe to show: env and header VALUES are always hidden; args and url parts are hidden when they look secret. */
@@ -97,7 +98,7 @@ function redactServer(s) {
       if (/^-{1,2}[\w-]+$/.test(prev) && SECRETISH.test(prev)) return "•••";
       const eq = /^(-{0,2}[\w.-]+)=(.*)$/.exec(a);
       if (eq && SECRETISH.test(eq[1])) return eq[1] + "=•••";
-      return a;
+      return a.replace(URL_LOGIN_ALL, "//•••@");                                               // a url with a login in it (a database address): the login is never shown
     });
   }
   return o;
@@ -121,6 +122,73 @@ function portable(def) {
   if (Array.isArray(d.args) && JSON.stringify(redactServer(d).args) !== JSON.stringify(d.args)) return { code: "secret-in-args", problem: "it has a secret in its command-line arguments, which cannot be referenced from an environment variable. Add this one by hand." };
   if (typeof d.url === "string" && (redactServer(d).url !== d.url)) return { code: "secret-in-url", problem: "its url contains a secret. Add this one by hand." };
   return { def: d, needsEnv };
+}
+
+// ---- Adopt (v2/setup-mcp.js) copies a server out of an account's own config, where a secret can sit anywhere. Its rule is stricter than portable's:
+//   env and header values   a reference unless the value is clearly not a secret (see plainValue), whatever its name; a value that mixes text with a ${NAME} is judged
+//                           by its text, so a login or a token beside a reference does not get through
+//   command, args, url,     never copied when they hold a url with a login, a url query secret, a token-like piece, or a value after a flag whose name says
+//   headersHelper           secret (-p and --pwd included): such a server is refused, because nothing there can be turned into a reference
+const SECRET_NAME = /(key|token|secret|pass|pwd|auth|bearer|cookie|credential|dsn|conn|sid|session|private|cert|salt|sign)/i;
+const SAFE_HEADER = /^(accept(-[a-z]+)?|content-type|user-agent)$/i;
+const ANY_REF = /\$\{[^}]*\}/g, ONLY_REF = /^\s*(Bearer\s+)?\$\{[^}]+\}\s*$/i;
+const QUERY_SECRET = /[?&][^=&]*(key|token|secret|auth|pass|pwd|sig|session|sid)[^=&]*=[^&]/i;
+// a piece of text that reads as a token: a known prefix, a run of 16 or more letters and digits together, or 24 or more characters with four digits or more
+const tokenish = (p) => SECRET_VALUE.test(p) || (/\d/.test(p) && /[A-Za-z]/.test(p) && /^[\w.\-+~%]+$/.test(p)
+  && (p.split(/[-_.+~%]/).some((x) => x.length >= 16 && /\d/.test(x) && /[A-Za-z]/.test(x)) || (p.length >= 24 && (p.match(/\d/g) || []).length >= 4)));
+/** Text that holds a secret: a url login, a secret in a url's query, or a token-like piece. A ${NAME} reference is not text. */
+function secretText(v) {
+  if (typeof v !== "string") return false;
+  const s = v.replace(ANY_REF, " ");
+  return URL_LOGIN.test(s) || QUERY_SECRET.test(s) || s.split(/[\s/\\:@?&,;'"=<>()[\]{}|]+/).some((p) => p && tokenish(p));
+}
+const harmless = (v) => /^(\d{1,6}|true|false)$/i.test(v) || ONLY_REF.test(v);
+/** A command line (a list of words) that holds a secret. */
+function secretArgs(list) {
+  return list.some((a, i) => {
+    a = String(a); const prev = String(i ? list[i - 1] : "");
+    if (secretText(a)) return true;
+    if (/^-{1,2}[\w-]+$/.test(prev) && (SECRET_NAME.test(prev) || /^-[pP]$/.test(prev)) && !/^-/.test(a) && !harmless(a)) return true;
+    const eq = /^(-{0,2}[\w.-]+)=(.*)$/.exec(a);
+    return !!eq && (SECRET_NAME.test(eq[1]) || /^-[pP]$/.test(eq[1])) && !harmless(eq[2]);
+  });
+}
+const words = (s) => String(s || "").split(/\s+/).map((w) => w.replace(/^["']+|["']+$/g, "")).filter(Boolean);
+/** An env value that is clearly not a secret: a switch, a small number, one plain word, a path, or an address with no login; and nothing in it reads as a token. */
+function plainValue(v) {
+  const s = String(v).replace(ANY_REF, "").trim();
+  if (s.length > 200 || secretText(String(v))) return false;
+  return s === "" || /^(\d{1,6})$/.test(s) || /^[A-Za-z][A-Za-z_.,-]{0,31}$/.test(s) || /^(~|\.{1,2}|[A-Za-z]:)?[\\/][^\s]*$/.test(s) || /^[a-z][a-z0-9+.-]*:\/\/[^\s]+$/i.test(s);
+}
+/** What a definition holds outside env and headers that must not be copied or shown: "" | "secret-in-args" | "secret-in-url" | "secret-in-helper". */
+function secretPlace(def) {
+  if (!def || typeof def !== "object") return "";
+  if (typeof def.command === "string" && secretArgs(words(def.command))) return "secret-in-args";
+  if (Array.isArray(def.args) && (secretArgs(def.args.filter((a) => typeof a === "string")) || JSON.stringify(redactServer({ args: def.args }).args) !== JSON.stringify(def.args.map(String)))) return "secret-in-args";
+  if (typeof def.url === "string" && (secretText(def.url) || redactServer({ url: def.url }).url !== def.url)) return "secret-in-url";
+  if (typeof def.headersHelper === "string" && secretArgs(words(def.headersHelper))) return "secret-in-helper";
+  return "";
+}
+const PLACE_WHY = {
+  "secret-in-args": "it has a secret in its command line, which cannot be referenced from an environment variable. Add this one by hand.",
+  "secret-in-url": "its url contains a secret. Add this one by hand.",
+  "secret-in-helper": "its headers helper command has a secret in it. Add this one by hand.",
+};
+/** portable, by the stricter adopt rule above. -> { def, needsEnv } or { problem, code }. The values it replaces are dropped: never returned, never logged. */
+function adoptable(def) {
+  const d = JSON.parse(JSON.stringify(def || {}));
+  const place = secretPlace(d);
+  if (place) return { code: place === "secret-in-helper" ? "secret-in-args" : place, problem: PLACE_WHY[place] };
+  for (const k of ["env", "headers"]) {
+    if (!d[k] || typeof d[k] !== "object" || Array.isArray(d[k])) continue;
+    for (const [name, val] of Object.entries(d[k])) {
+      if (typeof val !== "string" || ONLY_REF.test(val)) continue;                              // not copied at all (toClaude), or a reference and nothing else
+      const keep = k === "headers" ? SAFE_HEADER.test(name) && !secretText(val) : !SECRET_NAME.test(name) && plainValue(val);
+      if (!keep) d[k][name] = (/^Bearer\s/i.test(val) ? "Bearer " : "") + "${" + name.toUpperCase().replace(/[^A-Z0-9_]/g, "_") + "}";
+    }
+  }
+  const p = portable(d);
+  return p.problem ? p : { def: p.def, needsEnv: envRefs(p.def) };
 }
 
 /**
@@ -148,4 +216,4 @@ function projectServers(cwd) {
   return { root: root || start, servers: out };
 }
 
-module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, projectServers };
+module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, adoptable, secretPlace, projectServers };

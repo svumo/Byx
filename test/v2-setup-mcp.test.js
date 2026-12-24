@@ -235,10 +235,139 @@ test("chatFlags for Codex: one override; plain servers only; the account's own s
     assert.equal(f.length, 2); assert.equal(f[0], "-c");
     assert.equal(f[1], 'mcp_servers={files={command="npx",args=["-y","files-mcp"],enabled=true},plainweb={url="https://plain.example/mcp"},lint={command="node",args=["lint-mcp.js"]},tracker={enabled=false},docs={enabled=false},odd={enabled=false},leaky={enabled=false}}');
     assert.ok(!f[1].includes("github") && !f[1].includes("sse.example"), "a server that needs a secret, and an sse one, are not given to Codex");
-    // without consent the account's config is not read: Byx's servers are given, the account's own stay as they are
-    r.consent(false); assert.equal(r.m.chatFlags({ kind: "codex", account: "cx", id: "t", cwd: r.root })[1], 'mcp_servers={files={command="npx",args=["-y","files-mcp"]},plainweb={url="https://plain.example/mcp"},tracker={command="other-tracker",args=["a \\"b\\""]}}'); r.consent(true);
+    // without consent the account's config is not read, so no name can be turned off and a shared name could stop Codex: the chat gets what it got before the setting, and the view says so
+    r.consent(false); assert.equal(r.m.chatFlags({ kind: "codex", account: "cx", id: "t", cwd: r.root }), null); assert.equal(r.m.view().codexNeedsScan, true); assert.ok(r.logs.some((l) => /scan is not allowed/.test(l)));
+    r.consent(true); assert.equal(r.m.view().codexNeedsScan, false);
+    // an account with no config.toml has no servers of its own: Byx's are given
+    fs.renameSync(path.join(r.root, "cdx", "config.toml"), path.join(r.root, "cdx", "config.toml.away"));
+    assert.equal(r.m.chatFlags({ kind: "codex", account: "cx", id: "t", cwd: r.root })[1], 'mcp_servers={files={command="npx",args=["-y","files-mcp"]},plainweb={url="https://plain.example/mcp"},tracker={command="other-tracker",args=["a \\"b\\""]}}');
+    fs.renameSync(path.join(r.root, "cdx", "config.toml.away"), path.join(r.root, "cdx", "config.toml"));
     const v = r.m.view().servers; assert.equal(v.find((s) => s.name === "github").codex, false); assert.match(v.find((s) => s.name === "github").why, /GITHUB_TOKEN/); assert.equal(v.find((s) => s.name === "files").codex, true); assert.equal(v.find((s) => s.name === "dotted.name").codex, false);
     r.check();
+  } finally { r.rm(); }
+});
+
+// ---- PR 86 review: what adopt must never copy, the files it makes, Codex starts, a broken state file
+// made-up secrets of this block (in pieces, for the repo's own secret scan); none of them may reach Byx's file, an answer, the view, a log or a chat's launch
+const PW = ["Pw", "made", "up", "9x"].join("-"), TOK32 = ["a1b2c3d4", "e5f6a7b8", "c9d0e1f2", "a3b4c5d6"].join(""), SKX = ["sk", "live", "piece", "qq7"].join("-");
+function leakRig(extra) {
+  const r = rig(extra), lk = path.join(r.root, "lk"), lcx = path.join(r.root, "lcx"); fs.mkdirSync(lk); fs.mkdirSync(lcx);
+  r.accounts.push({ id: "lk", label: "lk", kind: "claude", folder: lk }, { id: "lcx", label: "lcx", kind: "codex", folder: lcx });
+  fs.writeFileSync(path.join(lk, ".claude.json"), JSON.stringify({ mcpServers: {
+    pg: { command: "npx", args: ["-y", "@modelcontextprotocol/server-postgres", "postgresql://admin:" + PW + "@db.example/shop"] },
+    positional: { command: "tool-mcp", args: ["serve", TOK32] },
+    shortflag: { command: "db-mcp", args: ["-p", PW] }, pwdflag: { command: "db-mcp", args: ["--pwd", PW] }, eqflag: { command: "db-mcp", args: ["--db-pass=" + PW] },
+    incommand: { command: "db-mcp --password " + PW },
+    helper: { url: "https://h.example/mcp", headersHelper: "get-headers --token " + PW },
+    pathurl: { url: "https://hooks.example/s/" + TOK32 + "/mcp" },
+    envs: { command: "env-mcp", args: ["--port", "5432", "-p", "8080", "/srv/apps/env-mcp/server.js"], env: { DB_PASS: PW, PASS: PW, PWD_X: PW, ODD_NAME: PW, MODE: "fast", RETRIES: "3", DATA_DIR: "/srv/data", API_BASE: "https://api.example/v1",
+      DSN: "postgres://admin:" + PW + "@h/" + "$" + "{DB}", API_KEY: SKX + "$" + "{X}", MIXED: SKX + "/$" + "{X}", FROM: "$" + "{ELSEWHERE}", BIN: "$" + "{HOME}/bin" } },
+    heads: { url: "https://w.example/mcp", headers: { "X-Org": PW, Accept: "application/json", Authorization: "Bearer " + PW } },
+  } }));
+  fs.writeFileSync(path.join(lcx, "config.toml"), ["[mcp_servers.sql]", 'command = "sql-mcp"', 'args = ["--dsn", "mysql://root:' + PW + '@h/db"]', "", "[mcp_servers.plain]", 'command = "plain-mcp"', ""].join("\n"));
+  const none = (v, what) => { const t = typeof v === "string" ? v : JSON.stringify(v); for (const s of [PW, TOK32, SKX]) assert.ok(!t.includes(s), "a secret value is in " + what); return v; };
+  return Object.assign(r, { none, nowhere() { for (const f of walk(r.root)) { if (f.startsWith(lk + path.sep) || f.startsWith(lcx + path.sep)) continue; none(fs.readFileSync(f, "utf8"), path.relative(r.root, f)); } none(r.logs, "the log"); none(r.audits, "the audit"); none(r.m.view(), "the view"); } });
+}
+
+test("adopt never copies a secret from the command line, the url or the headers helper: a url login, a positional token, -p and --pwd, a token in a url path", () => {
+  const r = leakRig(); try {
+    for (const [account, name, why] of [["lk", "pg", "secret-in-args"], ["lk", "positional", "secret-in-args"], ["lk", "shortflag", "secret-in-args"], ["lk", "pwdflag", "secret-in-args"], ["lk", "eqflag", "secret-in-args"],
+      ["lk", "incommand", "secret-in-args"], ["lk", "helper", "secret-in-args"], ["lk", "pathurl", "secret-in-url"], ["lcx", "sql", "secret-in-args"]]) {
+      const c = code(() => r.m.adopt([{ account, name }], "you")); assert.equal(c && c.status, 400, name); assert.equal(c.code, why, name); r.none(c, "the refusal of " + name);
+    }
+    assert.equal(fs.existsSync(r.mcp), false, "nothing was written"); assert.equal(r.m.view().only, null);
+    // all at once: each is a problem with its code, the plain one is adopted
+    const all = r.none(r.m.adopt([{ account: "lk", name: "pg" }, { account: "lk", name: "positional" }, { account: "lcx", name: "sql" }, { account: "lcx", name: "plain" }], "you"), "the answer");
+    assert.deepEqual(all.problems.map((p) => p.code), ["secret-in-args", "secret-in-args", "secret-in-args"]); assert.deepEqual(Object.keys(r.byx()), ["plain"]);
+    r.nowhere(); r.check();
+  } finally { r.rm(); }
+});
+
+test("adopt turns every env and header value into a reference unless it is clearly not a secret, whatever its name, and a value beside a reference is judged too", () => {
+  const r = leakRig({ env: { DB_PASS: "1", PASS: "1", PWD_X: "1", ODD_NAME: "1", DSN: "1", API_KEY: "1", MIXED: "1", ELSEWHERE: "1", HOME: "1", X_ORG: "1", AUTHORIZATION: "1" } }); try {
+    const R = (n) => "$" + "{" + n + "}";
+    const out = r.none(r.m.adopt([{ account: "lk", name: "envs" }, { account: "lk", name: "heads" }], "you"), "the answer");
+    assert.deepEqual(r.byx().envs.env, { DB_PASS: R("DB_PASS"), PASS: R("PASS"), PWD_X: R("PWD_X"), ODD_NAME: R("ODD_NAME"), MODE: "fast", RETRIES: "3", DATA_DIR: "/srv/data", API_BASE: "https://api.example/v1",
+      DSN: R("DSN"), API_KEY: R("API_KEY"), MIXED: R("MIXED"), FROM: R("ELSEWHERE"), BIN: R("HOME") + "/bin" });
+    assert.deepEqual(r.byx().envs.args, ["--port", "5432", "-p", "8080", "/srv/apps/env-mcp/server.js"], "a port after -p and a path are not secrets");
+    assert.deepEqual(r.byx().heads.headers, { "X-Org": R("X_ORG"), Accept: "application/json", Authorization: "Bearer " + R("AUTHORIZATION") });
+    assert.deepEqual(out.needsEnv.slice().sort(), ["API_KEY", "AUTHORIZATION", "DB_PASS", "DSN", "ELSEWHERE", "HOME", "MIXED", "ODD_NAME", "PASS", "PWD_X", "X_ORG"]);
+    // what the chats are given holds no value either
+    const f = r.m.chatFlags({ kind: "claude", id: "t1", cwd: r.root }); assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(f[2], "utf8")).mcpServers), ["envs", "heads"]);
+    r.none(r.m.chatFlags({ kind: "codex", account: "lcx", id: "t2", cwd: r.root }), "Codex's command line");
+    r.nowhere(); r.check();
+  } finally { r.rm(); }
+});
+
+test("a secret typed into Byx's own file by hand is not shown in the view and never goes on Codex's command line", () => {
+  const r = leakRig(); try {
+    r.m.setOnly(true, "you"); fs.mkdirSync(path.dirname(r.mcp), { recursive: true });
+    fs.writeFileSync(r.mcp, JSON.stringify({ mcpServers: { pg: { command: "npx", args: ["-y", "pg-mcp", "postgresql://admin:" + PW + "@db.example/shop"] }, tok: { command: "tool-mcp", args: [TOK32] }, hook: { url: "https://hooks.example/s/" + TOK32 + "/mcp" }, ok: { command: "ok-mcp", args: ["serve"] } } }));
+    const v = r.none(r.m.view(), "the view");
+    assert.deepEqual(v.servers.map((s) => [s.name, s.codex]), [["pg", false], ["tok", false], ["hook", false], ["ok", true]]); assert.equal(v.servers[0].hint, "npx •••");
+    const f = r.none(r.m.chatFlags({ kind: "codex", account: "lcx", id: "t", cwd: r.root }), "Codex's command line");
+    assert.equal(f[1], 'mcp_servers={ok={command="ok-mcp",args=["serve"]},sql={enabled=false},plain={enabled=false}}');
+    assert.equal(MCPS.redactServer({ command: "x", args: ["postgres://u:" + PW + "@h/db"] }).args[0], "postgres://•••@h/db", "redactServer hides a url login in the args");
+    assert.equal(MCPS.portable({ command: "x", args: ["postgres://u:" + PW + "@h/db"] }).code, "secret-in-args", "so the Library's copy refuses it too");
+  } finally { r.rm(); }
+});
+
+test("the files adopt and a chat's start make are the owner's alone, and a link left at the chat's file name is removed, not written through", { skip: process.platform === "win32" && "file modes and links are POSIX here" }, () => {
+  const r = rig(); const old = process.umask(0o022); try {
+    r.m.adopt([{ account: "default", name: "files" }], "you");
+    assert.equal(fs.statSync(r.mcp).mode & 0o777, 0o600); assert.equal(fs.statSync(path.dirname(r.mcp)).mode & 0o777, 0o700);
+    const victim = path.join(r.root, "victim.txt"); fs.writeFileSync(victim, "keep me"); fs.mkdirSync(r.terms, { recursive: true }); fs.symlinkSync(victim, path.join(r.terms, "t1.byx.mcp.json"));
+    const f = r.m.chatFlags({ kind: "claude", id: "t1", cwd: r.root });
+    assert.equal(fs.readFileSync(victim, "utf8"), "keep me"); assert.equal(fs.lstatSync(f[2]).isSymbolicLink(), false); assert.equal(fs.statSync(f[2]).mode & 0o777, 0o600);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(f[2], "utf8")).mcpServers), ["files"]);
+    // a file that was there keeps its own mode, and a link to Byx's file stays a link
+    fs.chmodSync(r.mcp, 0o640); r.m.adopt([{ account: "default", name: "github" }], "you"); assert.equal(fs.statSync(r.mcp).mode & 0o777, 0o640);
+  } finally { process.umask(old); r.rm(); }
+});
+
+test("Codex starts: a table header inside a multi-line string is text, and only a table that is a server is turned off", () => {
+  const toml = ['notes = """', "[mcp_servers.ghost]", 'command = "x"', '"""', "[other]", "text = '''", "[mcp_servers.ghost2]", "'''", 'esc = """a \\""" [mcp_servers.ghost3]', '"""', "",
+    "[mcp_servers.real]", 'command = "real-mcp"', "[mcp_servers.empty]", "[mcp_servers.onlyenv.env]", 'A = "b"', "[mcp_servers.web]", 'url = "https://web.example/mcp" # [mcp_servers.ghost4]', ""].join("\n");
+  const t = readToml(toml); assert.deepEqual(Object.keys(t.tables), ["real", "empty", "onlyenv", "web"]); assert.deepEqual([...t.bad], []); assert.equal(t.partial, false);
+  assert.deepEqual(Object.keys(readToml('[mcp_servers.a]\ncommand = """never\n[mcp_servers.b]\nclosed').tables), ["a"], "an unclosed one runs to the end");
+  const r = rig(); try {
+    fs.writeFileSync(path.join(r.root, "cdx", "config.toml"), toml); r.m.setOnly(true, "you");
+    fs.mkdirSync(path.dirname(r.mcp), { recursive: true }); fs.writeFileSync(r.mcp, JSON.stringify({ mcpServers: { mine: { command: "mine-mcp" }, empty: { command: "e" } } }));
+    assert.equal(r.m.chatFlags({ kind: "codex", account: "cx", id: "t", cwd: r.root })[1], 'mcp_servers={mine={command="mine-mcp",args=[]},real={enabled=false},web={enabled=false}}', "no ghost, and no table without a command or a url");
+  } finally { r.rm(); }
+});
+
+test("a state file that cannot be read is kept aside and said, never taken for a blank one; a failure while the setting is on stays strict", () => {
+  let boom = false; const r = rig(); try {
+    r.m.adopt([{ account: "default", name: "files" }], "you"); r.m.approve("web-shop", "lint", true, "you");
+    const state = path.join(r.data, "setup", "mcp.json"), good = fs.readFileSync(state, "utf8"); assert.equal(r.m.view().stateLost, null);
+    fs.writeFileSync(state, good.slice(0, good.length - 20));
+    const v = r.m.view(); assert.equal(v.only, null); assert.equal(typeof v.stateLost, "number"); assert.deepEqual(v.history, []);
+    assert.equal(fs.readFileSync(state + ".broken", "utf8"), good.slice(0, good.length - 20), "the old file is kept"); assert.ok(r.logs.some((l) => /could not be read.*mcp\.json\.broken/.test(l)));
+    assert.equal(r.again().view().stateLost, v.stateLost, "it stays said after a restart"); r.m.setOnly(true, "you"); assert.equal(r.m.view().stateLost, null, "until the person sets the setting again");
+    // the setting is on and building the flags fails: Claude Code still starts strict
+    const m = createSetupMcp({ home: r.root, dataDir: r.data, accounts: () => r.accounts, mcpFile: () => { if (boom) throw new Error("no file"); return r.mcp; }, projects: () => [], termsDir: r.terms, consent: () => true, log: (l) => r.logs.push(l) });
+    assert.equal(m.chatFlags({ kind: "claude", id: "t", cwd: r.root }).length, 3); boom = true;
+    assert.deepEqual(m.chatFlags({ kind: "claude", id: "t", cwd: r.root }), ["--strict-mcp-config"]); assert.equal(m.chatFlags({ kind: "codex", account: "cx", id: "t", cwd: r.root }), null);
+  } finally { r.rm(); }
+});
+
+test("an adopt whose journal cannot be saved is refused and taken back: it never answers that the setting is on", () => {
+  const r = rig(); try {
+    fs.mkdirSync(r.data, { recursive: true }); fs.writeFileSync(path.join(r.data, "setup"), "a file where the folder should be");
+    const c = code(() => r.m.adopt([{ account: "default", name: "files" }], "you")); assert.equal(c && c.status, 500); assert.match(c.message, /nothing was adopted/);
+    assert.deepEqual(r.byx(), {}, "Byx's file is as it was"); assert.equal(r.m.view().only, null); assert.equal(r.m.chatFlags({ kind: "claude", id: "t", cwd: r.root }), null);
+    fs.rmSync(path.join(r.data, "setup")); assert.equal(r.m.adopt([{ account: "default", name: "files" }], "you").turnedOn, true);
+  } finally { r.rm(); }
+});
+
+test("a reference with a default needs nothing set: the server is given to the chat", () => {
+  const r = rig(); try {
+    r.m.setOnly(true, "you"); fs.mkdirSync(path.dirname(r.mcp), { recursive: true }); const D = (n, d) => "$" + "{" + n + (d === undefined ? "" : ":-" + d) + "}";
+    fs.writeFileSync(r.mcp, JSON.stringify({ mcpServers: { withdefault: { command: "a", env: { LEVEL: D("UNSET_LEVEL", "info") } }, both: { command: "b", env: { A: D("UNSET_B", "x"), B: D("UNSET_B") } }, without: { command: "c", env: { A: D("UNSET_C") } } } }));
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(r.m.chatFlags({ kind: "claude", id: "t", cwd: r.root })[2], "utf8")).mcpServers), ["withdefault"]);
+    assert.deepEqual(r.m.view().servers.map((s) => [s.name, s.claude, s.missingEnv]), [["withdefault", true, []], ["both", false, ["UNSET_B"]], ["without", false, ["UNSET_C"]]]);
+    assert.deepEqual(MCPS.envRefs({ command: "a", env: { A: D("N", "x") } }), ["N"], "the name is still listed");
   } finally { r.rm(); }
 });
 
