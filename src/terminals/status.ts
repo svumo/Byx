@@ -2,8 +2,7 @@
 // other CLIs' translated into the same: agents/*.ts poll), on the permission hook's request files (terminal-perm.js), on the screen (a dialog answered in the raw tab),
 // and on an Esc that stops a turn (no hook fires for that). Other modules (the bridge) change a record only through the verbs here.
 import fs from "node:fs";
-import DIALOG from "../../v2/dialog.js";
-import ABOUT from "../../v2/about-request.js";
+import READING from "../../v2/screen-reading.js";
 import turnFailure from "../../server/turn-failure.js";
 import { settleNote } from "./bridge/model.ts";
 import { promptTaken } from "./input.ts";
@@ -28,7 +27,6 @@ export function createStatus(d: StatusDeps) {
   const { get, notify, info, persist, log } = d;
   const state = (t: Term): void => notify(t, { type: "state", info: info(t) });
   const touch = (t: Term): void => { t.lastActiveAt = Date.now(); persist(); };
-  const readMemo = new WeakMap<Term, { rows: readonly string[]; rid: string; is: "shown" | "over" | "unknown" }>();      // permPoll: what these rows say about the held request
 
   // An old event (replayed from the events file at start-up) may name a session file in a folder that is not on this machine: a row carried over from another computer
   // or OS. It does not replace a session file that is there. A live session's new file may not exist yet, but its folder does.
@@ -92,9 +90,8 @@ export function createStatus(d: StatusDeps) {
     if (p && t.screen) {
       let is: "shown" | "over" | "unknown" = "unknown";
       try {
-        const rows = t.screen.lines(), m = readMemo.get(t);      // an unchanged screen (v2/screen.js) is not read again
-        if (m && m.rows === rows && m.rid === p.rid) is = m.is;
-        else { is = DIALOG.livePermission(rows) ? (ABOUT.matchRequest(p, rows) !== "no" ? "shown" : "over") : DIALOG.movedOn(rows) ? "over" : "unknown"; readMemo.set(t, { rows, rid: p.rid, is }); }
+        const r = READING.readingOf(t.screen.lines());      // an unchanged screen is the same reading (v2/screen-reading.js): nothing is read again
+        if (r) is = r.live ? (r.matchRequest(p) !== "no" ? "shown" : "over") : r.movedOn ? "over" : "unknown";
       } catch { /* no rows: unknown */ }
       if (is === "shown") p.seen = true;
       if (is !== "over" || !p.seen) p.gone = 0;

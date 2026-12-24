@@ -909,6 +909,22 @@ test("Shift+Tab in the raw tab: the footer changes with no plan dialog and the h
   rows = () => ["a dialog covers the footer"]; r.sync(); r.sync(); assert.equal(sumOf(r).permissionMode, "acceptEdits", "no footer on the screen: what was last seen stands");
 });
 
+test("the footer's two reads must be in a row: a covered footer, or a terminal that was not running, in between starts the count again", () => {
+  const manual = foot("\u23F8 manual mode on \u00B7 ? for shortcuts"), edits = foot("\u23F5\u23F5 accept edits on");
+  let rows = manual; const r = rig({ screen: () => rows }); r.sync(); r.sync(); assert.equal(r.t1.permissionMode, "default");
+  rows = edits; r.sync(); rows = ["a dialog covers the footer"]; r.sync(); rows = edits; r.sync();
+  assert.equal(r.t1.permissionMode, "default", "one read before the dialog and one after it are not two in a row"); r.sync(); assert.equal(r.t1.permissionMode, "acceptEdits");
+  rows = manual; r.sync(); const p = r.t1.p; r.t1.p = null; r.sync(); r.t1.p = p; r.sync();
+  assert.equal(r.t1.permissionMode, "acceptEdits", "nor are one read before the terminal stopped and one after it came back"); r.sync(); assert.equal(r.t1.permissionMode, "default");
+  assert.deepEqual(r.calls.note, [["t1", "acceptEdits"], ["t1", "default"]]);
+});
+test("the rows the footer was read from are kept for the background-work reading, and are none when there is no screen", () => {
+  let rows = Object.freeze(foot("\u23F5\u23F5 auto mode on \u00B7 1 background task \u00B7 esc to stop")); const r = rig({ screen: () => rows }), w = () => r.bridge._W.get("t1");
+  r.sync(); assert.equal(w().modeRows, rows, "the same rows the mode was read from (bridge/activity.ts reads the footer's work from them)");
+  const next = Object.freeze(foot("\u23F8 manual mode on")); rows = next; r.sync(); assert.equal(w().modeRows, next);
+  rows = null; r.sync(); assert.equal(w().modeRows, null, "no emulator rows: nothing to read work from");
+});
+
 test("a mode change from the chip still restarts, and an old footer on the screen does not undo it", async () => {
   let r; r = rig({ screen: () => foot(r.calls.resume.length ? "\u23F8 plan mode on (shift+tab to cycle)" : "\u23F8 manual mode on \u00B7 ? for shortcuts") }); r.sync(); r.sync();
   const [m] = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack"); assert.equal(m.restarted, true); assert.deepEqual(r.calls.mode, [["t1", "plan"]]);

@@ -231,9 +231,9 @@ function livePermission(rows, d = parseScreen(rows)) {
   return d && d.kind === "permission" && d.cursor != null && !inputBox(rowsText(rows)) ? d : null;
 }
 /** Proof that a dialog which was up is over (not merely unread): no menu, and the input box or the working line is back. */
-function movedOn(rows) {
+function movedOn(rows, d = parseScreen(rows)) {
   const L = rowsText(rows);
-  return !parseScreen(L) && (inputBox(L) || L.slice(-6).some((l) => /esc to interrupt/i.test(l)));
+  return !d && (inputBox(L) || L.slice(-6).some((l) => /esc to interrupt/i.test(l)));
 }
 /** The rows of the dialog above its answers (the tool, the command, the question), without the rule on top. */
 function promptRows(rows) {
@@ -248,9 +248,9 @@ function promptRows(rows) {
 /** The same as one text, with spaces and box lines dropped so another width reads the same. */
 const promptText = (rows) => squash(promptRows(rows).join("\n"));
 /** Claude Code's input box is on the screen with nothing typed in it (the dim hint of an empty box counts as nothing): a message can go in as it is. */
-function inputEmpty(rows) {
+function inputEmpty(rows, d = parseScreen(rows)) {
   const L = rowsText(rows);
-  return !parseScreen(L) && L.some((l, i) => i > 0 && SOLID.test(L[i - 1]) && SOLID.test(L[i + 1] || "") && /^[❯>](?:\s*$|\s+Try ")/.test(l));
+  return !d && L.some((l, i) => i > 0 && SOLID.test(L[i - 1]) && SOLID.test(L[i + 1] || "") && /^[❯>](?:\s*$|\s+Try ")/.test(l));
 }
 /** The dialog's own words above its question (the tool, the command), without its rules and blank lines: what the card shows when it has nothing better. */
 function promptLines(rows) {
