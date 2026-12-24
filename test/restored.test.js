@@ -81,7 +81,7 @@ test("the setup docs name what the code has: the routes, the consent rule's ADR,
   // the promise names the two reads that need no yes, as long as the code still makes them (review of PR 88)
   const skillsSrc = read("v2/skills.js");
   assert.match(skillsSrc, /"SKILL\.md"/); assert.doesNotMatch(skillsSrc, /consent/i, "the skill list asks for no yes; if it does one day, drop the exception from the docs");
-  for (const [name, t] of [["accounts.md", read("docs/accounts.md")], ["adr 0006", adr], ["CHANGELOG", read("CHANGELOG.md").split(/^## \[/m)[1] || ""]]) {
+  for (const [name, t] of [["accounts.md", read("docs/accounts.md")], ["adr 0006", adr], ["CHANGELOG", read("CHANGELOG.md").split(/^## \[/m).find((s) => s.startsWith("2.7.0]")) || ""]]) {
     assert.match(t, /Library's skill list/, name + " names the skill list exception");
     assert.match(t, /Project memory/, name + " names the Project memory exception");
   }

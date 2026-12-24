@@ -6,6 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
+  { date: "2026-12-24", kind: "new", text: "Version 2.7.0: My setup, the new first tab of the Library. One scan, after you say yes, finds the skills, MCP servers, instructions, commands, agents and memory your Claude Code and Codex accounts already have. Adopt puts an item in one store that every account uses, and every change has an Undo." },
   { date: "2026-12-24", kind: "new", text: "Version 2.6.0: Workflows, off until you turn it on in Settings. A short list of AI steps, approvals and checks that you start by hand. It runs on your own Claude API key or a custom provider, never on a plan login, and pauses to ask you at a spending limit you set." },
   { date: "2026-12-23", kind: "new", text: "Version 2.5.0: adding an account works first time. One sign-in per account, its model list right after sign-in, and the account on every page and linked Desktop at once. New in Shared setup: Project memory, so every Claude account knows the same things about each project." },
   { date: "2026-12-23", kind: "new", text: "Version 2.4.0: chats show each edit, read, search and tool on its own row, the model picker keeps itself up to date, and permission questions offer the terminal's own answers. On iPhone the chat stays on screen above the keyboard, and queued messages are safer: they never answer a question by themselves." },

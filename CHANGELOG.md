@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-24
+
 ### Added
 - My setup, the first tab of the Library: Byx can find what your Claude Code and Codex accounts already have (skills, MCP servers, instructions, commands, agents, project memory, project folders) and show it as one map. The scan reads inside a login folder only after you press "Scan my setup"; you can take that back at any time. (As before, the Library's skill list reads the name and description of each `SKILL.md`, and Project memory reads the memory notes once you turn it on.) It never opens a login file and never stores or shows a secret. See [docs/library.md](docs/library.md) and [ADR 0006](docs/adr/0006-setup-scan-reads-login-folders.md).
 - Adopt: one item at a time, or all that match, a skill, instructions file, command or agent is moved into the store (`~/.byx/shared`) and the original is replaced by a link, after a backup. The store is now a git repository of its own: every adopt and every edit is one commit with an Undo that puts back exactly what was there. Two accounts with different copies both keep theirs until you pick one. A change cut short by a crash is finished or put back when Byx starts.
