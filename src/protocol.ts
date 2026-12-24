@@ -3,8 +3,8 @@
 // (v2_term_*), v2/livebrowser.js (v2_web_*), v2/attach-notes.js (attach_note), terminals.js (the raw stream) and web/src (the page).
 //
 //   WS_CLIENT_TYPES           every message type the page may send on /ws (TERM_WS_CLIENT_TYPES: on /term-ws)
-//   WS_READ_ONLY_TYPES        the ones that only read, so they go without the CSRF token. gate.js keeps its own list (WS_READ_ONLY), which
-//                             test/ws-protocol.test.js checks against this one: every other client type needs the token (SG-3)
+//   WS_READ_ONLY_TYPES        the ones that only read, so they go without the CSRF token and a Read only device may send them: gate.js reads this list, and
+//                             every other client type needs the token (SG-3). test/ws-protocol.test.js names the approved types, so adding one is an edit there too
 //   checkClient(m, kind)      a parsed message: a JSON object with a string type, and the fields a known type reads in their right kinds.
 //                             An unknown type is reported as such and handled as it always was (the server passes it on).
 //   refusal(m, check)         what the server answers a known type whose fields are of the wrong kind (null: nothing)

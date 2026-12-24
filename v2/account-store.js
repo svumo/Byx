@@ -25,6 +25,7 @@ const { pathKey } = require("../src/platform/index.ts");
 const ACC = require("../server/accounts");
 const { writeSecretFile } = require("../server/secure-file");
 const DETECT = require("../src/accounts/detect.ts");
+const { ENGINE_OS } = require("../src/desktop/clis.ts");
 
 const KINDS = ["claude", "copilot", "codex"];
 const KIND_NAME = { claude: "Claude", copilot: "GitHub Copilot", codex: "OpenAI Codex" };
@@ -141,4 +142,49 @@ function markInstalled(rows, tools = {}) {
   return (Array.isArray(rows) ? rows : []).map((r) => (r && off.has(r.kind) ? { ...r, installed: false } : r));
 }
 
-module.exports = { createAccountStore, markInstalled, KINDS, KIND_NAME };
+/**
+ * GET /api/v2/accounts: the account table (accounts.js) for the web client: id, kind, label, colour and which one is the default. No folders.
+ * installed: false on a Copilot or Codex account whose CLI is not on this machine (markInstalled), so New chat leaves it out. accountStore: null when this engine has none.
+ */
+const accountRoutes = ({ accounts, accountStore = null }) => (api) => {
+  api.get("/api/v2/accounts", { readOnly: "same" }, (c) => { let tools = {}; try { tools = accountStore ? accountStore.tools() : {}; } catch { tools = {}; } return c.send(200, { ok: true, accounts: markInstalled(accounts.publicList(), tools) }); });
+};
+/** GET, POST /api/v2/logins: the logins of Claude Code, Copilot and Codex. The folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential. */
+function loginRoutes({ accountStore, sharedSetup = null }) {
+  return (api) => {
+    api.get("/api/v2/logins", { readOnly: "same" }, (c) => c.send(200, { ok: true, accounts: accountStore.list(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools(), os: ENGINE_OS }));
+    // What a new account starts with: shared setup on or off, how many items were linked into this account's folder, and what could not be (sentences, no paths).
+    const startOf = (account, who) => {
+      if (!sharedSetup) return {};
+      const shared = { enabled: !!sharedSetup.state().enabled, linked: 0, problems: [] };
+      try { const r = sharedSetup.recheck(who); shared.linked = (r.perAccount || {})[account.id] || 0; shared.problems = [...new Set((r.problems || []).filter((p) => p.account === account.id).map((p) => String(p.error).slice(0, 200)))]; }      // shared-setup.js answers in fixed sentences (the file system's own words go to its log); each one once
+      catch (e) { if (shared.enabled) shared.problems.push("the shared setup could not be linked"); /* the account is added either way */ }
+      return { shared };
+    };
+    api.post("/api/v2/logins", async (c) => {
+      const m = await c.body(8192) || {}, who = c.login;
+      try {
+        if (m.op === "add") { const account = accountStore.add(m, who); return c.send(200, { ok: true, account, ...startOf(account, who), accounts: accountStore.list() }); }
+        if (m.op === "adopt") { const account = accountStore.adopt(m, who); return c.send(200, { ok: true, account, ...startOf(account, who), accounts: accountStore.list(), found: accountStore.found() }); }
+        if (m.op === "rename") { const account = accountStore.rename(m.id, m.label, who); return c.send(200, { ok: true, account, accounts: accountStore.list() }); }
+        if (m.op === "remove") return c.send(200, { ok: true, ...accountStore.remove(m.id, who), accounts: accountStore.list() });
+        return c.send(400, { ok: false, error: "bad op: must be add, adopt, rename or remove" });
+      } catch (e) { return c.send(e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not change the accounts" }); }
+    });
+  };
+}
+
+// POST /api/v2/logins/chrome-browsers   { ok, accounts: [{ id, state, browsers }] }: Find Chrome browsers (src/accounts/chrome-browsers.ts). It starts programs, so it needs the write
+// check. The body is ignored. The audit line has no browser names.
+function chromeBrowserRoutes({ chromeBrowsers, record = () => {} }) {
+  return (api) => {
+    api.post("/api/v2/logins/chrome-browsers", async (c) => {
+      const accounts = await chromeBrowsers.check();
+      const asked = accounts.filter((a) => !["skipped", "signed_out", "not_installed"].includes(a.state)).length;
+      try { record({ kind: "account", what: "Asked " + asked + " Claude account" + (asked === 1 ? "" : "s") + " which Chrome browsers are connected", who: c.login, res: "ok" }); } catch { /* the audit tap must never break an answer */ }
+      return c.send(200, { ok: true, accounts });
+    });
+  };
+}
+
+module.exports = { createAccountStore, markInstalled, KINDS, KIND_NAME, accountRoutes, loginRoutes, chromeBrowserRoutes };

@@ -12,7 +12,7 @@ const SWAP_MS = 500;                               // a click this soon after th
 const keyOf = (needs) => (needs.sig && needs.via !== "hook" ? needs.at + ":" + needs.sig : needs.at);
 const DONE_MS = 8000;                              // how long the permission card's one line stays when the chat says nothing new
 
-/** v: the chat view's shared state and actions (viewContext in termView.js). needsHost: the box above the composer. */
+/** v: what it uses of the chat view's state and actions (made in termView.js): id, who, summary, doc, readOnly, call, lastErr, flash, setTab, redraw, dropDraft, queue, drawQueue, planFb, setPlanFb. needsHost: the box above the composer. */
 export function createTermNeeds(v, { needsHost, composer }) {
   const answering = new Map();                       // needs.at -> n pressed
   const trusted = new Map();                         // needs.at -> "yes" | "no": the folder-trust answer the server took (the card folds into one line)

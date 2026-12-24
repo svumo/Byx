@@ -169,4 +169,18 @@ function createCustomProviders({ file, accounts = ACC, fetchFn = pinnedFetch, lo
   return { load, list, saveProvider, saveProviderChecked, vetEndpoints, removeProvider, test, presets: () => PRESETS.map((p) => ({ ...p })) };
 }
 
-module.exports = { createCustomProviders, PRESETS, clean, checkUrl, pinnedFetch };
+/** GET, POST /api/v2/custom-providers over a createCustomProviders() object: the list never has a key in it; every change is audited. */
+const customProviderRoutes = (customProviders) => (api) => {
+  api.get("/api/v2/custom-providers", { readOnly: "same" }, (c) => c.send(200, { ok: true, presets: customProviders.presets(), providers: customProviders.list() }));
+  api.post("/api/v2/custom-providers", async (c) => {
+    const m = await c.body(16384) || {}, who = c.login;
+    try {
+      if (m.op === "save") return c.send(200, { ok: true, provider: await customProviders.saveProviderChecked(m.provider, who), providers: customProviders.list() });
+      if (m.op === "remove") return c.send(200, { ok: true, ...customProviders.removeProvider(m.id, who), providers: customProviders.list() });
+      if (m.op === "test") return c.send(200, await customProviders.test(m.provider));
+      return c.send(400, { ok: false, error: "bad op: must be save, remove or test" });
+    } catch (e) { return c.send(e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not save that provider" }); }
+  });
+};
+
+module.exports = { createCustomProviders, PRESETS, clean, checkUrl, pinnedFetch, customProviderRoutes };

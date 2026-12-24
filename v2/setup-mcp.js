@@ -498,27 +498,24 @@ function createSetupMcp({ home, dataDir, accounts = () => [], mcpFile, projects 
   // codexNeedsScan: Codex chats keep the account's own servers until the scan is allowed. stateLost: when the saved state could not be read and started again (null otherwise).
   function view() { const s = load(); return { only: s.only, onlySetBy: s.onlySetBy, codexNeedsScan: !granted(), stateLost: s.lostAt || null, file: byxFile(), servers: serverRows(), project: projectRows(s), history: history(s) }; }
 
-  function routes(api, { readJson, sendJson, loginOf = () => "", deviceScope = () => "" }) {
+  function routes(api) {
     const P = "/api/v2/setup/mcp";
-    api.get(P, (req, res) => {
-      if (deviceScope(req) === "read") { const v = view(); return sendJson(res, 200, { ok: true, device: true, access: "read", counts: { servers: v.servers.length, project: v.project.length } }); }      // a Read only device: counts, no names, no paths
-      return sendJson(res, 200, { ok: true, ...view() });
-    });
-    api.post(P, async (req, res) => {
-      const m = await readJson(req, 65536) || {}, who = loginOf(req);
+    const readOnly = (c) => { const v = view(); return c.send(200, { ok: true, device: true, access: "read", counts: { servers: v.servers.length, project: v.project.length } }); };      // a Read only device: counts, no names, no paths
+    api.get(P, { readOnly }, (c) => c.send(200, { ok: true, ...view() }));
+    api.post(P, async (c) => {
+      const m = await c.body(65536) || {}, who = c.login;
       try {
-        if (m.op === "adopt") { const r = adopt([{ account: m.account, name: m.name, scope: m.scope, project: m.project, as: m.as }], who); return sendJson(res, 200, { ok: true, op: r.op, name: r.result[0].name, outcome: r.result[0].outcome, needsEnv: r.needsEnv, only: r.only, onlySetBy: r.onlySetBy, turnedOn: r.turnedOn, servers: serverRows() }); }
-        if (m.op === "adopt-all") { const r = adopt(m.entries, who); return sendJson(res, 200, { ok: true, op: r.op, result: r.result, problems: r.problems, needsEnv: r.needsEnv, only: r.only, onlySetBy: r.onlySetBy, turnedOn: r.turnedOn, servers: serverRows() }); }
-        if (m.op === "only") return sendJson(res, 200, { ok: true, ...setOnly(m.on, who) });
-        if (m.op === "approve") return sendJson(res, 200, { ok: true, ...approve(m.project, m.name, m.on, who, m.hash) });
-        if (m.op === "undo") { const r = undo(m.id, who); return sendJson(res, 200, { ok: true, ...r, servers: serverRows(), history: history(load()) }); }
-        return sendJson(res, 400, { ok: false, error: "bad op: must be adopt, adopt-all, only, approve or undo", code: "bad" });
+        if (m.op === "adopt") { const r = adopt([{ account: m.account, name: m.name, scope: m.scope, project: m.project, as: m.as }], who); return c.send(200, { ok: true, op: r.op, name: r.result[0].name, outcome: r.result[0].outcome, needsEnv: r.needsEnv, only: r.only, onlySetBy: r.onlySetBy, turnedOn: r.turnedOn, servers: serverRows() }); }
+        if (m.op === "adopt-all") { const r = adopt(m.entries, who); return c.send(200, { ok: true, op: r.op, result: r.result, problems: r.problems, needsEnv: r.needsEnv, only: r.only, onlySetBy: r.onlySetBy, turnedOn: r.turnedOn, servers: serverRows() }); }
+        if (m.op === "only") return c.send(200, { ok: true, ...setOnly(m.on, who) });
+        if (m.op === "approve") return c.send(200, { ok: true, ...approve(m.project, m.name, m.on, who, m.hash) });
+        if (m.op === "undo") { const r = undo(m.id, who); return c.send(200, { ok: true, ...r, servers: serverRows(), history: history(load()) }); }
+        return c.send(400, { ok: false, error: "bad op: must be adopt, adopt-all, only, approve or undo", code: "bad" });
       } catch (e) {
-        if (e && e.status && e.code) return sendJson(res, e.status, { ok: false, error: e.message, code: e.code, ...(e.as ? { as: e.as } : {}), ...(e.current ? { current: e.current } : {}) });
-        log("setup mcp: " + String((e && e.message) || e).slice(0, 200)); return sendJson(res, 500, { ok: false, error: "internal error", code: "internal" });
+        if (e && e.status && e.code) return c.send(e.status, { ok: false, error: e.message, code: e.code, ...(e.as ? { as: e.as } : {}), ...(e.current ? { current: e.current } : {}) });
+        log("setup mcp: " + String((e && e.message) || e).slice(0, 200)); return c.send(500, { ok: false, error: "internal error", code: "internal" });
       }
     });
-    return api;
   }
 
   return { view, adopt, setOnly, approve, undo, chatFlags, routes };

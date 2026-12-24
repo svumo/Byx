@@ -171,4 +171,24 @@ function createStore({ file, log = () => {} }) {
   return { get, setItem, replaceScope, renameScope };
 }
 
-module.exports = { TYPES, MODES, addType, validScope, validItem, sanitize, resolve, summarize, effectiveSet, diffNotes, noteMessage, preamble, createStore };
+/**
+ * GET /api/v2/attachments?project=&chat= (the ticks, and what applies there) and POST (one tick, or a scope's whole list).
+ * chatOf(id): that live chat or null; projectOf(chat): its project's name or null; changed(before, after): tells the chats, -> how many were told.
+ */
+function attachmentRoutes({ store, chatOf, projectOf, changed }) {
+  return (api) => {
+    api.get("/api/v2/attachments", { readOnly: "same" }, (c) => {
+      const q = c.url.searchParams, project = q.get("project") || null, chat = q.get("chat") || null;
+      const s = chat ? chatOf(chat) : null, data = store.get(), out = { ok: true, data };
+      if (project || chat) out.resolved = resolve(data, { project: project || (s && projectOf(s)) || null, chats: chat ? [chat] : [] });
+      return c.send(200, out);
+    });
+    api.post("/api/v2/attachments", async (c) => {
+      const m = await c.body(), scope = m.scope;
+      const r = Array.isArray(m.items) ? store.replaceScope(scope, m.items) : store.setItem(scope, m.type, m.id, m.mode === undefined ? null : m.mode);
+      return c.send(200, { ok: true, scope, items: r.after[scope] || [], notified: changed(r.before, r.after) });
+    });
+  };
+}
+
+module.exports = { TYPES, MODES, addType, validScope, validItem, sanitize, resolve, summarize, effectiveSet, diffNotes, noteMessage, preamble, createStore, attachmentRoutes };

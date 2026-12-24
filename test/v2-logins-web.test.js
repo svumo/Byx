@@ -140,9 +140,7 @@ test("New chat offers only accounts whose tool is installed; a remembered one th
   assert.deepEqual(A.startableAccounts().map((a) => a.id), ["default", "codex"], "a Claude account is never left out");
   assert.equal(A.accountOrDefault("copilot"), "default"); assert.equal(A.accountOrDefault("codex"), "codex"); assert.equal(A.accountOrDefault("gone"), "default");
   A.setAccounts([]);
-  const fs = require("fs"), path = require("path"), src = (f) => fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", f), "utf8");
-  assert.match(src("newChat.js"), /const accounts = startableAccounts\(\);/); assert.doesNotMatch(src("newChat.js"), /accountList\(\)/);
-  assert.match(src("quickNew.js"), /const accts = startableAccounts\(\);/);
+  // that both start forms offer these only: test/start-chat.test.js
 });
 
 // A Claude folder routed to Z.ai's GLM models (settings.json env.ANTHROPIC_BASE_URL, owner, Windows, 2026-11-30): named as that provider, its models listed, "API key set in this
@@ -203,7 +201,7 @@ test("New chat's account menu says Not signed in for a Claude account with no lo
     assert.deepEqual(A.accountList().map((a) => [a.id, A.accountHint(a)]), [["default", "a@example.com"], ["work", "Not signed in"], ["old", ""], ["codex", ""], ["both", "b@example.com"]]);
     assert.equal(A.accountList().length, 5, "none is hidden");
   } finally { A.setAccounts([]); }
-  for (const f of ["newChat.js", "quickNew.js"]) assert.match(require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", f), "utf8"), /hint: accountHint\(a\)/, f);
+  // that both start forms show it: test/start-chat.test.js
 });
 
 test("a changed account table is read again by every page, and a Linked Server's lists are asked for again", async () => {

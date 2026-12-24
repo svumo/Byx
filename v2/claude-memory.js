@@ -18,7 +18,6 @@
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { execFile } = require("child_process");
 const { scrubEnv } = require("../server/child-env");
-const { createRoutes } = require("../server/http-kit");
 const { parseFrontmatter, MEMORY } = require("../src/lib/frontmatter.ts");
 const PLAT = require("../src/platform/index.ts");
 
@@ -488,42 +487,42 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
   return { available, hubs, notes, read, search, head, save, remove, history, at, restore, create, ensureHub, adopt, unadopt, aliases, setAlias, hubFor, isHub, commitWritten, root, titleOf, queueKey };
 }
 
-function createClaudeMemory({ dir, sendJson, needPost, readJson, loginOf = () => "", audit = () => {}, log = () => {}, git = true }) {
+function createClaudeMemory({ dir, audit = () => {}, log = () => {}, git = true }) {
   const store = createClaudeMemoryStore({ dir, git, log });
-  const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => {
-    const st = (e && e.status) || (e && e.code === "too_large" ? 413 : e && /^bad /.test(String(e.message)) ? 400 : 500);
-    if (st === 500) log("claude-memory: " + ((e && e.stack) || e));
-    sendJson(res, st, { ok: false, error: st === 500 ? "internal error" : String((e && e.message) || e).slice(0, 200), ...(e && "current" in e ? { current: e.current } : {}) });
-  } });
-  const q = (url, k) => url.searchParams.get(k) || "";
-  const A = "/api/v2/claude-memory";
-  api.get(A, async (req, res) => { const available = store.available(); return sendJson(res, 200, { ok: true, available, head: await store.head(), hubs: store.hubs(), ...(available ? {} : { folder: store.root }) }); });
-  api.get(A + "/notes", (req, res, url) => { const hub = q(url, "hub"); return sendJson(res, 200, { ok: true, hub: { id: hub, title: store.titleOf(hub) }, notes: store.notes(hub) }); });
-  api.get(A + "/note", async (req, res, url) => {
-    const hub = q(url, "hub"), file = q(url, "file"), commit = q(url, "commit");
-    return sendJson(res, 200, { ok: true, ...(commit ? await store.at(hub, file, commit) : store.read(hub, file)) });
-  });
-  api.get(A + "/history", async (req, res, url) => sendJson(res, 200, { ok: true, history: await store.history(q(url, "hub"), q(url, "file")) }));
-  api.get(A + "/search", (req, res, url) => sendJson(res, 200, { ok: true, hits: store.search(q(url, "q")) }));
-  api.post(A + "/note", async (req, res) => {
-    const b = await readJson(req, 2 * MAX_NOTE), who = loginOf(req), op = String(b.op || "");
-    let r;
-    if (op === "save") r = await store.save(String(b.hub || ""), String(b.file || ""), b.text, { base: b.base || null, who });
-    else if (op === "delete") r = await store.remove(String(b.hub || ""), String(b.file || ""), { base: b.base || null, who });
-    else if (op === "restore") r = await store.restore(String(b.hub || ""), String(b.file || ""), String(b.commit || ""), { base: b.base || null, who });
-    else throw fail(400, "bad op: must be save, delete or restore");
-    audit({ kind: "memory", what: (op === "save" ? (r.created ? "Added" : "Edited") : op === "delete" ? "Deleted" : "Restored") + " memory note " + one(b.hub, 40) + "/" + one(b.file, 60), who, res: "ok" });
-    return sendJson(res, 200, { ok: true, ...r });
-  });
-  // The store itself, on a host that has none yet (the empty Memory page's button). The same write guard and audit line as a note.
-  api.post(A + "/create", async (req, res) => {
-    const who = loginOf(req), r = await store.create();
-    audit({ kind: "memory", what: (r.created ? "Created the memory store at " : "Set up the memory store in the folder already at ") + r.folder + (r.git ? "" : " (without git history)"), who, res: "ok" });
-    return sendJson(res, 200, { ok: true, ...r });
-  });
-  const matches = (p) => p === A || p.startsWith(A + "/");
-  const handleApi = async (req, res, url) => { if (!(await api.handle(req, res, url))) return sendJson(res, 404, { ok: false, error: "not found" }); };
-  return { matches, handleApi, store };
+  const routes = (table) => {
+    const api = table.with({ onError: (c, e) => {
+      const st = (e && e.status) || (e && e.code === "too_large" ? 413 : e && /^bad /.test(String(e.message)) ? 400 : 500);
+      if (st === 500) log("claude-memory: " + ((e && e.stack) || e));
+      c.send(st, { ok: false, error: st === 500 ? "internal error" : String((e && e.message) || e).slice(0, 200), ...(e && "current" in e ? { current: e.current } : {}) });
+    } });
+    const q = (c, k) => c.url.searchParams.get(k) || "";
+    const A = "/api/v2/claude-memory";
+    api.get(A, { readOnly: "same" }, async (c) => { const available = store.available(); return c.send(200, { ok: true, available, head: await store.head(), hubs: store.hubs(), ...(available ? {} : { folder: store.root }) }); });
+    api.get(A + "/notes", { readOnly: "same" }, (c) => { const hub = q(c, "hub"); return c.send(200, { ok: true, hub: { id: hub, title: store.titleOf(hub) }, notes: store.notes(hub) }); });
+    api.get(A + "/note", { readOnly: "same" }, async (c) => {
+      const hub = q(c, "hub"), file = q(c, "file"), commit = q(c, "commit");
+      return c.send(200, { ok: true, ...(commit ? await store.at(hub, file, commit) : store.read(hub, file)) });
+    });
+    api.get(A + "/history", { readOnly: "same" }, async (c) => c.send(200, { ok: true, history: await store.history(q(c, "hub"), q(c, "file")) }));
+    api.get(A + "/search", { readOnly: "same" }, (c) => c.send(200, { ok: true, hits: store.search(q(c, "q")) }));
+    api.post(A + "/note", async (c) => {
+      const b = await c.body(2 * MAX_NOTE), who = c.login, op = String(b.op || "");
+      let r;
+      if (op === "save") r = await store.save(String(b.hub || ""), String(b.file || ""), b.text, { base: b.base || null, who });
+      else if (op === "delete") r = await store.remove(String(b.hub || ""), String(b.file || ""), { base: b.base || null, who });
+      else if (op === "restore") r = await store.restore(String(b.hub || ""), String(b.file || ""), String(b.commit || ""), { base: b.base || null, who });
+      else throw fail(400, "bad op: must be save, delete or restore");
+      audit({ kind: "memory", what: (op === "save" ? (r.created ? "Added" : "Edited") : op === "delete" ? "Deleted" : "Restored") + " memory note " + one(b.hub, 40) + "/" + one(b.file, 60), who, res: "ok" });
+      return c.send(200, { ok: true, ...r });
+    });
+    // The store itself, on a host that has none yet (the empty Memory page's button). The same write guard and audit line as a note.
+    api.post(A + "/create", async (c) => {
+      const who = c.login, r = await store.create();
+      audit({ kind: "memory", what: (r.created ? "Created the memory store at " : "Set up the memory store in the folder already at ") + r.folder + (r.git ? "" : " (without git history)"), who, res: "ok" });
+      return c.send(200, { ok: true, ...r });
+    });
+  };
+  return { routes, store };
 }
 
 module.exports = { createClaudeMemory, createClaudeMemoryStore, hubTitle, frontMatter, sha, MAX_NOTE, HUB, FILE, INDEX, ALIAS, slugOf, memoryDirOf };

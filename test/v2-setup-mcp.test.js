@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), { Readable } = require("stream");
 const { createSetupMcp, readToml, codexDef, defHash } = require("../v2/setup-mcp");
 const MCPS = require("../server/mcp");
-const { createRoutes, needPost } = require("../server/http-kit");
+const { routesOf } = require("./helpers/routes");
 const { startServer, waitFor } = require("./helpers/server");
 
 // made-up values that stand in for secrets (put together from pieces, so the repo's own secret scan does not take this file for a leak)
@@ -400,8 +400,7 @@ test("routes: the view, every op, a Read only device gets counts only, a POST wi
   const r = rig(); try {
     let write = true, scope = "";
     const sent = (res) => res.sent, send = (res, status, o) => { res.sent = { status, json: clean(o) }; };
-    const api = createRoutes({ send, needPost: (req, res) => needPost(req, res, () => write, send) });
-    r.m.routes(api, { readJson: async (req) => JSON.parse(req.body || "{}"), sendJson: send, loginOf: () => "you", deviceScope: () => scope });
+    const { table: api } = routesOf(r.m.routes, { send, read: async (req) => JSON.parse(req.body || "{}"), write: () => write, login: "you", scope: () => scope });
     const call = async (method, body) => { const req = Object.assign(Readable.from([]), { method, headers: {}, body: body ? JSON.stringify(body) : "" }), res = {}; assert.equal(await api.handle(req, res, new URL("http://x/api/v2/setup/mcp")), true); return sent(res); };
     let a = await call("GET"); assert.equal(a.status, 200); assert.deepEqual([a.json.only, a.json.servers, a.json.history], [null, [], []]); assert.equal(a.json.project.length, 3); assert.equal(a.json.file, r.mcp);
     a = await call("POST", { op: "adopt", account: "default", name: "github", scope: "user" });

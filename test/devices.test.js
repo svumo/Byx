@@ -3,8 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createPairing, windowLimit, proofText, shortCode, publicKeyOf, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS } = require("../server/devices");
-const P = require("../src/protocol.ts");
+const { createPairing, windowLimit, shortCode, publicKeyOf, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS } = require("../server/devices");
 const { newDevice } = require("./helpers/device-client");
 
 const T0 = Date.UTC(2026, 10, 27, 12, 0, 0);
@@ -24,8 +23,7 @@ function pair(r, { name = "Laptop", os = "windows", who = ME } = {}) {
 }
 const tokenFor = (r, dev, deviceId, who = ME, purpose = "token") => { const c = r.p.challenge(deviceId, who); return r.p.prove({ deviceId, challenge: c.challenge, signature: dev.sign(purpose, deviceId, c.challenge), purpose }, who); };
 
-test("the proof text is the protocol's, and codes are short, unambiguous and random", () => {
-  assert.equal(proofText("token", "abcdefgh", "xyz"), P.deviceProof("token", "abcdefgh", "xyz"));
+test("codes are short, unambiguous and random", () => {
   const seen = new Set(); for (let i = 0; i < 200; i++) { const c = shortCode(); assert.match(c, /^[2-9A-HJKMNP-Z]{3}-[2-9A-HJKMNP-Z]{3}$/); seen.add(c); }
   assert.ok(seen.size > 195, "codes do not repeat");
   assert.equal(publicKeyOf("x"), null); assert.equal(publicKeyOf(Buffer.alloc(31).toString("base64url")), null); assert.ok(publicKeyOf(newDevice().publicKey));

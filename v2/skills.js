@@ -33,4 +33,11 @@ function discoverSkills({ home, projects = [] }) {
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 }
 
-module.exports = { discoverSkills, parseFrontmatter };
+/** GET /api/v2/skills: the skills found, looked for again after 10 seconds. projects: () => [{ name, path }]. */
+function skillRoutes({ home, projects }) {
+  let cache = { at: 0, v: [] };
+  const skills = () => { if (Date.now() - cache.at > 10000) cache = { at: Date.now(), v: discoverSkills({ home, projects: projects() }) }; return cache.v; };
+  return (api) => { api.get("/api/v2/skills", { readOnly: "same" }, (c) => c.send(200, { ok: true, skills: skills() })); };
+}
+
+module.exports = { discoverSkills, parseFrontmatter, skillRoutes };

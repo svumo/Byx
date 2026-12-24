@@ -250,6 +250,23 @@ test("/api/v2/credentials: add, edit, remove (with writeAllowed), a Read only de
   assert.equal((await r.call("POST", "/api/v2/credentials", { op: "remove", name: "gh" })).code, 404);
 });
 
+test("/api/v2/credentials: a change is in the audit log with who made it, and the chats it applies to are told of an edit and of a removed entry's ticks", async (t) => {
+  const chat = { id: "t1", name: "One", source: "ui", p: { pid: 1 }, pid: 1, turns: 2, status: "idle", idleSince: 0, account: "default", subs: new Set() };
+  const terminals = { get: (id) => (id === "t1" ? chat : null), list: () => [chat], info: (x) => x, subscribe: () => () => {} };
+  const who = { "x-byx": "1", "tailscale-user-login": "Me@Example.com" }, entry = { name: "gh", manager: "1password", ref: "op://Dev/GitHub/token" };
+  const mk = () => { const bc = [], r = rig(t, { terminals, termAccounts: ["default"], defaultAccount: () => "default", bcast: (o) => bc.push(o) }); chat.cwd = r.dir; return { ...r, notes: () => bc.filter((o) => o.type === "attach_note") }; };
+  const post = (r, body) => r.call("POST", "/api/v2/credentials", body, who);
+  let r = mk();
+  assert.equal((await post(r, { op: "add", entry })).body.notified, 0);
+  assert.equal((await r.call("POST", "/api/v2/attachments", { scope: "everywhere", type: "credential", id: "gh", mode: "on" })).body.notified, 1); const before = r.notes().length;
+  assert.equal((await post(r, { op: "edit", entry: { ...entry, ref: "op://Dev/GitHub/token2" } })).body.notified, 1, "an edit is owed to the chat it applies to"); assert.equal(r.notes().length, before + 1);
+  assert.equal((await post(r, { op: "remove", name: "gh" })).code, 200);
+  const audit = (await r.call("GET", "/api/v2/security")).body.audit.filter((e) => e.kind === "credentials");
+  assert.deepEqual(audit.map((e) => [e.what, e.who]), [["Removed the credential gh", "me@example.com"], ["Changed the credential gh (1Password)", "me@example.com"], ["Added the credential gh (1Password)", "me@example.com"]]);
+  r = mk(); await post(r, { op: "add", entry }); r.v2._store.setItem("everywhere", "credential", "gh", "on");      // ticked before this chat was ever told anything: what it is taken to know
+  assert.equal((await post(r, { op: "remove", name: "gh" })).body.notified, 1, "the chat it applied to is told it is gone"); assert.equal(r.notes().length, 1);
+});
+
 test("a new chat with a credential ticked: its first message carries the note (references only), and credentialEnv loads the switched-on value from the hint", { skip: !POSIX && "sh stand-ins" }, async (t) => {
   MASK._reset();
   const submitted = [], T = new Map();
