@@ -8,7 +8,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - A chat with a Claude Code workflow still going no longer shows as Idle. The workflow counts as a background job ("Running · 1 background job"): the chat's "Finished" notice waits for the workflow, and Byx does not close the chat as idle meanwhile.
 - A chat with background work no longer turns Idle when you select that work's row in the Terminal tab, or open the `?` help there.
 - A Claude Code workflow you paused no longer keeps its chat at Running.
-- After Byx restarts, background work started long ago in a long chat is counted again.
+- After Byx restarts, background work started long ago in a long chat is counted again (Linux and macOS with tmux, where chats survive a restart).
 
 ## [2.7.0] - 2026-12-24
 

@@ -231,6 +231,7 @@ test("the footer with a row selected, or replaced by something else, does not cl
   assert.equal(A.footerWork(box(mode, "", "  " + row)), true); assert.equal(A.footerWork(picked), true, "a selected row");
   assert.equal(A.footerWork(box(mode, "", "  \u25EF main", "  \u25CF Explore  reading   12s")), true, "the agent's own chat is shown");
   assert.equal(A.footerWork(box(mode, "", "  \u25CF main")), false, "the chat's own row is not work");
+  for (const m of ["  >> bypass permissions on", "  \u23F5 accept edits on", "  \u23F8 plan mode on"]) assert.equal(A.footerWork(box(m)), false, m);
   assert.equal(A.footerWork(box("  -- INSERT -- \u23F5\u23F5 bypass permissions on")), false, "vim mode"); assert.equal(A.footerWork(box("  \u25CF feature/x", mode)), false, "a statusline that starts with a dot is not work");
   assert.equal(A.footerWork(help), null, "the ? help: unknown"); assert.equal(A.footerWork(box("  enter to view \u00b7 x to stop")), null);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "actrow-")), f = path.join(dir, "s.jsonl"); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -266,6 +267,19 @@ test("after a Byx restart, work launched further back than the tail is found, in
   assert.ok(n > 1 && n < 10, "in steps (" + n + ")"); assert.deepEqual(c, { subagents: 0, background: 1, monitors: 0 }); assert.deepEqual([...seen].sort(), [0, 1], "never a count of work that had ended");
   assert.ok(read <= A.START_BYTES, "the model reader gets the tail once, not the older part");
   fs.appendFileSync(f, end(41, "runs")); assert.equal(A.followActivity(w, f, { ...o, now: t0 + 42 * MIN }), null, "its end is read as usual");
+});
+
+test("after a Byx restart, old work that ended with no note (a kill from /tasks) is dropped by a footer that shows none; newer work is not, and the chat is held open while the file is read", (t) => {
+  const r = rig(), MIN = 60000, t0 = AT(0), iso = (m) => new Date(t0 + m * MIN).toISOString(), B = "\u2500".repeat(40); t.after(() => fs.rmSync(path.dirname(r.t.transcript), { recursive: true, force: true }));
+  const go = (m, id) => J({ type: "assistant", timestamp: iso(m), message: { content: [{ type: "tool_use", id: "u" + id, name: "Bash", input: { run_in_background: true } }] } }) + J({ type: "user", timestamp: iso(m), message: { content: [{ type: "tool_result", tool_use_id: "u" + id, content: "" }] }, toolUseResult: { backgroundTaskId: id } });
+  let pad = ""; for (let i = 0; i < 40; i++) pad += J({ type: "assistant", timestamp: iso(2 + i / 10), message: { content: [{ type: "text", text: "x".repeat(256 << 10) }] } });
+  fs.writeFileSync(r.t.transcript, go(1, "killed") + pad + go(8, "newer"));
+  const none = ["", B, "\u276F ", B, "  \u23F5\u23F5 bypass permissions on"], w = {}, at = (ms, rows) => A.followActivity(w, r.t.transcript, { now: AT(9) + ms, since: t0, live: true, calm: true, rows, quietMs: 1000 });
+  let ms = 0; do at(ms += 10, none); while (w.actBack);
+  assert.equal(at(ms += 10, null).background, 2, "both are counted while the footer is not read");
+  at(ms += 10, none); assert.deepEqual(at(ms + 1500, none), { subagents: 0, background: 1, monitors: 0 }, "the footer was never seen naming work: only the old one goes");
+  r.t.launchedAt = t0; r.t.transcript = path.join(path.dirname(r.t.transcript), "big.jsonl"); fs.writeFileSync(r.t.transcript, go(1, "old") + pad);
+  r.bridge.tick(); assert.deepEqual(r.work.pop(), ["t1", 1], "still reading: held open"); assert.equal(r.sum().activity, undefined, "but not said to run");
 });
 
 test("a person who pastes a task-notification into a message ends nothing; Claude Code's own note (origin task-notification) does", () => {

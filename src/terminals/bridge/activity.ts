@@ -120,6 +120,10 @@ export function createActivity() {
       }
       return out;
     },
+    /** The ids of the background work that has not ended. */
+    ids: (): string[] => [...open.keys()],
+    /** Forget these (work only the catch-up read found, and the footer shows none). */
+    drop(ids: readonly string[]) { for (const id of ids) open.delete(id); },
     /** The footer says nothing runs in the background: forget the background ones (a foreground sub-agent is part of the turn, not the footer's). */
     clearBackground() { open.clear(); },
     /** The main turn is over: a foreground sub-agent still waiting for its result lost it (interrupted, the result never written); it runs no more. */
@@ -134,7 +138,7 @@ const BORDER = /^\s*[\u2500\u2501\u2550-]{12,}\s*$/;
 // "◯ general-purpose  17m 20s · ↓ 222.9k tokens": a sub-agent's or a workflow's row under the footer; "❯ ◯ ..." when it is selected, "●" when its chat is shown (then "◯ main", the chat itself, is there too: a statusline may start with ● as well).
 const AGENT_ROW = /^\s*(?:\u276F\s*)?\u25EF\s+(?!main(?:\s|$))\S/, MAIN_ROW = /^\s*(?:\u276F\s*)?\u25EF\s+main(?:\s|$)/, SHOWN_ROW = /^\s*(?:\u276F\s*)?\u25CF\s+\S/;
 // the footer's own line (in vim mode after "-- INSERT --"): "⏵⏵ bypass permissions on", "⏸ plan mode on", "? for shortcuts". Without it something else is drawn there (a selected row's keys, the ? help)
-const MODE_LINE = /(?:^|\s)(?:\u23F5\u23F5|\u23F8)\s|\? for shortcuts/;
+const MODE_LINE = /(?:^|\s)(?:\u23F5{1,2}|\u23F8|>>)\s|\? for shortcuts/;
 const PROMPT = /^\s*[\u276F>](?!\s*\d+\.)(\s|$)/;      // the prompt box's first line; "❯ 1. Yes" is a dialog's choice
 
 /**
@@ -160,7 +164,7 @@ export function footerWork(rows: readonly unknown[] | null | undefined): boolean
 // and the footer guard. A file longer than that is also read from where this process started (startOffset), BACK_BYTES a call, into a second ledger that takes over once
 // it has caught up: work launched hours ago is counted again after a Byx restart. Until then the counts are the tail's. w: the bridge's watcher (it keeps the fields below). Returns the counts, or null when nothing runs (or the process is not running).
 export const START_BYTES = 4 << 20, READ_MAX = 8 << 20, BACK_BYTES = 2 << 20, FOOTER_QUIET_MS = 4000;
-export interface ActState { act?: ActivityLedger | null; actFile?: string | null; actOff?: number; actQuiet?: number; actFootSeen?: boolean; actBack?: { act: ActivityLedger; off: number } | null }
+export interface ActState { act?: ActivityLedger | null; actFile?: string | null; actOff?: number; actQuiet?: number; actFootSeen?: boolean; actBack?: { act: ActivityLedger; off: number } | null; actOld?: string[] }
 
 function readAt(file: string, off: number, len: number): Buffer {
   const fd = fs.openSync(file, "r");
@@ -183,7 +187,7 @@ export function followActivity(w: ActState, file: string | null, o: { now: numbe
   if (!o.live) { w.actQuiet = 0; return null; }
   let st: fs.Stats; try { st = fs.statSync(file); } catch { return null; }
   const fresh = !w.act || w.actFile !== file || st.size < (w.actOff || 0);
-  if (!w.act || w.actFile !== file || st.size < (w.actOff || 0)) { w.act = createActivity(); w.actFile = file; w.actOff = st.size > START_BYTES ? st.size - START_BYTES : 0; w.actQuiet = 0; w.actBack = null;
+  if (!w.act || w.actFile !== file || st.size < (w.actOff || 0)) { w.act = createActivity(); w.actFile = file; w.actOff = st.size > START_BYTES ? st.size - START_BYTES : 0; w.actQuiet = 0; w.actBack = null; w.actOld = [];
     if (w.actOff && o.since > 0) { try { const from = startOffset(file, w.actOff, o.since); w.actBack = { act: createActivity(), off: from }; } catch { /* the tail alone */ } }
   }
   if (st.size > (w.actOff || 0)) {
@@ -193,7 +197,7 @@ export function followActivity(w: ActState, file: string | null, o: { now: numbe
   }
   if (w.actBack && !fresh) {
     const k = w.actBack, end = w.actOff || 0;
-    try { const b = readAt(file, k.off, Math.min(end - k.off, BACK_BYTES)); k.off += b.length; k.act.push(b.toString("utf8")); if (k.off >= end) { w.act = k.act; w.actBack = null; } }
+    try { const b = readAt(file, k.off, Math.min(end - k.off, BACK_BYTES)); k.off += b.length; k.act.push(b.toString("utf8")); if (k.off >= end) { const had = new Set(w.act.ids()); w.actOld = k.act.ids().filter((id) => !had.has(id)); w.act = k.act; w.actBack = null; } }
     catch { w.actBack = null; }
   }
   if (o.calm === true) w.act.dropForeground();      // idle: the main turn ended, and a foreground sub-agent is part of it
@@ -203,6 +207,9 @@ export function followActivity(w: ActState, file: string | null, o: { now: numbe
   else if (foot === false && w.actFootSeen && c.background + c.monitors + c.subagents > 0) {      // this Claude Code shows its background work in the footer, and now shows none
     if (!w.actQuiet) w.actQuiet = o.now;
     else if (o.now - w.actQuiet >= (o.quietMs != null ? o.quietMs : FOOTER_QUIET_MS)) { w.act.clearBackground(); w.act.dropForeground(); w.actQuiet = 0; w.actBack = null; c = w.act.counts({ now: o.now, since: o.since }); }
+  } else if (foot === false && w.actOld && w.actOld.length) {      // work only the catch-up read found, which may have ended long ago with no note: a whole footer with none is enough to drop it
+    if (!w.actQuiet) w.actQuiet = o.now;
+    else if (o.now - w.actQuiet >= (o.quietMs != null ? o.quietMs : FOOTER_QUIET_MS)) { w.act.drop(w.actOld); w.actOld = []; w.actQuiet = 0; c = w.act.counts({ now: o.now, since: o.since }); }
   } else w.actQuiet = 0;
   return total(c) > 0 ? c : null;
 }

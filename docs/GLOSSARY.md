@@ -89,7 +89,7 @@ A file or folder that marks a project: `package.json`, `Cargo.toml`, `pyproject.
 _Avoid_: Marker, manifest
 
 **Background work (activity)**:
-What a Claude Code chat still has going after its turn: sub-agents, background jobs (shell commands, and workflows Claude Code runs itself) and monitors, read from its session file (`src/terminals/bridge/activity.ts`; the summary's `activity`). A chat with background work counts as running everywhere its status shows ("Running · 1 sub-agent"), and its done sound, Ready and Finished notice wait until the work has ended and the chat has stayed idle a moment.
+What a Claude Code chat still has going after its turn: sub-agents, background jobs (shell commands, and workflows Claude Code runs itself) and monitors, read from its session file (`src/terminals/bridge/activity.ts`; the summary's `activity`). A chat with background work counts as running everywhere its status shows ("Running · 1 sub-agent"), and its done sound, Ready and Finished notice wait until the work has ended and the chat has stayed idle a moment. Where chats survive a Byx restart (tmux on Linux and macOS) it is read again from where the chat's process started; on Windows chats stop with Byx, so nothing is left to count.
 _Avoid_: Background tasks, jobs (a job is one kind of it)
 
 **Demo data**:
