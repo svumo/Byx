@@ -7,6 +7,8 @@
 //   - a background shell: a Bash or PowerShell call whose result has toolUseResult.backgroundTaskId. That is one started with run_in_background, and also one
 //     that ran past its timeout and was moved to the background (timedOutAfterMs; no flag on the call): every Bash / PowerShell call is watched for it.
 //   - a Monitor: its tool_result comes at once, with toolUseResult { taskId, timeoutMs, persistent }; it ends by itself after timeoutMs unless persistent.
+//   - a Workflow (Claude Code's own tool): its tool_result comes at once, with toolUseResult { status: "async_launched", taskId, taskType: "local_workflow" }. It counts as
+//     one background job. The sub-agents it starts write to files of their own, so nothing else in the chat's file says that it runs.
 //   - the end of any of them: a <task-notification> with that <task-id> and a <status> (completed, failed, stopped, killed ...), as a user line or a
 //     queue-operation line. A monitor's events are task-notifications with no <status>: they do not end it. TaskStop / KillShell on an id ends it too.
 //     Only notes Claude Code wrote count: a queue-operation, or a user line it marks (origin.kind "task-notification", or isMeta). A person who pastes such a
@@ -25,7 +27,7 @@ export interface Activity { subagents: number; background: number; monitors: num
 type Kind = keyof Activity;
 interface Open { kind: Kind; at: number; until: number; use: string }
 
-const KIND_OF: Record<string, Kind> = { Agent: "subagents", Task: "subagents", Bash: "background", PowerShell: "background", Monitor: "monitors" };
+const KIND_OF: Record<string, Kind> = { Agent: "subagents", Task: "subagents", Bash: "background", PowerShell: "background", Monitor: "monitors", Workflow: "background" };
 const STOPS = new Set(["TaskStop", "KillShell", "KillBash"]);
 const ENDED = /^(completed|complete|done|failed|failure|error|errored|stopped|killed|cancelled|canceled|timeout|timed[_ ]out|finished|exited)$/i;
 const NOTE = /<task-notification>([\s\S]*?)(?:<\/task-notification>|$)/g;
@@ -40,7 +42,7 @@ export const total = (a: Activity | null | undefined): number => (a ? (a.subagen
 
 /** One chat's ledger. push(text): more of the session file (whole lines; a cut line waits for the rest). counts({ now, since }): what runs now. */
 export function createActivity() {
-  const pend = new Map<string, { kind: Kind | "stop"; at: number; fg: boolean; target: string; timeout: number; persistent: boolean; flag?: boolean }>();      // tool_use id -> a call waiting for its result
+  const pend = new Map<string, { kind: Kind | "stop"; at: number; fg: boolean; target: string; timeout: number; persistent: boolean; flag?: boolean; wf?: boolean }>();      // tool_use id -> a call waiting for its result
   const open = new Map<string, Open>();                                                   // task id -> background work that has not ended
   const gone = new Set<string>();                                                         // task ids and tool_use ids that ended (an end can come before its launch)
   let rest = "";
@@ -65,6 +67,9 @@ export function createActivity() {
     if (p.kind === "subagents") {
       const id = r.agentId && (r.isAsync || r.status === "async_launched") ? String(r.agentId) : (/agentId:\s*([\w-]+)/.exec(txt) && /async|background/i.test(txt) ? /agentId:\s*([\w-]+)/.exec(txt)![1] : "");
       if (id) add(id, { kind: "subagents", at, until: 0, use: b.tool_use_id });
+    } else if (p.wf) {
+      const id = r.taskId ? String(r.taskId) : (/\bTask ID:\s*([\w-]+)/.exec(txt) || [])[1] || "";
+      if (id) add(id, { kind: "background", at, until: 0, use: b.tool_use_id });
     } else if (p.kind === "background") {
       const id = r.backgroundTaskId ? String(r.backgroundTaskId) : p.flag ? ((/running in background with ID:\s*([\w-]+)/i.exec(txt) || [])[1] || "") : "";      // the text alone only for a call that asked for the background
       if (id) add(id, { kind: "background", at, until: 0, use: b.tool_use_id });
@@ -87,7 +92,7 @@ export function createActivity() {
         const inp = b.input && typeof b.input === "object" ? b.input : {}, kind = KIND_OF[b.name];
         if (STOPS.has(b.name)) wait(b.id, { kind: "stop", at: when(e), fg: false, target: String(inp.task_id || inp.shell_id || inp.bash_id || ""), timeout: 0, persistent: false });
         else if (kind === "subagents") wait(b.id, { kind, at: when(e), fg: !inp.run_in_background, target: "", timeout: 0, persistent: false });
-        else if (kind === "background") wait(b.id, { kind, at: when(e), fg: false, target: "", timeout: 0, persistent: false, flag: !!inp.run_in_background });      // a foreground call can be moved to the background
+        else if (kind === "background") wait(b.id, { kind, at: when(e), fg: false, target: "", timeout: 0, persistent: false, flag: !!inp.run_in_background, wf: b.name === "Workflow" });      // a foreground call can be moved to the background
         else if (kind === "monitors") wait(b.id, { kind, at: when(e), fg: false, target: "", timeout: Number(inp.timeout_ms) || 0, persistent: !!inp.persistent });
       } else if (b.type === "tool_result" && pend.has(b.tool_use_id)) {
         const p = pend.get(b.tool_use_id)!; pend.delete(b.tool_use_id);

@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- A chat with a Claude Code workflow still going no longer shows as Idle. The workflow counts as a background job ("Running · 1 background job"): the chat's "Finished" notice waits for the workflow, and Byx does not close the chat as idle meanwhile.
+
 ## [2.7.0] - 2026-12-24
 
 ### Added
