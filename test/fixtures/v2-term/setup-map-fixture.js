@@ -53,7 +53,7 @@ function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
   const id = () => "op" + String(++n).padStart(3, "0");
   const S = { consent: scanned ? { granted: true, at: now - 600000, who: "you" } : { granted: false, at: 0, who: "" }, inv: scanned ? inventory(now) : null, only: null, onlySetBy: null,
     adoptOps: scanned ? [{ op: "op000", type: "adopt", at: now - 3600000, who: "you", what: "Adopt skill ui-check from home", items: ["skill:ui-check"], status: "done", undoable: true, why: "", undo: null }] : [],
-    mcpOps: [], memOps: [], aliases: {}, storeKey: "",
+    mcpOps: [], memOps: [], aliases: {}, storeKey: "", use: { work: "release-notes", home: "release-notes-home" }, keepOnUndo: [],
     project: [{ project: "web-shop", name: "db", hint: "npx -y db-mcp --read-only", approved: false, changed: false, hash: "P1", transport: "command", valid: true },
       { project: "web-shop", name: "browser", hint: "npx -y browser-mcp", approved: true, changed: true, hash: "P2", transport: "command", valid: true }] };
   const item = (itemId) => (S.inv ? S.inv.items.find((x) => x.id === itemId) : null);
@@ -66,7 +66,7 @@ function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
   const views = {
     setup: () => ({ ok: true, consent: S.consent, scannedAt: S.inv ? S.inv.scannedAt : 0, inventory: S.inv }),
     adopt: () => ({ ok: true, store: { dir: "/home/you/.byx/shared", exists: true, git: true, head: "a1b2c3d", fixedByEnv: false },
-      items: [{ id: "skill:ui-check", kind: "skill", name: "ui-check", files: 2, hash: "F0F0", variants: ["ui-check"], links: ["home"] }, ...(S.sideBySide ? [{ id: "skill:release-notes", kind: "skill", name: "release-notes", files: 3, hash: "AB12", variants: ["release-notes", "release-notes-home"], links: ["work", "home"] }] : [])],
+      items: [{ id: "skill:ui-check", kind: "skill", name: "ui-check", files: 2, hash: "F0F0", variants: [], links: ["home"], using: [{ account: "home", variant: "ui-check", folder: false }] }, ...(S.sideBySide ? [{ id: "skill:release-notes", kind: "skill", name: "release-notes", files: 3, hash: "AB12", variants: ["release-notes-home"], links: ["work", "home"], using: [{ account: "work", variant: S.use.work, folder: false }, { account: "home", variant: S.use.home, folder: false }] }] : [])],
       history: [...S.adoptOps].reverse().map(shown), candidates: S.storeKey ? [] : [{ key: "9f2c41aa07be", dir: "/home/you/dotfiles/claude", accounts: ["work", "home"], usable: true, why: "" }], recovery: null }),
     mcp: () => ({ ok: true, only: S.only, onlySetBy: S.onlySetBy, codexNeedsScan: !S.consent.granted, stateLost: null, file: "/home/you/.byx/mcp.json", servers: servers(), project: S.project, history: [...S.mcpOps].reverse().map(shown) }),
     memory: () => ({ ok: true, available: true, aliases: S.aliases, history: [...S.memOps].reverse().map(shown) }),
@@ -111,7 +111,9 @@ function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
     if (o.status !== "done") return { status: 409, body: { ok: false, error: "That change was already undone.", code: "undone" } };
     for (const u of o.undo || []) { const i = S.inv ? S.inv.items.findIndex((x) => x.id === u.id) : -1; if (i >= 0) S.inv.items[i] = JSON.parse(u.before); }
     o.status = "undone"; o.undoable = false; o.why = "undone";
-    if (list === S.adoptOps && o.undo && o.undo.some((u) => u.id === "skill:release-notes")) S.sideBySide = false;
+    // the memory route's own answer: what was kept sits under undone (a note edited since the merge stays)
+    if (list === S.memOps) { const kept = S.keepOnUndo.slice(); o.kept = kept; delete o.why; return { status: 200, body: { ok: true, undone: { id: opId, removed: Math.max(0, (o.copied || 0) - kept.length), kept, lines: o.index || 0, alias: false } } }; }
+    if (list === S.adoptOps && o.undo && o.undo.some((u) => u.id === "skill:release-notes")) { S.sideBySide = false; S.use = { work: "release-notes", home: "release-notes-home" }; }
     return { status: 200, body: { ok: true, undone: opId, problems: [], kept: [], history: [] } };
   }
   /** One request -> { status, body }, or null when the path is not the setup map's. */
@@ -131,7 +133,7 @@ function createSetupFixture({ now = Date.now(), scanned = false } = {}) {
       if (b.op === "adopt") return adopt("adopt", [{ item: b.item, account: b.account }]);
       if (b.op === "adopt-all") return adopt("adopt", b.entries || []);
       if (b.op === "undo") return undo(S.adoptOps, b.id);
-      if (b.op === "pick") { const o = id(); S.adoptOps.push({ op: o, type: "pick", at: now, who: "you", what: "Use " + b.variant + " for skill " + String(b.item).replace(/^skill:/, ""), items: [b.item], status: "done", undoable: true, why: "", undo: [] }); return { status: 200, body: { ok: true, op: o, result: [], problems: [] } }; }
+      if (b.op === "pick") { if (!["release-notes", "release-notes-home"].includes(b.variant) || b.item !== "skill:release-notes") return { status: 404, body: { ok: false, error: "The store has no such copy.", code: "missing" } }; S.use = { work: b.variant, home: b.variant }; const o = id(); S.adoptOps.push({ op: o, type: "pick", at: now, who: "you", what: "Use " + b.variant + " for skill " + String(b.item).replace(/^skill:/, ""), items: [b.item], status: "done", undoable: true, why: "", undo: [] }); return { status: 200, body: { ok: true, op: o, result: [], problems: [] } }; }
       if (b.op === "use-store") { const o = id(); S.storeKey = b.key; if (S.inv) S.inv.sharedFolders = []; S.adoptOps.push({ op: o, type: "use-store", at: now, who: "you", what: "Use the folder 2 accounts already share as the store", items: [], status: "done", undoable: true, why: "", undo: [] }); return { status: 200, body: { ok: true, op: o } }; }
       if (b.op === "recover") return { status: 200, body: { ok: true, recovered: [] } };
       return bad;

@@ -195,7 +195,7 @@ function rig() {
   const post = { adopt: (entries) => adopt.adopt(entries, "you", { all: true }), mcp: async (entries) => mcp.adopt(entries, "you"), memory: (entries) => memory.adopt(entries, "you") };
   const undo = { adopt: (id) => adopt.undo(id, "you"), mcp: async (id) => mcp.undo(id, "you"), memory: (id) => memory.undo(id, "you") };
   const views = async () => ({ adopt: await adopt.view(), mcp: mcp.view(), memory: memory.view() });
-  return { root, decoy, home, dataDir, store, mcpFile, mem, accounts, A, B, CX, slug, scan, post, undo, views, logs,
+  return { root, decoy, home, dataDir, store, mcpFile, mem, accounts, A, B, CX, slug, scan, adopt, post, undo, views, logs,
     done() { try { assert.deepEqual(fs.readdirSync(decoy), [], "nothing was made outside the rig"); assert.deepEqual(fs.readdirSync(root).sort().filter((n) => n !== "terms"), ["data", "home"]); } finally { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(decoy, { recursive: true, force: true }); } } };
 }
 
@@ -258,6 +258,54 @@ test("over the real modules: Adopt all that match sends what the routes take, li
   } finally { r.done(); }
 });
 
+test("over the real modules: after Keep both the detail offers both copies, the item's own first, and the pick goes both ways", { skip: SKIP }, async () => {
+  const V = await lib("lib/setupView.js"), r = rig();
+  try {
+    r.scan.setConsent(true, "you"); await r.scan.scan();
+    // Keep both: the map sends the two sources one by one (op "adopt"), so the second lands beside the first
+    const a = await r.adopt.adopt([{ item: "skill:diff", account: "work" }], "you"), b = await r.adopt.adopt([{ item: "skill:diff", account: "home" }], "you");
+    assert.deepEqual([a.result[0].outcome, b.result[0].outcome], ["adopted", "side-by-side"]);
+    const inv = await r.scan.scan(), row = (await r.adopt.view()).items.find((x) => x.id === "skill:diff");
+    assert.deepEqual(row.variants, ["diff-home"], "the engine answers the side-by-side copies WITHOUT the item's own");
+    const c = V.copyOptions(row, inv);
+    assert.deepEqual(c.options, [{ value: "diff", label: "diff, used by Work" }, { value: "diff-home", label: "diff-home, used by Home" }], "both copies are offered, with who reads each");
+    assert.equal(c.current, "", "the accounts are split, so no copy is the one in use");
+    const target = (acc) => path.basename(fs.realpathSync(path.join(acc, "skills", "diff"))), body = (acc) => fs.readFileSync(path.join(acc, "skills", "diff", "SKILL.md"), "utf8");
+    assert.deepEqual([target(r.A), target(r.B)], ["diff", "diff-home"]);
+    for (const [want, text] of [["diff", "one way"], ["diff-home", "another way"], ["diff", "one way"]]) {
+      const p = await r.adopt.pick("skill:diff", want, "you");      // the value the picker holds is what the route takes
+      assert.deepEqual(p.problems, []); assert.ok(p.op, "a change with an Undo");
+      assert.deepEqual([target(r.A), target(r.B)], [want, want], "every account reads " + want); assert.ok(body(r.A).includes(text) && body(r.B).includes(text));
+      const now = V.copyOptions((await r.adopt.view()).items.find((x) => x.id === "skill:diff"), inv);
+      assert.equal(now.current, want, "and the picker shows it as the copy in use"); assert.deepEqual(now.options.map((o) => o.value), ["diff", "diff-home"], "the other copy stays in the store, still offered");
+      assert.equal(now.options.find((o) => o.value === want).label, want + ", used by Work and Home");
+    }
+    await assert.rejects(r.adopt.pick("skill:diff", "diff-nobody", "you"), (e) => e.status === 404);
+    assert.deepEqual(V.copyOptions((await r.adopt.view()).items.find((x) => x.id === "skill:notes") || { id: "skill:notes", variants: [] }, inv), { options: [], current: "" }, "one copy: nothing to choose");
+    assert.deepEqual(V.copyOptions(null), { options: [], current: "" });
+    assert.deepEqual(V.copyOptions({ id: "command:git/tidy.md", variants: ["git/tidy-home.md"], using: [] }).options.map((o) => o.value), ["git/tidy.md", "git/tidy-home.md"], "a command's own copy goes by its path");
+  } finally { r.done(); }
+});
+
+test("over the real modules: a memory Undo that kept an edited note says so, and Recent changes says it too", { skip: SKIP }, async () => {
+  const V = await lib("lib/setupView.js"), r = rig();
+  try {
+    r.scan.setConsent(true, "you"); await r.scan.scan();
+    const [m] = await r.post.memory([{ account: "work", slug: r.slug }]);
+    assert.equal(m.ok, true); assert.equal(m.copied, 1);
+    const hubNote = path.join(r.mem, m.hub, "invoice-numbers.md");
+    fs.appendFileSync(hubNote, "\nedited after the merge\n");
+    const u = await r.undo.memory(m.op);
+    assert.deepEqual(u.undone.kept, ["invoice-numbers.md"], "the route answers what was kept under undone"); assert.equal(u.kept, undefined);
+    assert.deepEqual(V.keptOf(u), ["invoice-numbers.md"], "and the page reads it from there");
+    assert.ok(fs.existsSync(hubNote), "the edited note was not removed");
+    const v = await r.views(), h = V.mergeHistory(v.adopt.history, v.mcp.history, v.memory.history);
+    assert.deepEqual(h.map((o) => [o.src, o.status, o.why]), [["memory", "undone", "1 note was kept"]]);
+    assert.deepEqual(V.keptOf({ ok: true, undone: "op1", problems: [{ item: "skill:x", error: "the link was changed since" }], kept: ["a.md"] }), ["the link was changed since", "a.md"], "the adopt route's shape still reads");
+    assert.deepEqual(V.keptOf(null), []); assert.deepEqual(V.keptOf({ undone: { kept: [] } }), []);
+  } finally { r.done(); }
+});
+
 // ---------------------------------------------------------------- 3. source guards
 
 test("the map's sources: no em or en dash, text goes in as text, nothing kept that could hold a secret, and only the setup routes are called", () => {
@@ -281,9 +329,10 @@ test("every class the map uses has a rule, and its stylesheet takes colours, rad
   for (const m of ui.matchAll(/class: ([^,}]+(?:\([^)]*\))?[^,}]*)/g)) for (const s of m[1].matchAll(/"([^"]*)"/g)) for (const c of s[1].split(/\s+/)) if (/^[a-z][\w-]*$/i.test(c)) used.add(c);
   for (const m of ui.matchAll(/(?:cls: |classList\.add\()((?:"[^"]+"(?:, )?)+)/g)) for (const s of m[1].matchAll(/"([^"]+)"/g)) for (const c of s[1].split(/\s+/)) used.add(c);
   assert.ok(used.has("smap") && used.has("sm-row") && used.has("sm-card") && used.size > 25, "the scan of the source found the classes (" + used.size + ")");
-  const noRule = [...used].filter((c) => !new RegExp("\\." + c.replace(/[-]/g, "\\-") + "(?![\\w-])").test(all));
+  const esc = (c) => c.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");      // every character a pattern reads, the backslash too
+  const noRule = [...used].filter((c) => !new RegExp("\\." + esc(c) + "(?![\\w-])").test(all));
   assert.deepEqual(noRule, [], "a class with no rule anywhere");
-  for (const c of [...used].filter((x) => x.startsWith("sm-") || x === "smap")) assert.match(css, new RegExp("\\." + c + "(?![\\w-])"), c + " is styled in setup.css");
+  for (const c of [...used].filter((x) => x.startsWith("sm-") || x === "smap")) assert.match(css, new RegExp("\\." + esc(c) + "(?![\\w-])"), c + " is styled in setup.css");
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i, "no colour literal");
   for (const m of css.matchAll(/var\((--[a-z0-9-]+)/g)) assert.match(src("tokens.css"), new RegExp(m[1] + "\\s*:"), m[1] + " is a token");
   for (const m of css.matchAll(/border-radius:\s*([^;]+);/g)) assert.match(m[1], /^(var\(--r-[a-z]+\)|0)( var\(--r-[a-z]+\)| 0)*$/, "radius from the tokens: " + m[1]);
@@ -389,6 +438,47 @@ test("differing copies: a menu with each account and Keep both; Keep both adopts
     assert.deepEqual(d.querySelectorAll(".tk-dsec").map((n) => n.textContent), ["Where it was found", "Use this copy everywhere"]);
     assert.deepEqual(d.querySelectorAll(".sm-src").map((s) => s.querySelector("dd").textContent), ["A link into the store", "A link into the store", "In the store"]);
     assert.equal(btn(d, "Save").disabled, true, "nothing to save until a copy is chosen");
+    // the fixture answers as the engine does: variants holds only the side-by-side copy, so the item's own name is added in front
+    assert.deepEqual(p.b.fx.answer("GET", "/api/v2/setup/adopt").body.items.find((x) => x.id === "skill:release-notes").variants, ["release-notes-home"]);
+    const choose = async (label) => { click(p.m.detail.querySelector(".sm-pick .pkb")); const o = document.body.querySelectorAll('.pkm [role="option"]'); const hit = o.find((n) => n.textContent.includes(label)); assert.ok(hit, label + " is offered (" + o.map((n) => n.textContent).join(" | ") + ")"); click(hit); await settle(2); };
+    assert.equal(d.querySelector(".sm-pick .pkb").getAttribute("aria-label"), "Use this copy everywhere: Choose a copy", "the accounts are split: no copy is preselected");
+    click(d.querySelector(".sm-pick .pkb"));
+    assert.deepEqual(document.body.querySelectorAll('.pkm [role="option"]').map((n) => n.textContent), ["release-notes, used by Work", "release-notes-home, used by Home"], "both copies, the item's own included");
+    click(document.body.querySelectorAll('.pkm [role="option"]')[0]); await settle(2);
+    assert.equal(btn(p.m.detail, "Save").disabled, false); click(btn(p.m.detail, "Save")); await settle(10);
+    assert.deepEqual(p.b.posts().filter((x) => x[1].op === "pick").map((x) => x[1]), [{ op: "pick", item: "skill:release-notes", variant: "release-notes" }], "the main copy is picked by the item's own name");
+    assert.match(p.el.querySelector(".sm-msg").textContent, /Every account that adopted release-notes now uses release-notes\./);
+    assert.equal(p.m.detail.querySelector(".sm-pick .pkb").getAttribute("aria-label"), "Use this copy everywhere: release-notes, used by Work and Home", "the copy in use is shown");
+    assert.equal(btn(p.m.detail, "Save").disabled, true, "nothing to save while the choice is the copy in use");
+    await choose("release-notes-home"); click(btn(p.m.detail, "Save")); await settle(10);
+    assert.deepEqual(p.b.posts().filter((x) => x[1].op === "pick").map((x) => x[1].variant), ["release-notes", "release-notes-home"], "and back the other way");
+    assert.equal(p.m.detail.querySelector(".sm-pick .pkb").getAttribute("aria-label"), "Use this copy everywhere: release-notes-home, used by Work and Home");
+  } finally { p.done(); }
+});
+
+test("a memory Undo that kept a note says which, in the status line and under Recent changes; Undo on a row of a many-item change asks first", async () => {
+  const p = await map({ scanned: true, wide: true });
+  try {
+    const memRow = p.el.querySelectorAll(".sm-row").find((r) => btn(r, "Merge"));
+    assert.ok(memRow, "a memory folder that can be merged"); click(btn(memRow, "Merge")); await settle(10);
+    assert.match(p.el.querySelector(".sm-msg").textContent, /^Merged \d+ notes?/);
+    p.b.fx.state.keepOnUndo = ["deploy-steps.md"];
+    click(btn(p.el.querySelector(".sm-msg"), "Undo")); await settle(10);
+    assert.equal(p.el.querySelector(".sm-msg span").textContent, "Undone, but not all of it: 1 thing was kept.");
+    assert.match(p.el.querySelector(".sm-banner .bt").textContent, /deploy-steps\.md was kept: it was edited since, or it is the only copy left\./);
+    const rec = p.el.querySelectorAll(".sm-card").pop().querySelectorAll(".sm-row").find((r) => /^Merged/.test(r.querySelector("b").textContent));
+    assert.match(rec.textContent, /1 note was kept\./, "Recent changes says what the undone merge left"); assert.match(rec.textContent, /Undone/);
+    assert.doesNotMatch(rec.querySelector("b").textContent, /from (work|home|cx)\b/, "the account goes by its name, as on the rows"); assert.match(rec.querySelector("b").textContent, / from (Work|Home|Codex)$/);
+    // one change that holds several items: Undo on a row says so before anything is sent
+    click(btn(p.el, p.el.querySelectorAll("button").find((x) => /^Adopt all that match/.test(x.textContent)).textContent)); await settle(2);
+    click(document.body.querySelectorAll(".ndlg button").find((x) => /^Adopt \d+$/.test(x.textContent))); await settle(12);
+    const n = p.b.posts().length;
+    click(btn(rowOf(p.el, "deploy"), "Undo")); await settle(2);
+    const dlg = document.body.querySelectorAll(".ndlg").pop();
+    assert.equal(dlg.querySelector(".ndt-t").textContent, "Undo the whole change?"); assert.match(dlg.textContent, /This item was adopted in one change with \d+ others\. Undo takes all \d+ back\./);
+    assert.equal(p.b.posts().length, n, "nothing is sent before the answer");
+    click(dlg.querySelectorAll("button").find((x) => /^Undo all \d+$/.test(x.textContent))); await settle(10);
+    assert.equal(p.b.posts()[n][1].op, "undo"); assert.ok(btn(rowOf(p.el, "deploy"), "Adopt"), "the whole change was taken back");
   } finally { p.done(); }
 });
 
@@ -398,7 +488,8 @@ test("Adopt all that match asks first with the count per kind, then sends one re
     click(btn(p.el, "Adopt all that match (12)")); await settle(2);
     const dlg = document.body.querySelector(".ndlg");
     assert.equal(dlg.querySelector(".ndt-t").textContent, "Adopt all that match");
-    assert.deepEqual(dlg.querySelectorAll(".sm-clist li").map((n) => n.textContent), ["5 skills", "2 MCP servers", "4 instructions, commands and agents", "1 memory"]);
+    assert.deepEqual(dlg.querySelectorAll(".sm-clist li").map((n) => n.textContent), ["5 skills", "2 MCP servers", "4 instructions, commands and agents", "1 memory folder"]);
+    assert.match(dlg.textContent, /The first MCP server you adopt turns on Use only Byx's MCP servers\. You can turn it off again\./, "said before, not only after");
     assert.match(dlg.textContent, /Each original is backed up first\. You can undo it\./);
     assert.deepEqual(p.b.posts(), [], "nothing is sent before the answer");
     click(btn(dlg, "Adopt 12")); await settle(12);

@@ -12,7 +12,7 @@ import { icon } from "../lib/icons.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { projColor } from "../lib/projColor.js";
 import { groupsOf, rowText, rowTags, rowAccounts, rowProjects, rowActions, matchEntries, summaryLine, countsLine, mergeHistory, mapState, storeOffers, stateWords, whyWords, sizeWords, agoWords,
-  accountOf, outcomeWords, errorWords, KIND_WORD } from "../lib/setupView.js";
+  accountOf, outcomeWords, errorWords, copyOptions, keptOf, KIND_WORD } from "../lib/setupView.js";
 
 const URL_ = "/api/v2/setup", NOT_NOW = "byx.v2.setup.nostore", MAX_ROWS = 150;
 const ls = { get(k) { try { return JSON.parse(localStorage.getItem(k) || "[]") || []; } catch { return []; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } } };
@@ -21,6 +21,8 @@ const plural = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
 const listWords = (a) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
 /** What the person agrees to before the first scan (the first-run step says the same words). */
 export const consentText = () => byxText("Byx will look in each account's folder for skills, MCP servers, instructions, commands, agents and memory, and show them as one map. It does not read logins, and it never stores or shows a secret: only the names of the variables a server needs. Nothing changes until you press Adopt.");
+// The adopt-all dialog's line per group: one and many.
+const GROUP_WORDS = { skills: ["skill", "skills"], mcp: ["MCP server", "MCP servers"], instructions: ["instruction, command or agent", "instructions, commands and agents"], memory: ["memory folder", "memory folders"], folders: ["project folder", "project folders"] };
 const ONLY_LABEL = "Use only Byx's MCP servers", onlyText = () => byxText(ONLY_LABEL);
 
 /**
@@ -35,7 +37,8 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
 
   const inv = () => (S.setup && S.setup.inventory) || null;
   const granted = () => !!(S.setup && S.setup.consent && S.setup.consent.granted);
-  const hist = () => mergeHistory(S.adopt && S.adopt.history, S.mcp && S.mcp.history, S.memory && S.memory.history);
+  // the memory history names an account by its id: the map says its name, as the rows do
+  const hist = () => mergeHistory(S.adopt && S.adopt.history, S.mcp && S.mcp.history, ((S.memory && S.memory.history) || []).map((o) => (o && o.account ? { ...o, account: accountOf(inv(), { account: o.account }).label || o.account } : o)));
   const fk = (node, key) => { if (node) node.setAttribute("data-fk", key); return node; };
   const off = (b) => { if (b && S.busy) b.disabled = true; return b; };
   const good = (j) => (j && j.ok ? j : null);
@@ -131,8 +134,9 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
     if (!m.total || S.busy) return;
     const yes = await confirmDialog({ title: "Adopt all that match", confirm: "Adopt " + m.total, text: [
       h("p", null, plural(m.total, "copy matches", "copies match") + ": no choice is needed for them."),
-      h("ul", { class: "sm-clist" }, m.byKind.map((k) => h("li", null, h("b", null, String(k.n)), " " + k.label.toLowerCase().replace("mcp", "MCP")))),
-      h("p", null, "Each original is backed up first. You can undo it.")] });
+      h("ul", { class: "sm-clist" }, m.byKind.map((k) => h("li", null, h("b", null, String(k.n)), " " + (GROUP_WORDS[k.key] || [k.label, k.label])[k.n === 1 ? 0 : 1]))),
+      m.mcp.length && S.mcp && S.mcp.only == null ? h("p", null, byxText("The first MCP server you adopt turns on " + ONLY_LABEL + ". You can turn it off again.")) : null,
+      h("p", null, "Each original is backed up first. You can undo it.")].filter(Boolean) });
     if (!yes) return;
     run("adopt-all", async () => {
       let done = 0, waits = 0; const extra = [];
@@ -148,11 +152,22 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
   const undo = (o) => run("undo:" + o.op, async () => {
     const r = await send(o.src, { op: "undo", id: o.op });
     if (!r || !r.ok) return fail(r, "undo that");
-    const kept = [...(Array.isArray(r.problems) ? r.problems : []), ...(Array.isArray(r.kept) ? r.kept : [])].map((x) => (typeof x === "string" ? x : (x && (x.error || x.why || x.file || x.name)) || "")).filter(Boolean);
-    for (const k of kept.slice(0, 5)) problem(/\s/.test(k) ? k.replace(/[.]$/, "") + "." : k + " was kept: it changed since.");
+    const kept = keptOf(r);
+    for (const k of kept.slice(0, 5)) problem(/\s/.test(k) ? k.replace(/[.]$/, "") + "." : k + " was kept: it was edited since, or it is the only copy left.");
+    if (kept.length > 5) problem((kept.length - 5) + " more were kept.");
     await reload(true);
-    say("Undone." + (r.note ? " " + r.note : "") + (r.turnedOff ? " " + ONLY_LABEL + " is back to not decided." : ""));
+    say((kept.length ? "Undone, but not all of it: " + plural(kept.length, "thing was", "things were") + " kept." : "Undone.") + (r.note ? " " + r.note : "") + (r.turnedOff ? " " + ONLY_LABEL + " is back to not decided." : ""));
   });
+  // Undo on a row takes back the whole change that names the item. When that change holds other items too, say so first.
+  async function undoRow(o) {
+    const n = new Set(o.items || []).size;
+    if (n > 1) {
+      if (S.busy) return;
+      const yes = await confirmDialog({ title: "Undo the whole change?", confirm: "Undo all " + n, text: [h("p", null, "This item was adopted in one change with " + plural(n - 1, "other") + ". Undo takes all " + n + " back."), o.what ? h("p", null, byxText(o.what + (/[.]$/.test(o.what) ? "" : "."))) : null].filter(Boolean) });
+      if (!yes) return;
+    }
+    undo(o);
+  }
   const pick = (it, variant) => run("pick:" + it.id, async () => {
     const r = await send("adopt", { op: "pick", item: it.id, variant });
     if (!r || !r.ok) return fail(r, "switch the copy");
@@ -209,7 +224,7 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
         (p) => (p.value === "both" ? adoptSome(it, acts.adopt, { keepBoth: true }) : p.value === "all" ? adoptSome(it, acts.adopt, { keepBoth: it.kind === "memory" }) : adoptSome(it, [acts.adopt[p.value]]))));
       out.push(fk(b, "adopt:" + it.id));
     }
-    if (acts.undo) out.push(fk(off(button("Undo", { variant: "ghost", size, title: "Undo: " + acts.undo.what, onClick: () => undo(acts.undo) })), "undo:" + it.id));
+    if (acts.undo) out.push(fk(off(button("Undo", { variant: "ghost", size, title: "Undo: " + acts.undo.what, onClick: () => undoRow(acts.undo) })), "undo:" + it.id));
     if (acts.edit) out.push(fk(button("Edit", { size, onClick: () => edit(it) }), "edit:" + it.id));
     return out.filter(Boolean).length ? h("div", { class: big ? "tk-dacts sm-dacts" : "sm-acts" }, out) : null;
   }
@@ -262,13 +277,13 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
     }
     if (it.kind === "memory" && acts.adopt.length) { const p = hubPicker(it, acts.adopt[0]); if (p) out.push(h("h4", { class: "tk-dsec" }, "Merge into"), p); }
     out.push(h("h4", { class: "tk-dsec" }, "Where it was found"), h("div", { class: "sm-srcs" }, (it.sources || []).map((s) => sourceEl(it, s, acts))));
-    const stored = S.adopt && Array.isArray(S.adopt.items) ? S.adopt.items.find((x) => x && x.id === it.id) : null, variants = stored && Array.isArray(stored.variants) ? stored.variants : [];
-    if (variants.length > 1) {
-      const cur = S.variant[it.id] || "";
-      const save = off(button("Save", { onClick: () => { if (S.variant[it.id]) pick(it, S.variant[it.id]); } }));
-      if (!cur) save.disabled = true;
-      out.push(h("h4", { class: "tk-dsec" }, "Use this copy everywhere"), h("div", { class: "sm-pick" }, off(picker({ options: variants.map((v) => ({ value: v, label: v })), value: cur, placeholder: "Choose a copy", label: "Use this copy everywhere", onChange: (v) => { S.variant[it.id] = v; save.disabled = !!S.busy; } })), save),
-        h("p", { class: "tk-hint" }, "Every account that adopted it then reads the copy you choose. The other one stays in the store."));
+    const stored = S.adopt && Array.isArray(S.adopt.items) ? S.adopt.items.find((x) => x && x.id === it.id) : null, copies = copyOptions(stored, inv());
+    if (copies.options.length > 1) {
+      const chosen = S.variant[it.id] || "", fresh = (v) => !!v && v !== copies.current;      // nothing to save while the choice is the copy already in use
+      const save = off(button("Save", { onClick: () => { if (fresh(S.variant[it.id])) pick(it, S.variant[it.id]); } }));
+      if (!fresh(chosen)) save.disabled = true;
+      out.push(h("h4", { class: "tk-dsec" }, "Use this copy everywhere"), h("div", { class: "sm-pick" }, off(picker({ options: copies.options, value: chosen || copies.current, placeholder: "Choose a copy", label: "Use this copy everywhere", onChange: (v) => { S.variant[it.id] = v; save.disabled = !!S.busy || !fresh(v); } })), save),
+        h("p", { class: "tk-hint" }, "Every account that adopted it then reads the copy you choose. " + (copies.options.length > 2 ? "The other copies stay" : "The other one stays") + " in the store."));
     }
     out.push(actsEl(it, acts, true));
     return h("div", { class: "tk-dbody sm-dbody" }, out);
@@ -328,7 +343,7 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
     const key = "map:recent", shut = !!folds()[key];
     const WORD = { undone: "Undone", "rolled-back": "Not done", started: "Interrupted" };
     return [head(key, "Recent changes", history.length, shut), shut ? null : card(history.map((o) => {
-      const row = item(byxText(o.what || "A change"), [agoWords(o.at, now()), o.why && o.status !== "undone" ? o.why.replace(/[.]?$/, ".") : ""].filter(Boolean).join(". ").replace(/[.][.]$/, "."),
+      const row = item(byxText(o.what || "A change"), [agoWords(o.at, now()), o.why && (o.status !== "undone" || o.src === "memory") ? o.why.replace(/[.]?$/, ".") : ""].filter(Boolean).join(". ").replace(/[.][.]$/, "."),
         o.undoable ? h("div", { class: "sm-acts" }, fk(off(button("Undo", { variant: "ghost", size: "sm", onClick: () => undo(o) })), "hundo:" + o.key)) : WORD[o.status] ? tag(WORD[o.status]) : null);
       row.classList.add("sm-row", "sm-row--plain");
       return row;
@@ -336,7 +351,7 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
   }
   function groups(history) {
     const all = groupsOf(inv(), S.q), out = [];
-    if (!all.length) return [h("p", { class: "tk-pick" }, "Nothing matches " + S.q.trim())];
+    if (!all.length) return [h("p", { class: "tk-pick" }, "Nothing matches " + S.q.trim() + ".")];
     for (const g of all) {
       const key = "map:" + g.key, shut = !!folds()[key] && !S.q.trim();
       out.push(head(key, g.label, g.n, shut));

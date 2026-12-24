@@ -258,6 +258,28 @@ const OUTCOME = {
   already: (n) => n + " is already adopted.",
   skipped: (n) => n + " differs, so it waits for you.",
 };
+/**
+ * The copies the store holds of one item, for "Use this copy everywhere": { options: [{ value, label }], current }. stored: the item's row of
+ * GET /api/v2/setup/adopt, whose variants are the side-by-side copies WITHOUT the item's own (v2/setup-adopt.js storeItems), so the item's own name goes first:
+ * pick takes it by that name. A label says which accounts read the copy now. current: the one copy every linking account reads, "" when they are split.
+ * No options when there is nothing to choose between.
+ */
+export function copyOptions(stored, inventory) {
+  const s = stored || {}, id = str(s.id), main = id.includes(":") ? id.slice(id.indexOf(":") + 1) : "";
+  const side = [...new Set(arr(s.variants).filter((v) => typeof v === "string" && v && v !== main))];
+  if (!main || !side.length) return { options: [], current: "" };
+  const users = (v) => [...new Set(arr(s.using).filter((u) => u && u.variant === v && u.account).map((u) => accountOf(inventory, { account: u.account }).label))];
+  const names = [main, ...side], used = names.filter((v) => users(v).length);
+  return { options: names.map((v) => ({ value: v, label: v + (users(v).length ? ", used by " + listWords(users(v)) : "") })), current: used.length === 1 ? used[0] : "" };
+}
+/**
+ * What an Undo left in place, as names or sentences. The adopt and MCP routes answer problems at the top; the memory route answers
+ * { undone: { removed, kept: [file] } } (a note edited since, or the only copy left, is kept).
+ */
+export function keptOf(res) {
+  const r = res || {}, u = r.undone && typeof r.undone === "object" ? r.undone : {};
+  return [...arr(r.problems), ...arr(r.kept), ...arr(u.kept)].map((x) => (typeof x === "string" ? x : str(x && (x.error || x.why || x.file || x.name)))).filter(Boolean);
+}
 /** One sentence for an adopt answer's outcome. */
 export const outcomeWords = (outcome, name, from) => (OUTCOME[outcome] || OUTCOME.adopted)(name, from);
 /** A failed request as one sentence: the server's own fixed sentence, or what the code means. */
