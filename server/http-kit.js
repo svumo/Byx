@@ -59,36 +59,67 @@ const sendJson = (res, code, o) => { res.statusCode = code; res.setHeader("Conte
 const onlyMethod = (req, res, method, send = sendJson) => { if (req.method === method) return true; send(res, 405, { ok: false, error: method + " only" }); return false; };
 const needPost = (req, res, writeAllowed, send = sendJson) => { if (!onlyMethod(req, res, "POST", send)) return false; if (!writeAllowed(req)) { send(res, 403, { ok: false, error: "forbidden" }); return false; } return true; };
 
-// A route table. A module lists its routes once instead of re-checking the method, the write permission and "not found" in every branch of its own handleApi.
-//   const api = createRoutes({ send, needPost, onError });      send: the caller's sendJson; needPost(req, res): the caller's POST + writeAllowed check; onError(res, e): the module's error -> status mapping
-//   api.get(pattern, handler) / api.post(pattern, handler)      pattern: an exact path, or a RegExp tested against the path; handler(req, res, url, match) (match: the RegExp's exec result, or [path])
-//   api.matches(path)                                           true when any route has this path (whatever the method)
-//   await api.handle(req, res, url)                             false when no route has this path (the caller answers 404 itself); otherwise true once answered:
-//        a path that exists with another method -> 405 "GET only" / "POST only" / "GET or POST only"; a POST route runs needPost first (403 / the caller's own answer when it says no);
-//        a handler that throws goes to onError (or is thrown on when there is none)
-function createRoutes({ send = sendJson, needPost = null, onError = null } = {}) {
+// The route table: the one way to register a route under /api/v2/ (v2/index.js makes the table; each module adds its own routes to it, in the order createV2 lists them).
+//   const table = createRoutes({ writeAllowed, deviceScope, onError });      send, loginOf and read are the kit's own unless a test brings others
+//   table.get(pattern, { readOnly }, handler)       pattern: an exact path, or a RegExp tested against the path; handler(c)
+//   table.post(pattern, handler) or table.post(pattern, { type, readOnly }, handler)      every POST passes writeAllowed first (405, then 403: needPost); type: the content type it takes instead of JSON
+//   table.with({ onError })                         the same table, with another error -> status mapping for the routes added through it; onError(c, e, otherwise), otherwise() is the mapping it replaces
+//   table.list()                                    [{ method, pattern, readOnly }], in order
+//   await table.handle(req, res, url)               false when no route has this path (the caller answers 404), else true once answered
+// Every GET says what a Read only paired device gets; a GET that does not is refused here, so Byx does not start:
+//   readOnly: "same"        the same answer as everyone else
+//   readOnly: "refused"     nothing: gate.js refuses every device's token on this path before the table is asked (DEVICE_NEVER)
+//   readOnly: (c) => ...    an answer of its own, sent instead of the handler's
+// A POST from a Read only device is refused by gate.js too (read_only). A POST may still name a readOnly answer of its own; it runs after writeAllowed.
+// The request context c: { req, res, url, match (the RegExp's exec result, or [path]), send(status, obj), body(limit, as) (readBody above), login (lower case, "" without one),
+//   scope ("" for a caller that is not a paired device, "full" or "read") }
+// A path that exists with another method -> 405 "GET only" / "POST only" / "GET or POST only", or the route's own wrongMethod(c) (the Files tab names its refusal's code). A handler that
+// throws goes to the route's onError (or is thrown on when there is none).
+const READ_ONLY = new Set(["same", "refused"]);
+const loginOfHeader = (req) => String(req.headers["tailscale-user-login"] || "").toLowerCase();
+function createRoutes({ send = sendJson, read = readBody, writeAllowed = null, loginOf = loginOfHeader, deviceScope = () => "", onError = null } = {}) {
   const routes = [];
   const exec = (pattern, p) => (pattern instanceof RegExp ? pattern.exec(p) : p === pattern ? [p] : null);
-  const add = (method, pattern, handler) => { routes.push({ method, pattern, handler }); return api; };
-  const api = {
-    get: (pattern, handler) => add("GET", pattern, handler),
-    post: (pattern, handler) => add("POST", pattern, handler),
-    matches: (p) => routes.some((r) => exec(r.pattern, p)),
-    async handle(req, res, url, ctx = {}) {                      // ctx: a module that is handed its helpers per call passes them here ({ sendJson, needPost, ...}); handlers get it as their 5th argument
-      const p = url.pathname, hits = [], sendNow = ctx.sendJson || send, needPostNow = ctx.needPost || needPost;
-      for (const r of routes) { const m = exec(r.pattern, p); if (m) hits.push({ r, m }); }
-      if (!hits.length) return false;
-      const hit = hits.find((h) => h.r.method === req.method);
-      if (!hit) { sendNow(res, 405, { ok: false, error: [...new Set(hits.map((h) => h.r.method))].join(" or ") + " only" }); return true; }
-      try {
-        if (hit.r.method === "POST" && needPostNow && !needPostNow(req, res)) return true;
-        await hit.r.handler(req, res, url, hit.m, ctx);
-      } catch (e) { if (!onError) throw e; onError(res, e); }
-      return true;
-    },
+  const contextOf = (req, res, url, match) => ({ req, res, url, match, send: (status, o) => send(res, status, o), body: (limit = 65536, as = "json") => read(req, { limit, as }), get login() { return loginOf(req); }, get scope() { return deviceScope(req); } });
+  const add = (method, pattern, opts, handler, onErr) => {
+    const at = method + " " + pattern + ": ", { readOnly, type, wrongMethod } = opts;
+    if (typeof handler !== "function") throw new Error(at + "a route needs a handler");
+    if (method === "GET" ? !READ_ONLY.has(readOnly) && typeof readOnly !== "function" : readOnly !== undefined && typeof readOnly !== "function") throw new Error(at + (method === "GET" ? "say what a Read only device gets: readOnly \"same\", \"refused\" or a function" : "a POST's readOnly is a function or left out"));
+    if (method === "POST" && !writeAllowed) throw new Error(at + "a POST needs the table's writeAllowed");
+    if (routes.some((r) => r.method === method && String(r.pattern) === String(pattern))) throw new Error(at + "registered twice");
+    routes.push({ method, pattern, handler, readOnly, type, wrongMethod, onError: onErr });
   };
-  return api;
+  const view = (onErr) => {
+    const table = {
+      get: (pattern, opts, handler) => { add("GET", pattern, opts || {}, handler, onErr); return table; },
+      post: (pattern, opts, handler) => { if (typeof opts === "function") add("POST", pattern, {}, opts, onErr); else add("POST", pattern, opts || {}, handler, onErr); return table; },
+      with: (o) => view((c, e) => o.onError(c, e, () => { if (!onErr) throw e; return onErr(c, e); })),
+      list: () => routes.map(({ method, pattern, readOnly }) => ({ method, pattern, readOnly })),
+      async handle(req, res, url) {
+        const hits = [];
+        for (const r of routes) { const match = exec(r.pattern, url.pathname); if (match) hits.push({ r, match }); }
+        if (!hits.length) return false;
+        const hit = hits.find((h) => h.r.method === req.method), own = hits.find((h) => h.r.wrongMethod);
+        if (!hit && own) { own.r.wrongMethod(contextOf(req, res, url, own.match)); return true; }
+        if (!hit) { send(res, 405, { ok: false, error: [...new Set(hits.map((h) => h.r.method))].join(" or ") + " only" }); return true; }
+        const { r } = hit, c = contextOf(req, res, url, hit.match);
+        try {
+          if (r.method === "POST" && !needPost(req, res, (q) => (r.type ? writeAllowed(q, r.type) : writeAllowed(q)), send)) return true;
+          await (typeof r.readOnly === "function" && c.scope === "read" ? r.readOnly : r.handler)(c);
+        } catch (e) { if (!r.onError) throw e; r.onError(c, e); }
+        return true;
+      },
+    };
+    return table;
+  };
+  return view(onError);
 }
+
+// The error -> status mappings more than one module shares; a module whose answers differ (security, flows, claude-memory, setup-adopt, setup-memory, the terminal bridge) has its own.
+//   answerError       the table's usual one: 413 and 400 for the codes above, 400 for a message that starts "bad " or says "must be", else 500 with the message
+//   answerShort(...)  every refused body is a 400 (an oversize one too), and so is an error with one of these codes; else 500
+const answerError = (c, e) => { const msg = String((e && e.message) || e).slice(0, 200), st = statusOf(e); return c.send(st !== 500 ? st : /^bad |must be/.test(msg) ? 400 : 500, { ok: false, error: msg }); };
+const answerShort = (...codes) => (c, e) => c.send((e && codes.includes(e.code)) || /bad json|too large/.test(String(e && e.message)) ? 400 : 500, { ok: false, error: String((e && e.message) || e).slice(0, 160) });
 
 // Answers a failed read (or a coded check such as an image check): 413 for too_large (with Connection: close), 400 for the other known codes.
 // Anything else is a 500 that says only "internal error" (the message can hold a local path); the real error is logged here.
@@ -100,4 +131,4 @@ function replyError(res, e) {
   return sendJson(res, status, { ok: false, error: known ? String(e.message || e.code).slice(0, 300) : "internal error", ...(known ? { code: e.code } : {}) });
 }
 
-module.exports = { readBody, sendJson, replyError, statusOf, fail, onlyMethod, needPost, createRoutes };
+module.exports = { readBody, sendJson, replyError, statusOf, fail, onlyMethod, needPost, createRoutes, answerError, answerShort };

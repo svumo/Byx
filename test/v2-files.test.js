@@ -6,6 +6,7 @@ const fs = require("fs"), os = require("os"), path = require("path");
 // The folder explorer refuses anything in or above the HOME folder. Windows keeps the temp folder inside the home (AppData\Local\Temp), so these tests run with a home of their own.
 const FAKE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "byx-files-home-")); process.env.USERPROFILE = FAKE_HOME; process.env.HOME = FAKE_HOME;
 const F = require("../v2/files.js");
+const { routesOf } = require("./helpers/routes");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "byx-files-"));
 const w = (p, data = "x") => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); };
@@ -120,14 +121,14 @@ test("readImage: only a real picture under 5 MB, by its bytes and not its name; 
 function call(files, p, query = "") {
   const url = new URL("http://x" + p + (query ? "?" + query : "")), res = { headers: {}, status: 0, body: null, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.body = b; }, get statusCode() { return this.status; }, set statusCode(v) { this.status = v; } };
   const sendJson = (r, status, obj) => { r.status = status; r.headers["content-type"] = "application/json"; r.body = JSON.stringify(obj); };
-  return Promise.resolve(files.handleApi({ method: "GET" }, res, url, { sendJson })).then(() => ({ status: res.status, headers: res.headers, json: res.headers["content-type"] === "application/json" ? JSON.parse(res.body) : null, body: res.body }));
+  return Promise.resolve(routesOf(files.routes, { send: sendJson })({ method: "GET" }, res, url)).then(() => ({ status: res.status, headers: res.headers, json: res.headers["content-type"] === "application/json" ? JSON.parse(res.body) : null, body: res.body }));
 }
 
 test("HTTP: the folder comes from the server's record of the terminal; the page sends only a relative path; refusals carry a code and no contents", async () => {
   const d = tmp(), logs = []; try {
     w(path.join(d, "a.txt"), "hello"); w(path.join(d, ".env"), "SECRET=1"); w(path.join(d, "p.png"), PNG);
     const files = F.createFiles({ rootOf: (id) => (id === "t1" ? d : id === "t2" ? os.homedir() : null), log: (m) => logs.push(m) });
-    assert.equal(files.matches("/api/v2/term/t1/files"), true); assert.equal(files.matches("/api/v2/term/t1/file"), true); assert.equal(files.matches("/api/v2/term/t1/transcript"), false); assert.equal(files.matches("/api/v2/term/x1/files"), false);
+    assert.equal(routesOf(files.routes).has("/api/v2/term/t1/files"), true); assert.equal(routesOf(files.routes).has("/api/v2/term/t1/file"), true); assert.equal(routesOf(files.routes).has("/api/v2/term/t1/transcript"), false); assert.equal(routesOf(files.routes).has("/api/v2/term/x1/files"), false);
     const l = await call(files, "/api/v2/term/t1/files"); assert.equal(l.status, 200); assert.deepEqual(l.json.entries.map((e) => e.name), ["a.txt", "p.png"]); assert.equal(l.json.ok, true); assert.equal(l.json.root, path.basename(d), "only the folder's name, never its full path");
     assert.ok(!JSON.stringify(l.json).includes(os.tmpdir().replace(/\\/g, "\\\\")), "no absolute path leaks");
     const f = await call(files, "/api/v2/term/t1/file", "path=a.txt"); assert.equal(f.status, 200); assert.equal(f.json.text, "hello");
@@ -143,8 +144,14 @@ test("HTTP: the folder comes from the server's record of the terminal; the page 
   } finally { rm(d); }
 });
 
+test("HTTP: an error while the chat's folder is looked up is the usual fixed refusal; its text reaches neither the page nor, with a path in it, the log", async () => {
+  const logs = [], files = F.createFiles({ rootOf: () => { throw new Error("cannot open /srv/private/list.json"); }, log: (m) => logs.push(m) });
+  for (const what of ["files", "file", "changes", "diff"]) { const r = await call(files, "/api/v2/term/t1/" + what); assert.deepEqual([r.status, r.json, r.headers["cache-control"]], [500, { ok: false, error: "failed", code: "failed" }, "no-store"], what); }
+  assert.equal(logs.length, 4); assert.ok(logs.every((m) => /files: error cannot open <path>/.test(m)), logs[0]);
+});
+
 test("HTTP: only GET; anything else is 405", async () => {
   const files = F.createFiles({ rootOf: () => null }); const res = { headers: {}, setHeader() {}, end() {} };
-  let got = null; await files.handleApi({ method: "POST" }, res, new URL("http://x/api/v2/term/t1/files"), { sendJson: (r, s, o) => { got = [s, o.code]; } });
+  let got = null; await routesOf(files.routes, { send: (r, s, o) => { got = [s, o.code]; } })({ method: "POST" }, res, new URL("http://x/api/v2/term/t1/files"));
   assert.deepEqual(got, [405, "method_not_allowed"]);
 });

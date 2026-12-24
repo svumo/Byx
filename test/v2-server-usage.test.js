@@ -61,5 +61,5 @@ test("v2_server_usage_sub: with no reader nothing subscribes; the protocol refus
   for (const on of ["true", 1, {}, []]) assert.equal(P.checkClient({ type: "v2_server_usage_sub", on }, "ws").ok, false, JSON.stringify(on));
   r.v2.handleWs({ type: "v2_server_usage_sub" }, a.ctx); assert.equal(st.subs.size, 0, "a missing on (the protocol lets an absent field through) subscribes nothing");
   assert.ok([...P.WS_READ_ONLY_TYPES].includes("v2_server_usage_sub"));
-  const u = createServerUsage({ stats: st, sendJson: () => {} }); assert.equal(u.handleWs({ type: "v2_sync" }, a.ctx), false, "other types go on down the chain");
+  const u = createServerUsage({ stats: st }); assert.equal(u.handleWs({ type: "v2_sync" }, a.ctx), false, "other types go on down the chain");
 });

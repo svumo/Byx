@@ -20,7 +20,7 @@
 //   It takes every folder as a parameter (no os.homedir(), no process.env), so a test runs it on a temp folder.
 //
 //   createSetupScan({ home, dataDir, accounts, found, projects, storeDir, mcpFile, memoryDir, env, log, audit, now })
-//     -> { consent(), setConsent(granted, who), scan(), last(), routes(api, { readJson, sendJson, loginOf, deviceScope }) }
+//     -> { consent(), setConsent(granted, who), scan(), last(), routes(table) }
 //   GET  /api/v2/setup                                  { ok, consent, scannedAt, inventory | null }  (the kept scan: no folder is read)
 //   POST /api/v2/setup { op: "consent", granted }       { ok, consent }
 //   POST /api/v2/setup { op: "scan" }                   { ok, consent, scannedAt, inventory }; 403 code "consent" while it is off
@@ -598,31 +598,26 @@ function createSetupScan({ home, dataDir, accounts = () => [], found = () => [],
   }
   const last = () => kept;
 
-  function routes(api, { readJson, sendJson, loginOf = () => "", deviceScope = () => "" }) {
+  function routes(api) {
     const P = "/api/v2/setup";
-    api.get(P, (req, res) => {
-      const scope = deviceScope(req), c = consent(), inv = last();
-      if (scope === "read") return sendJson(res, 200, { ok: true, device: true, access: "read", consent: { granted: c.granted }, scannedAt: inv ? inv.scannedAt : 0, counts: inv ? inv.counts : null });      // a Read only device: counts, no items, no paths, no text
-      return sendJson(res, 200, { ok: true, ...(scope ? { device: true, access: scope } : {}), consent: c, scannedAt: inv ? inv.scannedAt : 0, inventory: inv });
-    });
-    api.post(P, async (req, res) => {
-      if (deviceScope(req) === "read") return sendJson(res, 403, { ok: false, error: "This device can only read.", code: "read-only" });
-      const m = (await readJson(req, 65536)) || {}, login = loginOf(req);
+    const readOnly = (c) => { const { granted } = consent(), inv = last(); return c.send(200, { ok: true, device: true, access: "read", consent: { granted }, scannedAt: inv ? inv.scannedAt : 0, counts: inv ? inv.counts : null }); };      // a Read only device: counts, no items, no paths, no text
+    api.get(P, { readOnly }, (c) => { const { scope } = c, inv = last(); return c.send(200, { ok: true, ...(scope ? { device: true, access: scope } : {}), consent: consent(), scannedAt: inv ? inv.scannedAt : 0, inventory: inv }); });
+    api.post(P, { readOnly: (c) => c.send(403, { ok: false, error: "This device can only read.", code: "read-only" }) }, async (c) => {
+      const m = (await c.body(65536)) || {}, login = c.login;
       if (m.op === "consent") {
-        if (typeof m.granted !== "boolean") return sendJson(res, 400, { ok: false, error: "bad granted: must be true or false", code: "bad" });
-        try { return sendJson(res, 200, { ok: true, consent: setConsent(m.granted, login) }); }
-        catch (e) { log("setup scan: the consent was not saved: " + String((e && e.message) || e).slice(0, 300)); return sendJson(res, 500, { ok: false, error: "internal error" }); }
+        if (typeof m.granted !== "boolean") return c.send(400, { ok: false, error: "bad granted: must be true or false", code: "bad" });
+        try { return c.send(200, { ok: true, consent: setConsent(m.granted, login) }); }
+        catch (e) { log("setup scan: the consent was not saved: " + String((e && e.message) || e).slice(0, 300)); return c.send(500, { ok: false, error: "internal error" }); }
       }
       if (m.op === "scan") {
-        try { const inv = await scan(); return sendJson(res, 200, { ok: true, consent: consent(), scannedAt: inv.scannedAt, inventory: inv }); }
+        try { const inv = await scan(); return c.send(200, { ok: true, consent: consent(), scannedAt: inv.scannedAt, inventory: inv }); }
         catch (e) {
-          if (e && e.code === "consent") return sendJson(res, 403, { ok: false, error: e.message, code: "consent" });
-          log("setup scan: the scan failed: " + String((e && e.message) || e).slice(0, 300)); return sendJson(res, 500, { ok: false, error: "internal error" });
+          if (e && e.code === "consent") return c.send(403, { ok: false, error: e.message, code: "consent" });
+          log("setup scan: the scan failed: " + String((e && e.message) || e).slice(0, 300)); return c.send(500, { ok: false, error: "internal error" });
         }
       }
-      return sendJson(res, 400, { ok: false, error: "bad op: must be consent or scan", code: "bad" });
+      return c.send(400, { ok: false, error: "bad op: must be consent or scan", code: "bad" });
     });
-    return api;
   }
 
   return { consent, setConsent, scan, last, routes };

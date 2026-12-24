@@ -5,7 +5,7 @@
 // The subscription only reads, so it needs no CSRF token (gate.js WS_READ_ONLY, SG-3). One per socket: a second on:true changes nothing, and closing the socket ends it.
 // Pushes go to that socket alone, never through bcast: a page that is not showing Server usage gets none, and while nobody watches the live sampling stops.
 
-function createServerUsage({ stats = null, sendJson, now = Date.now } = {}) {
+function createServerUsage({ stats = null, now = Date.now } = {}) {
   const subs = new Map();          // ws (or reply when there is no socket) -> the sampler's unsubscribe
   const watched = new WeakSet();   // sockets whose close we already listen to
 
@@ -17,7 +17,7 @@ function createServerUsage({ stats = null, sendJson, now = Date.now } = {}) {
       snapshot: stats ? stats.snapshot() : null, history: { minute: h.minute, live: h.live.map((s) => ({ t: s.t, cpu: s.cpu ? { pct: s.cpu.pct } : null })) },
     };
   };
-  function routes(api) { api.get("/api/v2/server-usage", (req, res) => sendJson(res, 200, reply())); }
+  function routes(api) { api.get("/api/v2/server-usage", { readOnly: "same" }, (c) => c.send(200, reply())); }
 
   const drop = (key) => { const off = subs.get(key); if (off) { subs.delete(key); try { off(); } catch { /* already gone */ } } };
   function handleWs(m, { reply: send, ws } = {}) {

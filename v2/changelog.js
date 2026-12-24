@@ -30,7 +30,8 @@ function createChangelog({ file }) {
     }
     return cached;
   }
-  return { get };
+  const routes = (api) => { api.get("/api/v2/changelog", { readOnly: "same" }, (c) => c.send(200, { ok: true, ...get() })); };
+  return { get, routes };
 }
 
 module.exports = { createChangelog, clean };

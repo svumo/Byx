@@ -8,6 +8,7 @@ const ACC = require("../server/accounts");
 const { createAccountStore } = require("../v2/account-store");
 const { createChatStarter } = require("../server/chat-start");
 const { createBridge } = require("../v2/terminal-bridge");
+const { routesOf } = require("./helpers/routes");
 
 const claude = (id, o = {}) => ({ id, kind: "claude", label: id, color: "#112233", default: false, dir: id === "default" ? null : "/x/" + id, ...o });
 const cli = (id, kind) => ({ id, kind, label: id, color: "#445566", default: false, dir: null, terminal: { cli: kind, dir: "." + kind } });
@@ -98,7 +99,7 @@ test("the terminal bridge lists the accounts as they are now when it is handed a
   ACC.configure(""); t.after(() => ACC.configure(""));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-acb-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const terms = { list: () => [], get: () => null, subscribe: () => () => {} };
-  const names = async (b) => { let j; await b.handleApi({ method: "GET" }, {}, new URL("http://x/api/v2/term"), { sendJson: (res, code, body) => { j = body; } }); return j.accounts.map((a) => a.name); };
+  const names = async (b) => { let j; await routesOf(b.routes, { send: (res, code, body) => { j = body; } })({ method: "GET" }, {}, new URL("http://x/api/v2/term")); return j.accounts.map((a) => a.name); };
   const live = createBridge({ terms, dataDir: dir, accounts: () => ACC.claudeIds(), createAccounts: () => ACC.chatIds(), log: () => {} });
   assert.deepEqual(await names(live), ["default"]);
   ACC.configure("work:Work:" + path.join(dir, "w")); assert.deepEqual(await names(live), ["default", "work"], "seen without rebuilding the bridge");

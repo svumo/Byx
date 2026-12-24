@@ -3,7 +3,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const ACC = require("../server/accounts");
-const { createAccountStore, markInstalled } = require("../v2/account-store");
+const { createAccountStore, markInstalled, accountRoutes } = require("../v2/account-store");
+const { routesOf } = require("./helpers/routes");
 const { startServer, wsCollect, waitFor } = require("./helpers/server");
 
 const J = { "content-type": "application/json", "x-byx": "1", "sec-fetch-site": "same-origin" };
@@ -38,7 +39,7 @@ test("a new account gets a short name from its label, a folder of its own that i
 });
 
 // A fresh computer with no Copilot or Codex CLI (owner, macOS VM, 2026-11-30): their accounts said "Sign in", which could only fail with "executable not found".
-test("installed: each row says whether its tool is found here; New chat's table marks the Copilot and Codex accounts whose CLI is missing (never Claude)", (t) => {
+test("installed: each row says whether its tool is found here; New chat's table marks the Copilot and Codex accounts whose CLI is missing (never Claude)", async (t) => {
   let tools = { claude: { found: true }, copilot: { found: false, error: "copilot executable not found" }, codex: { found: false } };
   const { store } = mk(t, { tools: () => tools });
   const mine = store.add({ kind: "codex", label: "Codex work" });
@@ -51,7 +52,8 @@ test("installed: each row says whether its tool is found here; New chat's table 
   assert.deepEqual(markInstalled(rows, off).map((r) => [r.id, r.installed]), [["default", undefined], ["copilot", false], ["codex", undefined], ["cx2", undefined], ["prov", undefined]], "only Copilot and Codex are ever marked");
   assert.deepEqual(markInstalled(rows, { codex: { found: false } }).filter((r) => r.installed === false).map((r) => r.id), ["codex", "cx2"], "every account of that tool");
   assert.deepEqual(markInstalled(rows, {}), rows); assert.deepEqual(markInstalled(null, off), []);
-  assert.match(fs.readFileSync(path.join(__dirname, "..", "v2", "index.js"), "utf8"), /accounts: markInstalled\(ACC\.publicList\(\), tools\)/, "GET /api/v2/accounts sends the marks");
+  const get = async (accountStore) => { let got; await routesOf(accountRoutes({ accounts: { publicList: () => rows }, accountStore }), { send: (res, code, o) => { got = o; } })({ method: "GET", headers: {} }, {}, new URL("http://x/api/v2/accounts")); return got.accounts.filter((r) => r.installed === false).map((r) => r.id); };
+  assert.deepEqual(await get({ tools: () => off }), ["copilot"], "GET /api/v2/accounts sends the marks"); assert.deepEqual(await get({ tools: () => { throw new Error("boom"); } }), []); assert.deepEqual(await get(null), []);
 });
 
 test("names that are taken or reserved get another short name; the same label twice is two accounts", (t) => {

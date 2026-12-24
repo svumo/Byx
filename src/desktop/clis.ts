@@ -88,3 +88,13 @@ export function createCliCheck({ env = process.env, find = FINDERS, version = (b
   }
   return { status };
 }
+
+/** The engine's OS family, for the install command of a missing CLI: the machine the CLI runs on, not the browser's. */
+export const ENGINE_OS = process.platform === "win32" ? "win" : "unix";
+/**
+ * GET /api/v2/clis over a createCliCheck() object: which of claude, codex and copilot are on this engine's PATH and their versions (Byx Desktop's first run, and the short
+ * "CLIs on this Server" list under a Server's New chat). ?fresh=1 looks again ("Check again"). Found or not, a version and the OS family: no path, no login folder, nothing installed.
+ */
+export const cliRoutes = (clis: { status: (o: { fresh: boolean }) => Promise<{ clis: CliState[] }> }) => (api: any) => {
+  api.get("/api/v2/clis", { readOnly: "same" }, async (c: any) => c.send(200, { ok: true, os: ENGINE_OS, ...(await clis.status({ fresh: c.url.searchParams.get("fresh") === "1" })) }));
+};

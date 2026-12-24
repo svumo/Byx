@@ -37,6 +37,7 @@ const { readBody, sendJson, replyError } = require("./http-kit");
 const { applyCors } = require("./security-headers");
 const { hostname } = require("../src/platform/index.ts");
 const { LOOPBACK } = require("../src/lib/net.ts");      // the one list of loopback socket addresses (auth.js reads the same one)
+const { WS_READ_ONLY_TYPES } = require("../src/protocol.ts");
 // The name the setup and Security pages show and the authenticator entry is labelled with: os.hostname() (on Windows that is COMPUTERNAME).
 const machineName = () => (hostname() || "server").toLowerCase();
 
@@ -47,8 +48,9 @@ const PAGE_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; sty
 const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;      // the Host a browser on this computer sends to the setup page (a DNS-rebinding page cannot make it say this)
 const SETUP_ASSETS = /^\/(icon\.svg|icon-192\.png|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono|SpaceGrotesk-variable)\.woff2)$/;
 // WebSocket messages that only READ may go without the CSRF token; every other /ws message and a /term-ws keystroke needs it (SG-3).
-// The message types themselves are in src/protocol.ts; test/ws-protocol.test.js checks that this list is exactly its WS_READ_ONLY_TYPES.
-const WS_READ_ONLY = new Set(["v2_sync", "v2_term_list", "v2_term_open", "v2_term_close", "v2_web_sub", "v2_server_usage_sub", "hello", "v2_models"]);
+// The list is the protocol's own. Marking one more type readOnly there opens it here too, so test/ws-protocol.test.js names the approved types one by one
+// and sends every client type through both gates: it fails until the new type is approved there as well.
+const WS_READ_ONLY = new Set(WS_READ_ONLY_TYPES);
 // A paired device (a Server only). The app origins are the same three as local-auth.js TAURI_ORIGINS (a Server does not load that file; test/devices-http.test.js checks they agree).
 const DEVICE_ORIGINS = new Set(["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]);
 const DEVICE_LOGIN_ONLY = new Set(["/api/hello", "/api/devices/pair/start", "/api/devices/pair/status"]);

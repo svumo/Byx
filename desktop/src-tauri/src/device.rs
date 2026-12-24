@@ -68,7 +68,7 @@ impl Purpose {
     }
 }
 
-/// The text a device signs (src/protocol.ts deviceProof, devices.js proofText): the purpose, its id and the Server's one-time challenge, one per line.
+/// The text a device signs (src/protocol.ts deviceProof): the purpose, its id and the Server's one-time challenge, one per line.
 pub fn proof_text(purpose: Purpose, device_id: &str, challenge: &str) -> String {
     format!("byx-device-proof v1\n{}\n{}\n{}", purpose.as_str(), device_id, challenge)
 }
@@ -275,6 +275,33 @@ pub fn otp_code(s: &str) -> Option<String> {
     ((6..=8).contains(&d.len()) && d.chars().all(|c| c.is_ascii_digit())).then_some(d)
 }
 
+/// The device routes and the proof text on the wire, from the file the Server's own test reads (test/device-protocol.test.js): what the shell sends is checked against these.
+#[cfg(test)]
+pub(crate) mod wire {
+    use serde_json::Value;
+
+    fn facts() -> Value {
+        serde_json::from_str(include_str!("../../../test/fixtures/device-protocol.json")).unwrap()
+    }
+
+    /// The name of a route ("pairStart"), or "" for a path the Server does not have.
+    pub fn route_name(path: &str) -> String {
+        facts()["routes"].as_object().unwrap().iter().find(|(_, p)| p.as_str() == Some(path)).map(|(name, _)| name.clone()).unwrap_or_default()
+    }
+
+    /// The paths the shell asks: every route but the console's own.
+    pub fn shell_routes() -> Vec<String> {
+        let f = facts();
+        let console = f["consoleOnly"].as_array().unwrap();
+        f["routes"].as_object().unwrap().iter().filter(|(name, _)| !console.iter().any(|c| c.as_str() == Some(name.as_str()))).map(|(_, p)| p.as_str().unwrap().to_string()).collect()
+    }
+
+    /// The text the Server checks a signature against.
+    pub fn proof(purpose: &str, device_id: &str, challenge: &str) -> String {
+        facts()["proof"].as_str().unwrap().replace("{purpose}", purpose).replace("{deviceId}", device_id).replace("{challenge}", challenge)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,7 +328,8 @@ mod tests {
         let pk: [u8; 32] = B64U.decode(k.public_key()).unwrap().try_into().unwrap();
         let raw: [u8; 64] = B64U.decode(&sig).unwrap().try_into().unwrap();
         let vk = VerifyingKey::from_bytes(&pk).unwrap();
-        assert!(vk.verify(b"byx-device-proof v1\ntoken\ndev12345\nchal-1", &Signature::from_bytes(&raw)).is_ok());
+        assert!(vk.verify(wire::proof("token", "dev12345", "chal-1").as_bytes(), &Signature::from_bytes(&raw)).is_ok());
+        assert_eq!(proof_text(Purpose::Reconfirm, "dev12345", "chal-1"), wire::proof("reconfirm", "dev12345", "chal-1"));
         // the purpose is part of what is signed: a token proof is no re-confirm proof
         assert!(vk.verify(proof_text(Purpose::Reconfirm, "dev12345", "chal-1").as_bytes(), &Signature::from_bytes(&raw)).is_err());
         assert_eq!(k.public_key().len(), 43);
