@@ -66,9 +66,9 @@ function readConsent(dataDir) {
  *  Over 200 files or 2 MB it is not hashed: { hash: "", big: true }. Its files are still counted (names and sizes only, nothing more is read), so the map can say
  *  how big it is and whether adopt would take it: past adopt's own limit the count stops, with over: true. */
 function treeHash(dir) {
-  const lines = []; let files = 0, bytes = 0, links = 0, big = false, over = false;
+  const lines = []; let files = 0, bytes = 0, links = 0, dirs = 0, big = false, over = false;
   const walk = (d, rel, depth) => {
-    if (depth > ADOPT_DEPTH) { big = over = true; return; }
+    if (depth > ADOPT_DEPTH || ++dirs > ADOPT_CAP.files) { big = over = true; return; }
     if (depth > CAP.depth) big = true;
     let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { big = true; return; }
     for (const e of es) {
@@ -230,7 +230,7 @@ function mcpFacts(def, hmacKey) {
   // looks like nothing, so "does it look like a secret" is not asked alone: everything else is dots, and the server is not adoptable (the adopt rule says the same).
   const lineOf = (x) => {
     const red = redactServer(x);
-    const cmd = typeof x.command === "string" ? x.command.trim().split(/\s+/).filter(Boolean) : [], args = Array.isArray(x.args) ? x.args.map(String) : [];
+    const cmd = typeof x.command === "string" ? MCPS.commandWords(x.command) : [], args = Array.isArray(x.args) ? x.args.map(String) : [];
     const words = cmd.length > 1 ? cmd.concat(args) : args, lead = cmd.length > 1 ? [] : cmd;
     let hidden = Array.isArray(x.args) && JSON.stringify(red.args) !== JSON.stringify(x.args);
     const all = lead.concat(words), safe = MCPS.argvShown(all).slice(lead.length);
@@ -239,7 +239,7 @@ function mcpFacts(def, hmacKey) {
     return { hidden, text: leadShown.concat(shown).join(" "), url: red.url };
   };
   const mine = lineOf(d), written = fr.n ? lineOf(d2) : mine;
-  const why = !d.url && written.hidden ? "secret-in-args" : typeof d.url === "string" && mine.url !== d.url ? "secret-in-url" : "";
+  const why = !d.url && written.hidden ? "secret-in-args" : typeof d.url === "string" && (mine.url !== d.url || MCPS.secretPlace({ url: d.url })) ? "secret-in-url" : "";      // the url by adopt's own rule, so the map offers no Adopt that would be refused
   let hint = "";
   if (d.url) { try { hint = new URL(d.url).host; } catch { hint = "bad url"; } } else hint = clean(mine.text, 80);
   const canon = (o) => (Array.isArray(o) ? o.map(canon) : isObj(o) ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, canon(o[k])])) : o);

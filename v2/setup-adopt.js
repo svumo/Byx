@@ -58,7 +58,7 @@ const readFlag = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8
 
 /** One file's SHA-256, read piece by piece. The file is opened without following a link (where the system can refuse one), and what was opened must be a plain
  *  file: a file swapped for a link or a pipe after the folder was listed is never read. room: the bytes it may hold. Throws with code EBIG (over room), EODD or ELOOP. */
-const NOFOLLOW = fs.constants.O_NOFOLLOW || 0, PIECE = 1 << 18;
+const NOFOLLOW = (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0), PIECE = 1 << 18;      // not waiting either: a file swapped for a pipe would never open
 function shaFile(p, room = Infinity) {
   const fd = fs.openSync(p, fs.constants.O_RDONLY | NOFOLLOW);
   try {
@@ -82,10 +82,10 @@ function contentHash(p, cap = CAP) {
     try { const r = shaFile(p, cap.bytes); return { hash: r.hash, files: 1, bytes: r.bytes, dir: false, big: false, odd: false }; }
     catch (e) { if (e.code === "EBIG") return { hash: "", files: 1, bytes: st.size, dir: false, big: true, odd: false }; if (swapped(e)) return { hash: "", files: 0, bytes: 0, dir: false, big: false, odd: true }; throw e; }
   }
-  const lines = []; let files = 0, bytes = 0, big = false, odd = false, links = 0;
+  const lines = []; let files = 0, bytes = 0, big = false, odd = false, links = 0, dirs = 0;
   const walk = (d, rel, depth) => {
     if (big) return;
-    if (depth > 12) { big = true; return; }
+    if (depth > 12 || ++dirs > cap.files) { big = true; return; }      // folders have their own count: a tree of empty folders is too big too
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const full = path.join(d, e.name), r = rel ? rel + "/" + e.name : e.name;
       if (e.isSymbolicLink()) { files++; links++; lines.push(r + "\0link:" + fs.readlinkSync(full) + "\n"); }
@@ -487,6 +487,9 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
       throw e && e.said ? e : said(sentence("a link could not be made", e));
     }
   }
+  // Hashing and copying are done in one go per item (a big one holds the server for a second or so). Between items the server answers what else is waiting;
+  // other changes to the store wait in the queue (locked), so nothing changes under this one meanwhile.
+  const breath = () => new Promise((r) => setImmediate(r));
   const adopt = (entries, who = "", opts = {}) => locked(async () => {
     if (!granted()) throw fail(403, "Press Scan my setup first.", "consent");
     if (!Array.isArray(entries) || !entries.length || entries.length > CAP.entries) throw fail(400, "bad entries", "bad");
@@ -495,6 +498,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     for (const raw of entries) {
       const e = { item: String((raw && raw.item) || ""), account: String((raw && raw.account) || "") }, k = e.item + "\n" + e.account;
       if (seen.has(k)) continue; seen.add(k);
+      if (seen.size > 1) await breath();
       let p; try { p = plan(s, e, all, planned); } catch (err) { if (!all || !err.status) throw err; p = { error: err.message }; }
       if (p.step) steps.push({ n: steps.length + 1, ...p.step }); else if (p.outcome) result.push({ ...e, outcome: p.outcome }); else problems.push({ ...e, error: p.error });
     }
@@ -508,6 +512,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     for (const st of steps) {
       if (st.stage === "rolled-back") continue;      // the copy it shares with an earlier entry failed: said once, there
       if (!st.created) { st.stage = "copied"; continue; }
+      await breath();
       const target = inStore(s, st.rel);
       try { copyTree(st.dest, target, st.isDir); if (hashOf(target) !== st.h0) throw Object.assign(new Error("the copy differs"), { code: "EDIFF" }); st.stage = "copied"; }
       catch (e) { try { fs.rmSync(target, { recursive: true, force: true }); } catch { /* left for recovery */ } st.stage = "rolled-back"; st.error = sentence("it could not be copied into the store", e); problems.push({ item: st.item, account: st.account, error: st.error }); for (const o of steps) if (o !== st && o.rel === st.rel && o.stage === "planned") { o.stage = "rolled-back"; problems.push({ item: o.item, account: o.account, error: st.error }); } }
@@ -528,6 +533,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     let n = 0;
     for (const st of steps) {
       if (st.stage !== "copied") continue;
+      await breath();
       try { linkStep(s, st); result.push({ item: st.item, account: st.account, outcome: st.outcome }); }
       catch (e) { if (e && e.crash) throw e; st.error = (e && e.said) || "that did not work"; problems.push({ item: st.item, account: st.account, error: st.error }); if (st.stage !== "rolled-back") { persist(); throw fail(409, "An interrupted change has to be finished first.", "busy"); } }
       if (++n % 25 === 0) persist();
@@ -730,4 +736,4 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   return { view, read, adopt, pick, save, undo, useStore, recover, storeDir: store, routes };
 }
 
-module.exports = { createSetupAdopt, chosenStore, contentHash, parseItem, SAFE, ADOPT_CAP };
+module.exports = { createSetupAdopt, chosenStore, contentHash, shaFile, parseItem, SAFE, ADOPT_CAP };

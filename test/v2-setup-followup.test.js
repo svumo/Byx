@@ -103,7 +103,21 @@ test("a big skill in two accounts: an unhashed copy is never called the same; th
   } finally { r.rm(); }
 });
 
-test("a link inside a big skill is copied as a link and never followed, and a file swapped for a link while Byx hashes is not read", { skip: SKIP || (process.platform === "win32" && "a link inside a skill is refused on Windows") }, async () => {
+test("reading a file for its hash: a link is not followed, a pipe is not waited for, and a file over its room is not read to the end", { skip: process.platform === "win32" && "Windows has no open-without-following here" }, () => {
+  const d = tmp(); try {
+    const real = put(path.join(d, "real.txt"), "x".repeat(1000)), ln = path.join(d, "ln"); fs.symlinkSync(real, ln, "file");
+    assert.equal(ADOPT.shaFile(real).bytes, 1000);
+    assert.throws(() => ADOPT.shaFile(ln), (e) => e.code === "ELOOP" || e.code === "EMLINK", "what stands where a file was listed is a link now: not read");
+    assert.throws(() => ADOPT.shaFile(real, 999), (e) => e.code === "EBIG"); assert.throws(() => ADOPT.shaFile(d), (e) => e.code === "EODD" || e.code === "EISDIR");
+    let fifo = path.join(d, "pipe"); try { cp.execFileSync("mkfifo", [fifo]); } catch { fifo = ""; }
+    if (fifo) assert.throws(() => ADOPT.shaFile(fifo), (e) => e.code === "EODD", "a pipe answers at once that it is no file");
+    // folders count too: a tree of empty folders is over the limit, for the hash and for the scan alike
+    put(path.join(d, "sk", "SKILL.md"), "x"); for (let i = 0; i < 6; i++) fs.mkdirSync(path.join(d, "sk", "d" + i));
+    assert.equal(contentHash(path.join(d, "sk"), { files: 5, bytes: 1 << 20 }).big, true); assert.equal(contentHash(path.join(d, "sk"), { files: 7, bytes: 1 << 20 }).big, false);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("a link inside a big skill is copied as a link and never followed; a relative link that leaves the skill is refused", { skip: SKIP || (process.platform === "win32" && "a link inside a skill is refused on Windows") }, async () => {
   const r = rig(); try {
     const dir = path.join(r.A, "skills", "atlas"); bigSkill(dir);
     const outside = put(path.join(r.root, "outside", "private.txt"), "not part of the skill\n");
@@ -169,6 +183,27 @@ test("a command line: a login inside an address is never shown", () => {
   const web = { url: "https://bob:" + W1 + "@mcp.example.test/sse" };
   assert.equal(MCPS.safeHint(web), "mcp.example.test"); assert.ok(!JSON.stringify(MCPS.shownServer(web)).includes(W1)); assert.equal(mcpFacts(web, KEY).why, "secret-in-url"); assert.equal(MCPS.adoptable(web).code, "secret-in-url");
 });
+test("a command line: what a review found: a value that looks like a flag, a quoted value in a command typed as one line, a word of letters and digits after any flag, secrets after ? and #", () => {
+  const P4 = ["p4ss", "w0rd"].join(""), none = (t, w, what) => assert.ok(!t.includes(w), what + " -> " + t);
+  for (const def of [{ command: "x-mcp", args: ["--password", "--" + W1] }, { command: "x-mcp", args: ["--mode", W1] }, { command: "x-mcp", args: ["--code=" + P4] }, { command: "x-mcp", args: ["run", "--env", "PAT=" + W1] }, { command: "x-mcp", args: ["LEVEL=" + W1] },
+    { command: "x-mcp", args: ["--pat", W2] }, { command: "x-mcp", args: ["--psk", W2] }, { command: "x-mcp", args: ["--jwt=" + W2] }, { command: "x-mcp", args: ["--pswd", W2] }]) {
+    const secret = [W1, W2, P4].find((w) => JSON.stringify(def).includes(w));
+    for (const t of [MCPS.safeHint(def), mcpFacts(def, KEY).hint, JSON.stringify(MCPS.shownServer(def))]) none(t, secret, def.args.join(" ").replace(secret, "<pw>"));
+    assert.equal(MCPS.adoptable(def).code, "secret-in-args"); assert.equal(mcpFacts(def, KEY).why, "secret-in-args");
+  }
+  const quoted = { command: 'srv --password "' + W2 + ' battery staple"' }, open = { command: "srv --password '" + W2 + " battery staple" };
+  for (const def of [quoted, open]) for (const t of [MCPS.safeHint(def), mcpFacts(def, KEY).hint, MCPS.shownServer(def).command]) { none(t, W2, "one line"); none(t, "battery", "one line"); none(t, "staple", "one line"); assert.ok(t.startsWith("srv ")); }
+  assert.equal(MCPS.safeHint(quoted), "srv --password " + DOTS);
+  assert.equal(MCPS.safeHint({ command: '"C:\\Program Files\\nodejs\\node.exe" server.js' }), "C:\\Program Files\\nodejs\\node.exe server.js", "a quoted path with a space is one word, and readable");
+  for (const url of ["https://h.example.test/mcp?pw=" + W1, "https://h.example.test/mcp#pw=" + W1, "https://h.example.test/mcp?a=1&otp=" + W1, "https:\\\\admin:" + W1 + "@db.example.test/x", "postgres://admin:pa/" + W1 + "@db.example.test"]) {
+    assert.equal(MCPS.adoptable({ url }).code, "secret-in-url", url.replace(W1, "<pw>")); assert.equal(mcpFacts({ url }, KEY).why, "secret-in-url");
+    for (const t of [MCPS.safeHint({ url }), mcpFacts({ url }, KEY).hint, JSON.stringify(MCPS.shownServer({ url })), MCPS.safeHint({ command: "x-mcp", args: [url] }), JSON.stringify(MCPS.shownServer({ command: "x-mcp", args: [url] }))]) none(t, W1, url.replace(W1, "<pw>"));
+  }
+  assert.equal(MCPS.shownServer({ url: "https://mcp.example.test/v1/sse?mode=fast" }).url, "https://mcp.example.test/v1/sse?" + DOTS, "what follows ? is never shown, secret or not");
+  assert.equal(MCPS.shownServer({ url: "https://mcp.example.test/v1/sse" }).url, "https://mcp.example.test/v1/sse");
+  // what stays readable after a flag: a word, a number, a version, a path, a host
+  for (const args of [["--transport", "stdio"], ["--mode", "fast"], ["--retries", "3"], ["--release", "1.2.3"], ["--root", "/srv/data2"], ["--host", "db1.example.test:5432"], ["--no-auth", "--port", "8080"]]) assert.equal(MCPS.safeHint({ command: "x-mcp", args }), "x-mcp " + args.join(" "));
+});
 test("a command line: flags that are no secret stay readable, and a reference after a secret flag is shown as the reference it is", () => {
   for (const c of [["x-mcp", "--port", "8080"], ["x-mcp", "--host", "localhost:5432"], ["x-mcp", "--transport=stdio"], ["x-mcp", "--root", "/srv/data"], ["x-mcp", "--verbose", "serve"], ["x-mcp", "--api-key", ref("API_KEY")], ["x-mcp", "--password=" + ref("DB_PASSWORD")], ["x-mcp", "--pw", ref("PW")]]) {
     const def = { command: c[0], args: c.slice(1) };
@@ -184,7 +219,11 @@ test("adopt: the value after a secret-named long flag becomes a named reference,
   // an env variable of the same name keeps its own reference, and two values never share one name
   const both = MCPS.adoptable({ command: "db-mcp", args: ["--token", W1], env: { TOKEN: W2 } });
   assert.deepEqual([both.def.args, both.def.env], [["--token", ref("TOKEN_ARG")], { TOKEN: ref("TOKEN") }]);
-  assert.deepEqual(MCPS.adoptable({ command: "db-mcp", args: ["--key", W1, "--key", W2, "--key=" + W1] }).def.args, ["--key", ref("KEY"), "--key", ref("KEY_2"), "--key=" + ref("KEY")]);
+  assert.deepEqual(MCPS.adoptable({ command: "db-mcp", args: ["--key", W1, "--key", W2, "--key=" + W1] }).def.args, ["--key", ref("KEY"), "--key", ref("KEY_ARG"), "--key=" + ref("KEY")]);
+  const three = MCPS.adoptable({ command: "db-mcp", args: ["--token", W1], env: { TOKEN: W2, TOKEN_ARG: W3 } });
+  assert.deepEqual(three.def.args, ["--token", ref("TOKEN_ARG_2")], "never a name the server already uses for another value");
+  // a value that is plainly no secret is not swapped for a variable: the server is refused, as it was
+  for (const args of [["--auth", "true"], ["--token", "none"], ["--key", "/srv/keys/id"], ["--pw="], ["--pw=", W1]]) assert.equal(MCPS.adoptable({ command: "x-mcp", args }).code, "secret-in-args", args.join(" ").replace(W1, "<pw>"));
   // a flag that only holds such a word is given no reference: its value is dots and the server is refused, so nothing harmless is swapped for a variable
   for (const args of [["--max-tokens", "4096"], ["--key-file", "/srv/keys/a.pem"], ["--keyboard", "us"], ["--pwd", W1], ["--session-id", W1], ["--author", "you"]]) { const a2 = MCPS.adoptable({ command: "x-mcp", args }); assert.equal(a2.code, "secret-in-args", args.join(" ")); assert.ok(!MCPS.safeHint({ command: "x-mcp", args }).includes(args[1])); }
   // what cannot be named stays refused: a short flag, a word on its own, a switch that takes no value, a command typed as one line
@@ -223,7 +262,7 @@ test("the scan and the adopt agree: such a server is adoptable, shows dots, coun
 test("the Library's list shows an MCP server's command line by the map's rule: a word that could be a password is dots, in the description and in the server it hands the page", () => {
   const root = tmp(); try {
     const servers = { flag: { command: "db-mcp", args: ["--pw", W1] }, eq: { command: "db-mcp", args: ["--db-pw=" + W1] }, word: { command: "db-mcp", args: ["serve", W3 + "!"] }, short: { command: "db-mcp", args: ["-u", "root", "-p" + W2] },
-      line: { command: "db-mcp --password " + W2 }, login: { command: "pg-mcp", args: ["postgres://admin:" + W1 + "@db.example.test/shop"] }, web: { url: "https://bob:" + W1 + "@mcp.example.test/sse?token=" + W2, headers: { Authorization: "Bearer " + W3 } },
+      line: { command: "db-mcp --password " + W2 }, login: { command: "pg-mcp", args: ["postgres://admin:" + W1 + "@db.example.test/shop"] }, web: { url: "https://bob:" + W1 + "@mcp.example.test/sse?token=" + W1, headers: { Authorization: "Bearer " + W1 } }, line2: { command: "db-mcp --db-pw=" + W1 },
       plain: { command: "npx", args: ["-y", "files-mcp", "--root", "/srv/data"], env: { MODE: "fast" } } };
     put(path.join(root, "mcp", "claude-user.json"), JSON.stringify({ mcpServers: servers }));
     const lib = createLibrary(root), r = lib.scan(), blob = JSON.stringify(r);
@@ -233,11 +272,13 @@ test("the Library's list shows an MCP server's command line by the map's rule: a
     assert.equal(by("flag").description, "db-mcp --pw " + DOTS); assert.equal(by("plain").description, "npx -y files-mcp --root /srv/data"); assert.equal(by("web").description, "mcp.example.test");
     assert.deepEqual(by("plain").server, { command: "npx", args: ["-y", "files-mcp", "--root", "/srv/data"], env: { MODE: DOTS } });
     assert.deepEqual(by("short").server.args, ["-u", DOTS, DOTS]); assert.equal(by("line").server.command, "db-mcp --password " + DOTS);
-    // adding one to a project never writes the value either
+    // adding one to a project (the Library's own older rule, not the map's): a value after a flag that names a secret, in a login or in a command typed as one line is never written
     const P = path.join(root, "proj"); fs.mkdirSync(P);
-    for (const name of Object.keys(servers)) lib.install("mcp", "claude-user::" + name, P, "claude");
-    const written = fs.existsSync(path.join(P, ".mcp.json")) ? fs.readFileSync(path.join(P, ".mcp.json"), "utf8") : "";
-    for (const w of [W1, W2, W3]) assert.ok(!written.includes(w), "a value was written into the project's file");
-    assert.ok(JSON.parse(written).mcpServers.plain, "a plain server is still added");
+    for (const name of ["flag", "eq", "login", "web", "line2"]) assert.equal(lib.install("mcp", "claude-user::" + name, P, "claude").ok, false, name + " is refused");
+    assert.equal(lib.install("mcp", "claude-user::plain", P, "claude").ok, true, "a plain server is still added");
+    assert.ok(!fs.readFileSync(path.join(P, ".mcp.json"), "utf8").includes(W1), "a value was written into the project's file");
+    // and what the Library always took is still taken: a query that is no secret, a port pair, a reference in a header argument
+    put(path.join(root, "mcp", "ok.json"), JSON.stringify({ mcpServers: { remote: { command: "npx", args: ["mcp-remote", "https://mcp.example.test/sse?v=2"] }, box: { command: "docker", args: ["run", "-i", "-p", "8080:80", "tools/fetch:latest"] }, head: { command: "npx", args: ["mcp-remote", "https://mcp.example.test/sse", "--header", "Authorization:" + ref("AUTH_HEADER")] } } }));
+    for (const name of ["remote", "box", "head"]) assert.equal(lib.install("mcp", "ok::" + name, P, "claude").ok, true, name);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
