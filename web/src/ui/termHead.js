@@ -19,6 +19,7 @@ import { MIN, MAX, pct } from "../lib/chatZoom.js";
  * "Carry on in a new chat": a new chat on an account the person picks (the same one, or another of their own), started with a note of the last turns and
  * the newest compaction summary. Only when pressed; the old chat is not touched (server: terminal-bridge.js opCarryOn). The header's account chip opens it
  * on a desktop, the composer's account chip on a phone and in a split window (termChips.js). created / failed take the server's answer (true when it was ours).
+ * v: what it uses of the chat view (made in termView.js): id, session, accounts, nav, flash.
  */
 export function createCarryOn(v) {
   let carrying = null;                                               // { rid, id }: a carry-on waiting for the server
@@ -46,7 +47,7 @@ export function createCarryOn(v) {
 }
 
 /**
- * v: the chat view's shared state and actions (viewContext in termView.js). tabsBar: the strip under the header that holds the Chat | Terminal tab list on a
+ * v: what it uses of the chat view's state and actions (made in termView.js): id, who, summary, doc, changed, narrow, phone, call, carry, zoomTab, zoomLevel, doZoom, queue. tabsBar: the strip under the header that holds the Chat | Terminal tab list on a
  * desktop and from 600 to 899 px (hidden in a split window and under 600 px, which keep the switch in the header row). panelOpen(): whether the details panel shows (the pane toggle is pressed).
  */
 export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, onSplit, compact, panelOpen = () => false }) {

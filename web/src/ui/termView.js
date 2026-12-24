@@ -7,7 +7,7 @@ import { onLists } from "../lib/modelList.js";
 import { h, clear } from "../lib/dom.js";
 import { segmented, menuButton, openLayers } from "../components.js";
 import { createOutbox } from "../lib/outbox.js";
-import { newMid } from "../lib/termQueue.js";
+import { createSendMessage, errText } from "../lib/sendMessage.js";
 import { createComposer } from "./composer.js";
 import { createTermLog, createRunTail } from "./termChat.js";
 import { createRawTerm } from "./termRaw.js";
@@ -16,22 +16,19 @@ import { createTermBanners } from "./termBanners.js";
 import { createTermChips } from "./termChips.js";
 import { createTermNeeds } from "./termNeeds.js";
 import { createFollowUps } from "./termFollowUps.js";
-import { checkSlash, toolOfKind, isBtw } from "../lib/slashData.js";
+import { toolOfKind } from "../lib/slashData.js";
 import { afterSent } from "../lib/sentText.js";
 import { changeNote, modeRefusal } from "../lib/termControls.js";
 import { localNet } from "../lib/net.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
 import { createZoomStore, createZoomKeys, zoomWheel, apply as zoomApply } from "../lib/chatZoom.js";
-import { isTermId, answerMessage, createNoteBox, upsertItems, buildTimeline, runningSince, runningStep, termAsSession, withoutStaleNeeds, pendingFirst, withPendingFirst } from "../lib/termData.js";
+import { isTermId, createNoteBox, upsertItems, buildTimeline, runningSince, runningStep, termAsSession, withoutStaleNeeds, pendingFirst, withPendingFirst } from "../lib/termData.js";
 
 const zoomStore = createZoomStore();      // one for the page: every split window reads and writes the same stored levels (keyed by chat)
 const zoomKeys = createZoomKeys();        // one for the page too: a single key listener picks the chat a zoom key acts on
 // Esc on a plan card's feedback step: one keydown listener per document however many chat views there are (a split window has several); each view adds a handler
 const planEsc = new Set(), planEscDocs = new WeakSet();
 function addPlanEsc(doc, fn) { planEsc.add(fn); if (!planEscDocs.has(doc)) { planEscDocs.add(doc); doc.addEventListener("keydown", (e) => { for (const f of planEsc) f(e); }); } }
-
-/** The chat view's state and actions that its parts (termHead.js and the others) are given. Returned as it is: this only names the shape. */
-export const viewContext = (/** @type {any} */ c) => c;
 
 /**
  * onTogglePanel: the details-panel button in the header (the panel itself is drawn by app.js).
@@ -51,12 +48,10 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   const phone = window.matchMedia ? window.matchMedia("(max-width: 599px)") : { matches: false };     // a phone (the phone chat tabs' width): the header row holds the Chat/Terminal switch as icons and a ... menu; 600-899 px keeps the strip under the row
   const who = (s) => toolWord(accountKind((s && s.account) || ""));      // "Claude", "Copilot" or "Codex": the tool this chat runs, for every sentence that names it
   // follow-ups typed while Claude works. A Linked Server's view moves between Servers, so the outbox is asked for each time and watched the first time it is seen.
-  // onWay: outbox -> chat id -> the message (text, pictures, files) the server has not answered yet (it answers once the tool has taken it, a second or more later)
-  const onWay = new WeakMap(), wayOf = (b) => { let m = onWay.get(b); if (!m) onWay.set(b, m = new Map()); return m; };
   const own = outbox ? null : createOutbox({ session }), watched = new Set();
   const box = () => {
     const b = outbox ? outbox() : own;
-    if (!watched.has(b)) { watched.add(b); b.hold((id) => wayOf(b).has(id)); b.watch((id, e) => {
+    if (!watched.has(b)) { watched.add(b); b.watch((id, e) => {
       if (id !== curId || b !== box()) return false;
       const seen = tab === "chat" && el.isConnected && !el.closest("[hidden]");      // on its Terminal tab, or behind a split window's Files tab: the app's notice says it instead
       if (seen && e.type === "failed") flash("err", "A queued message was not sent: " + e.why); else if (seen && e.type === "busy" && e.why) flash("err", e.why);
@@ -128,7 +123,6 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     if (m.cancelled) mapOf.delete(key); else { mapOf.set(key, m); if (!m.pending) setTimeout(() => { if (mapOf.get(key) === m) { mapOf.delete(key); drawNotes(); } }, 20000); }
     if (id === curId) drawNotes();
   }
-  const errText = (r) => (r && (r.error || (r.type === "v2_term_error" ? "the request failed" : ""))) || "the server did not answer";
   let lastErr = "";                                     // the reason the last failed call() gave (the card shows it, the toast goes away)
 
   async function call(msg, okText, ms) {
@@ -140,52 +134,18 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     return r;
   }
 
-  const BEHIND = "Queued. It is sent after the message before it, while this window is open.";
-  const FIRST_FAILED = "the message before it did not go through.";
   const planFbOn = (s) => !!(planFb && s && s.needs && s.needs.kind === "plan" && s.needs.at === planFb.at);
-  async function send({ text, images, files = [] }) {
+  // What happens to a message (sent, queued, refused ...) is decided in lib/sendMessage.js; here the outcome is applied. It may come once another chat is on screen: dropDraft goes by the id.
+  const sendMessage = createSendMessage({ session, outbox: box });
+  function send(message) {
     const s = summary(); if (!s) return;
-    if (readOnly()) return flash("err", readOnly());
-    // a /command the chat cannot run well: hidden ones (sign-in, exit, ...), ones that open a full-screen menu, ones that need an argument, or one with pictures (lib/slashData.js)
-    const sc = checkSlash(toolOfKind(accountKind(s.account || "")), text, { images: (images || []).length, files: (files || []).length });
-    if (!sc.ok) return flash("err", sc.why);
-    if (s.status === "needs_you" && planFbOn(s)) {      // plan feedback: pick the "Tell Claude what to change" line and type the text into Claude's feedback field (the server does both)
-      const note = String(text || "").trim(); if (!note) return flash("err", "Type what " + who(s) + " should change first.");
-      const id = curId, r = await call(answerMessage(id, planFb.n, note), "", 30000);
-      if (r) { if (id === curId) planFb = null; dropDraft(id, note); composer.dropSent(images, files); draw(); }
-      return;
-    }
-    if (s.status === "needs_you") return flash("err", who(s) + " is waiting for your answer above. Answer it first.");
-    if (s.status === "stopped") return flash("err", "This terminal is stopped. Resume it first.");
-    const id = curId, mid = newMid(), b0 = box(), queue = b0.queue, paused = queue.isPaused(id) || (queue.list(id)[0] || {}).error === FIRST_FAILED, way = wayOf(b0);
-    const took = () => { dropDraft(id, String(text || "").trim()); composer.dropSent(images, files); };      // only what went: the person may have typed the next message by the time the server answers
-    const keep = (why, first = false, note = "") => {
-      const q = queue.add(id, { text, images, files, first, note, mid });
-      if (!q.ok) return flash("err", q.error);
-      if (first && paused) queue.resume(id, FIRST_FAILED);      // it is in front of them now: what waited for it (or for the person, after Stop) goes after it, as when it is taken at once
-      took(); b0.arm(); followUps.draw(); flash("", why);      // b0: the chat may be another Server's by the time a busy answer comes back
-    };
-    // One at a time: a second message sent behind one still on its way would be typed into whatever the tool shows by then, which may be a question. The one on its way is
-    // still in the box (its pictures too) until the server has answered: Enter now means only what is new.
-    const going = isBtw(text) ? null : way.get(id);
-    if (going) {
-      const rest = afterSent(text, going.text), more = { text: rest === null ? text : rest, images: (images || []).filter((p) => !going.images.has(p.data)), files: files.filter((f) => !going.files.has(f)) };
-      if (!more.text && !more.images.length && !more.files.length) return;      // Enter pressed twice
-      const q = queue.add(id, more); if (!q.ok) return flash("err", q.error);
-      composer.setText(rest === null ? "" : going.text); composer.dropSent(more.images, more.files);
-      b0.arm(); followUps.draw(); return flash("", BEHIND);
-    }
-    // Claude is working (or earlier messages are still queued, which go first): keep it and send it when the turn is over.
-    // A paused queue (the person pressed Stop), or one that waits for a first message that failed, does not hold a new message back: it goes out now and the pause ends.
-    // /btw is a side question Claude Code answers while its turn runs (owner, 2026-11-29): it goes in now, never into the queue.
-    if (!isBtw(text) && (s.status === "running" || (!paused && queue.size(id)))) return keep("Queued. It is sent when " + who(s) + " finishes, while this window is open.");
-    const mark = !way.has(id); if (mark) way.set(id, { text, images: new Set((images || []).map((p) => p.data)), files: new Set(files) });      // (a /btw may go while another is on its way)
-    let r; try { r = await session.call({ type: "v2_term_send", id, mid, text, images, ...(files.length ? { files } : {}) }); } finally { if (mark) way.delete(id); }
-    if (r && r.type === "v2_term_ack" && r.ok !== false) { took(); if (paused) { queue.resume(id, FIRST_FAILED); b0.arm(); draw(); } return; }
-    if (r && r.type === "v2_term_error" && r.code === "busy") return keep(r.hold ? errText(r) + " Queued: it is sent by itself after that, while this window is open." : "The terminal is busy for a moment (a restart or a question). Queued: it is sent as soon as that is over, while this window is open.", true, r.hold ? errText(r) : "");   // the server knows better than the page's last poll
-    // What was queued behind it must not go ahead of it: it waits for Retry, or until this one has gone.
-    const next = mark && !isBtw(text) && !paused ? queue.list(id)[0] : null; if (next) { queue.fail(id, next.qid, FIRST_FAILED); followUps.draw(); }
-    flash("err", errText(r));
+    const chat = { id: curId, status: s.status, who: who(s), tool: toolOfKind(accountKind(s.account || "")), readOnly: readOnly(), feedback: planFbOn(s) ? planFb.n : null };
+    return sendMessage(message, chat, (o) => {
+      if (o.kind === "answered" && o.id === curId) planFb = null;
+      if (o.gone) { if (o.box === undefined) dropDraft(o.id, o.gone.text); else composer.setText(o.box); composer.dropSent(o.gone.images, o.gone.files); }
+      if (o.redraw === "queue") followUps.draw(); else if (o.redraw === "chat") draw();
+      if (o.why) flash(o.ok ? "" : "err", o.why);
+    });
   }
 
   // The header, the banners, the chips under the composer, the question card and the queued follow-ups are their own modules (termHead.js,
@@ -225,24 +185,22 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     wheelAt = now; doZoom(a);
   }, { capture: true, passive: false });
 
-  const ctx = viewContext({ session, getState, nav, narrow, phone, readOnly, accounts, compact, outbox: box, get queue() { return box().queue; }, who, summary, rawStatus: () => ((session.terms() || []).find((t) => t.id === curId) || {}).status || "", changed, flash, call, errText, setTab,
-    planFb: () => planFb, setPlanFb: (x) => { planFb = x; draw(); if (x) composer.focus(); },
-    zoomLevel: () => zoom[zoomTab()], zoomTab, doZoom,
-    dropDraft,
-    id: () => curId, tab: () => tab, doc: () => doc, lastErr: () => lastErr, redraw: () => draw(), drawQueue: () => followUps.draw() });
-  ctx.modelLink = modelLink;      // where this chat's model lists are asked (ui/termChips.js); null on a Linked Server below level 12
   onLists(() => { if (curId) draw(); });
   // A note that went with a denial leaves the composer (or the stored draft, when another chat is on screen by now); anything written since stays.
   function dropDraft(id, text) {
     if (id === curId) return composer.dropText(text);
     const rest = afterSent(drafts.get(id), text); if (rest) drafts.set(id, rest); else if (rest === "") drafts.delete(id);
   }
-  const carry = createCarryOn(ctx); ctx.carry = carry;              // "Carry on in a new chat": the header's account chip (desktop) or the composer's (phone, split window)
-  const header = createTermHead(ctx, { head, tabs, tabsBar, onTogglePanel, onSplit, compact, panelOpen });
-  const bannerView = createTermBanners(ctx, { banners });
-  const chips = createTermChips(ctx, { composer });
-  const needs = createTermNeeds(ctx, { needsHost, composer });
-  const followUps = createFollowUps(ctx, { queueHost });
+  // Each part is given what it uses of this view's state and actions, and no more. queue is asked for each time (a Linked Server's view moves between Servers).
+  const chatId = () => curId, redraw = () => draw(), rawStatus = () => ((session.terms() || []).find((t) => t.id === curId) || {}).status || "";
+  const carry = createCarryOn({ id: chatId, session, accounts, nav, flash });              // "Carry on in a new chat": the header's account chip (desktop) or the composer's (phone, split window)
+  const header = createTermHead({ id: chatId, who, summary, doc: () => doc, changed, narrow, phone, call, carry, zoomTab, zoomLevel: () => zoom[zoomTab()], doZoom, get queue() { return box().queue; } },
+    { head, tabs, tabsBar, onTogglePanel, onSplit, compact, panelOpen });
+  const bannerView = createTermBanners({ id: chatId, who, tab: () => tab, setTab, getState, session, nav, changed, call, flash }, { banners });
+  const chips = createTermChips({ id: chatId, who, session, accounts, modelLink, narrow, compact, changed, call, flash, carry }, { composer });      // modelLink: where this chat's model lists are asked; null on a Linked Server below level 12
+  const needs = createTermNeeds({ id: chatId, who, summary, doc: () => doc, readOnly, call, lastErr: () => lastErr, flash, setTab, redraw, dropDraft, drawQueue: () => followUps.draw(), get queue() { return box().queue; },
+    planFb: () => planFb, setPlanFb: (x) => { planFb = x; draw(); if (x) composer.focus(); } }, { needsHost, composer });
+  const followUps = createFollowUps({ id: chatId, who, summary, rawStatus, changed, flash, redraw, outbox: box, get queue() { return box().queue; } }, { queueHost });
   for (const mq of compact ? [narrow] : [narrow, phone]) if (mq.addEventListener) mq.addEventListener("change", () => { if (curId) draw(); });
 
   function setTab(v) {
