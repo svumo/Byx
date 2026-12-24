@@ -111,6 +111,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     sendJson(res, st !== 500 ? st : /^bad |must be/.test(msg) ? 400 : 500, { ok: false, error: msg });
   } });
   api.get("/api/v2/skills", (req, res) => sendJson(res, 200, { ok: true, skills: skills() }));
+  require("./setup-scan").createSetupScan({ home, dataDir, accounts: () => (accountStore ? accountStore.list() : []), found: () => (accountStore && accountStore.found ? accountStore.found() : []), projects: projScan, storeDir: () => (sharedSetup ? sharedSetup.dir() : ""), mcpFile: mcpPath, memoryDir: memoryDir || memoryDirOf(home), env: process.env, log, audit: (e) => security.record(e) }).routes(api, { readJson, sendJson, loginOf, deviceScope });      // Setup scan: consent, then a read-only inventory of what the accounts already have (v2/setup-scan.js)
   // Server usage: the machine's load (src/sysstats/sampler.ts). With no sampler (or an OS without a reader) the page says it is not supported here.
   const usage = createServerUsage({ stats: sysStats, sendJson });
   usage.routes(api);
