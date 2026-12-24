@@ -11,8 +11,7 @@ const TARGETS = {
   byx: { skills: ".byx/skills", commands: ".byx/prompts", agents: ".byx/agents", mcp: ".byx/mcp.json" },
   claude: { skills: ".claude/skills", commands: ".claude/commands", agents: ".claude/agents", mcp: ".mcp.json" },
 };
-const SECRETISH = /(key|token|secret|passw|auth|bearer|cookie|credential)/i;
-const SECRET_VALUE = /^(sk-|ghp_|gho_|xox[abp]-|eyJ|AKIA|AIza|Bearer\s)/;
+const { redactServer, portable: portableServer } = require("./mcp");      // what is hidden when a server is shown, and what becomes a ${VAR} reference when one is copied (mcp.js)
 
 // The front matter of a skill, prompt or agent file (src/lib/frontmatter.ts). This caller's reading: an indented line is added to the key above it, and a quote at either end comes off.
 const frontmatter = (text) => parseFrontmatter(text, { continuation: "append", quotes: "ends-raw" });
@@ -24,26 +23,6 @@ function dirSize(d) {
   let files = 0, bytes = 0;
   (function walk(p) { for (const e of fs.readdirSync(p, { withFileTypes: true })) { const f = path.join(p, e.name); if (e.isDirectory()) walk(f); else { files++; try { bytes += fs.statSync(f).size; } catch {} } } })(d);
   return { files, bytes };
-}
-
-// Redact anything that could be a credential. Env and header VALUES are always hidden; args are hidden when they look secret.
-function redactServer(s) {
-  if (!s || typeof s !== "object") return s;
-  const o = { ...s };
-  for (const k of ["env", "headers"]) if (o[k] && typeof o[k] === "object") o[k] = Object.fromEntries(Object.keys(o[k]).map((n) => [n, "•••"]));
-  if (typeof o.url === "string") o.url = o.url.replace(/([?&][^=&]*(key|token|secret|auth)[^=&]*=)[^&]*/gi, "$1•••").replace(/\/\/[^/@\s]+@/, "//•••@");
-  if (Array.isArray(o.args)) {
-    o.args = o.args.map((a, i, arr) => {
-      a = String(a);
-      const prev = String(arr[i - 1] || "");
-      if (SECRET_VALUE.test(a)) return "•••";
-      if (/^-{1,2}[\w-]+$/.test(prev) && SECRETISH.test(prev)) return "•••";
-      const eq = /^(-{0,2}[\w.-]+)=(.*)$/.exec(a);
-      if (eq && SECRETISH.test(eq[1])) return eq[1] + "=•••";
-      return a;
-    });
-  }
-  return o;
 }
 
 function createLibrary(root) {
@@ -134,25 +113,6 @@ function createLibrary(root) {
   const stripDup = (id) => id.replace(/~\d+$/, "");                 // "access~2" -> "access" (the folder name inside a project)
   const splitMcp = (id) => { const i = String(id).indexOf("::"); return i < 0 ? null : [id.slice(0, i), id.slice(i + 2)]; };
   const inside = (base, p) => isInside(p, base, { allowEqual: false });   // strictly below base: never base itself
-  const looksSecretValue = (v) => typeof v === "string" && (SECRET_VALUE.test(v) || (v.length >= 24 && /^[\w.\-+/=]+$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)));
-
-  // Turn a stored MCP definition into one that is safe to write into a repo: secret env/header values become ${VAR} references
-  // (Byx and Claude Code both expand them). Secrets in args or the url cannot be referenced, so those servers are refused.
-  function portableServer(def) {
-    const d = JSON.parse(JSON.stringify(def || {})), needsEnv = [];
-    const ref = (name) => { const v = name.toUpperCase().replace(/[^A-Z0-9_]/g, "_"); if (!needsEnv.includes(v)) needsEnv.push(v); return "${" + v + "}"; };
-    for (const k of ["env", "headers"]) {
-      if (!d[k] || typeof d[k] !== "object") continue;
-      for (const [name, val] of Object.entries(d[k])) {
-        if (typeof val === "string" && /\$\{[^}]+\}/.test(val)) continue;                       // already a reference
-        if (SECRETISH.test(name) || looksSecretValue(val)) d[k][name] = /^Bearer\s/i.test(String(val)) ? "Bearer " + ref(name) : ref(name);
-      }
-    }
-    if (Array.isArray(d.args) && JSON.stringify(redactServer(d).args) !== JSON.stringify(d.args)) return { problem: "it has a secret in its command-line arguments, which cannot be referenced from an environment variable. Add this one by hand." };
-    if (typeof d.url === "string" && (redactServer(d).url !== d.url)) return { problem: "its url contains a secret. Add this one by hand." };
-    return { def: d, needsEnv };
-  }
-
   function install(type, id, projectPath, target) {
     if (!Object.prototype.hasOwnProperty.call(TARGETS, target)) return { ok: false, error: "unknown target" }; // not "constructor"/"__proto__"
     const T = TARGETS[target];

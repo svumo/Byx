@@ -4,7 +4,7 @@
 //   - forTerminal(): builds a per-terminal config for `claude --mcp-config <file> --strict-mcp-config` with only the allowed tools pre-approved.
 // Secrets never live in the file: values are ${NAME} references. Claude Code expands them from the terminal's environment when it starts the
 // server, so this module only ever reports the NAMES (and whether each is set), never a value.
-const fs = require("fs");
+const fs = require("fs"), path = require("path");
 
 const NAME = /^[\w.-]{1,60}$/;
 const ENV_REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g;
@@ -78,4 +78,74 @@ function forTerminal(file, tools, env = process.env) {
 }
 function noRetry(m) { return Object.assign(new Error(m), { noRetry: true }); }
 
-module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal };
+// ---- Secrets in a definition (moved here from library.js, which still exports redactServer): what is hidden when one is shown, and what becomes a reference when one is copied.
+const SECRETISH = /(key|token|secret|passw|auth|bearer|cookie|credential)/i;
+const SECRET_VALUE = /^(sk-|ghp_|gho_|xox[abp]-|eyJ|AKIA|AIza|Bearer\s)/;
+const looksSecretValue = (v) => typeof v === "string" && (SECRET_VALUE.test(v) || (v.length >= 24 && /^[\w.\-+/=]+$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)));
+
+/** A copy that is safe to show: env and header VALUES are always hidden; args and url parts are hidden when they look secret. */
+function redactServer(s) {
+  if (!s || typeof s !== "object") return s;
+  const o = { ...s };
+  for (const k of ["env", "headers"]) if (o[k] && typeof o[k] === "object") o[k] = Object.fromEntries(Object.keys(o[k]).map((n) => [n, "•••"]));
+  if (typeof o.url === "string") o.url = o.url.replace(/([?&][^=&]*(key|token|secret|auth)[^=&]*=)[^&]*/gi, "$1•••").replace(/\/\/[^/@\s]+@/, "//•••@");
+  if (Array.isArray(o.args)) {
+    o.args = o.args.map((a, i, arr) => {
+      a = String(a);
+      const prev = String(arr[i - 1] || "");
+      if (SECRET_VALUE.test(a)) return "•••";
+      if (/^-{1,2}[\w-]+$/.test(prev) && SECRETISH.test(prev)) return "•••";
+      const eq = /^(-{0,2}[\w.-]+)=(.*)$/.exec(a);
+      if (eq && SECRETISH.test(eq[1])) return eq[1] + "=•••";
+      return a;
+    });
+  }
+  return o;
+}
+
+/**
+ * A definition that is safe to write into a file other people or other tools read: secret env and header values become ${VAR} references
+ * (Byx and Claude Code both expand them; "Bearer " stays in front). A secret in the args or in the url cannot be referenced, so such a server is refused.
+ * -> { def, needsEnv: [names] } or { problem: "<why, in words>", code: "secret-in-args" | "secret-in-url" }. The values it replaces are dropped: never returned, never logged.
+ */
+function portable(def) {
+  const d = JSON.parse(JSON.stringify(def || {})), needsEnv = [];
+  const ref = (name) => { const v = name.toUpperCase().replace(/[^A-Z0-9_]/g, "_"); if (!needsEnv.includes(v)) needsEnv.push(v); return "${" + v + "}"; };
+  for (const k of ["env", "headers"]) {
+    if (!d[k] || typeof d[k] !== "object") continue;
+    for (const [name, val] of Object.entries(d[k])) {
+      if (typeof val === "string" && /\$\{[^}]+\}/.test(val)) continue;                       // already a reference
+      if (SECRETISH.test(name) || looksSecretValue(val)) d[k][name] = /^Bearer\s/i.test(String(val)) ? "Bearer " + ref(name) : ref(name);
+    }
+  }
+  if (Array.isArray(d.args) && JSON.stringify(redactServer(d).args) !== JSON.stringify(d.args)) return { code: "secret-in-args", problem: "it has a secret in its command-line arguments, which cannot be referenced from an environment variable. Add this one by hand." };
+  if (typeof d.url === "string" && (redactServer(d).url !== d.url)) return { code: "secret-in-url", problem: "its url contains a secret. Add this one by hand." };
+  return { def: d, needsEnv };
+}
+
+/**
+ * The servers a project's own .mcp.json files define for a chat in cwd: every .mcp.json from cwd up to the first folder that has a .git (a folder, or a
+ * linked worktree's file), nearest first, and the nearest wins a name. A cwd that is in no repo gives its own .mcp.json only (never a walk to the drive's root).
+ * -> { root: <the folder the walk ended in>, servers: [{ name, def, file }] }. Reads nothing else, follows no path from a file, and never throws.
+ */
+const PROJECT_FILE_MAX = 1 << 20;
+function projectServers(cwd) {
+  const start = path.resolve(String(cwd || "")), out = [], seen = new Set();
+  if (!cwd) return { root: "", servers: out };
+  const take = (dir) => {
+    const file = path.join(dir, ".mcp.json"); let j;
+    try { const st = fs.statSync(file); if (!st.isFile() || st.size > PROJECT_FILE_MAX) return []; j = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")); } catch { return []; }
+    const s = j && j.mcpServers; if (!s || typeof s !== "object" || Array.isArray(s)) return [];
+    return Object.entries(s).filter(([, def]) => def && typeof def === "object" && !Array.isArray(def)).map(([name, def]) => ({ name, def, file }));
+  };
+  const own = take(start), walked = [...own]; let d = start, root = "";
+  for (let i = 0; i < 64; i++) {
+    let git = false; try { fs.statSync(path.join(d, ".git")); git = true; } catch { /* not a repo's top folder */ }
+    if (git) { root = d; break; }
+    const up = path.dirname(d); if (up === d) break; d = up; walked.push(...take(d));
+  }
+  for (const e of root ? walked : own) { if (seen.has(e.name)) continue; seen.add(e.name); out.push(e); }
+  return { root: root || start, servers: out };
+}
+
+module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, projectServers };

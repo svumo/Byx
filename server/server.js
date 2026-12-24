@@ -160,7 +160,7 @@ const BYPASS = PROFILE === "desktop" ? require("./bypass-switch").createBypassSw
 // A chat's address and key for it are in an owner-only file (file), rewritten once listening: a chat tmux kept alive across a restart then reaches this Byx (B13). Port 0 is no address yet.
 const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(REPO, "scripts", "browser-mcp.js") }), browserForget: (id) => LIVEBROWSER.forget(id), dataDir: TERMS_DIR, imagesDir: imagesDirOf(DATA), env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
   allowBypassFn: BYPASS ? BYPASS.on : undefined,
-  sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; if (r && r.kind === "api") return []; later("shared").linkMemory(c.account, c.cwd); return later("shared").mcpFlags(c.kind, c.id); },
+  sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; if (r && r.kind === "api") return []; later("shared").linkMemory(c.account, c.cwd); const own = later("setupMcp").chatFlags(c); return own || later("shared").mcpFlags(c.kind, c.id); },
   // Library > Credentials: at a chat's start and resume, the values of the credentials that apply to it with "Load into the chat's environment" on (v2/index.js credentialEnv)
   credentials: (t, x) => (built.v2 ? built.v2.credentialEnv(t, x) : null) });
 built.terms = TERMS;
@@ -173,6 +173,11 @@ const SHARED = require("../v2/shared-setup").createSharedSetup({ file: path.join
   dir: process.env.BYX_SHARED || OWN.shared, mcpFile: () => MCP_FILE, memoryDir: require("../v2/claude-memory").memoryDirOf(HOME), audit, log: LOG.scoped("shared-setup") });
 built.shared = SHARED;
 const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
+// Library > My setup, MCP (v2/setup-mcp.js): adopt an account's server into Byx's one MCP file, and "Use only Byx's MCP servers" (what sharedArgs above gives a chat while it is on).
+// chatEnvNames: the variables Library > Credentials can load into a chat (names only), so a server that needs one of them is not left out for not being set on this machine.
+const SETUP_MCP = require("../v2/setup-mcp").createSetupMcp({ home: HOME, dataDir: DATA, accounts: () => ACCOUNT_STORE.list(), mcpFile: () => MCP_FILE, projects: projScan, termsDir: TERMS_DIR, env: process.env,
+  chatEnvNames: () => CREDS.list().filter((e) => e.load && e.envVar).map((e) => e.envVar), audit, log: LOG.scoped("setup-mcp") });
+built.setupMcp = SETUP_MCP;
 // Shutdown, in one place: Ctrl+C or a service stop exits, and on exit every terminal is let go of, then V2 (once it is built). With tmux (src/terminals/tmux.ts) the
 // terminals keep running and the next start re-attaches; without it, letting go is stopping. The panic switch and Stop all still stop them.
 process.on("exit", () => { try { if (SYNC_OUT) SYNC_OUT.stop(); } catch {} try { TERMS.detach(); } catch {} try { if (built.v2) built.v2.stop(); } catch {} });
@@ -301,7 +306,7 @@ const V2 = require("../v2").createV2({
   pushSender: PROFILE === "desktop" ? (_sub, payload) => { if (!bcastTo(shellClients, { type: "v2_notify", ...JSON.parse(payload) })) throw Object.assign(new Error("the app's notification connection is not open"), { code: "no_window" }); } : null,
   sysStats: SYS,                                                                         // Settings > Server usage (/api/v2/server-usage, v2_server_usage_sub)
   mcpFile: MCP_FILE, worktreeRoot: WT_ROOT,
-  credentials: CREDS, deviceScope: (req) => GATE.deviceScope(req),                        // Library > Credentials (/api/v2/credentials): this machine's list, references only; a Read only device sees the names                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
+  credentials: CREDS, setupMcp: SETUP_MCP, deviceScope: (req) => GATE.deviceScope(req),                        // Library > Credentials (/api/v2/credentials): this machine's list, references only; a Read only device sees the names                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
   log: LOG.scoped("v2"),
 });
 built.v2 = V2;
