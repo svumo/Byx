@@ -126,10 +126,12 @@ const WHY = {
 const LINKED_OTHER = "This is a link to another folder, so it stays where it is.";
 /** Why a source cannot be adopted, as one sentence ("" when it can, or when the state already says it: adopted, or a broken link). */
 export const whyWords = (source) => { const s = source; if (!s || s.adoptable) return ""; return s.why === "linked" && s.state === "linked-other" ? LINKED_OTHER : WHY[s.why] || ""; };
-/** "3 files, 5 KB" / "8 notes, 12 KB" / "" when the scan gave no size. */
+/** "3 files, 5 KB" / "8 notes, 12 KB" / "" when the scan gave no size. over: the count stopped at adopt's own limit, so both numbers are said as "or more" ("5,000+ files, 200.0+ MB"). */
 export function sizeWords(source) {
-  const s = source || {}, kb = typeof s.bytes === "number" && s.bytes > 0 ? (s.bytes < 1024 ? s.bytes + " bytes" : s.bytes < 1048576 ? Math.round(s.bytes / 1024) + " KB" : (s.bytes / 1048576).toFixed(1) + " MB") : "";
-  return [typeof s.notes === "number" ? plural(s.notes, "note") : typeof s.files === "number" ? plural(s.files, "file") : "", kb].filter(Boolean).join(", ");
+  const s = source || {}, more = s.over === true ? "+" : "";
+  const kb = typeof s.bytes === "number" && s.bytes > 0 ? (s.bytes < 1024 ? s.bytes + more + " bytes" : s.bytes < 1048576 ? Math.round(s.bytes / 1024) + more + " KB" : (s.bytes / 1048576).toFixed(1) + more + " MB") : "";
+  const files = typeof s.files !== "number" ? "" : more ? (s.files >= 5000 ? "5,000" : String(s.files)) + "+ files" : plural(s.files, "file");
+  return [typeof s.notes === "number" ? plural(s.notes, "note") : files, kb].filter(Boolean).join(", ");
 }
 
 /**

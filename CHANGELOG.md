@@ -8,6 +8,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - My setup: on an MCP server's command line, the word after a long flag that names a secret (`--pw`, `--password`, `--token`, `--api-key`, `--auth` and the like, also as `--flag=value`) is shown as dots and becomes a `${NAME}` reference when you adopt the server, as a secret variable does. Such a server was refused before. See [docs/mcp.md](docs/mcp.md).
 
 ### Fixed
+- My setup: adopting a big skill no longer holds Byx up. A skill near the limit (5,000 files, 200 MB) is read, copied and checked in small pieces, and Byx answers your other chats in between. Undo of such an adopt works the same way.
+- My setup: a headers helper of an MCP server goes through the same rule as the command line. A word in it that could be a password is shown as dots and the server is not adopted. A helper started with PowerShell's own switches (`-NoProfile`, `-ExecutionPolicy Bypass`, `-File`) is adopted as before.
+- My setup: the store's list says how many files a big item really has. It stopped counting at 200.
+- My setup: when git takes too long on a big item and is stopped, the lock file it left in the store is removed, so the next adopt or edit is not refused.
+- The Library's code that copies an MCP server into a project's file no longer copies a word it cannot tell is safe (a bare password, `-pVALUE`) without asking: it answers "needs confirm" with that word as dots, and copies only when told to. No page uses this copy today.
 - The Quick window starts a chat on the Claude model you picked, also when you press Start before the account's model list has arrived. It could start on Sonnet instead.
 - My setup: a big skill can be adopted. Adopt now takes a skill of up to 5,000 files and 200 MB (it was 200 files and 2 MB, while the map still offered Adopt). It reads the skill file by file when you press Adopt and checks the whole copy before it makes the link; Undo works as before.
 - My setup: an item adopt would refuse for its size has no Adopt any more. The map says it is too big (a skill over 5,000 files or 200 MB, an instructions, command or agent file over 64 KB).

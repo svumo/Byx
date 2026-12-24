@@ -239,7 +239,9 @@ function mcpFacts(def, hmacKey) {
     return { hidden, text: leadShown.concat(shown).join(" "), url: red.url };
   };
   const mine = lineOf(d), written = fr.n ? lineOf(d2) : mine;
-  const why = !d.url && written.hidden ? "secret-in-args" : typeof d.url === "string" && (mine.url !== d.url || MCPS.secretPlace({ url: d.url })) ? "secret-in-url" : "";      // the url by adopt's own rule, so the map offers no Adopt that would be refused
+  // the headers helper of an address is a command line too: one word of it that is not clearly harmless, and adopt refuses the server (server/mcp.js adoptable)
+  const helperHidden = typeof d.url === "string" && typeof d.headersHelper === "string" && (!!MCPS.secretPlace({ headersHelper: d.headersHelper }) || MCPS.argvShown(MCPS.commandWords(d.headersHelper)).includes("\u2022\u2022\u2022"));
+  const why = !d.url && written.hidden ? "secret-in-args" : typeof d.url === "string" && (mine.url !== d.url || MCPS.secretPlace({ url: d.url })) ? "secret-in-url" : helperHidden ? "secret-in-args" : "";      // the url by adopt's own rule, so the map offers no Adopt that would be refused
   let hint = "";
   if (d.url) { try { hint = new URL(d.url).host; } catch { hint = "bad url"; } } else hint = clean(mine.text, 80);
   const canon = (o) => (Array.isArray(o) ? o.map(canon) : isObj(o) ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, canon(o[k])])) : o);

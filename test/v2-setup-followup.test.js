@@ -279,6 +279,8 @@ test("the Library's list shows an MCP server's command line by the map's rule: a
     assert.ok(!fs.readFileSync(path.join(P, ".mcp.json"), "utf8").includes(W1), "a value was written into the project's file");
     // and what the Library always took is still taken: a query that is no secret, a port pair, a reference in a header argument
     put(path.join(root, "mcp", "ok.json"), JSON.stringify({ mcpServers: { remote: { command: "npx", args: ["mcp-remote", "https://mcp.example.test/sse?v=2"] }, box: { command: "docker", args: ["run", "-i", "-p", "8080:80", "tools/fetch:latest"] }, head: { command: "npx", args: ["mcp-remote", "https://mcp.example.test/sse", "--header", "Authorization:" + ref("AUTH_HEADER")] } } }));
-    for (const name of ["remote", "box", "head"]) assert.equal(lib.install("mcp", "ok::" + name, P, "claude").ok, true, name);
+    // (a word the rule cannot call harmless, such as the query or the port pair, is asked about first and copied on the confirm: test/v2-setup-followup2.test.js)
+    assert.equal(lib.install("mcp", "ok::head", P, "claude").ok, true, "head");
+    for (const name of ["remote", "box"]) { assert.equal(lib.install("mcp", "ok::" + name, P, "claude").needsConfirm, true, name + " is asked about, not refused"); assert.equal(lib.install("mcp", "ok::" + name, P, "claude", { confirm: true }).ok, true, name); }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
