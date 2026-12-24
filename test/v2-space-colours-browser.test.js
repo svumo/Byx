@@ -278,7 +278,7 @@ test("a space deleted while its menu is open (another device, the list arrives l
       const id = idOf("Doomed");
       // the page draws its cached list and reads the saved one once, at the start: that read is held back until the menu is open
       held = []; await p.reload();
-      assert.ok(held.length, what + ": the read of the saved list is waiting");
+      await until(async () => held.length, (n) => n > 0, what + ": the read of the saved list is waiting");      // the page asks after its load: a slow machine is not there yet
       await p.waitFor("!!__h.row('Doomed')");
       await p.ev("window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); true");
       const remove = async () => {
