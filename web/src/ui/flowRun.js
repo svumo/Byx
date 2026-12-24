@@ -82,7 +82,7 @@ export function createRunView({ act, say, arms }) {
     patch(el, [
       ["line", "", () => line],
       ...text("error", run.error, () => h("p", { class: "flw-note flw-note--bad", role: "status" }, run.error)),
-      ...text("off", !enabled, () => h("p", { class: "flw-note" }, "Workflows are off, so this run cannot continue.")),
+      ...text("off", !enabled && !over, () => h("p", { class: "flw-note" }, "Workflows are off, so this run cannot continue.")),
       ["where", run.cwd + run.removed, () => h("p", { class: "flw-where" }, "Folder: ", h("code", null, run.cwd), run.branch ? [" · branch ", h("code", null, run.branch), ". " + FROM_COMMIT_NOTE] : null, run.removed ? " (removed)" : null)],
       ...text("note", run.note, () => h("p", { class: "flw-note" }, run.note)),
       ...text("rules", run.rulesNote, () => h("p", { class: "flw-note" }, run.rulesNote)),

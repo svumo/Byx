@@ -555,7 +555,7 @@ test("progress is written at most about once a second and read at once; any othe
   assert.ok(!fs.existsSync(file), "a removed run does not come back");
 });
 
-test("what was spent is on disk the moment it changes, so a hard kill cannot lose it; only the log text waits", async (t) => {
+test("an answer's true count is on disk the moment it comes, so a hard kill cannot lose it; the opening count and the log text wait", async (t) => {
   const seen = [];
   let store = null;
   const onChange = (run) => {
@@ -568,7 +568,8 @@ test("what was spent is on disk the moment it changes, so a hard kill cannot los
   await s.until(run.id, (r) => r.spentUsd > 0 && r.steps[0].log);
   await waitFor(() => seen.length >= 3, 5000);
   assert.ok(seen.length >= 3, "the opening count, the text and the true count");
-  for (const [now, saved] of seen) assert.deepEqual(saved, now);
+  assert.deepEqual(seen[2][1], seen[2][0]);
+  assert.notDeepStrictEqual(seen[0][1], seen[0][0], "the opening count is not written at once");
   s.runner.stop(run.id);
 });
 

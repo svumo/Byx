@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path"), os = require("os"), cp = require("child_process");
 const { createStore } = require("../v2/flows/store");
+const { createFlows } = require("../v2/flows");
 const { createRunner, openGate } = require("../v2/flows/runner");
 const { createKeys } = require("../v2/flows/keys");
 const TEMPLATE = require("../v2/flows/template");
@@ -86,6 +87,19 @@ test("a permission question waits on the person: allow, refuse, and a late answe
     s.runner.permission(run.id, r.wait.ask, allow);
     assert.equal((await s.until(run.id, (x) => x.state === "done")).steps[0].output, want);
   }
+});
+
+test("a notification is tagged with its own question, so a second one within a minute is not dropped as a repeat", async (t) => {
+  const s = setup(t), sent = [];
+  const flows = createFlows({ dataDir: path.join(s.root, "data2"), sendJson() {}, needPost() {}, accounts: s.deps.accounts, env: s.env, worktreeRoot: s.deps.worktreeRoot, push: { notify: (n) => { sent.push(n); } } });
+  t.after(() => flows.stop());
+  flows._store.settings.set({ enabled: true });
+  const key = "key:" + flows._keys.add({ label: "k", key: KEY }).id;
+  const def = flows._store.defs.put({ id: "d-test000002", createdAt: 1, ...TEMPLATE.cleanDef({ name: "T", project: s.project, worktree: false, steps: [ai(key, "ASK")] }) });
+  const run = await flows._runner.start({ defId: def.id });
+  const asked = () => waitFor(() => { const r = flows._store.runs.get(run.id); return r && waiting("permission")(r) ? r.wait.ask : null; }, 15000);
+  const ask = await asked();
+  assert.deepEqual(sent.map((n) => n.tag), ["flow:" + run.id + ":needs_you:" + ask]);
 });
 
 test("a rejected or out-of-credit key stops the run with one sentence, after one process", async (t) => {

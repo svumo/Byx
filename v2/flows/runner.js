@@ -257,19 +257,19 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
         if (ev.error === "authentication_failed") return end1(gate.keyGiven() ? KEY_REFUSED : NO_KEY);
         // an answer from a model without Byx's key having been asked for would be on some other sign-in
         if (!gate.keyGiven() && (ev.type === "assistant" || ev.type === "stream_event")) return end1(NO_KEY);
-        let said = "";
+        let said = "", final = false;
         if (ev.type === "stream_event" && ev.event) {
           const e = ev.event, parent = ev.parent_tool_use_id || "";
           if (e.type === "message_start" && e.message) { open.set(parent, e.message); meter.add(e.message.id, e.message.usage, e.message.model); }
-          else if (e.type === "message_delta" && open.has(parent)) meter.add(open.get(parent).id, e.usage, open.get(parent).model);
+          else if (e.type === "message_delta" && open.has(parent)) { final = true; meter.add(open.get(parent).id, e.usage, open.get(parent).model); }
           else return;
         } else if (ev.type === "assistant" && ev.message) {
           meter.add(ev.message.id, ev.message.usage, ev.message.model);
           said = (Array.isArray(ev.message.content) ? ev.message.content : []).map((c) => (c.type === "text" ? c.text : c.type === "tool_use" ? "[" + c.name + "]" : "")).filter(Boolean).join("\n");
         } else return;
         if (said) s.log = clip((s.log ? s.log + "\n" : "") + said, 8000);
-        const spent = () => JSON.stringify([r.spentUsd, r.spentTokens, s.extra]), had = spent(), over = count(r, s);
-        save(r, { soon: true, now: spent() !== had });
+        const over = count(r, s);
+        save(r, { soon: true, now: final });
         if (over && !limitHit) { limitHit = true; proc.stop(); }
       };
       proc = STEP.startStep({ bin: ready.bin, cwd: run.cwd, env: stepEnv, args, prompt, onEvent });

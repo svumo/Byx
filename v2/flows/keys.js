@@ -17,10 +17,14 @@ const KEY = /^[\x21-\x7e]{8,400}$/;
 const bad = (m) => Object.assign(new Error(m), { code: "bad_request" });
 
 function createKeys({ file, credentials = null, resolve = CRED.resolveOneAsync, fetchFn = pinnedFetch, lookup = undefined, env = process.env, log = () => {} }) {
-  const rows = () => {
-    try { const j = JSON.parse(fs.readFileSync(file, "utf8")); return Array.isArray(j.keys) ? j.keys : []; }
-    catch (e) { if (e.code !== "ENOENT") log("flows: could not read the key file"); return []; }
+  // only a missing file is an empty list: add and remove write the list back, so anything else must not be taken for "no keys"
+  const stored = () => {
+    try { const j = JSON.parse(fs.readFileSync(file, "utf8")); if (Array.isArray(j.keys)) return j.keys; }
+    catch (e) { if (e.code === "ENOENT") return []; }
+    log("flows: could not read the key file");
+    throw bad("The file that holds the workflow keys could not be read, so nothing was changed.");
   };
+  const rows = () => { try { return stored(); } catch { return []; } };
   const save = (list) => writeSecretFile(file, JSON.stringify({ keys: list }, null, 1));
   const view = (r) => ({ id: r.id, label: r.label, set: !!(r.key || r.credential), source: r.credential ? "credential" : "pasted", ...(r.credential ? { credential: r.credential } : {}) });
 
@@ -64,7 +68,7 @@ function createKeys({ file, credentials = null, resolve = CRED.resolveOneAsync, 
     value,
     secrets,
     add({ label, key, credential }) {
-      const list = rows(); if (list.length >= 10) throw bad("that is as many keys as Byx keeps (10)");
+      const list = stored(); if (list.length >= 10) throw bad("that is as many keys as Byx keeps (10)");
       const row = { id: newId("k"), label: String(label || "").trim().slice(0, 40) || "API key" };
       if (credential) {
         if (!credentials || !credentials.get(String(credential))) throw bad("no credential with that name in the Library");
@@ -79,7 +83,7 @@ function createKeys({ file, credentials = null, resolve = CRED.resolveOneAsync, 
       save([...list, row]);
       return view(row);
     },
-    remove(id) { const list = rows(), next = list.filter((x) => x.id !== id); if (next.length === list.length) throw bad("no such key"); save(next); },
+    remove(id) { const list = stored(), next = list.filter((x) => x.id !== id); if (next.length === list.length) throw bad("no such key"); save(next); },
     /** Ask Anthropic's model list with the key. It shows the key is accepted, not that there is credit left. Never throws. */
     async test(id) {
       const v = await value(id); if (!v.ok) return { ok: false, error: v.why };

@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path"), os = require("os");
 const { createKeys } = require("../v2/flows/keys");
+const { createStore } = require("../v2/flows/store");
 const MASK = require("../server/credential-mask");
 const { KEY } = require("./helpers/flows");
 
@@ -25,4 +26,18 @@ test("keys: views carry no value, the value is masked, a plan token is refused w
   assert.deepEqual(await keys.test(added.id), { ok: true });
   assert.deepEqual(calls, [["https://api.anthropic.com/v1/models", KEY]]);
   keys.remove(added.id); assert.equal(keys.list().length, 1);
+});
+
+test("a key or settings file that cannot be read is left as it is; only a missing one counts as empty", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-flow-keys-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "flow-keys.json"), keys = createKeys({ file });
+  fs.writeFileSync(file, "{ half");
+  assert.throws(() => keys.add({ label: "new", key: KEY }), /could not be read, so nothing was changed/);
+  assert.throws(() => keys.remove("k-abcdef123"), /could not be read/);
+  assert.equal(fs.readFileSync(file, "utf8"), "{ half");
+  const { settings } = createStore({ dir });
+  fs.writeFileSync(path.join(dir, "settings.json"), "{ half");
+  assert.equal(settings.get().enabled, false);
+  assert.throws(() => settings.set({ enabled: true }), /could not be read, so nothing was changed/);
+  assert.equal(fs.readFileSync(path.join(dir, "settings.json"), "utf8"), "{ half");
 });

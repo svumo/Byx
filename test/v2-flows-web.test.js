@@ -26,3 +26,26 @@ test("routes, the words for cost and state, one press moves every AI step, and t
   assert.equal(F.localFlowsOn({}), false); assert.equal(F.localFlowsOn({ flowsOn: true }), true);
   assert.equal(F.featureOn("workflows", { features: [], mode: "server", linked: false, switchOn: true, flowsOn: true }), false, "a private engine's capability is untouched");
 });
+
+test("Settings keeps a half-typed key through a redraw, and empties it once saved", async () => {
+  const { createFlowsSettings } = await import("../web/src/ui/settingsFlows.js");
+  const dom = require("./helpers/mini-dom.js"), restore = dom.install(), real = globalThis.fetch;
+  const state = { ok: true, enabled: true, keys: [], accounts: [], prices: {}, credentials: [] };
+  let answer = { ok: false, error: "paste an API key" };
+  globalThis.fetch = async (url, o = {}) => ({ ok: true, status: 200, json: async () => (o.method === "POST" ? answer : String(url).includes("stepup") ? { csrf: "c" } : state) });
+  try {
+    const s = createFlowsSettings();
+    const tick = () => new Promise((r) => setTimeout(r, 20));
+    s.update(); await tick();
+    const typed = () => ["flw-label", "flw-key"].map((n) => s.el.querySelector('[name="' + n + '"]').value);
+    const press = async () => { s.el.querySelectorAll("button").find((b) => b.textContent === "Add key").click(); await tick(); };
+    s.el.querySelector('[name="flw-label"]').value = "Work"; s.el.querySelector('[name="flw-key"]').value = "abc";
+    await press();
+    assert.match(s.el.textContent, /paste an API key/);
+    assert.deepEqual(typed(), ["Work", "abc"]);
+    answer = state;
+    await press();
+    assert.match(s.el.textContent, /Key saved/);
+    assert.deepEqual(typed(), ["", ""]);
+  } finally { globalThis.fetch = real; restore(); }
+});

@@ -22,7 +22,7 @@ function createFlows({ dataDir, sendJson, needPost, accounts, credentials = null
   const dir = path.join(dataDir, "flows");
   const store = createStore({ dir, log });
   const keys = createKeys({ file: path.join(dataDir, "flow-keys.json"), credentials, env, log });
-  const notify = ({ kind, run, body }) => { if (!push) return; Promise.resolve(push.notify({ kind, title: run.name, body, tag: "flow:" + run.id + ":" + kind + ":" + run.at, url: "/v2/#/flows/run/" + run.id })).catch(() => { /* best effort */ }); };
+  const notify = ({ kind, run, body }) => { if (!push) return; Promise.resolve(push.notify({ kind, title: run.name, body, tag: "flow:" + run.id + ":" + kind + ":" + (run.wait ? run.wait.ask : run.at), url: "/v2/#/flows/run/" + run.id })).catch(() => { /* best effort */ }); };
   const runner = createRunner({ store, keys, accounts, lookup, allowBypass, enabled: () => store.settings.get().enabled, worktreeRoot, env, log, notify, onChange: (run) => bcast({ type: "v2_flow_changed", id: run.id, state: run.state }) });
   runner.recover();
 

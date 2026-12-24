@@ -56,9 +56,16 @@ function createStore({ dir, log = () => {} }) {
     };
   };
   const settingsFile = path.join(dir, "settings.json");
+  const shaped = (s) => ({ enabled: s.enabled === true, seeded: s.seeded === true, prices: s.prices && typeof s.prices === "object" ? s.prices : {} });
   const settings = {
-    get: () => { const s = readJson(settingsFile, {}); return { enabled: s.enabled === true, seeded: s.seeded === true, prices: s.prices && typeof s.prices === "object" ? s.prices : {} }; },
-    set(patch) { const next = { ...this.get(), ...patch }; writeJson(settingsFile, next); return next; },
+    get: () => shaped(readJson(settingsFile, {}) || {}),
+    set(patch) {
+      // set writes the whole file back, so only a missing file counts as empty: otherwise the typed prices would be lost
+      let now = {};
+      try { now = JSON.parse(fs.readFileSync(settingsFile, "utf8")); if (!now || typeof now !== "object") throw new Error("not settings"); }
+      catch (e) { if (e.code !== "ENOENT") throw Object.assign(new Error("The Workflows settings file could not be read, so nothing was changed."), { code: "bad_request" }); }
+      const next = { ...shaped(now), ...patch }; writeJson(settingsFile, next); return next;
+    },
   };
   return { dir, settings, defs: table("defs"), runs: table("runs") };
 }

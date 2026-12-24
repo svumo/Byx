@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Added
 - Workflows (off by default, Settings > Workflows): a short chain of AI steps, approvals and checks that you start by hand on a Claude API key or a custom provider, with a spending limit. Plan logins are refused.
 
+### Changed
+
+- A custom provider whose saved key is a Claude plan token is now refused and marked as not usable, for chats too.
+
 ### Fixed
 
 - On a Mac, when a Project memory link cannot be removed because the folder is read-only, Shared setup now says "Byx is not allowed to write there" instead of "that did not work".

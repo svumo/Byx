@@ -21,11 +21,16 @@ export function createFlowsSettings({ onChanged = () => {} } = {}) {
     return r;
   }
   const field = (props) => h("input", { class: "field", autocomplete: "off", spellcheck: "false", ...props });
+  // made once, so a redraw (a note, a test of another key) keeps what is being typed; emptied when the key is saved
+  const label = field({ type: "text", name: "flw-label", placeholder: "Name, for example Work key", "aria-label": "Key name" });
+  const key = field({ type: "password", name: "flw-key", autocomplete: "new-password", placeholder: "Paste a Claude API key", "aria-label": "Claude API key" });
+  let cred = null;
   function keysCard() {
-    const label = field({ type: "text", name: "flw-label", placeholder: "Name, for example Work key", "aria-label": "Key name" });
-    const key = field({ type: "password", name: "flw-key", autocomplete: "new-password", placeholder: "Paste a Claude API key", "aria-label": "Claude API key" });
-    const cred = data.credentials && data.credentials.length ? picker({ options: [{ value: "", label: "Or use a Library credential…" }, ...data.credentials.map((c) => ({ value: c, label: c }))], value: "", label: "Or a credential from the Library" }) : null;
-    const add = () => send({ op: "addKey", label: label.value, ...(cred && cred.value ? { credential: cred.value } : { key: key.value }) }, "Key saved.");
+    cred = data.credentials && data.credentials.length ? picker({ options: [{ value: "", label: "Or use a Library credential…" }, ...data.credentials.map((c) => ({ value: c, label: c }))], value: cred ? cred.value : "", label: "Or a credential from the Library" }) : null;
+    const add = async () => {
+      const r = await send({ op: "addKey", label: label.value, ...(cred && cred.value ? { credential: cred.value } : { key: key.value }) }, "Key saved.");
+      if (r && r.ok) { label.value = ""; key.value = ""; if (cred) cred.setValue(""); }
+    };
     const test = async (k) => { say("Asking Anthropic…"); const r = await send({ op: "testKey", id: k.id }); if (r && r.ok) say(r.test.ok ? "Anthropic accepts this key. That does not show whether it has credit." : r.test.error, !r.test.ok); };
     return h("div", { class: "grp" }, h("h3", null, "API keys for workflows"),
       h("p", { class: "d" }, "Claude API keys, used by workflows only. A chat cannot pick one, but a key you keep in an environment variable of this app is visible to chats like any other variable. Anthropic is called only when you press Test."),
