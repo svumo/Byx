@@ -27,7 +27,7 @@ test("cleanRel: only a plain relative path of ordinary names gets through", () =
 test("denied: secrets are refused wherever they sit and however they are cased", () => {
   const no = (p) => assert.equal(F.denied(F.cleanRel(p)), true, p + " should be denied"), yes = (p) => assert.equal(F.denied(F.cleanRel(p)), false, p + " should be allowed");
   for (const p of [".env", ".ENV", ".env.local", "app/.env.production", "x/.Env", "key.pem", "a/B.PEM", "server.key", "id_rsa", "id_rsa.pub", "id_ed25519", ".ssh/config", "deep/.ssh/known_hosts", ".npmrc", ".netrc", "credentials", "credentials.json", "a/Credentials.yml",
-    "hosts.yml", ".git/config", ".git/objects/ab/cd", "sub/.git/HEAD", ".byx-token", ".byx-anything", ".claude/settings.json", ".claude-work/x", ".aws/credentials", ".gnupg/pubring.kbx", "cert.pfx", "cert.p12", "x.keystore", ".htpasswd", "secrets.json", "secret.txt"]) no(p);
+    "hosts.yml", ".git/config", ".git/objects/ab/cd", "sub/.git/HEAD", ".byx-token", ".byx-anything", ".claude/settings.json", ".claude-work/x", ".aws/credentials", ".gnupg/pubring.kbx", "cert.pfx", "cert.p12", "x.keystore", ".htpasswd", "secrets.json", "secret.txt", "flow-keys.json", "byx/data/Flow-Keys.json"]) no(p);
   for (const p of ["README.md", "src/app.js", "env.js", "environment.txt", "keyboard.md", "monkey.txt", "gitignore", ".gitignore", ".github/workflows/ci.yml", "docs/credentials-howto-NOT.md".replace("credentials-howto-NOT", "howto-sign-in"), "sshd.md", "my.pem.md"]) yes(p);
 });
 

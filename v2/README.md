@@ -98,3 +98,7 @@ the same way New chat does, on the account asked for, else the chat's last accou
 The reader is async: the list stats every file (cached, concurrent scans share one) but opens only the newest 300 and caches rows by path, size and mtime; a read looks the id up
 in that index and only on a miss looks for that one file name (never a full rescan); a retried `v2_term_continue` with the same request id returns the first answer instead of
 starting a second terminal. Continue in Claude Code and New chat share one folder rule (`allowedFolder` in `src/terminals/bridge/create.ts`: home, or inside a registered project).
+
+## flows/
+
+Steps a person starts by hand on an API key: `GET /api/v2/flows`, `GET /api/v2/flows/run?id=`, `POST /api/v2/flows { op }`. Modules: store, template, runner, keys, accounts-rule, claude-step (the only headless start of claude), permission-mcp, worktree, cost. A change sends `v2_flow_changed`.

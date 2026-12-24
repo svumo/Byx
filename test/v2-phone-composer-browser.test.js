@@ -41,7 +41,7 @@ const page = async (id, w, h, mobile, fn) => {
     for (const d of ["Page", "Runtime"]) await S(d + ".enable");
     await S("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile });
     await S("Page.navigate", { url: origin + "/v2/#/sessions/" + id });
-    let up = false; for (let i = 0; i < 100 && !up; i++) { await sleep(100); up = await ev("!!document.querySelector('.tchat .composer .ta')"); }
+    let up = false; for (let i = 0; i < 100 && !up; i++) { await sleep(100); up = await ev("!!(document.querySelector('.tchat .composer .ta') || {}).clientWidth"); }      // laid out, not only in the page: a box with no width has no hint to measure
     assert.ok(up, id + ": the message box is there"); await sleep(600);
     return await fn(ev, async (name) => { if (SHOTS) fs.writeFileSync(path.join(SHOTS, name + ".png"), Buffer.from((await S("Page.captureScreenshot", { format: "png" })).data, "base64")); });
   } finally { await cdp.send("Target.closeTarget", { targetId }); }

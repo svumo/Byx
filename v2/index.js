@@ -24,6 +24,7 @@ const { createSecurity } = require("./security");              // Security scree
 const { createClaudeMemory, memoryDirOf } = require("./claude-memory");
 const { markInstalled } = require("./account-store");      // GET /api/v2/accounts: a Copilot or Codex account whose CLI is not on this machine is marked, so New chat leaves it out      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
 const { createBypass } = require("./bypass");                                // Byx Desktop's "Allow Bypass perms" switch
+const { createFlows } = require("./flows");                                   // Workflows: short chains of steps, started by hand, on an API key only (v2/flows/)
 const { createSynced } = require("./synced");                                // Fleet > Synced from devices: the read-only records paired Byx Desktops sent (sync-store.js)
 const { createSyncOutRoutes } = require("./sync-out");                       // Byx Desktop: the per-Server Sync choice and state (sync-desktop.js)
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
@@ -100,6 +101,8 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   if (synced) syncedView = createSynced({ store: synced, accept: syncAccept, pairing, sendJson, needPost, readJson, loginOf, bridge: () => bridge, log });
 
   const bypassView = createBypass({ bypass, allowed: () => !!terminals && terminals.allowBypass === true, sendJson, needPost, readJson, loginOf, bridge: () => bridge, bcast });
+  const flows = createFlows({ dataDir, sendJson, needPost, accounts: ACC, credentials, allowBypass: () => !!terminals && terminals.allowBypass === true, worktreeRoot: worktreeRoot || path.join(dataDir, "worktrees"),
+    projects: () => projScan().map((p) => ({ name: p.name, path: p.path })), bcast, push, log, record: (e) => { try { security.record(e); } catch { /* the audit tap must never break a change */ } } });
 
   // ---- Claude memory (v2/claude-memory.js): browse and edit the memory store. BYX_MEMORY overrides the folder (default ~/byx-memory, outside the app's own folder).
   const claudeMemory = createClaudeMemory({ dir: memoryDir || memoryDirOf(home), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
@@ -279,6 +282,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     if (syncedView && syncedView.matches(p)) return syncedView.handleApi(req, res, url);
     if (syncOutView && syncOutView.matches(p)) return syncOutView.handleApi(req, res, url);
     if (bypassView.matches(p)) return bypassView.handleApi(req, res, url);
+    if (flows.matches(p)) return flows.handleApi(req, res, url);
     if (files.matches(p)) return files.handleApi(req, res, url, { sendJson });       // read-only file explorer: before the bridge, which would answer any /api/v2/term/ path
     try {
       if (p.startsWith("/api/v2/push/")) return await push.handleApi(req, res, url, { readJson, needPost, loginOf, sendJson });   // D2
@@ -305,7 +309,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     return true;
   }
 
-  return { credentialEnv, record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
+  return { credentialEnv, record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); flows.stop(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
 }
 
 module.exports = { createV2 };

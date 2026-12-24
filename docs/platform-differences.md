@@ -154,3 +154,13 @@ Some things the scripts pin so that the runs can be compared:
   otherwise takes them from the machine, and a Linux container has no mouse, so it drew the touch buttons in the sidebar.
 - Font hinting and LCD text are off. Subpixel positioning is left on: with it off, Chrome on Linux and macOS rounds the baseline differently from Windows, and text sat
   a pixel higher.
+
+## Workflows
+
+- **macOS logins in the Keychain:** that a Check's empty tool folders keep a Keychain login from being picked up has not been tested on a Mac.
+- **What a Check or step leaves running** is ended with it: by process group on Linux and macOS, by walking the process tree on Windows. A program that detaches itself on purpose can escape.
+- **Checks** run in `cmd.exe` on Windows and `/bin/sh` on Linux and macOS.
+- **Permission questions** travel over a named pipe on Windows and a local socket elsewhere.
+- **Bypass** is refused for root on Linux and macOS.
+- **Managed Claude Code settings** that choose the sign-in refuse Workflows. They are read from `/etc/claude-code` (Linux), `/Library/Application Support/ClaudeCode` and the managed preferences (macOS), or `Program Files\ClaudeCode` and the policy value `SOFTWARE\Policies\ClaudeCode` in the registry (Windows).
+- **Stop** ends the whole process tree (taskkill on Windows, the process group elsewhere).

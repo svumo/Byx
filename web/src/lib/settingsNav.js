@@ -21,6 +21,7 @@ export const SECTIONS = Object.freeze([
   { sec: "projects", label: "Project folders", group: "This app", modes: ["server", "desktop"] },
   { sec: "shared", label: "Shared setup", group: "This app", modes: ["server", "desktop"] },
   { sec: "providers", label: "Other providers", group: "This app", modes: ["server", "desktop"] },
+  { sec: "flows", label: "Workflows", group: "This app", modes: ["server", "desktop"] },
   { sec: "notify", label: "Notifications", group: "This app", modes: ["server", "desktop"] },
   { sec: "servers", label: "Servers", group: "Connections", modes: ["desktop"] },
   { sec: "usage", label: "Server usage", group: "Connections", modes: ["server"] },

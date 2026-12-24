@@ -103,3 +103,10 @@ _Avoid_: selected model, default model
 **Running model**:
 The model that answered the chat last. The chat shows it, after "Auto · " when the picked model is Auto. When it differs from the picked model, the model menu ticks the picked one and marks this one "running now".
 _Avoid_: current model, active model
+
+## Workflows
+
+- **Workflow**: an ordered list of steps a person starts by hand, on an API key. In the code: a flow (`v2/flows/`).
+- **Run**: one start of a workflow: running, waiting, interrupted, done, failed or stopped.
+- **Step**: an AI step, Your approval, or a Check.
+- **Workflow key**: a Claude API key only workflows use. Not an account: a chat cannot pick it.

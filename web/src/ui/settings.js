@@ -19,6 +19,7 @@ import { createGeneral } from "./settingsGeneral.js";
 import { createLogins } from "./logins.js";
 import { createSharedSetup } from "./sharedSetup.js";
 import { createProviders } from "./providers.js";
+import { createFlowsSettings } from "./settingsFlows.js";
 import { createNotifyControl } from "./notifyControl.js";
 import { createSoundControl } from "./soundControl.js";
 import { createLinkedServers } from "./linkedServers.js";
@@ -35,7 +36,7 @@ import { createProjectFolders } from "./settingsProjects.js";
 // onProjects(list): the project list after Settings › Project folders changed it (app.js puts it in the store).
 // updates: the update notice (lib/updateNotice.js; Byx Desktop only): the Updates section's switch for the automatic check.
 // panelTabs: { tp, existing } (app.js): the Panel tabs card under General (ui/settingsPanelTabs.js), which tabs a new chat shows; none = no card.
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null, onProjects = () => {}, updates: updateNotice = null }) {
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null, onProjects = () => {}, updates: updateNotice = null, onFlows = () => {} }) {
   const navEl = h("nav", { class: "snav", "aria-label": "Settings sections" });
   const slot = h("div", { class: "set-slot" }), linkSlot = h("div", { class: "set-linkslot" });
   const main = h("div", { class: "set-main" }, slot, linkSlot);
@@ -50,6 +51,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const folders = createProjectFolders({ onProjects });                            // where projects are looked for: project-folders.js
   const shared = createSharedSetup();                                               // one setup for all of the accounts: v2/shared-setup.js
   const providers = createProviders({ onChanged: onAccountsChanged });              // other providers: v2/custom-providers.js
+  const flows = createFlowsSettings({ onChanged: onFlows });                        // Flows: the switch and their API keys (v2/flows/)
   const notify = createNotifyControl({ getGate: () => gate });
   const sound = createSoundControl();                                               // an optional chime when a chat finishes: this device only (lib/doneSound.js)
   const notifyEl = h("div", { class: "set-notify" }, notify.el, sound.el);
@@ -65,13 +67,14 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
     card([item("Show Servers in the sidebar (preview)", "The sidebar lists This computer and the Servers this app is linked to, and New chat can pick where a chat runs.", switchEl({ checked: switching.get(), label: "Show Linked Servers in the sidebar", onChange: (v) => switching.set(v) }))], { list: true })) : null;
   const servers = linked ? { el: h("div", { class: "set-servers" }, linked.el, ...(switchSec ? [switchSec] : [])), update() { linked.update(); } } : null;
 
-  let lastNotify = 0, lastApp = 0;
+  let lastNotify = 0, lastApp = 0, flowsSeen = null;
   const SECTIONS = {
     general: { el: generalEl, update(st) { general.update(st); if (ptabs) ptabs.update(); if (Date.now() - lastApp > 4000) { lastApp = Date.now(); general.refresh(); } } },
     accounts: { el: logins.el, update() { logins.update(); } },
     projects: { el: folders.el, update() { folders.update(); }, hide() { folders.hide(); } },
     shared: { el: shared.el, update() { shared.update(); } },
     providers: { el: providers.el, update() { providers.update(); } },
+    flows: { el: flows.el, update(st) { if (flowsSeen !== st.route) { flowsSeen = st.route; flows.update(); } } },      // read once each time the section is opened
     notify: { el: notifyEl, update() { if (Date.now() - lastNotify > 4000) { lastNotify = Date.now(); notify.refresh(true); } } },      // checked at most every 4 s
     ...(servers ? { servers } : {}),
     ...(usage ? { usage } : {}),
