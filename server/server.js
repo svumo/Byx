@@ -273,7 +273,8 @@ const SYS = require("../src/sysstats/sampler.ts").createSysStats({ reader: typeo
 // ---- Sync, Byx Desktop's side (sync-desktop.js, spec 8): the Local sessions' records copied to the Linked Servers whose Sync is on, cleaned by sync-redact.js first.
 // The Sync tokens come from the shell over its own socket (shellClients below); the engine never holds the device key. The desktop profile only.
 const SHELL_TOKENS = DESKTOP ? require("./sync-desktop").createShellTokens({ send: (m) => bcastTo(shellClients, m) > 0 }) : null;
-const syncKind = (account) => (account && ACC.isCodex(account) ? "codex" : account && ACC.isCopilot(account) ? "copilot" : "claude");
+const { cliFor } = require("../src/terminals/agents/index.ts");      // the adapter of an account's CLI
+const syncKind = (account) => cliFor(account).kind;
 const syncSources = () => TERMS.list().map((i) => {
   const t = TERMS.get(i.id), pr = i.cwd ? projScan().find((p) => i.cwd === p.path || i.cwd.startsWith(p.path + path.sep)) : null;
   return { cli: syncKind(i.account), sid: i.sid, file: t && t.transcript, name: i.name, cwd: i.cwd, project: pr ? pr.name : "", model: i.model, account: i.account, source: i.source,

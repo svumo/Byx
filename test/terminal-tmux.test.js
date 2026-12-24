@@ -195,3 +195,21 @@ test("tmux: with the macOS socket folder (<data>/tmux, TMUX_TMPDIR) every call r
   assert.deepEqual(tx.list().map((p) => p.name), ["byx-t1"]); assert.ok(tx.alive("byx-t1"));
   tx.kill("byx-t1"); await until(() => !tx.alive("byx-t1"), 5000, "the session to end");
 });
+
+test("tmux: with no start time to compare, a Codex chat is still re-attached after its conversation id changed (Codex picks the id itself); a Claude Code chat with another id is an orphan", { skip: SKIP, timeout: 90000 }, async (t) => {
+  const s = setup(t), codex = path.join(s.dir, "codex.cmd"); fs.copyFileSync(path.join(ROOT, "test", "fixtures", "tmux-agent.js"), codex); fs.chmodSync(codex, 0o755);      // (.cmd: never run just to ask for its flags, agents/codex.ts)
+  const opts = { codexBin: codex, accountDir: (name) => (name === "codex" ? path.join(s.dir, "codex-home") : null) };
+  const T = s.open(opts), a = T.create({ cwd: s.dir, name: "a" }), b = T.create({ cwd: s.dir, name: "b", account: "codex" });
+  await started(T, a.id); await until(() => T._T.get(b.id).pid > 0 && s.sessions().length === 2, 15000, "the Codex chat to start");
+  T.detach(); await sleep(600);
+  // what a machine with no readable start time leaves: a lock without one. And both conversations have another id by now.
+  const data = path.join(s.dir, "terminals"), state = path.join(data, "terminals.json"), rows = JSON.parse(fs.readFileSync(state, "utf8")), list = Array.isArray(rows) ? rows : rows.terminals;
+  for (const id of [a.id, b.id]) { const f = path.join(data, id + ".tmux.lock"), l = JSON.parse(fs.readFileSync(f, "utf8")); assert.ok(l.sid, "the lock names the conversation it was written for"); fs.writeFileSync(f, JSON.stringify({ ...l, procStart: null })); }
+  for (const row of list) row.sid = row.id === a.id ? "11111111-1111-4111-8111-111111111111" : "22222222-2222-4222-8222-222222222222";
+  fs.writeFileSync(state, JSON.stringify(rows));
+  const T2 = s.open(opts);
+  assert.ok(T2._T.get(b.id).p, "the Codex chat is re-attached: its id is not what its lock is compared with");
+  assert.ok(!T2._T.get(a.id).p, "the Claude Code chat is not"); assert.deepEqual(T2.orphans().map((o) => o.name), ["byx-" + a.id]);
+  assert.equal(T2.stopOrphan("byx-" + a.id), true); T2.kill(b.id);
+  await until(() => s.agents().length === 0 && s.sessions().length === 0, 10000, "everything to end");
+});

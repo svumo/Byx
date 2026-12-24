@@ -114,7 +114,7 @@ function lineHolds(rows: readonly string[], l: Left): boolean {
 
 export function createInput(d: InputDeps) {
   const { get, core } = d, log = core.log;
-  const isClaude = (t: Term): boolean => d.agentOf(t).kind === "claude";
+  const readsBox = (t: Term): boolean => d.agentOf(t).readsBox;      // Claude Code: its input box is read off the screen (agents/types.ts)
   // What is typed in Claude Code's input box, whitespace removed ("" when empty), or null when there is no box to read. Its grey words (a suggested prompt, "Press up to edit
   // queued messages") are drawn dim and are not typed text: see typedLines() in v2/screen.js.
   function boxOf(t: Term): string | null {
@@ -127,7 +127,7 @@ export function createInput(d: InputDeps) {
   function dialogUp(t: Term, typed = ""): boolean {
     const r = readOf(t); if (!r) return false;
     const rows: readonly string[] = r.rows;
-    if (isClaude(t)) {
+    if (readsBox(t)) {
       const box = boxOf(t);
       if (box !== null && ((typed && onlyTyped(box, typed)) || !/^[1-9]\./.test(box))) return false;      // ("❯ 1. Yes" between two rules is the dialog's own row)
       return !!r.dialog;
@@ -154,7 +154,7 @@ export function createInput(d: InputDeps) {
     if (asks(t)) { t.unseenAt = 0; return QUESTION; }
     const rows = rowsOf(t), l = t.left;
     if (!rows) { settle(t, false); return ""; }      // no emulator: nothing can be read, only the flags above count
-    if (isClaude(t)) {
+    if (readsBox(t)) {
       const box = boxOf(t);
       if (box === null) { t.unseenAt ||= Date.now(); return UNSEEN; }
       t.unseenAt = 0;
@@ -175,7 +175,7 @@ export function createInput(d: InputDeps) {
   }
   // The prompt that Esc stopped before it was answered is put back into Claude Code's input box: Byx may clear exactly that text, like its own.
   function noteRestored(t: Term): void {
-    if (!t.interruptedAt || !isClaude(t)) return;
+    if (!t.interruptedAt || !readsBox(t)) return;
     t.interruptedAt = 0; if (!t.left && t.lastTyped) t.left = { ...t.lastTyped, seen: true, at: Date.now(), restored: true };
   }
   /** Before anything is saved or stopped for a message (bridge/ops.ts): why it would be held back now, or "". */
@@ -197,7 +197,7 @@ export function createInput(d: InputDeps) {
     if (why === UNSEEN && Date.now() - (t.unseenAt || 0) >= giveUpMs) { t.unseenAt = 0; throw fail(NO_BOX, { code: "unseen" }); }      // not forever: the person is told, and tries again
     if (why) throw busy(why);
     if (wentIn()) return true;
-    const l = t.left; if (!l || !isClaude(t) || !rowsOf(t)) return false;
+    const l = t.left; if (!l || !readsBox(t) || !rowsOf(t)) return false;
     // Ctrl+U takes a row or a line break each time. Pressed only while the box still holds the start of Byx's own text: one key, then a look.
     for (let i = 0; i < 400 && t.p; i++) {
       const box = boxOf(t);
@@ -213,7 +213,7 @@ export function createInput(d: InputDeps) {
   const leftOf = (typed: string, seen: boolean, mid: string | null): Left => ({ mid, typed, text: same(typed), raw: shownAs(typed), head: shownAs(typed).slice(0, 12), seen, at: Date.now() });
   // Enter is not pressed. The caller gets "busy" and keeps the message; what was typed may still be in the input box or arrive there late, so it is remembered.
   function holdBack(t: Term, typed: string, mid: string | null, seen: boolean, why: string, shown = ""): never {
-    t.left = { ...leftOf(typed, seen && isClaude(t), mid), shown };      // (Codex and Copilot: what was seen are words in the output, the chat may show them too; lineHolds looks once the question is gone)
+    t.left = { ...leftOf(typed, seen && readsBox(t), mid), shown };      // (Codex and Copilot: what was seen are words in the output, the chat may show them too; lineHolds looks once the question is gone)
     log("terminal " + t.id + ": Enter not pressed, the message is handed back: " + why);
     throw busy(why);
   }
@@ -226,7 +226,7 @@ export function createInput(d: InputDeps) {
       if (!t.p) throw gone(t);
       d.pollEvents(t);
       if (asks(t, typed)) holdBack(t, typed, mid, seen, QUESTION, shown);
-      if (!isClaude(t) || !rowsOf(t)) break;
+      if (!readsBox(t) || !rowsOf(t)) break;
       const box = boxOf(t); if (onlyTyped(box, typed) || (shown && box === shown)) break;
       if (Date.now() > end) holdBack(t, typed, mid, seen, box ? DRAFT : UNSEEN, shown);
       await sleep(45);
@@ -254,10 +254,10 @@ export function createInput(d: InputDeps) {
   async function sendPrompt(t: Term, text: unknown, mid = ""): Promise<boolean> {
     if (await clearToType(t, cleanInput(text), mid)) return true;
     // guarded: the keyboard was, or still is, on Claude Code's agent list, where Enter picks a row: it is pressed only once the paste shows on main's input line
-    const guarded = !!t.p && isClaude(t) && await focusMain(t);
+    const guarded = !!t.p && readsBox(t) && await focusMain(t);
     if (!t.p) throw gone(t);
     if (asks(t)) throw busy(QUESTION);
-    const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12), reads = isClaude(t) && !!rowsOf(t);
+    const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12), reads = readsBox(t) && !!rowsOf(t);
     t.p.write("\x1b[200~" + clean + "\x1b[201~");
     const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0, asked = 0, was = "", wasAt = 0;
     // The box was empty before the paste. While the person has pressed no key in the Terminal tab since (or just before: it may not have been drawn yet), what is in it now is what Claude Code made of the paste, whatever it looks like.
@@ -337,7 +337,7 @@ export function createInput(d: InputDeps) {
   }
   // Claude Code's first-run sign-in screen ("Select login method", the link and "Paste code here") before any session: signed out, but a startup question to wait on
   function firstRunSignIn(t: Term): boolean {
-    if (t.sessionStarted || d.agentOf(t).kind !== "claude") return false;
+    if (t.sessionStarted || !d.agentOf(t).signInScreen) return false;
     const r = readOf(t); if (!r) return false;
     const sp = r.startup();
     return !!sp && sp.id === "login";

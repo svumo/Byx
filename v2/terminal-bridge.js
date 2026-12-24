@@ -20,6 +20,7 @@ const ACC = require("../server/accounts");
 const { isInside: inside } = require("../server/paths");        // the one "is this path inside that folder" rule
 const { createTold } = require("./term-attach");
 const OPS = require("./term-ops");
+const { cliFor } = require("../src/terminals/agents/index.ts");      // the adapter of an account's CLI
 const LISTS = require("./model-lists");
 const { applyModel, claudeModelReader } = require("../src/terminals/bridge/model.ts");      // the picked and the running model of each chat
 const { createAttachNotes } = require("./attach-notes");      // what each chat has been told about its attachments, and the notes it is owed
@@ -74,7 +75,8 @@ function createBridge(o) {
   function watcherFor(id) {
     let w = W.get(id); if (w) return w;
     const t = terms.get(id); if (!t) return null;
-    w = { id, cop: ACC.isCopilot(t.account) || ACC.isCodex(t.account), cli: ACC.isCodex(t.account) ? "codex" : ACC.isCopilot(t.account) ? "copilot" : null, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
+    const agent = cliFor(t.account), cli = agent.kind === "claude" ? null : agent.kind;      // agent: the CLI's adapter. cli and cop (not Claude Code) are what the screen code still reads
+    w = { id, agent, cop: !!cli, cli, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
       markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "", modeSeen: createTwice(),
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
     w.image = (buf, type) => images.saveToolImage(id, buf, type);      // a tool's pictures in its transcript: saved next to the pasted ones, served by name (bridge/images.ts)

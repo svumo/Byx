@@ -92,7 +92,7 @@ async function checkChat(s, { tmux }) {
   fs.writeFileSync(tr, JSON.stringify({ type: "user", uuid: "u1", timestamp: "2026-01-01T00:00:00Z", message: { role: "user", content: "token is " + s.VALUE } }) + "\n"
     + JSON.stringify({ type: "assistant", uuid: "u2", timestamp: "2026-01-01T00:00:01Z", message: { role: "assistant", content: [{ type: "text", text: "I saw " + s.VALUE }] } }) + "\n");
   const TT = require("../src/terminals/bridge/transcript-tail.ts");
-  const got = TT.readTail({ cli: null, cop: false, norm: null, trFile: null, trOff: 0, partialRead: false, title: null, titleAt: 0, titleKey: "" }, tr);
+  const got = TT.readTail({ agent: require("../src/terminals/agents/claude.ts").CLAUDE, norm: null, trFile: null, trOff: 0, partialRead: false, title: null, titleAt: 0, titleKey: "" }, tr);
   const items = JSON.stringify(got.changed);
   assert.ok(got.changed.length >= 2 && !items.includes(s.VALUE) && items.includes("[credential gh]"), "the chat's transcript items");
   const sent = []; const { createPush } = require("../v2/push");

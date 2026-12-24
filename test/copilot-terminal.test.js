@@ -55,3 +55,18 @@ test("term-ops: Copilot offers auto, Sonnet 5.5 and Opus 5.5, no acceptEdits, an
   assert.equal(OPS.changeBlocked("model", "stopped", "copilot"), ""); assert.match(OPS.changeBlocked("model", "stopped", "default"), /Resume/);
   assert.match(OPS.changeBlocked("mode", "running", "copilot"), /Copilot is working/);
 });
+
+test("copilot: the commands bar means ready at once; the sign-in line marks it signed out and the terminal stays started; each change is told once", () => {
+  const dir = tmp(), cwd = tmp(), pty = fakePty(), rows = { v: [] };
+  const m = createTerminals({ pty, screen: () => ({ write() {}, resize() {}, dispose() {}, lines: () => rows.v }), copilotBin: "C:\\fake\\copilot.cmd", claudeBin: "C:\\fake\\claude.exe", dataDir: path.join(dir, "terms"), hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", pollMs: 1000000, env: { PATH: "x", USERPROFILE: dir } });
+  const t = m.create({ cwd, name: "c", account: "copilot" }), told = [];
+  m.attach(t.id, (msg) => { if (msg.type === "state") told.push([msg.info.status, msg.info.needsLogin]); });
+  m._poll(); assert.equal(t.status, "starting", "nothing on the screen yet");
+  rows.v = ["❯ ", "Interactive · Manual Approval · / commands"]; t.lastOutAt = Date.now(); m._poll();
+  assert.equal(t.status, "idle", "no wait for a still screen"); assert.equal(t.sessionStarted, true);
+  rows.v = ["Please use /login to sign in"]; t.lastOutAt = Date.now() + 1; m._poll();
+  assert.deepEqual([t.status, t.sessionStarted, t.needsLogin], ["idle", true, true]);
+  m._poll(); assert.equal(told.length, 2, "told once each"); assert.equal(told[0][0], "idle");
+  rows.v = ["❯ ", "/ commands"]; t.lastOutAt = Date.now() + 2; m._poll(); assert.equal(t.needsLogin, false, "cleared when the screen moves on");
+  m.stop(); fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true });
+});
