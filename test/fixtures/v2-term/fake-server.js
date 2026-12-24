@@ -374,6 +374,7 @@ const server = http.createServer(async (req, res) => {
   // BYX_FAKE_LIBRARY=1: a filled Library (R15 screenshots): skills, MCP servers, agents, commands and prompts with neutral names. Off by default (parity shots unchanged).
   if ((process.env.BYX_FAKE_LIBRARY === "1" || BIG_LIB) && FAKE_LIB[p]) return json(res, 200, FAKE_LIB[p]);
   if (p === "/api/v2/attachments") return json(res, 200, { ok: true, data: {} });
+  if (process.env.BYX_FAKE_SETUP_MAP && await require("./setup-map-fixture.js").handle(req, res, p, json, now)) return;      // BYX_FAKE_SETUP_MAP=1: the setup map's routes (My setup in the Library), off by default
   if (p === "/api/v2/skills") return json(res, 200, { ok: true, skills: [] });
   // The usage guard (terminal-guard.js): t1's account is at 94%, the chat is compacted, and the guard waits in phase `choose`.
   // Same shapes as the real GET /api/terminals (terminals, accounts, usage); the answer goes to the v2 swap route below with reason guard.

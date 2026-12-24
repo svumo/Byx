@@ -1,7 +1,7 @@
 // Library (spec 6.7, concept #library): what your chats can use, and where each applies. The same page family as Fleet: topbar header ("Library", the note,
 // the search box, + Add), tabs with counts (Overview, then each kind: Skills / MCP servers / Credentials / Agents / Prompts, and a kind a build adds, lib/ticks.js,
 // only when its capability is on), then the list card with the picked item's detail beside it from 1100 px (#/library/<item key>; below that the detail is its own
-// page with Back).
+// page with Back). The first tab is "My setup" (ui/setupMap.js, #/library/map): what a scan found in the accounts, and Adopt.
 // Overview: per kind a folding heading and only the items in use (at most 3), then "See all N". A kind's tab: the items in use, then the rest in one folded
 // "Not attached" group (Skills: family chips filter it). The detail: kind and source, name, description, how many live chats have it, "Where it applies" as
 // switches (Everywhere, each project with its chat count), single chats as ONE line with a "Pick chats" sheet (only the ticked chats, or a search), Save / Undo
@@ -25,6 +25,7 @@ import { dropPromptCache } from "./mention.js";
 import { setArchived, has, RULES } from "../lib/archive.js";
 import { createArms } from "../lib/armed.js";
 import { icon } from "../lib/icons.js";
+import { createSetupMap } from "./setupMap.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const TAB_KEY = "byx.v2.lib.tab", FOLD_KEY = "byx.v2.lib.folds";
@@ -54,7 +55,7 @@ export function scopeEls(scope, { max = 2 } = {}) {
 export const HANDOFF_KEY = "byx.v2.lib.handoff";
 
 export function createLibrary({ getState, setState, refreshAttach, setLayout, sessionOf = null }) {
-  const saved = ls.get(TAB_KEY, "all");
+  const saved = ls.get(TAB_KEY, "map");
   let tab = OLD_TAB[saved] || saved || "all", q = "", showArchived = false, fam = "all";
   let folds = {};
   try { folds = JSON.parse(ls.get(FOLD_KEY, "{}")) || {}; } catch { folds = {}; }
@@ -65,6 +66,8 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   const waiting = new Map();                                                       // chat key -> saved changes that wait for its next pause (only while it works)
   const arms = createArms();                                                      // Delete and Archive are two presses; a redraw between them keeps them armed
   let loadedAt = 0, loading = false, last = null, sections = [], picker = null, wasNarrow = narrow();
+  let mapCount = null;
+  const setupMap = createSetupMap({ folds: () => folds, setFold: (k, shut) => setFold(k, shut), onCount: (n) => { if (n !== mapCount) { mapCount = n; if (last) drawTabs(last); } } });      // My setup: the map of what the accounts already have
 
   // The MCP list's file as the server names it, set apart (a path is not prose: a "Byx" folder in it is not the brand name).
   const mcpWhere = (lead, tail) => (L.mcpFile ? [...byxText(lead), h("span", { class: "mono" }, L.mcpFile), ...byxText(tail)] : byxText(lead + "the file named by BYX_MCP" + tail));
@@ -144,15 +147,15 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   }
   function drawTabs(st) {
     clear(tabsEl);
-    for (const t of pageTabs(sections)) {
+    for (const t of [{ value: "map", label: "My setup", n: mapCount }, ...pageTabs(sections)]) {
       tabsEl.append(fk(h("button", { type: "button", role: "tab", class: "tab" + (tab === t.value ? " on" : ""), "aria-selected": String(tab === t.value), "aria-controls": "lib-panel",
-        onClick: () => switchTab(st, t.value) }, t.label, h("span", { class: "tab-n" }, String(t.n))), "tab:" + t.value));
+        onClick: () => switchTab(st, t.value) }, t.label, t.n == null ? null : h("span", { class: "tab-n" }, String(t.n))), "tab:" + t.value));
     }
   }
   function switchTab(st, v) {
     tab = v; ls.set(TAB_KEY, v); fam = "all";
     const sel = routeKey(st);
-    if (sel && v !== "all" && kindOf(sel) !== v) go(""); else render();
+    if (sel === "map" ? v !== "map" : sel && v !== "all" && kindOf(sel) !== v) go(""); else render();
   }
 
   // ---- the list
@@ -434,8 +437,9 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
     const active = typeof document !== "undefined" ? document.activeElement : null;
     const focusKey = active && el.contains(active) && active.getAttribute ? active.getAttribute("data-fk") : null;
     sections = librarySections({ skills: L.skill, mcp: L.mcp, library: L.library, prompts: L.prompts, attach: st.attach, archived: archived(), showArchived, gated: gatedKinds(st), credentials: L.creds, remoteCredentials: L.remote });
-    if (!pageTabs(sections).some((o) => o.value === tab)) tab = "all";
-    const routed = routeKey(st);
+    let routed = routeKey(st);
+    if (routed === "map") { if (tab !== "map") { tab = "map"; ls.set(TAB_KEY, tab); } routed = ""; }      // #/library/map: the setup map's own address (the first-run step links to it)
+    if (tab !== "map" && !pageTabs(sections).some((o) => o.value === tab)) tab = "all";
     if (routed && tab !== "all" && L.skill !== null) { const k = kindOf(routed); if (k && k !== tab) { tab = k; ls.set(TAB_KEY, tab); } }      // an item's own address shows its kind's tab
     // Nothing picked: beside the list (wide) the detail shows the first item in use of the tab, else the first item; on a phone the list stays alone.
     const shown = sections.filter((s) => inTab(s, tab)).flatMap((s) => s.rows);
@@ -443,8 +447,17 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
     if (!sel && !routed) { const first = shown.find((r) => r.attachable && (r.scope || []).some((t) => t.kind !== "none")) || shown[0]; sel = first ? first.key : ""; }
     if (pending && pending.key !== sel) pending = null;
     const open = !!routed;
-    el.classList.toggle("library--sel", open);
+    const onMap = tab === "map" && !routed;
+    el.classList.toggle("library--sel", open && !onMap); el.classList.toggle("library--map", onMap);
     drawHead(); drawTabs(st);
+    if (onMap) {      // My setup: the map draws itself (its list here, the picked item's detail in the pane); it is only put in place once, so a redraw of the page keeps its scroll and focus
+      if (setupMap.el.parentNode !== list) { clear(list); put(list, setupMap.el); }
+      if (setupMap.detail.parentNode !== pane) { clear(pane); put(pane, setupMap.detail); }
+      setupMap.show(q);
+      if (search.value !== q) search.value = q;
+      if (focusKey) { const to = el.querySelector('[data-fk="' + focusKey.replace(/["\\]/g, "") + '"]'); if (to) to.focus(); }
+      return;
+    }
     clear(list);
     if (L.skill === null) put(list, h("p", { class: "tk-pick" }, "Loading…"));
     else if (tab === "all") drawOverview(st, routed || (narrow() ? "" : sel));
@@ -467,7 +480,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
       for (const s of termRows(st.v2terms || [])) if (!s.running) waiting.delete(s.file || s.id);      // a chat that paused has picked up what waited for it
       const s = signature(st); if (s !== sig) { sig = s; render(); }
     },
-    reload() { load(true); },
+    reload() { load(true); setupMap.load(true); },
     openAdd,
   };
 }

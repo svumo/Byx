@@ -10,6 +10,7 @@ import "./newchat.css";
 import "./pages.css";
 import "./fleet.css";
 import "./library.css";
+import "./setup.css";
 import "./memory.css";
 import "./settings.css";
 import "./states.css";

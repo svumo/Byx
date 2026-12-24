@@ -1,0 +1,86 @@
+/* My setup (ui/setupMap.js): the Library's first tab. What a scan found in the accounts, one group per kind in list cards [.card.list > .li], each row with its
+   accounts [.acct], state chips [.pill .tag] and its actions; the picked item's detail in the Library's pane (.tk-detail) from 1100 px, a sheet below that.
+   Tokens only. Shared classes come from components.css (.li .card .tag .pill .acct .ptag .callout .banner .switch .pkb .btn), pages.css (.tk-*) and library.css (.lb-*, .lib-msg). */
+.smap { display: flex; flex-direction: column; gap: 10px; max-width: 980px; min-width: 0; padding: 12px 6px 4px; }
+.sm-detail { min-width: 0; }
+.sm-center { display: flex; justify-content: center; }
+
+/* the summary: what was found and when, Scan again, the one primary (Adopt all that match), and the quiet way out */
+.sm-sum { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sm-sumline { flex: 1 1 300px; min-width: 0; margin: 0; font: var(--t-body); color: var(--tx); }
+.sm-sumacts { display: flex; gap: 8px; flex-wrap: wrap; }
+.sm-sumacts .btn { height: 34px; padding: 0 14px; font-size: 13px; }
+.sm-link { align-self: flex-start; }
+.sm-stop { margin: -6px 0 0 -6px; color: var(--tx3); }
+.sm-msg { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; font-size: 13px; line-height: 1.5; }
+.sm-msg.ok { color: var(--tx2); }
+.banner[data-kind].sm-banner { border-bottom: 0; border-radius: var(--r-m); padding: 10px 14px; }
+.sm-ask .callout { align-items: start; }
+.sm-ask .callout-t > span { display: block; margin-top: 3px; line-height: 1.5; }
+.sm-ask .callout .btn { height: 34px; padding: 0 14px; font-size: 13px; }
+
+/* a group and its rows */
+.sm-ghead { padding-top: 10px; }
+.sm-card.card { background: var(--bg1); }
+.sm-row { cursor: pointer; }
+.sm-row:hover { background: var(--bg2); }
+.sm-row.on { background: var(--accbg); }
+.sm-row--plain, .sm-row--plain:hover { cursor: default; background: none; }
+.sm-row .li-t { position: relative; }
+.sm-name { margin: 0; padding: 0; border: 0; background: none; color: var(--tx); font: inherit; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.sm-name::after { content: ""; position: absolute; inset: 0; }      /* the whole text block of the row picks it, not only the name */
+.sm-name:focus-visible { outline: 0; }
+.sm-name:focus-visible::after { outline: 2px solid var(--accl); outline-offset: 2px; border-radius: var(--r-xs); }
+.sm-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sm-sub.mono { font-size: 11.5px; }
+.sm-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; margin-top: 6px; }
+.sm-acts { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.sm-hub { width: 190px; }
+.sm-swl { font-size: 12px; color: var(--tx2); }
+
+/* MCP servers: the one switch, and the servers a project's own file names */
+.sm-only { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
+.sm-only-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font: var(--t-row); }
+.sm-only-t b { font-weight: 600; }
+.sm-proj { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.sm-only .switch, .sm-acts--sw .switch { position: relative; }
+.sm-only .switch::before, .sm-acts--sw .switch::before { content: ""; position: absolute; inset: -12px -5px; }      /* a 44 px target around the 34 x 20 switch */
+
+/* the picked item */
+.sm-desc { margin: -6px 0 0; font-size: 14px; line-height: 1.5; color: var(--tx); }
+.sm-dbody .sm-tags { margin-top: -4px; }
+.sm-srcs { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sm-src { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); }
+.sm-srch { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.sm-srca { display: flex; }
+.sm-pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sm-pick .pkb { flex: 1 1 auto; }
+.sm-dbody > .pkb { width: 100%; }
+.sheet.sm-sheet { width: min(520px, 100%); }
+.sm-sheetb { min-width: 0; padding-bottom: 4px; }
+.sm-dacts { margin-top: 2px; }
+.sm-clist { margin: 8px 0; padding-left: 18px; line-height: 1.6; }
+.sm-clist b { font-weight: 600; }
+
+/* a phone: one column; the action sits under the tags at full width; the summary stacks with the primary last; 44 px targets */
+@media (max-width: 899px) {
+  .smap { gap: 12px; padding: 10px 4px 0; }
+  .sm-row.li { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .sm-row .li-t { min-height: 44px; }
+  .sm-acts { justify-content: flex-start; }
+  .sm-acts > .btn, .sm-acts > .pkb { flex: 1 1 0; min-width: 0; min-height: 44px; }
+  .sm-acts--sw { justify-content: space-between; min-height: 44px; }
+  .sm-hub { width: auto; }
+  .sm-sum { flex-direction: column; align-items: stretch; }
+  .sm-sumline { flex: none; }
+  .sm-sumacts { flex-direction: column; }
+  .sm-sumacts .btn, .sm-ask .callout .btn { width: 100%; height: 44px; }
+  .sm-ask .callout { grid-template-columns: auto minmax(0, 1fr); }
+  .sm-ask .callout > .btn { grid-column: 1 / -1; }
+  .banner[data-kind].sm-banner .bt { flex: 1 1 calc(100% - 30px); }      /* the words take the line; the buttons go under them */
+  .banner[data-kind].sm-banner .btn { flex: 1 1 0; }
+  .sm-banner .btn, .sm-srca .btn, .sm-pick .btn, .sm-pick .pkb, .sm-dbody > .pkb { min-height: 44px; }
+  .sm-srca .btn { flex: 1 1 auto; }
+  .sm-only { align-items: flex-start; }
+  .sm-only .switch { margin-top: 12px; }
+}

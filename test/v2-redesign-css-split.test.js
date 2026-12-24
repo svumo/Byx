@@ -2,7 +2,7 @@
 // R3: the console's stylesheets are split by area. main.js imports every one of them, in cascade order; the old mixed files are gone.
 const test = require("node:test"), assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
 const src = (f) => path.join(__dirname, "..", "web", "src", f);
-const AREAS = ["tokens", "components", "shell", "sidebar", "chat", "composer", "details", "split", "newchat", "pages", "fleet", "library", "memory", "settings", "states", "web"];
+const AREAS = ["tokens", "components", "shell", "sidebar", "chat", "composer", "details", "split", "newchat", "pages", "fleet", "library", "setup", "memory", "settings", "states", "web"];
 
 test("main.js imports the area stylesheets in cascade order, and nothing else imports a stylesheet", () => {
   const main = fs.readFileSync(src("main.js"), "utf8");
