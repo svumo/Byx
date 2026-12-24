@@ -111,10 +111,17 @@ test("mux: the shared text leaves out window sizes, and a copy from another brow
   assert.deepEqual(M.adoptShared(wide, M.shareMux(M.readMux('{"ids":["t9"]}'))).ids, ["t9"], "other chats are taken");
 });
 
-test("app.js wiring: setMux tells tabsSync only when the shared tabs changed; both settings and v2_tabs are heard; applying goes through setMux", () => {
+test("app.js wiring: setMux tells tabsSync only when the shared tabs changed; both settings and v2_tabs are heard; applying goes through setMux", async () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
-  assert.match(src, /const setMux = [^\n]*shareMux\(store\.get\(\)\.mux\)[^\n]*shareMux\(next\)[^\n]*if \(now !== before\) tabsSync\.changed\(\)/, "changed() only when the shared text differs");
-  assert.match(src, /ls\.set\("byx\.v2\.mux", saveMux\(next\)\)/, "the whole state, sizes too, is still kept per browser");
+  // setMux is lib/splitNav.js's: its onShared is tabsSync.changed
+  assert.match(src, /createSplitNav\(\{[^\n]*onShared: \(\) => tabsSync\.changed\(\)/);
+  const web = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href), N = await web("splitNav.js"), M = await web("mux.js");
+  const mem = {}; let told = 0, st = { mux: { ...M.open(M.emptyMux(), "t2", "t1"), tree: { d: "r", k: ["t1", "t2"], s: [1, 1] } }, route: { dest: "sessions", id: "t2" } };
+  const nav = N.createSplitNav({ state: { get: () => st, set: (p) => { st = { ...st, ...p }; } }, storage: { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } }, location: {}, onShared: () => told++ });
+  nav.setMux({ ...st.mux, tree: { d: "r", k: ["t1", "t2"], s: [1.5, 0.5] } });
+  assert.equal(told, 0, "changed() only when the shared text differs: a window size is not shared");
+  assert.deepEqual(M.readMux(mem["byx.v2.mux"]).tree.s, [1.5, 0.5], "the whole state, sizes too, is still kept per browser");
+  nav.setMux(M.activate(st.mux, "t1")); assert.equal(told, 1, "another chat in front is shared");
   assert.match(src, /createTabsSync\(\{ read: \(\) => shareMux\(store\.get\(\)\.mux\), apply: \(raw\) => setMux\(adoptShared\(store\.get\(\)\.mux, raw\)\)/, "apply goes through setMux, read gives the shared text");
   assert.match(src, /m\.type === "v2_settings"[\s\S]*?tabsSync\.heard\(m\.settings\.tabs \|\| null\)/, "the server's copy on connect");
   assert.match(src, /m\.type === "v2_tabs"\) \{\s*tabsSync\.heard\(m\.tabs \|\| null\)/, "a change from another browser");

@@ -1,5 +1,5 @@
 // The one click that opens a chat in preview (lib/mux.js follow, soloPreview): a sidebar row marks it just before its link changes the route, and the
-// route handler (app.js) takes the mark. Anything else that opens a chat (a link, the search, Open beside) opens it kept.
+// draw's decision (lib/showing.js whatShows, asked by app.js) takes the mark. Anything else that opens a chat (a link, the search, Open beside) opens it kept.
 let mark = "", at = 0;
 /** A one-click open of chat `id` is under way. */
 export function markPreview(id) { mark = String(id || ""); at = Date.now(); }
