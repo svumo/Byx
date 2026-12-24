@@ -6,6 +6,7 @@ const fs = require("fs"), os = require("os"), path = require("path");
 const { EventEmitter } = require("events");
 const B = require("../v2/terminal-bridge");
 const { createTold } = require("../v2/term-attach");
+const { routesOf } = require("./helpers/routes");
 
 const FX = path.join(__dirname, "fixtures", "v2-term");
 // A fake home and a folder outside it, in this OS's own path form: the bridge resolves folders and checks they sit inside a project or the home, and a C:\ path
@@ -169,12 +170,12 @@ test("v2_term_open: snapshot of the real transcript, then live upserts and statu
 });
 
 test("the HTTP transcript view and the list; an account swap that changes the file resets the stream with a new snapshot", async () => {
-  const r = rig(); const res = { code: 0, body: null }; const sendJson = (_r, code, body) => { res.code = code; res.body = body; };
-  await r.bridge.handleApi({ method: "GET" }, {}, new URL("http://x/api/v2/term/t1/transcript?limit=2"), { sendJson });
+  const r = rig(); const res = { code: 0, body: null }; const handle = routesOf(r.bridge.routes, { send: (_r, code, body) => { res.code = code; res.body = body; } });
+  await handle({ method: "GET" }, {}, new URL("http://x/api/v2/term/t1/transcript?limit=2"));
   assert.equal(res.code, 200); assert.equal(res.body.items.length, 2); assert.equal(res.body.truncatedBefore, 5); assert.equal(res.body.summary.id, "t1");
-  await r.bridge.handleApi({ method: "GET" }, {}, new URL("http://x/api/v2/term"), { sendJson }); assert.equal(res.body.terminals.length, 1); assert.deepEqual(res.body.accounts.map((a) => a.name), ["default", "work", "spare"]);
-  await r.bridge.handleApi({ method: "GET" }, {}, new URL("http://x/api/v2/term/t99/transcript"), { sendJson }); assert.equal(res.code, 404); assert.equal(res.body.code, "no_such_terminal");
-  await r.bridge.handleApi({ method: "GET" }, {}, new URL("http://x/api/v2/term/t1/nothing"), { sendJson }); assert.equal(res.code, 404);
+  await handle({ method: "GET" }, {}, new URL("http://x/api/v2/term")); assert.equal(res.body.terminals.length, 1); assert.deepEqual(res.body.accounts.map((a) => a.name), ["default", "work", "spare"]);
+  await handle({ method: "GET" }, {}, new URL("http://x/api/v2/term/t99/transcript")); assert.equal(res.code, 404); assert.equal(res.body.code, "no_such_terminal");
+  await handle({ method: "GET" }, {}, new URL("http://x/api/v2/term/t1/nothing")); assert.equal(res.code, 404);
   await r.ask({ type: "v2_term_open", id: "t1" }, "v2_term_snapshot"); r.msgs.length = 0;
   const other = path.join(r.dir, "other.jsonl"); fs.copyFileSync(r.transcript, other); r.append(other, { type: "user", uuid: "z", isSidechain: false, timestamp: "2026-11-15T04:00:00.000Z", message: { role: "user", content: "on the new account" } });
   r.t1.transcript = other; r.sync();
@@ -388,8 +389,8 @@ test("resume and stop pass through and report the status", async () => {
 
 // ---- account swap
 const post = async (r, id, body, method = "POST") => {
-  const res = { code: 0, body: null }, needPost = (req, rs) => { if (req.method !== "POST") { res.code = 405; return false; } return true; };
-  await r.bridge.handleApi({ method }, {}, new URL("http://x/api/v2/term/" + id + "/swap"), { sendJson: (_r, code, b) => { res.code = code; res.body = b; }, readJson: async () => body, needPost });
+  const res = { code: 0, body: null };
+  await routesOf(r.bridge.routes, { send: (_r, code, b) => { res.code = code; res.body = b; }, read: async () => body })({ method }, {}, new URL("http://x/api/v2/term/" + id + "/swap"));
   return res;
 };
 test("model chip: /model <alias> is typed into an idle terminal (Claude aliases for Claude, glm ids for glm), the terminal remembers it, and a busy one is refused", async () => {

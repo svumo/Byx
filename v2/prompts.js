@@ -76,7 +76,19 @@ function createPrompts({ file, now = Date.now, log = () => {} }) {
     commit(k, cur.filter((p) => p.id !== id));
     return { ok: true, prompts: list(login) };
   }
-  return { list, create, update, remove };
+  // GET, POST /api/v2/prompts: the login's own, pasted into a chat from the @ menu.
+  const routes = (api) => {
+    api.get("/api/v2/prompts", { readOnly: "same" }, (c) => c.send(200, { ok: true, prompts: list(c.login) }));
+    api.post("/api/v2/prompts", async (c) => {
+      const login = c.login, m = await c.body(65536), op = m && m.op;
+      const r = op === "create" ? create(login, { title: m.title, body: m.body })
+        : op === "update" ? update(login, String(m.id || ""), { ...("title" in m ? { title: m.title } : {}), ...("body" in m ? { body: m.body } : {}) })
+        : op === "delete" ? remove(login, String(m.id || ""))
+        : { ok: false, error: "bad op: must be create, update or delete" };
+      return c.send(r.ok ? 200 : r.error === "not found" ? 404 : 400, r);
+    });
+  };
+  return { list, create, update, remove, routes };
 }
 
 module.exports = { MAX_TITLE, MAX_BODY, MAX_PER_LOGIN, validate, createPrompts };

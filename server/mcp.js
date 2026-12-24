@@ -364,4 +364,7 @@ function projectServers(cwd) {
   return { root: root || start, servers: out };
 }
 
-module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, adoptable, secretPlace, projectServers, harmlessWord, argvShown, argvOf, argvUnclear, safeHint, flagRefs, shownServer, unclearWords, commandWords: words };
+/** GET /api/v2/mcp: the servers in file() with their transport, the environment variable names each needs and which of them this server lacks. Never a value. */
+const mcpRoutes = (file) => (api) => { api.get("/api/v2/mcp", { readOnly: "same" }, (c) => { const f = file(), all = readServers(f); return c.send(200, { ok: true, file: f, servers: Object.entries(all).map(([name, def]) => describe(name, def, process.env)) }); }); };
+
+module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, adoptable, secretPlace, projectServers, harmlessWord, argvShown, argvOf, argvUnclear, safeHint, flagRefs, shownServer, unclearWords, commandWords: words, mcpRoutes };

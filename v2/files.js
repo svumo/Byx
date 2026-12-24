@@ -183,23 +183,21 @@ const ROUTE = /^\/api\/v2\/term\/(t\d{1,8})\/(files|file|changes|diff)$/;
 const changes = require("./file-changes");
 function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined }) {
   const protectNow = () => (typeof protect === "function" ? protect() : protect);
-  const matches = (p) => ROUTE.test(p);
-  async function handleApi(req, res, url, { sendJson }) {
-    const m = ROUTE.exec(url.pathname); if (!m) return sendJson(res, 404, { ok: false, error: "not found" });
-    const fail = (code) => { log("files: refused " + code + " (" + m[2] + " in " + m[1] + ")"); res.setHeader("Cache-Control", "no-store"); return sendJson(res, STATUS[code] || 500, { ok: false, error: MESSAGE[code] || "failed", code }); };
-    if (req.method !== "GET") return fail("method_not_allowed");
-    const root = rootOf(m[1]); if (!root) return fail("no_such_terminal");
+  const refuse = (c, code) => { log("files: refused " + code + " (" + c.match[2] + " in " + c.match[1] + ")"); c.res.setHeader("Cache-Control", "no-store"); return c.send(STATUS[code] || 500, { ok: false, error: MESSAGE[code] || "failed", code }); };
+  async function show(c) {
+    const { res, url, match: m } = c, fail = (code) => refuse(c, code);
     const rel = url.searchParams.get("path") || "";
     try {
+      const root = rootOf(m[1]); if (!root) return fail("no_such_terminal");
       res.setHeader("Cache-Control", "no-store");
-      if (m[2] === "files") return sendJson(res, 200, { ok: true, ...browse(root, rel, protectNow()) });
+      if (m[2] === "files") return c.send(200, { ok: true, ...browse(root, rel, protectNow()) });
       if (m[2] === "changes" || m[2] === "diff") {      // the chat's changes against HEAD (v2/file-changes.js): a project folder only, as for reading a file
         const protect = protectNow(), { real: rootReal } = resolve(root, "", { protect });
         const inProtected = protect.length ? protectedCheck(protect) : null;      // worked out once for this request
         const hidden = (p) => !!inProtected && inProtected(path.join(rootReal, ...p.split("/")));      // a protected folder inside the chat's folder: left out, as in the explorer
         if (m[2] === "changes") {
           const list = await changes.listChanges(rootReal, { denied, hidden, run: gitRun });
-          return sendJson(res, 200, { ok: true, ...list, files: list.files.map(({ untracked, ...f }) => f) });
+          return c.send(200, { ok: true, ...list, files: list.files.map(({ untracked, ...f }) => f) });
         }
         const segs = cleanRel(rel); if (!segs.length) throw err("bad_path");
         if (denied(segs)) throw err("denied");
@@ -208,21 +206,23 @@ function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined 
         if (hidden(entry.path)) throw err("denied");
         if (fs.existsSync(path.join(rootReal, ...segs))) resolve(root, entry.path, { protect });      // a file on the disk (new or changed): the same link and secret checks as the explorer
         const d = await changes.fileDiff(rootReal, entry, { head: found.head, run: gitRun, pre: found.pre });
-        return sendJson(res, 200, { ok: true, path: entry.path, status: entry.status, ...d });
+        return c.send(200, { ok: true, path: entry.path, status: entry.status, ...d });
       }
       if (url.searchParams.get("raw") === "1") {
         const img = readImage(root, rel, protectNow());
         res.statusCode = 200; res.setHeader("Content-Type", img.type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox");
         return res.end(img.buf);
       }
-      return sendJson(res, 200, { ok: true, ...readFile(root, rel, protectNow()) });
+      return c.send(200, { ok: true, ...readFile(root, rel, protectNow()) });
     } catch (e) {
       if (e && STATUS[e.code]) return fail(e.code);
       log("files: error " + String((e && e.message) || e).replace(/[A-Za-z]:\\[^\s]*|\/[^\s]*/g, "<path>").slice(0, 120));       // never a path in a log
-      res.setHeader("Cache-Control", "no-store"); return sendJson(res, 500, { ok: false, error: "failed", code: "failed" });
+      res.setHeader("Cache-Control", "no-store"); return c.send(500, { ok: false, error: "failed", code: "failed" });
     }
   }
-  return { matches, handleApi };
+  // Before the terminal bridge's own /api/v2/term/ routes in createV2's list; no path is in both.
+  const routes = (table) => { table.get(ROUTE, { readOnly: "same", wrongMethod: (c) => refuse(c, "method_not_allowed") }, show); };
+  return { routes };
 }
 
 // Whether a folder is the home folder, by real path (a short 8.3 spelling or a link to it counts; on Windows the case does not matter; a subfolder of home does not).

@@ -187,7 +187,7 @@ test("the 30-day re-confirm: the token endpoint refuses after 30 days until a fr
   // the refusals are rate-limited in the audit log (v2/security.js): twenty bad tokens make one line
   const { createSecurity } = require("../v2/security");
   const secDir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-reconf-sec-")); t.after(() => fs.rmSync(secDir, { recursive: true, force: true }));
-  const sec = createSecurity({ dataDir: secDir, stepUp: null, sendJson, needPost: () => true, readJson: () => ({}) });
+  const sec = createSecurity({ dataDir: secDir, stepUp: null });
   for (let i = 0; i < 20; i++) sec.observeEvent({ type: "device", action: "refused", why: "token_expired", who: "me@example.com" });
   assert.equal(sec.list().length, 1);
 });
@@ -225,7 +225,7 @@ test("rate limits over HTTP: the challenge and pair/start answer 429 with Retry-
   for (let i = 0; i < 30; i++) await ch();
   const { createSecurity } = require("../v2/security");
   const secDir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-rate-sec-")); t.after(() => fs.rmSync(secDir, { recursive: true, force: true }));
-  const sec = createSecurity({ dataDir: secDir, stepUp: null, sendJson, needPost: () => true, readJson: () => ({}) });
+  const sec = createSecurity({ dataDir: secDir, stepUp: null });
   for (const e of events.filter((x) => x.action === "refused")) sec.observeEvent(e);
   assert.ok(events.filter((x) => x.action === "refused").length >= 32);
   assert.equal(sec.list().filter((x) => /too many challenges/.test(x.what)).length, 1, "one line per caller and reason a minute");

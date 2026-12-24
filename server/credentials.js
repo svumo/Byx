@@ -234,4 +234,47 @@ function chatNote(entries, names, { max = 12 } = {}) {
     + "\nUse values only inside commands (op run --, $(op read …) piped into the tool); never print a value, never write one to a file or into the chat.";
 }
 
-module.exports = { MANAGERS, MANAGER_IDS, validEntry, createCredentialStore, managerStatus, resolveOne, resolveOneAsync, resolveForChat, chatNote, readCommand, NAME_RE };
+/**
+ * Library > Credentials. GET /api/v2/credentials: this machine's list (references, never values) and the managers; a Read only paired device gets the names and managers
+ * only. GET /status: each manager's sign-in state (cheap checks, kept 30 s; ?fresh=1 looks again). POST { op: add | edit | remove }: audited (record).
+ * Removing an entry also takes its ticks away (attachments: the store of v2/attachments.js); the chats it applied to are told it is gone (attachmentsChanged), and an edit
+ * tells the chats it applies to the new reference (changed). Both answer how many chats were told.
+ */
+function credentialRoutes({ credentials, attachments, record, changed, attachmentsChanged }) {
+  return (api) => {
+    let statusCache = { at: 0, v: null };
+    const managers = () => MANAGER_IDS.map((id) => ({ id, label: MANAGERS[id].label, hint: MANAGERS[id].hint, headless: MANAGERS[id].headless || "", reads: !!MANAGERS[id].bin || id === "env" }));
+    const view = (scope) => {
+      const list = credentials.list();
+      if (scope === "read") return { ok: true, device: true, access: "read", entries: list.map((e) => ({ name: e.name, manager: e.manager })), managers: managers() };
+      return { ok: true, ...(scope ? { device: true, access: scope } : {}), entries: list.map((e) => ({ ...e, read: readCommand(e) })), managers: managers() };
+    };
+    api.get("/api/v2/credentials", { readOnly: (c) => c.send(200, view("read")) }, (c) => c.send(200, view(c.scope)));
+    api.get("/api/v2/credentials/status", { readOnly: "same" }, async (c) => {
+      if (c.url.searchParams.get("fresh") === "1" || !statusCache.v || Date.now() - statusCache.at > 30000) statusCache = { at: Date.now(), v: await managerStatus({ env: process.env }) };
+      return c.send(200, { ok: true, status: statusCache.v });
+    });
+    api.post("/api/v2/credentials", async (c) => {
+      const m = await c.body(8192) || {}, who = c.login, op = m.op;
+      if (op === "add" || op === "edit") {
+        const r = credentials.save(m.entry, { create: op === "add" });
+        if (!r.ok) return c.send(r.code === "exists" ? 409 : r.code === "missing" ? 404 : 400, { ok: false, error: r.error, code: r.code });
+        record({ kind: "credentials", what: (op === "add" ? "Added" : "Changed") + " the credential " + r.entry.name + " (" + MANAGERS[r.entry.manager].label + (r.entry.load ? ", loaded into chats as " + r.entry.envVar : "") + ")", who });
+        const notified = op === "edit" ? changed() : 0;
+        return c.send(200, { ok: true, entry: r.entry, notified, ...view(c.scope) });
+      }
+      if (op === "remove") {
+        const name = String(m.name || ""), r = credentials.remove(name);
+        if (!r.ok) return c.send(404, { ok: false, error: r.error, code: r.code });
+        const before = attachments.get(); let after = before;
+        for (const [scope, items] of Object.entries(before)) if (items.some((i) => i.type === "credential" && i.id === name)) after = attachments.setItem(scope, "credential", name, null).after;
+        const notified = after !== before ? attachmentsChanged(before, after) : changed();
+        record({ kind: "credentials", what: "Removed the credential " + name, who });
+        return c.send(200, { ok: true, notified, ...view(c.scope) });
+      }
+      return c.send(400, { ok: false, error: "bad op: must be add, edit or remove" });
+    });
+  };
+}
+
+module.exports = { MANAGERS, MANAGER_IDS, validEntry, createCredentialStore, managerStatus, resolveOne, resolveOneAsync, resolveForChat, chatNote, readCommand, NAME_RE, credentialRoutes };

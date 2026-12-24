@@ -192,4 +192,14 @@ function createEarlierHistory({ dir, accountsFile = "", log = () => {}, now = Da
   return { list, read, _scan: scan };
 }
 
-module.exports = { createEarlierHistory, normalise, records, ID, MAX_MESSAGES, MAX_READ_BYTES };
+/** GET /api/v2/earlier-chats and /earlier-chats/<id> over a createEarlierHistory() object, or null (an empty list). */
+const earlierChatRoutes = (earlierHistory) => (api) => {
+  api.get("/api/v2/earlier-chats", { readOnly: "same" }, async (c) => c.send(200, { ok: true, chats: earlierHistory ? await earlierHistory.list() : [] }));
+  api.get(/^\/api\/v2\/earlier-chats\/([^/]+)$/, { readOnly: "same" }, async (c) => {
+    let id = ""; try { id = decodeURIComponent(c.match[1]); } catch { return c.send(400, { ok: false, error: "bad id", code: "bad_id" }); }
+    const r = earlierHistory ? await earlierHistory.read(id) : { ok: false, code: "no_such_chat", error: "no such earlier chat" };
+    return c.send(r.ok ? 200 : r.code === "bad_id" ? 400 : r.code === "failed" ? 500 : 404, r);
+  });
+};
+
+module.exports = { createEarlierHistory, normalise, records, ID, MAX_MESSAGES, MAX_READ_BYTES, earlierChatRoutes };
