@@ -26,6 +26,8 @@ import { setArchived, has, RULES } from "../lib/archive.js";
 import { createArms } from "../lib/armed.js";
 import { icon } from "../lib/icons.js";
 import { createSetupMap } from "./setupMap.js";
+import { openLibraryEditor, storeItem, loadStore } from "./libraryEditor.js";
+import { storeRowId, rowEdits } from "../lib/editorView.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const TAB_KEY = "byx.v2.lib.tab", FOLD_KEY = "byx.v2.lib.folds";
@@ -76,6 +78,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   const tabsEl = h("div", { class: "tabs wf-tabs tk-tabs lb-tabs", role: "tablist", "aria-label": "Library sections" });
   const search = h("input", { class: "field lb-q", type: "search", name: "q", "aria-label": "Search the Library", placeholder: "Search the library", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   search.addEventListener("input", () => { q = search.value; render(); });
+  document.addEventListener("byx:lib-edit", (e) => { openLibraryEditor({ item: e.detail && e.detail.item, onSaved: () => { text.clear(); load(true); } }); });      // the setup map's Edit button (it never imports the editor)
   const qRow = h("div", { class: "lb-qrow" });
   const list = h("div", { class: "tk-listcard lb-listcard", id: "lib-panel", role: "tabpanel", "aria-label": "Library items" });
   const pane = h("aside", { class: "tk-detail lb-detail", "aria-label": "Details" });
@@ -354,6 +357,9 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   }
   function actions(cur) {
     const toggleText = (label) => fk(button(shownText.has(cur.key) ? "Hide the text" : label, { onClick: () => { if (shownText.has(cur.key)) shownText.delete(cur.key); else shownText.add(cur.key); render(); } }), "text:" + cur.key);
+    const sid = storeRowId(cur);      // a row the store holds and every account folder of the row links (it was adopted): its text is edited in the store
+    if (sid) loadStore(false).then((changed) => { if (changed && last) render(); });
+    const edit = sid && rowEdits(cur, storeItem(sid)) ? fk(button("Edit", { onClick: () => openLibraryEditor({ item: { id: sid, title: cur.name }, onSaved: () => { text.delete(cur.key); load(true); } }) }), "store-edit") : null;
     if (cur.kind === "mine") return h("div", { class: "tk-dacts" }, fk(button("Edit", { variant: "primary", onClick: () => openAdd({ id: cur.id, title: cur.name, body: cur.body }) }), "edit"),
       armedButton({ label: "Delete", confirmLabel: "Tap again to delete", arms, armKey: "delete:" + cur.id, onConfirm: async () => {
         const r = await deletePrompt(cur.id);
@@ -364,7 +370,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
     if (cur.kind === "lib" && (cur.type === "agent" || cur.type === "skill")) return h("div", { class: "tk-dacts" }, toggleText(cur.type === "skill" ? "Open SKILL.md" : "Open"));
     if (cur.kind === "skill") {
       const isArch = has(archived(), cur.id);
-      return h("div", { class: "tk-dacts" }, toggleText("Open SKILL.md"),
+      return h("div", { class: "tk-dacts" }, edit, toggleText("Open SKILL.md"),
         isArch ? fk(button("Restore", { title: RULES.skills, onClick: () => archiveSkills([cur.id], false) }), "restore")
           : fk(armedButton({ label: "Archive", confirmLabel: "Tap again to archive", variant: "ghost lb-archive", arms, armKey: "archive:" + cur.id, onConfirm: () => { archiveSkills([cur.id], true); say(cur.name + " archived. Find it under Archived skills.", true); } }), "archive"));
     }
