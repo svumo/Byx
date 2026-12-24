@@ -11,7 +11,8 @@ const TARGETS = {
   byx: { skills: ".byx/skills", commands: ".byx/prompts", agents: ".byx/agents", mcp: ".byx/mcp.json" },
   claude: { skills: ".claude/skills", commands: ".claude/commands", agents: ".claude/agents", mcp: ".mcp.json" },
 };
-const { redactServer, portable: portableServer, safeHint, shownServer } = require("./mcp");      // what is shown of a server (one rule, the map's), and what becomes a ${VAR} reference when one is copied (mcp.js)
+const { redactServer, portable: portableServer, safeHint, shownServer, unclearWords } = require("./mcp");
+const FIELDS = ["type", "command", "args", "env", "url", "headers", "headersHelper"];      // the fields an MCP server has: the only ones "Add to project" copies      // what is shown of a server (one rule, the map's), and what becomes a ${VAR} reference when one is copied (mcp.js)
 
 // The front matter of a skill, prompt or agent file (src/lib/frontmatter.ts). This caller's reading: an indented line is added to the key above it, and a quote at either end comes off.
 const frontmatter = (text) => parseFrontmatter(text, { continuation: "append", quotes: "ends-raw" });
@@ -113,7 +114,9 @@ function createLibrary(root) {
   const stripDup = (id) => id.replace(/~\d+$/, "");                 // "access~2" -> "access" (the folder name inside a project)
   const splitMcp = (id) => { const i = String(id).indexOf("::"); return i < 0 ? null : [id.slice(0, i), id.slice(i + 2)]; };
   const inside = (base, p) => isInside(p, base, { allowEqual: false });   // strictly below base: never base itself
-  function install(type, id, projectPath, target) {
+  // opts.confirm (exactly true): the person was shown that the command line holds words Byx cannot tell are safe to copy, and said to copy them as they are.
+  function install(type, id, projectPath, target, opts) {
+    const confirmed = !!opts && opts.confirm === true;
     if (!Object.prototype.hasOwnProperty.call(TARGETS, target)) return { ok: false, error: "unknown target" }; // not "constructor"/"__proto__"
     const T = TARGETS[target];
     id = String(id || "");
@@ -143,12 +146,22 @@ function createLibrary(root) {
       const sp = splitMcp(id); if (!sp || !SAFE.test(sp[0])) return { ok: false, error: "bad name" };
       const j = readJson(path.join(R, "mcp", sp[0] + ".json")); const def = j && j.mcpServers && j.mcpServers[sp[1]];
       if (!def) return { ok: false, error: "not found" };
-      const pj = portableServer(def); if (pj.problem) return { ok: false, error: "Not added: " + pj.problem };
+      // Only a definition in the form a server has is copied, and only the fields a server has: a command line that is not text cannot be judged word by word,
+      // and a key Byx does not know could hold anything.
+      const isMap = (m) => !!m && typeof m === "object" && !Array.isArray(m), plain = (v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+      const odd = !isMap(def) || FIELDS.some((k) => def[k] !== undefined && (k === "args" ? !Array.isArray(def[k]) || def[k].some((a) => typeof a !== "string") : k === "env" || k === "headers" ? !isMap(def[k]) || !Object.values(def[k]).every(plain) : typeof def[k] !== "string"));
+      if (odd) return { ok: false, error: "Not added: its settings are not in a form Byx can read. Add this one by hand." };
+      const pj = portableServer(Object.fromEntries(FIELDS.filter((k) => def[k] !== undefined).map((k) => [k, def[k]]))); if (pj.problem) return { ok: false, error: "Not added: " + pj.problem };
       const name = sp[1].replace(/[^A-Za-z0-9_-]/g, "_");
       const dest = path.join(P, T.mcp); if (!inside(P, dest)) return { ok: false, error: "bad destination" };
       let cfg = {}; if (fs.existsSync(dest)) { cfg = readJson(dest); if (!cfg || typeof cfg !== "object") return { ok: false, error: rel(dest) + " is not valid JSON; fix it first" }; }
       cfg.mcpServers = cfg.mcpServers || {};
       if (Object.keys(cfg.mcpServers).some((k) => k.toLowerCase() === name.toLowerCase())) return { ok: false, error: "already in this project: " + name + " in " + rel(dest) };
+      // Last, when nothing else stands in the way: a word of the command line (or of the headers helper) that is not clearly harmless is never copied silently and never
+      // refused outright (a port pair or a query on an address reads the same as a password does). The answer names the places as dots, never the words; only a second
+      // call that carries confirm: true copies the definition as it is.
+      const ask = unclearWords(pj.def);
+      if (ask.count && !confirmed) return { ok: false, needsConfirm: true, code: "unclear-values", count: ask.count, line: ask.line, helper: ask.helper, error: "This command line has " + ask.count + (ask.count === 1 ? " value" : " values") + " Byx cannot tell " + (ask.count === 1 ? "is" : "are") + " safe to copy." };
       cfg.mcpServers[name] = pj.def; fs.mkdirSync(path.dirname(dest), { recursive: true }); writeJson(dest, cfg);
       return { ok: true, path: rel(dest), needsEnv: pj.needsEnv, note: target === "byx" ? "Byx reads project MCP servers only after you trust the project." : "" };
     }

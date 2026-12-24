@@ -125,6 +125,8 @@ function portable(def) {
   const line = typeof d.command === "string" ? words(d.command) : [];      // a command typed as one line is judged as its arguments are
   if ((Array.isArray(d.args) && JSON.stringify(redactServer(d).args) !== JSON.stringify(d.args)) || (line.length > 1 && JSON.stringify(redactServer({ args: line }).args) !== JSON.stringify(line))) return { code: "secret-in-args", problem: "it has a secret in its command-line arguments, which cannot be referenced from an environment variable. Add this one by hand." };
   if (typeof d.url === "string" && (redactServer(d).url !== d.url)) return { code: "secret-in-url", problem: "its url contains a secret. Add this one by hand." };
+  const helper = typeof d.headersHelper === "string" ? words(d.headersHelper) : [];      // the headers helper is a command line too, judged as one
+  if (helper.length && JSON.stringify(redactServer({ args: helper }).args) !== JSON.stringify(helper)) return { code: "secret-in-helper", problem: PLACE_WHY["secret-in-helper"] };
   return { def: d, needsEnv };
 }
 
@@ -219,7 +221,7 @@ function flagRefs(def) {
 //   --name=value     when the name does not say secret and the value is a plain word; NAME=value the same
 //   after -x         only what cannot be a password: a path with a slash in it, a port, true/false, a reference, an env NAME after -e, a module after -m.
 //                    The flags known to take no value (-y, -i, -q, -v) are passed over: the word after them is judged as a plain word.
-const FLAG_WORD = /^(-[A-Za-z]|--[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*|-(?:jar|cp|classpath|stdio))$/;
+const FLAG_WORD = /^(-[A-Za-z]|--[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*|-(?:jar|cp|classpath|stdio)|-(?:NoProfile|NoLogo|NonInteractive|ExecutionPolicy|File))$/;      // the last group: PowerShell's own switches, as a headers helper is often started (whole words only, in PowerShell's own spelling)
 const SHORT_FLAG = /^-[A-Za-z]$/, NO_VALUE_FLAG = /^-[yiqv]$/;
 const PATH_WORD = /^(?:(?:~|\.{1,2}|[A-Za-z]:)?[\\/][\w .@~+()\\/-]*|[\w.@~+-]+(?:[\\/][\w.@~+-]+)+(?:[\\/]|:[a-z0-9][a-z0-9._-]{0,39})?)$/;
 const PACKAGE_WORD = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@(?:\d+(?:\.[a-z0-9-]+)+|latest|next|beta|alpha|canary|rc|dev|nightly))?$/;      // a version or a dist-tag after @, never any word (name@word is how a login reads too)
@@ -250,7 +252,21 @@ function harmlessWord(word, prev) {
   return plainWord(a);
 }
 /** A command line as it may be shown: [word | "•••"]. list: the command's words, then the arguments. */
-const argvShown = (list) => list.map((w, i) => (harmlessWord(w, i ? list[i - 1] : "") ? String(w) : "\u2022\u2022\u2022"));
+const DOTS = "\u2022\u2022\u2022";
+const argvShown = (list) => list.map((w, i) => (harmlessWord(w, i ? list[i - 1] : "") ? String(w) : DOTS));
+/** Is this word a name with a reference as its whole value (Authorization:${AUTH_HEADER}, API_KEY=${KEY})? The value is a reference, so there is nothing in it to copy. */
+const NAMED_REF = /^[A-Za-z][\w-]{0,60}[:=]\s*(Bearer\s+)?\$\{[A-Za-z_][A-Za-z0-9_]*\}$/i;
+/**
+ * What "Add to project" has to ask about before it copies a definition as it is: the words of the command line, and of the headers helper, that the rule above
+ * would show as dots and that are not a reference. Nothing here says such a word is a secret, and nothing says it is not (a bare password looks like any word).
+ * -> { count, line: [word | dots], helper: [word | dots] }. Never a value: a word that is asked about is dots here too.
+ */
+function unclearWords(def) {
+  // every word is judged, however long the line is; only what is handed back is cut short
+  const judge = (list) => list.map((w, i) => (harmlessWord(w, i ? list[i - 1] : "") || NAMED_REF.test(String(w)) ? String(w).slice(0, 300) : DOTS));
+  const line = judge(argvOf(def)), helper = judge(def && typeof def.headersHelper === "string" ? words(def.headersHelper) : []);
+  return { count: line.concat(helper).filter((w) => w === DOTS).length, line: line.slice(0, 200), helper: helper.slice(0, 200) };
+}
 /** The words of a definition's command line: the command (one typed as a whole line is split) and its arguments. */
 const argvOf = (def) => [...words(def && typeof def.command === "string" ? def.command : ""), ...(def && Array.isArray(def.args) ? def.args.filter((a) => typeof a === "string") : [])];
 /** Does a definition's command line hold a word that is not clearly harmless? Adopt refuses such a server: the word cannot be told from a password. */
@@ -307,7 +323,10 @@ function adoptable(def) {
   const place = secretPlace(d);
   if (place) return { code: place === "secret-in-helper" ? "secret-in-args" : place, problem: PLACE_WHY[place] };
   // default-deny for the command line: a word that is not clearly harmless may be a plain password, and nothing there can be turned into a reference
-  if (!d.url && argvUnclear(d)) return { code: "secret-in-args", problem: "its command line has a value Byx cannot tell from a password, and nothing there can be turned into a reference. Add this one by hand." };
+  const web = typeof d.url === "string" && !!d.url;      // as toClaude reads it: an address is what gets copied, or else the command line is
+  if (!web && argvUnclear(d)) return { code: "secret-in-args", problem: "its command line has a value Byx cannot tell from a password, and nothing there can be turned into a reference. Add this one by hand." };
+  // the headers helper is a command line too, so it goes through the same rule (it is copied for an address only: toClaude)
+  if (web && typeof d.headersHelper === "string" && argvShown(words(d.headersHelper)).includes(DOTS)) return { code: "secret-in-args", problem: "its headers helper command has a value Byx cannot tell from a password, and nothing there can be turned into a reference. Add this one by hand." };
   for (const k of ["env", "headers"]) {
     if (!d[k] || typeof d[k] !== "object" || Array.isArray(d[k])) continue;
     for (const [name, val] of Object.entries(d[k])) {
@@ -345,4 +364,4 @@ function projectServers(cwd) {
   return { root: root || start, servers: out };
 }
 
-module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, adoptable, secretPlace, projectServers, harmlessWord, argvShown, argvOf, argvUnclear, safeHint, flagRefs, shownServer, commandWords: words };
+module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, adoptable, secretPlace, projectServers, harmlessWord, argvShown, argvOf, argvUnclear, safeHint, flagRefs, shownServer, unclearWords, commandWords: words };

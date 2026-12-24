@@ -42,6 +42,8 @@ const ADOPT_CAP = { files: 5000, bytes: 200 * 1024 * 1024 }, TOO_BIG = "it is to
 const GIT_LONG = 180000;      // adding and committing a big item takes longer than git's other jobs here
 const CAP = { files: 200, bytes: 2 << 20, text: 64 * 1024, list: 500, edit: 200 * 1024, body: 450 * 1024, ops: 500, entries: 500 };
 const UNMERGED = /^(DD|AU|UD|UA|DU|AA|UU)$/;
+const WRITES_INDEX = new Set(["add", "commit", "reset"]), LOCK_LEFT = new Map();      // LOCK_LEFT: store folder -> a stopped git's lock still to look at, once no git of Byx's is at work there
+const GIT_BUSY = new Map();    // store folder (as pathKey spells it) -> how many git processes of Byx's are at work in it now
 const CHAINS = new Map();      // journal file (as pathKey spells it) -> the tail of its write queue: one change at a time, whoever asks
 
 const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex").toUpperCase();
@@ -59,48 +61,114 @@ const readFlag = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8
 /** One file's SHA-256, read piece by piece. The file is opened without following a link (where the system can refuse one), and what was opened must be a plain
  *  file: a file swapped for a link or a pipe after the folder was listed is never read. room: the bytes it may hold. Throws with code EBIG (over room), EODD or ELOOP. */
 const NOFOLLOW = (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0), PIECE = 1 << 18;      // not waiting either: a file swapped for a pipe would never open
-function shaFile(p, room = Infinity) {
+function* shaFileG(p, room = Infinity) {
   const fd = fs.openSync(p, fs.constants.O_RDONLY | NOFOLLOW);
   try {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) throw Object.assign(new Error("not a plain file"), { code: "EODD" });
     if (st.size > room) throw Object.assign(new Error("too big"), { code: "EBIG" });
     const h = crypto.createHash("sha256"), buf = Buffer.allocUnsafe(Math.max(1, Math.min(PIECE, st.size || 1))); let bytes = 0;
-    for (;;) { const n = fs.readSync(fd, buf, 0, buf.length, null); if (!n) break; bytes += n; if (bytes > room) throw Object.assign(new Error("too big"), { code: "EBIG" }); h.update(n === buf.length ? buf : buf.subarray(0, n)); }      // a file that grows while it is read still stops at room
+    for (;;) { const n = fs.readSync(fd, buf, 0, buf.length, null); if (!n) break; bytes += n; if (bytes > room) throw Object.assign(new Error("too big"), { code: "EBIG" }); h.update(n === buf.length ? buf : buf.subarray(0, n)); yield; }      // a file that grows while it is read still stops at room
     return { hash: h.digest("hex").toUpperCase(), bytes };
   } finally { try { fs.closeSync(fd); } catch { /* closed */ } }
 }
+// ---- Work in pieces. Hashing, copying and removing a big item (adopt takes up to 5,000 files and 200 MB) are written once, as generators that stop after every
+// piece of a file and every entry of a folder. drain() runs one to its end in one go: the page's own cheap reads, and every caller that is not async. paced() runs
+// the same steps and lets the server answer whatever else is waiting whenever BUDGET_MS have gone by, so a big adopt never holds the server for long. The checks
+// are the same either way, because the code is the same.
+const BUDGET_MS = 20; let lastBreath = 0;
+const drain = (g) => { for (;;) { const r = g.next(); if (r.done) return r.value; } };
+async function paced(g) {
+  for (;;) {
+    const r = g.next(); if (r.done) return r.value;
+    const t = Date.now();
+    if (t - lastBreath >= BUDGET_MS || t < lastBreath) { await new Promise((res) => setImmediate(res)); lastBreath = Date.now(); }
+  }
+}
+const shaFile = (p, room) => drain(shaFileG(p, room));
 const swapped = (e) => !!e && (e.code === "ELOOP" || e.code === "EMLINK" || e.code === "EODD");      // what an open without following says of a link, by system
 
 /** The content hash. A file: SHA-256 of its bytes, upper hex. A folder: SHA-256 over the sorted lines "relative/posix/path\0<file sha>\n"; a link inside counts as "path\0link:<text>".
  *  -> { hash, files, bytes, dir, big, odd, links }   big: over the cap (hash ""); odd: holds something that is neither a file, a folder nor a link; links: how many links a folder holds. */
-function contentHash(p, cap = CAP) {
+function* contentHashG(p, cap = CAP) {
   const st = fs.lstatSync(p);
   if (st.isSymbolicLink() || (!st.isFile() && !st.isDirectory())) return { hash: "", files: 0, bytes: 0, dir: false, big: false, odd: true };
   if (st.isFile()) {
     if (st.size > cap.bytes) return { hash: "", files: 1, bytes: st.size, dir: false, big: true, odd: false };
-    try { const r = shaFile(p, cap.bytes); return { hash: r.hash, files: 1, bytes: r.bytes, dir: false, big: false, odd: false }; }
+    try { const r = yield* shaFileG(p, cap.bytes); return { hash: r.hash, files: 1, bytes: r.bytes, dir: false, big: false, odd: false }; }
     catch (e) { if (e.code === "EBIG") return { hash: "", files: 1, bytes: st.size, dir: false, big: true, odd: false }; if (swapped(e)) return { hash: "", files: 0, bytes: 0, dir: false, big: false, odd: true }; throw e; }
   }
   const lines = []; let files = 0, bytes = 0, big = false, odd = false, links = 0, dirs = 0;
-  const walk = (d, rel, depth) => {
+  const walk = function* (d, rel, depth) {
     if (big) return;
     if (depth > 12 || ++dirs > cap.files) { big = true; return; }      // folders have their own count: a tree of empty folders is too big too
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      yield;
       const full = path.join(d, e.name), r = rel ? rel + "/" + e.name : e.name;
       if (e.isSymbolicLink()) { files++; links++; lines.push(r + "\0link:" + fs.readlinkSync(full) + "\n"); }
-      else if (e.isDirectory()) walk(full, r, depth + 1);
+      else if (e.isDirectory()) yield* walk(full, r, depth + 1);
       else if (e.isFile()) {
         if (++files > cap.files) { big = true; return; }
-        let f; try { f = shaFile(full, cap.bytes - bytes); } catch (err) { if (err.code === "EBIG") { big = true; return; } if (swapped(err)) { odd = true; continue; } throw err; }
+        let f; try { f = yield* shaFileG(full, cap.bytes - bytes); } catch (err) { if (err.code === "EBIG") { big = true; return; } if (swapped(err)) { odd = true; continue; } throw err; }
         bytes += f.bytes; lines.push(r + "\0" + f.hash + "\n");
       }
       else odd = true;
       if (files > cap.files) { big = true; return; }
     }
   };
-  walk(p, "", 0);
+  yield* walk(p, "", 0);
   return { hash: big ? "" : sha(Buffer.from(lines.sort().join(""), "utf8")), files, bytes, dir: true, big, odd, links };
+}
+const contentHash = (p, cap) => drain(contentHashG(p, cap));
+/** How many files a folder holds, by name only (nothing is opened): for the store's list, where a big item is not hashed. Past adopt's own limit the count stops, with over: true. */
+function* countFilesG(p) {
+  let files = 0, dirs = 0, over = false;
+  const walk = function* (d, depth) {
+    if (over) return;
+    if (depth > 12 || ++dirs > ADOPT_CAP.files) { over = true; return; }
+    let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    yield;
+    for (const e of es) { if (over) return; if (e.isDirectory() && !e.isSymbolicLink()) yield* walk(path.join(d, e.name), depth + 1); else if (++files > ADOPT_CAP.files) { files = ADOPT_CAP.files; over = true; } }
+  };
+  yield* walk(p, 0);
+  return { files, over };
+}
+/** Remove a file or a whole folder, entry by entry. A link is removed as the link it is and never followed. Whatever stops the walk, the one call at the end finishes the job or says why. */
+function* rmTreeG(p) {
+  const st = lst(p); if (!st) return;
+  if (st.isDirectory()) {
+    const walk = function* (d, depth) {
+      if (depth > 40) return;
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        yield;
+        const full = path.join(d, e.name);
+        const st1 = lst(full);      // looked at again now, after the pause: a folder swapped for a link meanwhile is removed as a link, never walked into
+        if (st1 && st1.isDirectory()) yield* walk(full, depth + 1); else fs.rmSync(full, { recursive: true, force: true });
+      }
+      fs.rmdirSync(d);
+    };
+    try { yield* walk(p, 0); } catch { /* the call below does what is left */ }
+  }
+  fs.rmSync(p, { recursive: true, force: true });
+}
+/** Copy one file to a place where nothing is (never over anything). A big one goes piece by piece: opened without following a link, and it must be a plain file once open. */
+const COPY_WHOLE = 1 << 20;
+function* copyFileG(from, to) {
+  const st = fs.lstatSync(from);
+  if (st.isFile() && st.size <= COPY_WHOLE) { fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); yield; return; }
+  const src = fs.openSync(from, fs.constants.O_RDONLY | NOFOLLOW); let dst = -1;
+  try {
+    const fst = fs.fstatSync(src);
+    if (!fst.isFile()) throw Object.assign(new Error("not a plain file"), { code: "EODD" });
+    dst = fs.openSync(to, "wx", fst.mode & 0o777);      // made with the original's mode (what may run still may), as far as this computer's umask lets a new file have it
+    const buf = Buffer.allocUnsafe(PIECE); let bytes = 0;
+    for (;;) {
+      const n = fs.readSync(src, buf, 0, buf.length, null); if (!n) break;
+      bytes += n; if (bytes > ADOPT_CAP.bytes) throw Object.assign(new Error("too big"), { code: "EBIG" });      // a file that grows while it is copied still stops
+      for (let off = 0; off < n;) off += fs.writeSync(dst, buf, off, n - off);
+      yield;
+    }
+  } finally { for (const fd of [src, dst]) if (fd >= 0) { try { fs.closeSync(fd); } catch { /* closed */ } } }
 }
 
 /** An item id (<kind>:<name>) as what it is in the store. Throws 400 for anything else. A side-by-side copy is an item of its own name (skill:notes-home, instructions:instructions-home). */
@@ -165,10 +233,36 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   const noConfig = path.join(setupDir, "git-empty.cfg");
   const gitEnv = () => { if (!lst(noConfig)) { fs.mkdirSync(setupDir, { recursive: true }); fs.writeFileSync(noConfig, ""); } return gitEnvOf(); };
   const gitEnvOf = () => ({ ...scrubEnv(env), GIT_CONFIG_GLOBAL: noConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined });
-  const exec = (args, cwd, buffer, ms = 15000) => new Promise((resolve) => execFile("git", args, { cwd, timeout: ms, windowsHide: true, maxBuffer: 16 << 20, env: Object.fromEntries(Object.entries(gitEnv()).filter(([, v]) => v !== undefined)), encoding: buffer ? "buffer" : "utf8" },
-    (err, stdout, stderr) => resolve({ ok: !err, out: stdout, text: String(stdout || "") + String(stderr || ""), err })));
+  // lockOf: the store whose index this call writes (add, commit, reset), and only when no index.lock was there as the call began: then a lock found after a
+  // time-out is this call's own. A call that only reads never takes the lock, so whatever lock is there after it is someone else's.
+  const exec = (args, cwd, buffer, ms = 15000, lockOf = "") => new Promise((resolve) => {
+    const key = PLAT.pathKey(path.resolve(cwd)), began = Date.now(); GIT_BUSY.set(key, (GIT_BUSY.get(key) || 0) + 1);
+    const mine = !!lockOf && !lst(path.join(lockOf, ".git", "index.lock"));
+    execFile("git", args, { cwd, timeout: ms, windowsHide: true, maxBuffer: 16 << 20, env: Object.fromEntries(Object.entries(gitEnv()).filter(([, v]) => v !== undefined)), encoding: buffer ? "buffer" : "utf8" }, (err, stdout, stderr) => {
+      const left = (GIT_BUSY.get(key) || 1) - 1; if (left > 0) GIT_BUSY.set(key, left); else GIT_BUSY.delete(key);
+      const timedOut = !!err && err.killed === true;      // stopped at its time limit (the callback comes once the process is gone)
+      if (timedOut && mine) LOCK_LEFT.set(key, { s: lockOf, began });
+      const due = LOCK_LEFT.get(key); if (due && !left) { LOCK_LEFT.delete(key); dropStaleLock(due.s, due.began); }      // also when another git of Byx's was still at work as the call was stopped: once the last one is done
+      resolve({ ok: !err, out: stdout, text: String(stdout || "") + String(stderr || ""), err, timedOut });
+    });
+  });
+  /** After a git of Byx's was stopped at its time limit: the index.lock it left would refuse every later change to the store. It is removed only when it is plainly
+   *  that git's own: the stopped call was one that writes the index (add, commit, reset) and no lock was there as it began; the lock is a plain file in the store's
+   *  own .git folder (a real folder, never a link and never a "gitdir:" file that names another place), made since that call began; and no other git of Byx's is at
+   *  work in this store. A lock that was there before, or one left after a call that only reads, is someone else's and is left alone. -> removed or not */
+  function dropStaleLock(s, began) {
+    if (GIT_BUSY.get(PLAT.pathKey(path.resolve(s)))) return false;
+    const gd = path.join(s, ".git"), gst = lst(gd); if (!gst || !gst.isDirectory()) return false;
+    const lock = path.join(gd, "index.lock"), st = lst(lock);
+    if (!st || !st.isFile() || st.mtimeMs < began - 2000) return false;
+    try { fs.unlinkSync(lock); log("setup adopt: git was stopped at its time limit; the index.lock it left in the store was removed"); return true; }
+    catch (e) { log("setup adopt: a stale index.lock could not be removed: " + String((e && e.message) || e).slice(0, 200)); return false; }
+  }
   const hasGit = (s) => !!lst(path.join(s, ".git"));
-  const runGit = (s, args, buffer = false, ms = 15000) => (hasGit(s) ? exec(["--git-dir=" + path.join(s, ".git"), "--work-tree=" + s, "-c", "user.name=byx-setup", "-c", "user.email=byx-setup@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...args], s, buffer, ms) : Promise.resolve({ ok: false, out: "", text: "no repo", err: new Error("no repo") }));
+  // A test's stand-in for a git stopped at its time limit (faults.gitTimeout names the git command, "add" or "commit"): what such a git leaves (its index.lock,
+  // unless one is there already), and the answer of a stopped call. The clean-up after it is the real one.
+  const stoppedGit = (s) => { const began = Date.now(), mine = !lst(path.join(s, ".git", "index.lock")); try { fs.writeFileSync(path.join(s, ".git", "index.lock"), "", { flag: "wx" }); } catch { /* one is there already: not this git's */ } if (mine) dropStaleLock(s, began); return Promise.resolve({ ok: false, out: "", text: "stopped at its time limit", err: Object.assign(new Error("timed out"), { killed: true }), timedOut: true }); };
+  const runGit = (s, args, buffer = false, ms = 15000) => (hasGit(s) && faults.gitTimeout && args[0] === faults.gitTimeout ? stoppedGit(s) : hasGit(s) ? exec(["--git-dir=" + path.join(s, ".git"), "--work-tree=" + s, "-c", "user.name=byx-setup", "-c", "user.email=byx-setup@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...args], s, buffer, faults.gitMs || ms, WRITES_INDEX.has(args[0]) ? s : "") : Promise.resolve({ ok: false, out: "", text: "no repo", err: new Error("no repo") }));
   const headOf = async (s) => (git && hasGit(s) ? one((await runGit(s, ["rev-parse", "--short", "HEAD"])).out, 40) : "");
   const specOf = (rels) => { const u = [...new Set(rels)]; return u.length <= 40 ? u : [...new Set(u.map((r) => r.split("/")[0]))]; };      // many paths: their top names (a Windows command line is short)
   /** Stage exactly these store paths and commit them. -> { ok, sha, nothing }
@@ -261,47 +355,48 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   // Moving between an account folder and the backups: a rename, and across drives copy, check the hash, then remove.
   // A copy that never writes over anything and never follows a link: a link inside is made again as a link with the same text. Not fs.cpSync: on Windows it walks
   // into a junction, and one that points at a folder above it never ends.
-  function copyTree(from, to, isDir) {
+  function* copyTreeG(from, to, isDir) {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     if (!isDir) { fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); return; }
     let n = 0;
-    const walk = (a, b, depth) => {
+    const walk = function* (a, b, depth) {
       if (depth > 12 || ++n > 2 * ADOPT_CAP.files) throw Object.assign(new Error("too deep or too many"), { code: "EBIG" });
       fs.mkdirSync(b, { mode: (fs.lstatSync(a).mode & 0o777) | 0o700 });      // refuses when something is there
       for (const e of fs.readdirSync(a, { withFileTypes: true })) {
+        yield;
         const x = path.join(a, e.name), y = path.join(b, e.name);
         if (e.isSymbolicLink()) { let dir = false; try { dir = fs.statSync(x).isDirectory(); } catch { /* a link to nothing: kept as it is */ } fs.symlinkSync(fs.readlinkSync(x), y, dir ? PLAT.dirLinkType : "file"); }
-        else if (e.isDirectory()) walk(x, y, depth + 1);
-        else if (e.isFile()) { fs.copyFileSync(x, y, fs.constants.COPYFILE_EXCL); try { const st = fs.statSync(x); fs.utimesSync(y, st.atime, st.mtime); } catch { /* the times are a nicety */ } }
+        else if (e.isDirectory()) yield* walk(x, y, depth + 1);
+        else if (e.isFile()) { yield* copyFileG(x, y); try { const st = fs.statSync(x); fs.utimesSync(y, st.atime, st.mtime); } catch { /* the times are a nicety */ } }
         else throw Object.assign(new Error("not a file, folder or link"), { code: "EODD" });
       }
     };
-    walk(from, to, 0);
+    yield* walk(from, to, 0);
   }
-  function move(from, to, isDir, h0) {
+  function* moveG(from, to, isDir, h0) {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     try { if (faults.exdev) throw Object.assign(new Error("EXDEV"), { code: "EXDEV" }); fs.renameSync(from, to); return; } catch (e) { if (e.code !== "EXDEV") throw e; }
-    try { copyTree(from, to, isDir); if (h0 && contentHash(to, ADOPT_CAP).hash !== h0) throw Object.assign(new Error("the copy differs"), { code: "EDIFF" }); }
-    catch (e) { try { fs.rmSync(to, { recursive: true, force: true }); } catch { /* reported by the caller */ } throw e; }
-    fs.rmSync(from, { recursive: true, force: true });
+    try { yield* copyTreeG(from, to, isDir); if (h0 && (yield* contentHashG(to, ADOPT_CAP)).hash !== h0) throw Object.assign(new Error("the copy differs"), { code: "EDIFF" }); }
+    catch (e) { try { yield* rmTreeG(to); } catch { /* reported by the caller */ } throw e; }
+    yield* rmTreeG(from);
   }
   // The whole item, up to what adopt takes (ADOPT_CAP): asked only while something is being changed, never to draw the page.
-  const hashOf = (p) => { try { const h = contentHash(p, ADOPT_CAP); return h.big || h.odd ? "?" : h.hash; } catch { return null; } };      // null: not there; "?": there, but nothing compares equal to it
+  function* hashOfG(p) { try { const h = yield* contentHashG(p, ADOPT_CAP); return h.big || h.odd ? "?" : h.hash; } catch { return null; } }      // null: not there; "?": there, but nothing compares equal to it
   const tidy = (st) => { for (const d of [path.dirname(st.backup), path.dirname(path.dirname(st.backup))]) { try { fs.rmdirSync(d); } catch { /* not empty, or gone */ } } };
   /** Put a step's backup back at the account's path. The link (or a half-removed original) at that path goes first. Throws when the file system refuses. */
   //   What is at that path now decides: the link Byx made goes; a whole original keeps its place and the spare copy goes; a half-removed original (mine: this very
   //   call moved it out and checked the backup) is replaced by the backup; anything else is someone's own, so it stays and the backup is kept. -> false when kept.
-  function restore(s, st, mine = false) {
+  function* restoreG(s, st, mine = false) {
     if (!lst(st.backup)) return true;
     const cur = lst(st.dest), target = inStore(s, st.rel);
     if (cur) {
       const ours = cur.isSymbolicLink() ? intoStore(s, st.dest) === st.rel || linkIs(st.dest, st.made, target) === "ours" : !st.isDir && cur.isFile() && sameFile(st.dest, target);
       if (ours) unlink(st.dest);
-      else if (!cur.isSymbolicLink() && hashOf(st.dest) === st.h0) { fs.rmSync(st.backup, { recursive: true, force: true }); tidy(st); return true; }
-      else if (mine && !cur.isSymbolicLink() && hashOf(st.backup) === st.h0) fs.rmSync(st.dest, { recursive: true, force: true });
+      else if (!cur.isSymbolicLink() && (yield* hashOfG(st.dest)) === st.h0) { yield* rmTreeG(st.backup); tidy(st); return true; }
+      else if (mine && !cur.isSymbolicLink() && (yield* hashOfG(st.backup)) === st.h0) yield* rmTreeG(st.dest);
       else { st.error = "something else is at its place now, so the backup was kept"; return false; }
     }
-    move(st.backup, st.dest, st.isDir, ""); tidy(st); return true;
+    yield* moveG(st.backup, st.dest, st.isDir, ""); tidy(st); return true;
   }
 
   // ---- what the store holds
@@ -319,7 +414,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     }
     return out;
   }
-  function storeItems(s) {
+  function* storeItemsG(s) {
     const found = [], ls = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => SAFE.test(e.name) && !/^\.git$/i.test(e.name)).slice(0, CAP.list); } catch { return []; } };
     for (const e of ls(path.join(s, "skills"))) if (e.isDirectory()) found.push("skill:" + e.name);
     for (const e of ls(s)) if (e.isFile() && /^instructions(-[\w.~@-]{1,100})?\.md$/.test(e.name)) found.push("instructions:" + e.name.replace(/\.md$/, ""));
@@ -332,9 +427,11 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     const out = [];
     for (const it of its) {
       if (side.has(it.rel) && its.some((b) => b.id === side.get(it.rel))) continue;      // listed under its item, below
-      let h = { hash: "", files: 0 }; try { h = contentHash(inStore(s, it.rel)); } catch { /* gone meanwhile */ }
+      let h = { hash: "", files: 0 }; try { h = yield* contentHashG(inStore(s, it.rel)); } catch { /* gone meanwhile */ }
       const links = it.base ? linksOf(s, it, list) : [];
-      out.push({ id: it.id, kind: it.kind, name: it.name, files: h.files, hash: h.hash, variants: variantRels(s, it).filter((r) => r !== it.rel).map((r) => nameOfRel(it, r)), links: [...new Set(links.map((l) => l.account))], using: links.map((l) => ({ account: l.account, variant: nameOfRel(it, l.rel), folder: l.folder })) });
+      // a big item is not hashed here, and the hash stops counting where it stops: its files are counted by name instead, so the list says how many there are
+      const n = h.big && it.def.dir ? yield* countFilesG(inStore(s, it.rel)) : null;
+      out.push({ id: it.id, kind: it.kind, name: it.name, files: n ? n.files : h.files, ...(h.big ? { big: true } : {}), ...(n && n.over ? { over: true } : {}), hash: h.hash, variants: variantRels(s, it).filter((r) => r !== it.rel).map((r) => nameOfRel(it, r)), links: [...new Set(links.map((l) => l.account))], using: links.map((l) => ({ account: l.account, variant: nameOfRel(it, l.rel), folder: l.folder })) });
     }
     return out.slice(0, 2000);
   }
@@ -384,9 +481,9 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
 
   async function view() {
     const s = store(), st = lst(s), rec = started()[0];
-    return { store: { dir: s, exists: !!st && st.isDirectory(), git: hasGit(s), head: await headOf(s), fixedByEnv: fixedByEnv(), chosen: !val(storeDir) && !fixedByEnv() && !!chosen() }, items: storeItems(s), history: history(), candidates: candidates(), recovery: rec ? { op: rec.op, what: rec.what || "" } : null };
+    return { store: { dir: s, exists: !!st && st.isDirectory(), git: hasGit(s), head: await headOf(s), fixedByEnv: fixedByEnv(), chosen: !val(storeDir) && !fixedByEnv() && !!chosen() }, items: await paced(storeItemsG(s)), history: history(), candidates: candidates(), recovery: rec ? { op: rec.op, what: rec.what || "" } : null };
   }
-  const counts = () => { const c = { skill: 0, instructions: 0, command: 0, agent: 0 }; for (const i of storeItems(store())) c[i.kind]++; return c; };
+  const counts = () => { const c = { skill: 0, instructions: 0, command: 0, agent: 0 }; for (const i of drain(storeItemsG(store()))) c[i.kind]++; return c; };
 
   // ---- reading one file of a store item (the editor)
   const isText = (p, size) => { if (size > CAP.edit) return false; try { const fd = fs.openSync(p, "r"); try { const b = Buffer.alloc(Math.min(size, 1024)); fs.readSync(fd, b, 0, b.length, 0); return !b.includes(0); } finally { fs.closeSync(fd); } } catch { return false; } };
@@ -434,7 +531,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     return found;
   }
   /** Phase A for one entry: a step to run, or { outcome } / { error } when there is nothing to run. Nothing is changed here. */
-  function plan(s, e, all, planned) {
+  function* planG(s, e, all, planned) {
     const it = parseItem(e.item), a = rows().find((x) => x.id === String(e.account || ""));
     if (!it.base) throw fail(400, "bad item", "bad");
     if (!a) throw fail(400, "no such account", "bad");
@@ -452,26 +549,26 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     if (!it.def.dir && st.isFile() && st.nlink > 1 && variantRels(s, it).some((r) => sameFile(dest, inStore(s, r)))) return { outcome: "already" };
     if (it.def.dir ? !st.isDirectory() : !st.isFile()) return { error: "it is not a " + (it.def.dir ? "folder" : "file") + ", so Byx leaves it alone" };
     if (!it.def.dir && st.size > CAP.text) return { error: "it is too big to adopt (over 64 KB)" };      // said before a byte of it is read
-    let h; try { h = contentHash(dest, ADOPT_CAP); } catch (err) { return { error: sentence("the " + label + " could not be read", err) }; }
+    let h; try { h = yield* contentHashG(dest, ADOPT_CAP); } catch (err) { return { error: sentence("the " + label + " could not be read", err) }; }
     if (h.odd) return { error: "it holds something that is not a file or a folder" };
     if (h.big || (!it.def.dir && h.bytes > CAP.text)) return { error: it.def.dir ? TOO_BIG : "it is too big to adopt (over 64 KB)" };
     if (h.links && platform === "win32") return { error: "it holds a link, and on Windows the store's history would follow it, so Byx leaves it alone" };      // git for Windows walks into a junction: what is behind it must never end up in the store
     if (it.def.dir) { const inner = innerTrouble(dest); if (inner) return { error: inner }; const sk = lst(path.join(dest, "SKILL.md")); if (!sk || !sk.isFile()) return { error: "it has no SKILL.md, so it is not a skill" }; }
-    const at = (rel) => (planned.has(rel) ? planned.get(rel) : hashOf(inStore(s, rel)));
+    const at = function* (rel) { return planned.has(rel) ? planned.get(rel) : yield* hashOfG(inStore(s, rel)); };
     const suffix = suffixOf(a.id), cands = [it.rel, relWith(it, suffix), ...Array.from({ length: 19 }, (_, i) => relWith(it, suffix + "-" + (i + 2)))];
     for (let i = 0; i < cands.length; i++) {
-      const c = cands[i], hc = at(c);
+      const c = cands[i], hc = yield* at(c);
       if (hc === h.hash || hc === null) { planned.set(c, h.hash); return { step: { item: it.id, account: a.id, kind: it.kind, isDir: it.def.dir, dest, rel: c, h0: h.hash, created: hc === null, stage: "planned", outcome: i > 0 ? "side-by-side" : hc === null ? "adopted" : "linked" } }; }
       if (i === 0 && all) return { outcome: "skipped" };
     }
     return { error: "the store already holds too many different copies of it" };
   }
   /** Phases D to F for one step: back up, link, verify. Throws a sentence (as an Error with .said) after putting everything back. */
-  function linkStep(s, st) {
+  function* linkStepG(s, st) {
     const target = inStore(s, st.rel), said = (m) => Object.assign(new Error(m), { said: m });
-    if (hashOf(st.dest) !== st.h0) { st.stage = "rolled-back"; throw said("it changed while Byx was looking, so it was left as it is"); }
-    try { move(st.dest, st.backup, st.isDir, st.h0); }
-    catch (e) { restore(s, st, true); st.stage = "rolled-back"; throw said(sentence("the original could not be backed up, so it was left as it is", e)); }      // a throw from restore leaves the step as it is: recovery finishes it
+    if ((yield* hashOfG(st.dest)) !== st.h0) { st.stage = "rolled-back"; throw said("it changed while Byx was looking, so it was left as it is"); }
+    try { yield* moveG(st.dest, st.backup, st.isDir, st.h0); }
+    catch (e) { yield* restoreG(s, st, true); st.stage = "rolled-back"; throw said(sentence("the original could not be backed up, so it was left as it is", e)); }      // a throw from restore leaves the step as it is: recovery finishes it
     st.stage = "backed-up";
     try {
       fault("afterBackup");
@@ -479,16 +576,17 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
       if (err) throw said(err);
       st.made = linkMade(st.dest); st.stage = "linked";
       fault("afterLink");
-      if (!(st.made.hard ? sameFile(st.dest, target) : intoStore(s, st.dest) === st.rel) || hashOf(real(st.dest) || st.dest) !== st.h0) throw said("the link did not read the store's copy, so the original was put back");
+      if (!(st.made.hard ? sameFile(st.dest, target) : intoStore(s, st.dest) === st.rel) || (yield* hashOfG(real(st.dest) || st.dest)) !== st.h0) throw said("the link did not read the store's copy, so the original was put back");
       st.stage = "done";
     } catch (e) {
       if (e && e.crash) throw e;
-      restore(s, st, true); st.stage = "rolled-back"; delete st.made;      // a throw from restore itself leaves the step as it is: the op stays "started" and recovery finishes it
+      yield* restoreG(s, st, true); st.stage = "rolled-back"; delete st.made;      // a throw from restore itself leaves the step as it is: the op stays "started" and recovery finishes it
       throw e && e.said ? e : said(sentence("a link could not be made", e));
     }
   }
-  // Hashing and copying are done in one go per item (a big one holds the server for a second or so). Between items the server answers what else is waiting;
-  // other changes to the store wait in the queue (locked), so nothing changes under this one meanwhile.
+  // Hashing and copying go piece by piece (paced, above): the server answers what else is waiting every few milliseconds, also in the middle of a big item.
+  // Other changes to the store wait in the queue (locked), so nothing of Byx's changes under this one meanwhile; what someone else changes is caught by the
+  // checks that were always there (the hash before the backup, the whole copy's hash before the link, the hash through the link after it).
   const breath = () => new Promise((r) => setImmediate(r));
   const adopt = (entries, who = "", opts = {}) => locked(async () => {
     if (!granted()) throw fail(403, "Press Scan my setup first.", "consent");
@@ -499,7 +597,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
       const e = { item: String((raw && raw.item) || ""), account: String((raw && raw.account) || "") }, k = e.item + "\n" + e.account;
       if (seen.has(k)) continue; seen.add(k);
       if (seen.size > 1) await breath();
-      let p; try { p = plan(s, e, all, planned); } catch (err) { if (!all || !err.status) throw err; p = { error: err.message }; }
+      let p; try { p = await paced(planG(s, e, all, planned)); } catch (err) { if (!all || !err.status) throw err; p = { error: err.message }; }
       if (p.step) steps.push({ n: steps.length + 1, ...p.step }); else if (p.outcome) result.push({ ...e, outcome: p.outcome }); else problems.push({ ...e, error: p.error });
     }
     const done = async () => ({ result, problems, store: (await view()).store, history: history() });
@@ -514,10 +612,10 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
       if (!st.created) { st.stage = "copied"; continue; }
       await breath();
       const target = inStore(s, st.rel);
-      try { copyTree(st.dest, target, st.isDir); if (hashOf(target) !== st.h0) throw Object.assign(new Error("the copy differs"), { code: "EDIFF" }); st.stage = "copied"; }
-      catch (e) { try { fs.rmSync(target, { recursive: true, force: true }); } catch { /* left for recovery */ } st.stage = "rolled-back"; st.error = sentence("it could not be copied into the store", e); problems.push({ item: st.item, account: st.account, error: st.error }); for (const o of steps) if (o !== st && o.rel === st.rel && o.stage === "planned") { o.stage = "rolled-back"; problems.push({ item: o.item, account: o.account, error: st.error }); } }
+      try { await paced(copyTreeG(st.dest, target, st.isDir)); if ((await paced(hashOfG(target))) !== st.h0) throw Object.assign(new Error("the copy differs"), { code: "EDIFF" }); st.stage = "copied"; }
+      catch (e) { try { await paced(rmTreeG(target)); } catch { /* left for recovery */ } st.stage = "rolled-back"; st.error = sentence("it could not be copied into the store", e); problems.push({ item: st.item, account: st.account, error: st.error }); for (const o of steps) if (o !== st && o.rel === st.rel && o.stage === "planned") { o.stage = "rolled-back"; problems.push({ item: o.item, account: o.account, error: st.error }); } }
     }
-    const dropCopies = async (list, message) => { const rels = [...new Set(list.map((x) => x.rel))]; for (const r of rels) { try { fs.rmSync(inStore(s, r), { recursive: true, force: true }); } catch (e) { log("setup adopt: could not remove a store copy: " + e.message); } } if (rels.length && message) await commit(s, rels, message); };
+    const dropCopies = async (list, message) => { const rels = [...new Set(list.map((x) => x.rel))]; for (const r of rels) { try { await paced(rmTreeG(inStore(s, r))); } catch (e) { log("setup adopt: could not remove a store copy: " + e.message); } } if (rels.length && message) await commit(s, rels, message); };
     const giveUp = async (error) => { await dropCopies(steps.filter((x) => x.created && x.stage === "copied"), ""); for (const st of steps) if (st.stage === "copied") { st.stage = "rolled-back"; problems.push({ item: st.item, account: st.account, error }); } op.status = "rolled-back"; op.why = error; persist(); return { op: op.op, ...(await done()) }; };
     try { fault("afterCopy"); } catch (e) { if (e.crash) throw e; return giveUp("that did not work, so nothing was changed"); }
     // C: one commit
@@ -534,7 +632,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     for (const st of steps) {
       if (st.stage !== "copied") continue;
       await breath();
-      try { linkStep(s, st); result.push({ item: st.item, account: st.account, outcome: st.outcome }); }
+      try { await paced(linkStepG(s, st)); result.push({ item: st.item, account: st.account, outcome: st.outcome }); }
       catch (e) { if (e && e.crash) throw e; st.error = (e && e.said) || "that did not work"; problems.push({ item: st.item, account: st.account, error: st.error }); if (st.stage !== "rolled-back") { persist(); throw fail(409, "An interrupted change has to be finished first.", "busy"); } }
       if (++n % 25 === 0) persist();
     }
@@ -600,12 +698,12 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
       const is = linkIs(st.dest, st.made, target);
       if (is === "other") { keep("it points somewhere else now, so it was kept"); continue; }
       if (!lst(st.backup)) { keep("its backup is missing, so the link was kept"); continue; }
-      try { if (is === "ours") unlink(st.dest); move(st.backup, st.dest, st.isDir, ""); tidy(st); }
+      try { if (is === "ours") unlink(st.dest); await paced(moveG(st.backup, st.dest, st.isDir, "")); tidy(st); }
       catch (e) { if (!lst(st.dest) && lst(st.backup)) { try { link(target, st.dest, st.isDir); } catch { /* reported below */ } } keep(sentence("the original could not be put back", e)); continue; }
       st.stage = "undone";
-      if (granted() && hashOf(st.dest) !== st.h0) kept.push({ item: st.item, account: st.account, error: "it was put back, but it is not what Byx backed up" });      // a read inside the login folder: only while the scan is allowed
+      if (granted() && (await paced(hashOfG(st.dest))) !== st.h0) kept.push({ item: st.item, account: st.account, error: "it was put back, but it is not what Byx backed up" });      // a read inside the login folder: only while the scan is allowed
       if (st.created && !used(s, it, st.rel, st)) {
-        if (hashOf(target) === st.h0) { try { fs.rmSync(target, { recursive: true, force: true }); gone.push(st.rel); } catch (e) { log("setup adopt: could not remove a store copy: " + e.message); } }
+        if ((await paced(hashOfG(target))) === st.h0) { try { await paced(rmTreeG(target)); gone.push(st.rel); } catch (e) { log("setup adopt: could not remove a store copy: " + e.message); } }
         else if (lst(target)) notes.push({ item: st.item, account: st.account, error: "the original was put back, and the copy in the store was changed since, so that changed copy was kept in the store" });      // an edited copy stays in the store: nothing is lost, and the person is told where it is
       }
     }
@@ -689,12 +787,12 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
         }
         const target = inStore(s, st.rel), hasBackup = !!lst(st.backup);
         const linked = !!cur && hasBackup && (cur.isSymbolicLink() ? intoStore(s, st.dest) === st.rel : !st.isDir && cur.isFile() && sameFile(st.dest, target));
-        if (linked && hashOf(real(st.dest) || st.dest) === st.h0) { st.made = linkMade(st.dest); st.stage = "done"; continue; }      // F holds: the step had finished
-        if (hasBackup) restore(s, st);      // the original was moved out (or half copied out): it goes back; a whole original keeps its place and the spare copy goes; something else there is left alone
+        if (linked && (await paced(hashOfG(real(st.dest) || st.dest))) === st.h0) { st.made = linkMade(st.dest); st.stage = "done"; continue; }      // F holds: the step had finished
+        if (hasBackup) await paced(restoreG(s, st));      // the original was moved out (or half copied out): it goes back; a whole original keeps its place and the spare copy goes; something else there is left alone
         else if (!cur) { st.error = "its backup is missing"; log("setup adopt: recovery found neither the original nor its backup for " + st.item + " of " + st.account); }
         if (st.created && !op.steps.some((o) => o !== st && o.rel === st.rel && (o.stage === "done" || o.stage === "linked")) && lst(target)) {      // an uncommitted copy this step made goes; a committed one stays (a later adopt reuses it)
           const tracked = git && hasGit(s) ? (await runGit(s, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", st.rel])) : { ok: true, out: "x" };
-          if (tracked.ok && String(tracked.out).length) { try { fs.rmSync(target, { recursive: true, force: true }); } catch (e) { log("setup adopt: could not remove a store copy: " + e.message); } if (git && hasGit(s)) await runGit(s, ["reset", "-q", "--", st.rel]); }
+          if (tracked.ok && String(tracked.out).length) { try { await paced(rmTreeG(target)); } catch (e) { log("setup adopt: could not remove a store copy: " + e.message); } if (git && hasGit(s)) await runGit(s, ["reset", "-q", "--", st.rel]); }
         }
         st.stage = "rolled-back";
       }
@@ -736,4 +834,4 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   return { view, read, adopt, pick, save, undo, useStore, recover, storeDir: store, routes };
 }
 
-module.exports = { createSetupAdopt, chosenStore, contentHash, shaFile, parseItem, SAFE, ADOPT_CAP };
+module.exports = { createSetupAdopt, chosenStore, contentHash, shaFile, parseItem, SAFE, ADOPT_CAP, removeInSteps: rmTreeG };
