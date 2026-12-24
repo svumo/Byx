@@ -554,3 +554,39 @@ test("progress is written at most about once a second and read at once; any othe
   await sleep(1200);
   assert.ok(!fs.existsSync(file), "a removed run does not come back");
 });
+
+test("what was spent is on disk the moment it changes, so a hard kill cannot lose it; only the log text waits", async (t) => {
+  const seen = [];
+  let store = null;
+  const onChange = (run) => {
+    if (run.state !== "running" || !run.spentUsd) return;
+    const saved = JSON.parse(fs.readFileSync(path.join(store.dir, "runs", run.id + ".json"), "utf8"));      // what a Byx that is killed now would leave
+    seen.push([[run.spentUsd, run.steps[0].extra], [saved.spentUsd, saved.steps[0].extra]]);
+  };
+  const s = setup(t, { deps: { onChange } }); store = s.store;
+  const run = await s.start([ai(s.key, "HANG")]);
+  await s.until(run.id, (r) => r.spentUsd > 0 && r.steps[0].log);
+  await waitFor(() => seen.length >= 3, 5000);
+  assert.ok(seen.length >= 3, "the opening count, the text and the true count");
+  for (const [now, saved] of seen) assert.deepEqual(saved, now);
+  s.runner.stop(run.id);
+});
+
+test("a delayed write that fails keeps the held copy and is tried again; a save that fails does not bring the older file back", async (t) => {
+  const logs = [], dir = tmp(t), store = createStore({ dir, log: (l) => logs.push(l) }), id = "r-test000002", file = path.join(dir, "runs", id + ".json");
+  const onDisk = () => JSON.parse(fs.readFileSync(file, "utf8")).n;
+  store.runs.put({ id, n: 0 });
+  let tries = 0;
+  const busy = t.mock.method(fs, "renameSync", () => { tries++; throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" }); });
+  store.runs.put({ id, n: 1 }, { soon: true, now: true });      // does not throw: nothing in a running step could catch it
+  assert.deepEqual([tries, onDisk(), store.runs.get(id).n, store.runs.list()[0].n], [1, 0, 1, 1]);
+  assert.ok(await waitFor(() => tries >= 3, 5000), "tried again, more than once");
+  assert.equal(store.runs.get(id).n, 1);
+  assert.throws(() => store.runs.put({ id, n: 2 }));
+  assert.equal(store.runs.get(id).n, 1, "the newest copy that was held, not the file");
+  store.runs.put({ id, n: 3 }, { soon: true });
+  assert.equal(logs.length, 1, "said once, not every second");
+  busy.mock.restore();
+  assert.ok(await waitFor(() => onDisk() === 3, 5000));
+  assert.equal(store.runs.get(id).n, 3);
+});

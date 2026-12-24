@@ -81,8 +81,9 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
   const live = new Map();      // run id -> { stop(), asks: [], halted } while a process of the run is alive
   const starting = new Set();  // starts that have not registered their run yet: a second press is refused
   let halts = 0;               // counts stopAll: a start that was in progress then does not go on
-  // soon: progress only, so the file may follow within a second (writing it starts a program on Windows and macOS). Every reader sees it at once.
-  const save = (run, { soon = false } = {}) => { run.updatedAt = Date.now(); store.runs.put(MASK.maskDeep(run), { soon }); onChange(run); return run; };
+  // soon: progress only, so the file may follow within a second (writing it starts a program on Windows and macOS). Every reader sees it at once. now: what
+  // was spent changed, so it is written at once: after a hard kill the limit is checked against this figure.
+  const save = (run, { soon = false, now = false } = {}) => { run.updatedAt = Date.now(); store.runs.put(MASK.maskDeep(run), { soon, now }); onChange(run); return run; };
   const deps = () => ({ keys, accounts, lookup });
   const load = (id) => { const r = store.runs.get(id); if (!r) throw bad("no such run"); return r; };
 
@@ -267,8 +268,8 @@ function createRunner({ store, keys, accounts, lookup, allowBypass = () => false
           said = (Array.isArray(ev.message.content) ? ev.message.content : []).map((c) => (c.type === "text" ? c.text : c.type === "tool_use" ? "[" + c.name + "]" : "")).filter(Boolean).join("\n");
         } else return;
         if (said) s.log = clip((s.log ? s.log + "\n" : "") + said, 8000);
-        const over = count(r, s);
-        save(r, { soon: true });
+        const spent = () => JSON.stringify([r.spentUsd, r.spentTokens, s.extra]), had = spent(), over = count(r, s);
+        save(r, { soon: true, now: spent() !== had });
         if (over && !limitHit) { limitHit = true; proc.stop(); }
       };
       proc = STEP.startStep({ bin: ready.bin, cwd: run.cwd, env: stepEnv, args, prompt, onEvent });

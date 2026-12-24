@@ -1,7 +1,8 @@
 "use strict";
 // Where Workflows are kept: <data>/flows. settings.json (the switch and typed prices), defs/<id>.json (a workflow), runs/<id>.json (one run).
 // Every file is owner-only and written whole or not at all (server/secure-file.js writeSecretFile: a temporary file, then a rename). A put marked soon is
-// held in memory and written within a second; get and list answer with it meanwhile, and any other put of that row replaces it at once.
+// held in memory and written within a second, or at once when it is also marked now; get and list answer with it meanwhile, and any other put of that row
+// replaces it at once. A soon put never throws: when its file cannot be written (busy on Windows) the held copy stays and is tried again every second.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { writeSecretFile } = require("../../server/secure-file");
 
@@ -16,27 +17,30 @@ function createStore({ dir, log = () => {} }) {
   const writeJson = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); writeSecretFile(file, JSON.stringify(value, null, 1)); };
   const table = (name) => {
     const seen = new Map();      // file name -> { stamp, row }: a list reads only the files that changed
-    const held = new Map(), wrote = new Map();      // id -> { text, timer } not yet written; id -> when its file was last written
+    const held = new Map(), wrote = new Map();      // id -> { text, timer, failed } not yet written; id -> when its file was last written
     const at = (id) => path.join(dir, name, id + ".json");
     const drop = (id) => { const h = held.get(id); if (h) clearTimeout(h.timer); held.delete(id); };
     const write = (row) => { writeJson(at(row.id), row); wrote.set(row.id, Date.now()); };
+    const hold = (row, text, wait, failed = false) => {
+      const timer = setTimeout(flush, wait, row.id);
+      held.set(row.id, { text, timer, failed });
+    };
     const flush = (id) => {
       const h = held.get(id); if (!h) return;
-      held.delete(id);
-      try { write(JSON.parse(h.text)); } catch (e) { log("flows: could not write " + id + ".json: " + (e.code || "error")); }      // a timer: nothing to throw to
+      const row = JSON.parse(h.text);
+      drop(id);
+      try { write(row); }
+      catch (e) { if (!h.failed) log("flows: could not write " + id + ".json, trying again: " + (e.code || "error")); hold(row, h.text, 1000, true); }
     };
     return {
       get(id) { if (!ID.test(String(id))) return null; const h = held.get(id); return h ? JSON.parse(h.text) : readJson(at(id), null); },
-      put(row, { soon = false } = {}) {
+      put(row, { soon = false, now = false } = {}) {
         if (!ID.test(String(row.id))) throw new Error("bad id");
-        if (!soon) { drop(row.id); write(row); return row; }
+        if (!soon) { write(row); drop(row.id); return row; }      // in this order: a write that throws keeps what was held
         const h = held.get(row.id), text = JSON.stringify(row);
         if (h) h.text = text;
-        else {
-          const wait = Math.max(0, (wrote.get(row.id) || 0) + 1000 - Date.now());
-          const timer = setTimeout(flush, wait, row.id);
-          held.set(row.id, { text, timer });
-        }
+        else hold(row, text, Math.max(0, (wrote.get(row.id) || 0) + 1000 - Date.now()));
+        if (now) flush(row.id);
         return row;
       },
       remove: (id) => { if (!ID.test(String(id))) return; drop(id); wrote.delete(id); fs.rmSync(at(id), { force: true }); },
