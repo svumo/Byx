@@ -252,8 +252,7 @@ test("a Server's ssh hosts are clickable: refused with what works instead (a Ser
   const ui = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "sidebarMachines.js"), "utf8"), app = fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
   assert.ok(ui.includes('h("button", { class: "srv srv-ssh", type: "button", title: "New chat on " + a + ", through " + m.name') && ui.includes("onClick: () => actions.startChat(m.id, a)"), "each ssh host row is a button");
   assert.ok(app.includes("machines.startChat(id, { ssh })") && app.includes("toasts.notice("), "a refusal shows in the toast corner");
-  const nc = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "newChat.js"), "utf8");
-  assert.ok(nc.includes("startRefusal(m, \"\", !!remoteStart)"), "New session's where chip uses the same refusal");
+  // New chat's start gives the same refusal: test/start-chat.test.js
 });
 
 test("the mock provider: Include images is kept per Server", async () => {

@@ -13,7 +13,7 @@ import { signInMessage, signInHash, signInAgain, liveSignIn, followsAccounts, si
 import { getJson } from "../lib/socket.js";
 import { banner } from "../components.js";
 
-/** v: the chat view's shared state and actions (viewContext in termView.js). banners: the box under the header. */
+/** v: what it uses of the chat view's state and actions (made in termView.js): id, who, tab, setTab, getState, session, nav, changed, call, flash. banners: the box under the header. */
 export function createTermBanners(v, { banners }) {
   let signing = false, last = null;
   const hiddenNow = new Set();      // Hide pressed on this page (also kept in localStorage, which may be off)

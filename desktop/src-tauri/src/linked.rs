@@ -539,6 +539,7 @@ pub const COMMANDS: [&str; 6] = ["server_links", "server_link_start", "server_li
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::wire;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64U;
     use base64::Engine as _;
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -552,7 +553,7 @@ mod tests {
 
     const O: &str = "https://byx.example.ts.net";
 
-    /// A Server in memory: the device API of devices.js, cut down to what the shell's flow meets.
+    /// A Server in memory: the device API of devices.js, cut down to what the shell's flow meets. It knows the routes and the proof text from the wire fixture only.
     #[derive(Default)]
     struct World {
         public_key: Option<String>,
@@ -580,11 +581,12 @@ mod tests {
             let verify = |w: &World, purpose: &str, b: &Value| -> bool {
                 let pk: [u8; 32] = B64U.decode(w.public_key.as_ref().unwrap()).unwrap().try_into().unwrap();
                 let sig: [u8; 64] = match B64U.decode(b["signature"].as_str().unwrap_or("")).ok().and_then(|s| s.try_into().ok()) { Some(s) => s, None => return false };
-                let text = format!("byx-device-proof v1\n{purpose}\n{}\n{}", b["deviceId"].as_str().unwrap(), b["challenge"].as_str().unwrap());
+                let text = wire::proof(purpose, b["deviceId"].as_str().unwrap(), b["challenge"].as_str().unwrap());
                 VerifyingKey::from_bytes(&pk).unwrap().verify(text.as_bytes(), &Signature::from_bytes(&sig)).is_ok() && w.challenges.contains(&b["challenge"].as_str().unwrap().to_string())
             };
-            match (method, path.split('?').next().unwrap()) {
-                ("POST", "/api/devices/pair/start") => {
+            let route = wire::route_name(path.split('?').next().unwrap());
+            match (method, route.as_str()) {
+                ("POST", "pairStart") => {
                     assert_eq!(b["os"], device::os_key());
                     if w.paired && w.public_key.as_deref() == b["publicKey"].as_str() {
                         return Ok((409, json!({ "ok": false, "code": "already_paired", "error": "already paired", "deviceId": "dev1234567" }).to_string()));
@@ -593,19 +595,19 @@ mod tests {
                     w.state = "pending".into();
                     ok(json!({ "ok": true, "requestId": "req1234567", "code": "4F7-K2Q", "expiresAt": 9 }))
                 }
-                ("GET", "/api/devices/pair/status") => {
+                ("GET", "pairStatus") => {
                     if w.state == "forgotten" { return no(404, "not_found"); }
                     assert!(path.ends_with("?id=req1234567"));
                     if w.state == "approved" { ok(json!({ "ok": true, "state": "approved", "deviceId": "dev1234567" })) } else { ok(json!({ "ok": true, "state": w.state })) }
                 }
-                ("POST", "/api/devices/challenge") => {
+                ("POST", "challenge") => {
                     w.n += 1;
                     let c = format!("challenge-number-{:04}", w.n);
                     w.challenges.push(c.clone());
                     ok(json!({ "ok": true, "challenge": c }))
                 }
-                ("POST", "/api/devices/token") | ("POST", "/api/devices/reconfirm") => {
-                    let re = path.ends_with("reconfirm");
+                ("POST", "token") | ("POST", "reconfirm") => {
+                    let re = route == "reconfirm";
                     if !w.paired { return no(401, "device_removed"); }
                     if !verify(&w, if re { "reconfirm" } else { "token" }, &b) { return no(401, "bad_proof"); }
                     if re && b["code"] != "123456" { return no(403, "fresh_code_required"); }
@@ -778,6 +780,21 @@ mod tests {
         let t = l.reconfirm(O, "123 456").unwrap();
         assert!(t["token"].as_str().unwrap().starts_with("byxd1."));
         assert_eq!(l.access_token(O, false).unwrap(), t, "the re-confirm's token is cached");
+    }
+
+    #[test]
+    fn the_shell_asks_every_route_of_the_wire_fixture_and_no_other() {
+        let _clock = hold_clock();
+        let (l, s, _) = linked();
+        l.access_token(O, false).unwrap();
+        l.sync_token(O, false).unwrap();
+        l.reconfirm(O, "123456").unwrap();
+        let mut asked: Vec<String> = s.0.lock().unwrap().calls.iter().map(|c| c.split(' ').nth(1).unwrap().to_string()).collect();
+        asked.sort();
+        asked.dedup();
+        let mut want = wire::shell_routes();
+        want.sort();
+        assert_eq!(asked, want);
     }
 
     #[test]

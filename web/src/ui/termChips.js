@@ -11,7 +11,7 @@ import { listFor, askList, fallbackList, pressed, pickOf, sameModel } from "../l
 import { openModelMenu as openPicker } from "./modelMenu.js";
 import { accountColor } from "../lib/group.js";
 
-/** v: the chat view's shared state and actions (viewContext in termView.js). composer: its chipsEl is the row this draws. */
+/** v: what it uses of the chat view's state and actions (made in termView.js): id, who, session, accounts, modelLink, narrow, compact, changed, call, flash, carry. composer: its chipsEl is the row this draws. */
 export function createTermChips(v, { composer }) {
   const lastAgent = new Map();      // terminal id -> its last mode that was not plan (Agent goes back to it; R9)
   const modelChip = keptChip();      // one element for good: the model menu hangs from it, and the chips are redrawn while it is open
