@@ -183,7 +183,8 @@ test("undo keeps a link the person changed, and says so; a store copy edited sin
     fs.symlinkSync(other, dest, process.platform === "win32" ? "junction" : "dir");
     fs.writeFileSync(path.join(r.store, "agents", "reviewer.md"), "review it twice\n");      // through the link, as a chat would
     const u = await r.s.undo(a.op);
-    assert.equal(u.problems.length, 1); assert.match(u.problems[0].error, /points somewhere else now/); assert.equal(u.problems[0].item, SK);
+    assert.equal(u.problems.length, 2); assert.match(u.problems[0].error, /points somewhere else now/); assert.equal(u.problems[0].item, SK);
+    assert.equal(u.problems[1].item, "agent:reviewer.md"); assert.match(u.problems[1].error, /changed copy was kept in the store/);
     assert.equal(fs.realpathSync(dest), fs.realpathSync(other), "the person's link is untouched");
     assert.equal(fs.readFileSync(path.join(r.A, "agents", "reviewer.md"), "utf8"), "review it\n", "the agent is back as it was backed up");
     assert.ok(isReal(path.join(r.A, "agents", "reviewer.md")));
@@ -648,6 +649,90 @@ test("the existing Share my setup still takes a plain folder (a string), as befo
     const f = createSharedSetup({ file: path.join(root, "s.json"), dir: () => "", home: root, env: { BYX_SHARED: path.join(root, "env") } });
     assert.equal(f.dir(), path.join(root, "env"), "a function that answers nothing falls through to the old order");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a skill that holds a relative link to a file outside itself is left alone: the link would name another place from the store", { skip: SKIP || (process.platform === "win32" && "on Windows a skill that holds any link is left alone (tested above)") }, async () => {
+  const r = rig(); try {
+    put(path.join(r.A, "skills", "lib", "common.md"), "shared words\n");
+    put(path.join(r.A, "skills", "x", "SKILL.md"), "---\nname: x\n---\nUse common.\n");
+    fs.symlinkSync("../lib/common.md", path.join(r.A, "skills", "x", "common.md"), "file");
+    put(path.join(r.A, "skills", "y", "SKILL.md"), "---\nname: y\n---\nFine.\n");
+    put(path.join(r.A, "skills", "y", "docs", "a.md"), "a\n");
+    fs.symlinkSync("../docs/a.md", path.join(r.A, "skills", "y", "docs", "b.md"), "file");      // relative, and inside the skill: reads the same from the store
+    fs.symlinkSync(path.join(r.A, "skills", "lib", "common.md"), path.join(r.A, "skills", "y", "abs.md"), "file");      // a full path: reads the same from anywhere
+    const before = shape(r.A);
+    const one = await r.s.adopt([{ item: "skill:x", account: "work" }]);
+    assert.equal(one.op, ""); assert.deepEqual(one.result, []);
+    assert.match(one.problems[0].error, /link to a file outside itself/);
+    const all = await r.s.adopt([{ item: "skill:x", account: "work" }, { item: "skill:y", account: "work" }], "", { all: true });
+    assert.deepEqual(all.result.map((x) => x.item + " " + x.outcome), ["skill:y adopted"]);
+    assert.match(all.problems.find((p) => p.item === "skill:x").error, /outside itself/);
+    assert.equal(fs.existsSync(path.join(r.store, "skills", "x")), false, "nothing of it reached the store");
+    assert.equal(fs.readFileSync(path.join(r.A, "skills", "x", "common.md"), "utf8"), "shared words\n", "its link still reads what it read");
+    assert.equal(fs.readFileSync(path.join(r.A, "skills", "y", "docs", "b.md"), "utf8"), "a\n", "a link inside the skill still resolves through the store");
+    assert.equal(fs.readFileSync(path.join(r.A, "skills", "y", "abs.md"), "utf8"), "shared words\n");
+    await r.s.undo(all.op);
+    assert.equal(shape(r.A), before);
+  } finally { r.rm(); }
+});
+
+test("a skill that holds a git repository deeper inside is left alone", { skip: SKIP }, async () => {
+  const r = rig(); try {
+    put(path.join(r.A, "skills", "z", "SKILL.md"), "---\nname: z\n---\nz\n");
+    put(path.join(r.A, "skills", "z", "vendor", "tool", ".git", "HEAD"), "ref: refs/heads/main\n");
+    const before = shape(r.A), a = await r.s.adopt([{ item: "skill:z", account: "work" }]);
+    assert.equal(a.op, ""); assert.match(a.problems[0].error, /holds a git repository/);
+    assert.equal(shape(r.A), before); assert.equal(fs.existsSync(path.join(r.store, "skills", "z")), false);
+  } finally { r.rm(); }
+});
+
+test("BYX_SHARED that is a link into a login folder is refused: nothing is written into that login folder", { skip: SKIP }, async () => {
+  const root = tmp(), lnk = path.join(root, "lnk");
+  const r = rig({ env: { ...ENV, HOME: DECOY, USERPROFILE: DECOY, BYX_SHARED: lnk }, defaultStore: () => "" }); try {
+    fs.symlinkSync(r.B, lnk, process.platform === "win32" ? "junction" : "dir");
+    const before = shape(r.B), beforeA = shape(r.A);
+    await rejects(r.s.adopt([{ item: SK, account: "work" }]), 400, "bad");
+    assert.equal(shape(r.B), before, "no .git and no skills folder in the login folder"); assert.equal(shape(r.A), beforeA);
+    fs.unlinkSync(lnk); fs.symlinkSync(path.join(r.B, "deep", "store"), lnk, process.platform === "win32" ? "junction" : "dir");      // a link to a folder that is not there yet, inside a login folder
+    await rejects(r.s.adopt([{ item: SK, account: "work" }]), 400, "bad");
+    assert.equal(shape(r.B), before);
+  } finally { r.rm(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("undo of an adopt whose store copy a chat edited since: the old bytes go back, and the answer says the edited copy stays in the store", { skip: SKIP }, async () => {
+  const r = rig(); try {
+    const before = shape(r.A), a = await r.s.adopt([{ item: SK, account: "work" }]);
+    fs.appendFileSync(path.join(r.A, "skills", "release-notes", "SKILL.md"), "edited through the link\n");
+    const u = await r.s.undo(a.op);
+    assert.equal(shape(r.A), before);
+    assert.equal(u.problems.length, 1); assert.match(u.problems[0].error, /changed copy was kept in the store/);
+    assert.match(fs.readFileSync(path.join(r.store, "skills", "release-notes", "SKILL.md"), "utf8"), /edited through the link/);
+  } finally { r.rm(); }
+});
+
+test("names Windows reads as another name are never an item: a name that ends in a dot, a device name", () => {
+  for (const bad of ["skill:x.", "skill:...", "skill:CON", "skill:nul", "skill:com1", "skill:LPT9.txt", "agent:aux.md", "command:git/prn.md", "command:con/x.md"]) assert.throws(() => parseItem(bad), (e) => e.status === 400 && e.code === "bad", bad);
+  for (const good of ["skill:console", "skill:com", "skill:nullable", "agent:auxiliary.md", "skill:a.b"]) assert.equal(parseItem(good).id, good);
+});
+
+test("adopt all: when the copy two entries share fails, each entry gets one problem line", { skip: SKIP }, async () => {
+  const r = rig(); try {
+    const real = fs.copyFileSync;
+    fs.copyFileSync = (from, ...rest) => { if (String(from).includes("release-notes")) throw Object.assign(new Error("EIO"), { code: "EIO" }); return real(from, ...rest); };
+    let a; try { a = await r.s.adopt([{ item: SK, account: "work" }, { item: SK, account: "cx" }], "", { all: true }); } finally { fs.copyFileSync = real; }
+    assert.deepEqual(a.problems.map((p) => p.account).sort(), ["cx", "work"]); assert.deepEqual(a.result, []);
+    assert.equal(isReal(path.join(r.A, "skills", "release-notes")), true); assert.equal(isReal(path.join(r.CX, "skills", "release-notes")), true);
+    assert.equal(fs.existsSync(path.join(r.store, "skills", "release-notes")), false);
+  } finally { r.rm(); }
+});
+
+test("a very large file in a store item is not read into memory by the editor", { skip: SKIP }, async () => {
+  const r = rig(); try {
+    await r.s.adopt([{ item: SK, account: "work" }]);
+    fs.writeFileSync(path.join(r.store, "skills", "release-notes", "big.bin"), Buffer.alloc((2 << 20) + 1, 65));
+    const x = r.s.read(SK, "big.bin");
+    assert.equal(x.editable, false); assert.equal(x.text, ""); assert.equal(x.hash, "");
+  } finally { r.rm(); }
 });
 
 test("nothing was made outside the rigs: the decoy HOME is still empty", () => {

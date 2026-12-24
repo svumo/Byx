@@ -27,7 +27,8 @@ const { scrubEnv } = require("../server/child-env");
 const { writeSecretFile } = require("../server/secure-file");
 const PLAT = require("../src/platform/index.ts");
 
-const SAFE = /^(?!\.{1,2}$)[\w.~@-]{1,120}$/;      // one path segment of an item's name
+// One path segment of an item's name. Never a name Windows reads as another one: one that ends in a dot ("x." is "x" there), or a device name (CON, NUL, COM1, with or without an ending).
+const SAFE = /^(?!\.{1,2}$)(?!.*\.$)(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$))[\w.~@-]{1,120}$/i;
 const KINDS = {
   skill: { label: "skill", top: "skills", dir: true, names: { claude: "skills", codex: "skills" } },
   instructions: { label: "instructions", top: "", dir: false, names: { claude: "CLAUDE.md", codex: "AGENTS.md" } },
@@ -151,10 +152,23 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     if (!c.ok) { if (/nothing to commit|no changes added|nothing added/.test(c.text)) return { ok: true, sha: await headOf(s), nothing: true }; log("setup adopt: git commit failed: " + c.text.slice(0, 300)); await runGit(s, ["reset", "-q", "--", ...spec]); return { ok: false }; }
     return { ok: true, sha: await headOf(s), nothing: false };
   }
+  /** Is this folder the home folder, a login folder, inside one, or around one? Asked of the path as written and of where it really is: a store path that is a link into a login folder is one too. */
+  function overlapsLogin(s) {
+    let rs = ""; const rest = [];      // where it really is; not there yet: its nearest folder that is, and the rest of the name
+    for (let d = s, hops = 0; ;) {
+      const r = real(d); if (r) { rs = path.join(r, ...rest); break; }
+      const st = lst(d);
+      if (st && st.isSymbolicLink() && hops++ < 16) { try { d = path.resolve(path.dirname(d), fs.readlinkSync(d).replace(/^\\\\\?\\/, "")); continue; } catch { /* read as a plain name, below */ } }      // a link to a folder that is not there yet: where it would be made
+      const up = path.dirname(d); if (up === d) break; rest.unshift(path.basename(d)); d = up;
+    }
+    const pairs = [[s, home, false], ...rows().map((a) => [s, a.folder, true])];
+    if (rs) pairs.push([rs, real(home) || home, false], ...rows().map((a) => [rs, real(a.folder) || a.folder, true]));
+    return pairs.some(([x, f, both]) => inside(x, f) || (both && inside(f, x)));
+  }
   /** The store folder and its repo, made when missing: git init only when it has no .git of its own, then a first commit of the managed names that are already there. */
   async function ensureStore() {
     const s = store();
-    if (inside(s, home) || rows().some((a) => inside(a.folder, s) || inside(s, a.folder))) throw fail(400, "The store cannot be a login folder or hold one.", "bad");
+    if (overlapsLogin(s)) throw fail(400, "The store cannot be a login folder or hold one.", "bad");
     try { fs.mkdirSync(s, { recursive: true }); } catch (e) { throw fail(500, sentence("the store folder could not be made", e), "failed"); }
     if (git && !hasGit(s)) {
       const r = await exec(["init", "-q", s], s);
@@ -342,12 +356,34 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     const s = store(), it = parseItem(item), f = fileOf(s, it, String(file || "")), files = [];
     const walk = (d, rel, depth) => { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es.sort((a, b) => (a.name < b.name ? -1 : 1))) { if (files.length >= CAP.files) return; const full = path.join(d, e.name); if (e.isDirectory() && depth < 8 && !/^\.git$/i.test(e.name)) walk(full, rel + e.name + "/", depth + 1); else if (e.isFile()) { const st = lst(full); files.push({ file: rel + e.name, bytes: st ? st.size : 0, text: !!st && SAFE.test(e.name) && isText(full, st.size) }); } } };
     if (it.def.dir) walk(f.root, "", 1); else { const st = lst(f.p); files.push({ file: f.file, bytes: st.size, text: isText(f.p, st.size) }); }
+    const size = (lst(f.p) || { size: 0 }).size;
+    if (size > CAP.bytes) return { item: it.id, file: f.file, text: "", hash: "", files, editable: false };      // far too big to edit: never read into memory
     const buf = fs.readFileSync(f.p), text = buf.length <= CAP.edit && !buf.includes(0);
     return { item: it.id, file: f.file, text: text ? buf.toString("utf8") : "", hash: sha(buf), files, editable: text };
   }
 
   // ---- adopt
   const ADOPTED = (n) => (n === 1 ? "1 item" : n + " items");
+  /** What inside a skill folder cannot move to the store: a .git at any depth (the store's history would hold a repo inside a repo), and a link whose text is relative and
+   *  names something outside the skill (copied as it is, it would name another place from the store, or nothing). A link with a full path, or to something inside the skill, reads the same from both places. */
+  function innerTrouble(root) {
+    let found = "";
+    const walk = (d, depth) => {
+      if (found || depth > 12) return;
+      let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+      for (const e of es) {
+        if (found) return;
+        const full = path.join(d, e.name);
+        if (/^\.git$/i.test(e.name)) { found = depth ? "it holds a git repository, so Byx leaves it alone" : "it is a git repository of its own"; return; }
+        if (e.isSymbolicLink()) {
+          let text = ""; try { text = fs.readlinkSync(full); } catch { found = "it holds a link Byx cannot read, so Byx leaves it alone"; return; }
+          if (!path.isAbsolute(text) && !/^[\\/]/.test(text) && !inside(root, path.resolve(d, text))) found = "it holds a link to a file outside itself, so Byx leaves it alone";
+        } else if (e.isDirectory()) walk(full, depth + 1);
+      }
+    };
+    walk(root, 0);
+    return found;
+  }
   /** Phase A for one entry: a step to run, or { outcome } / { error } when there is nothing to run. Nothing is changed here. */
   function plan(s, e, all, planned) {
     const it = parseItem(e.item), a = rows().find((x) => x.id === String(e.account || ""));
@@ -370,7 +406,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     if (h.odd) return { error: "it holds something that is not a file or a folder" };
     if (h.big || (!it.def.dir && h.bytes > CAP.text)) return { error: it.def.dir ? "it is too big to adopt (over 200 files or 2 MB)" : "it is too big to adopt (over 64 KB)" };
     if (h.links && platform === "win32") return { error: "it holds a link, and on Windows the store's history would follow it, so Byx leaves it alone" };      // git for Windows walks into a junction: what is behind it must never end up in the store
-    if (it.def.dir) { if (lst(path.join(dest, ".git"))) return { error: "it is a git repository of its own" }; const sk = lst(path.join(dest, "SKILL.md")); if (!sk || !sk.isFile()) return { error: "it has no SKILL.md, so it is not a skill" }; }
+    if (it.def.dir) { const inner = innerTrouble(dest); if (inner) return { error: inner }; const sk = lst(path.join(dest, "SKILL.md")); if (!sk || !sk.isFile()) return { error: "it has no SKILL.md, so it is not a skill" }; }
     const at = (rel) => (planned.has(rel) ? planned.get(rel) : hashOf(inStore(s, rel)));
     const suffix = suffixOf(a.id), cands = [it.rel, relWith(it, suffix), ...Array.from({ length: 19 }, (_, i) => relWith(it, suffix + "-" + (i + 2)))];
     for (let i = 0; i < cands.length; i++) {
@@ -420,6 +456,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
     state.ops.push(op); persist();
     // B: copy what the store lacks
     for (const st of steps) {
+      if (st.stage === "rolled-back") continue;      // the copy it shares with an earlier entry failed: said once, there
       if (!st.created) { st.stage = "copied"; continue; }
       const target = inStore(s, st.rel);
       try { copyTree(st.dest, target, st.isDir); if (hashOf(target) !== st.h0) throw Object.assign(new Error("the copy differs"), { code: "EDIFF" }); st.stage = "copied"; }
@@ -500,7 +537,7 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
   /** Is a store path read by anything else: an account in the table, or a link another change made (also of an account that has left the table)? */
   const used = (s, it, rel, self) => linksOf(s, it).some((l) => l.rel === rel) || state.ops.some((o) => o.status === "done" && (o.steps || []).some((x) => x !== self && x.rel === rel && x.stage === "done" && (x.made && x.made.hard ? sameFile(x.dest, inStore(s, rel)) : intoStore(s, x.dest) === rel)));
   async function undoAdopt(s, op) {
-    const kept = [], gone = [];
+    const kept = [], gone = [], notes = [];      // notes: undone, with something the person should know; they come after what was kept
     for (const st of [...op.steps].reverse()) {
       if (st.stage !== "done") continue;
       const it = parseItem(st.item), target = inStore(s, st.rel), keep = (why) => kept.push({ item: st.item, account: st.account, error: why });
@@ -511,10 +548,13 @@ function createSetupAdopt({ home, dataDir, accounts = () => [], storeDir = "", d
       catch (e) { if (!lst(st.dest) && lst(st.backup)) { try { link(target, st.dest, st.isDir); } catch { /* reported below */ } } keep(sentence("the original could not be put back", e)); continue; }
       st.stage = "undone";
       if (hashOf(st.dest) !== st.h0) kept.push({ item: st.item, account: st.account, error: "it was put back, but it is not what Byx backed up" });
-      if (st.created && !used(s, it, st.rel, st) && hashOf(target) === st.h0) { try { fs.rmSync(target, { recursive: true, force: true }); gone.push(st.rel); } catch (e) { log("setup adopt: could not remove a store copy: " + e.message); } }      // an edited copy stays in the store: nothing is lost
+      if (st.created && !used(s, it, st.rel, st)) {
+        if (hashOf(target) === st.h0) { try { fs.rmSync(target, { recursive: true, force: true }); gone.push(st.rel); } catch (e) { log("setup adopt: could not remove a store copy: " + e.message); } }
+        else if (lst(target)) notes.push({ item: st.item, account: st.account, error: "the original was put back, and the copy in the store was changed since, so that changed copy was kept in the store" });      // an edited copy stays in the store: nothing is lost, and the person is told where it is
+      }
     }
     if (gone.length) await commit(s, gone, "setup: undo adopt" + (gone.length === 1 ? " " + gone[0] : " of " + ADOPTED(gone.length)));
-    return kept;
+    return [...kept, ...notes];
   }
   async function undoPick(s, op) {
     const kept = [];
