@@ -187,7 +187,7 @@ test("quick start form: Start beside, Plan, Back to the list, and a failure said
   assert.ok(gate.visibleText(p2.el).includes("Not connected"));
 });
 
-test("window chrome: header with the hint, Attach a chat and Exit split; panel tabs with arrow keys and the project tag and account chip; focus border; stacked below 1100 px", () => {
+test("window chrome: header with the hint, Attach a chat and Exit split; panel tabs with arrow keys and the project tag and account chip; focus border; stacked below 1100 px", async () => {
   const mx = src("ui/mux.js"), css = src("split.css"), app = src("app.js");
   assert.ok(mx.includes('"Split view"') && mx.includes("drag a tab or a window onto any side of another to rearrange") && mx.includes('"Attach a chat"') && mx.includes('"Exit split"'));
   assert.ok(mx.includes("cb.onTabAdd(e.currentTarget, mux.focus)"), "+ Attach a chat opens the popover for the focused window");
@@ -198,8 +198,10 @@ test("window chrome: header with the hint, Attach a chat and Exit split; panel t
   assert.match(css, /^\.mwin \{[^\n]*border: 1px solid var\(--line\); border-radius: 10px/m);
   assert.match(css, /@media \(max-width: 1099px\) \{\n  \.mux-grid \{ display: block;/);
   assert.match(css, /@media \(max-width: 599px\) \{ \.mux \{ display: none; \} \}/);
-  assert.ok(app.includes('matchMedia("(max-width: 599px)")') && app.includes('if (!muxOff.matches) key = "mux"'), "the split shows from 600 px up");
-  assert.ok(app.includes("openAttachPopover(anchor,") && app.includes("popRecent(chatRows(st), taken)") && app.includes("muxOpenTab("), "the + is the new popover");
+  assert.ok(app.includes('matchMedia("(max-width: 599px)")') && app.includes("phone: muxOff.matches,"), "the split shows from 600 px up");
+  const S = await imp("lib/showing.js"), X = await imp("lib/mux.js"), st = { route: { dest: "sessions", id: "t2" }, mux: X.open(X.emptyMux(), "t2", "t1"), v2terms: [{ id: "t1" }, { id: "t2" }], termsLoaded: true, panelTabs: { def: [], chats: {} } };
+  assert.equal(S.whatShows(st, { prevRouteId: "t2", phone: false }).key, "mux"); assert.equal(S.whatShows(st, { prevRouteId: "t2", phone: true }).key, "term", "under 600 px: the one chat the route names");
+  assert.ok(app.includes("openAttachPopover(anchor,") && app.includes("popRecent(chatRows(st), taken)") && app.includes("onOpen: (id) => openHere(id, into)"), "the + is the new popover");
   for (const sel of [".tp-new", ".tp-row", ".tp-pkg", ".tp-pk", ".tp-ta", ".tp-acts", ".mmeta", ".mwin-tl", ".mux-acts"]) assert.ok(css.includes(sel + " {"), "rule for " + sel);
   assert.match(css, /@media \(max-width: 899px\) \{\n  \.ctab \{ height: 44px; \}\n  \.mwin-tabs \.mtab \{ min-height: 44px; min-width: 44px; \}/, "44 px tabs on touch widths");
   assert.ok(!/#[0-9a-f]{3,8}\b/i.test(css), "no colour outside tokens.css");

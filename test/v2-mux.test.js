@@ -110,10 +110,21 @@ test("chat tabs: prune drops a chat behind a tab; follow opens a new chat as a t
 test("wiring: the split view's pieces are connected", async () => {
   const fs = require("fs"), rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
   const tv = require("./helpers/web-src").viewSource("termView"), app = rd("web/src/app.js"), mx = rd("web/src/ui/mux.js"), sb = require("./helpers/web-src").viewSource("sidebar"), css = rd("web/src/split.css");
-  assert.ok(app.includes('key = "mux"') && app.includes("views.mux.update(st, st.mux)") && app.includes("muxFollow(") && app.includes("muxPrune("));
+  const web = (f) => import(require("url").pathToFileURL(require("path").join(__dirname, "..", "web", "src", f)).href);
+  const S = await web("lib/showing.js"), N = await web("lib/splitNav.js"), X = await web("lib/mux.js"), two = X.open(X.emptyMux(), "t2", "t1");
+  const st = { route: { dest: "sessions", id: "t2" }, mux: two, v2terms: [{ id: "t1" }, { id: "t2" }, { id: "t3" }], termsLoaded: true, switching: false, machines: [], panelTabs: { def: [], chats: {} } };
+  assert.equal(S.whatShows(st, { prevRouteId: "t2" }).key, "mux", "two chats open draw the split view"); assert.ok(app.includes("views.mux.update(st, st.mux)"));
+  assert.ok(X.allIds(S.whatShows({ ...st, route: { dest: "sessions", id: "t3" } }, { prevRouteId: "t2" }).mux).includes("t3"), "the windows follow the route");
+  assert.deepEqual(X.allIds(S.whatShows({ ...st, v2terms: [{ id: "t1" }] }, { prevRouteId: "t2" }).mux), [], "a chat that is gone closes its window (one left: the split ends)");
+  assert.ok(app.includes("if (d.mux) { if (d.to) go(hashOf(d.to), d.mux); else setMux(d.mux); return; }"), "the draw applies the changed windows first");
   assert.ok(app.includes("onSplit: besideMenu") && app.includes("openBeside,") && sb.includes("openBeside(s.id)"), "the sidebar row and the chat header both open a chat beside");
   assert.ok(mx.includes("createTermView(") && mx.includes("createTabContent(") && mx.includes("onWinMove(") && mx.includes("onLayout(") && mx.includes('dropZone(w.el, "mux", w)'), "each window is a chat with its own tabs and can be dragged (lib/pointerDrag.js)");
-  assert.ok(mx.includes("onTabSelect(") && mx.includes("onTabClose(") && mx.includes("onTabAdd(") && app.includes("muxAddTab(") && app.includes("muxCloseTab(") && app.includes("muxActivate("), "each window has a chat-tab strip wired to the state");
+  assert.ok(mx.includes("onTabSelect(") && mx.includes("onTabClose(") && mx.includes("onTabAdd("), "each window has a chat-tab strip");
+  let cur = { ...st }; const loc = { hash: "" }, nav = N.createSplitNav({ state: { get: () => cur, set: (p) => { cur = { ...cur, ...p }; } }, storage: { getItem: () => null, setItem() {} }, location: loc });
+  nav.openBeside("t3", "t1"); assert.deepEqual(X.groupsOf(cur.mux)[0].chats, ["t1", "t3"], "a chat added as a tab");
+  nav.cb.onTabSelect("t1"); assert.equal(X.groupsOf(cur.mux)[0].active, "t1"); assert.equal(loc.hash, "#/sessions/t1", "a picked tab is the route");
+  nav.cb.onTabClose("t3"); assert.deepEqual(X.allIds(cur.mux), ["t1", "t2"], "a closed tab leaves the state");
+  assert.ok(app.includes("...split.cb, onTabAdd: (anchor, id) => besideMenu(anchor, id)") && app.includes("cb: muxCb"), "the split view gets those callbacks, and its + is the popover");
   assert.ok(sb.includes("muxAll(mx)"), "a chat behind a tab counts as open in the split (the sidebar marks it and the fold keeps it)");
   assert.ok(css.includes(".ctab.on") && css.includes(".mwin-ctabs"), "the strip is styled");
   assert.ok(css.includes(".mux--dragging .mwin-body { pointer-events: none; }"), "a picture inside a window cannot swallow the drop");

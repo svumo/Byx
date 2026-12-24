@@ -290,7 +290,12 @@ test("split view: a Server's saved chats wait only until the provider's first pu
   assert.deepEqual(M.pendingRemoteIds(ids, list, true), [], "after the first push nothing waits: gone~t2 is pruned");
   assert.deepEqual(M.pendingRemoteIds(ids, [], true), [], "no provider (loaded at once) or a dropped Server: nothing waits");
   const app = fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
-  assert.match(app, /pendingRemoteIds\(muxAll\(next\), st\.machines, st\.machinesLoaded\)/);
+  // the draw's decision (lib/showing.js) closes a split window by these rules
+  const S = await load("showing.js"), X = await load("mux.js");
+  const st = (o) => ({ route: { dest: "sessions", id: "t3" }, mux: { ...X.open(X.emptyMux(), "gone~t2", "t3"), focus: "t3" }, v2terms: [{ id: "t3" }], termsLoaded: true, switching: true, panelTabs: { def: [], chats: {} }, ...o });
+  assert.equal(S.whatShows(st({ machines: [], machinesLoaded: false }), { prevRouteId: "t3" }).key, "mux", "before the first push the window of a Server that is not listed waits");
+  const after = S.whatShows(st({ machines: list, machinesLoaded: true }), { prevRouteId: "t3" });
+  assert.equal(X.isMulti(after.mux), false, "after it the window closes"); assert.equal(after.to, "t3");
   assert.match(app, /store\.set\(\{ machines: list, machinesLoaded: true \}\)/, "set by the provider's push");
   assert.match(app, /store\.set\(\{ switching: true, machinesLoaded: !provider \}\)/, "no provider: loaded at once");
 });

@@ -192,12 +192,18 @@ test("keyboard and touch: the tab row's menu has \"Move this tab to\" with a win
   assert.ok(!document.body.querySelector(".menu").querySelectorAll(".menu-title").some((x) => x.textContent === "Move this tab to"));
 });
 
-test("one code path: the details panel and the split window share the menu rows and the drag helper; app.js wires the drop to openPanel with the hidden tabs", () => {
+test("one code path: the details panel and the split window share the menu rows and the drag helper; app.js wires the drop to openPanel with the hidden tabs", async () => {
   const panel = rd("web/src/ui/panel.js"), mux = rd("web/src/ui/mux.js"), app = rd("web/src/app.js");
   assert.match(panel, /moveItems\(SLOTS/); assert.match(mux, /moveItems\(tab && tab !== "chat" \? moveRows\(w, tab\)/);
   assert.match(mux, /dragSource\(b, pdrag\(\(\) => \(\{ kind: "panel", id: panelRef\(id, t\)/, "the split view's own pointer drag (lib/pointerDrag.js)");
-  assert.match(app, /onPanel: \(id, tab, toId, side, before\) => \{ const cur = store\.get\(\)\.mux, m = muxOpenPanel\(cur, id, tab, toId, side, \{ hidden: hiddenFor\(store\.get\(\)\.panelTabs, id\), before \}\)/);
-  assert.match(app, /muxPrune\([^\n]*\(id\) => hiddenFor\(st\.panelTabs, id\)\)/, "a panel window of a tab just hidden closes");
-  assert.match(app, /const hashOf = \(id\) => "#\/sessions\/" \+ encodeURIComponent\(muxChatOf\(id\)\)/, "a panel window routes to its chat");
+  // the drop (lib/splitNav.js cb.onPanel): openPanel with the chat's hidden tabs, then the route goes to the chat of the window that opened
+  const { M, m } = await twoWins(), N = await lib("lib/splitNav.js"), S = await lib("lib/showing.js");
+  assert.match(app, /createSplitNav\(\{[^\n]*hidden: \(id\) => hiddenFor\(store\.get\(\)\.panelTabs, id\) \}\)/);
+  let cur = { mux: m, route: { dest: "sessions", id: "t2" } }; const loc = { hash: "" };
+  const nav = N.createSplitNav({ state: { get: () => cur, set: (p) => { cur = { ...cur, ...p }; } }, storage: { getItem: () => null, setItem() {} }, location: loc, hidden: (id) => (id === "t1" ? ["web"] : []) });
+  nav.cb.onPanel("t1", "web", "t2", "r"); assert.equal(cur.mux, m, "a hidden tab never opens");
+  nav.cb.onPanel("t1", "files", "t2", "r", null); assert.ok(M.allIds(cur.mux).includes("t1:files")); assert.equal(loc.hash, "#/sessions/t1", "a panel window routes to its chat"); assert.equal(N.hashOf("t1:files"), "#/sessions/t1");
+  const st = { route: cur.route, mux: cur.mux, v2terms: [{ id: "t1" }, { id: "t2" }], termsLoaded: true, panelTabs: { def: [], chats: { t1: ["files"] } } };
+  assert.deepEqual(M.allIds(S.whatShows(st, { prevRouteId: "t1" }).mux), ["t1", "t2"], "a panel window of a tab just hidden closes");
   assert.doesNotMatch(mux.match(/SIDE_LABEL = \{[^}]*\}/)[0], /\bByx\b/);
 });

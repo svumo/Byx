@@ -7,6 +7,18 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Fixed
 - The Quick window starts a chat on the Claude model you picked, also when you press Start before the account's model list has arrived. It could start on Sonnet instead.
 
+## [2.8.0] - 2026-12-24
+
+This release reorganises code under the hood. Nothing looks or works differently.
+
+### Changed
+Under the hood:
+- Byx Desktop: starting, restarting and stopping the engine is one part of its own, so it can be tested without starting real programs.
+- Reading a terminal screen (is the chat working, is it asking something, is background work running) happens in one place.
+- The console's start-up code is split into three smaller parts: synced settings, split view navigation, and what is on screen now.
+- What Byx knows about each coding CLI (Claude Code, Copilot, Codex) sits in one place per CLI.
+- The engine has one way to run a chat session, used both by chats on this computer and by chats on a Linked Server.
+
 ## [2.7.1] - 2026-12-24
 
 ### Changed

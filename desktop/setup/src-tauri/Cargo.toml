@@ -1,6 +1,6 @@
 [package]
 name = "byx-setup"
-version = "2.7.1"
+version = "2.8.0"
 description = "Byx Setup: the Windows installer in front of Byx Desktop's NSIS installer"
 license = "MIT"
 edition = "2021"
