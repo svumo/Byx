@@ -52,7 +52,7 @@ function signMacNative(dir) {
   return files.length;
 }
 
-/** What the shell reads from engine/desktop-engine.json (desktop/src-tauri/src/policy.rs node_args): the V8 size flags and the pre-strip hook's file name. */
+/** What the shell reads from engine/desktop-engine.json (desktop/src-tauri/src/engine/rules.rs node_args): the V8 size flags and the pre-strip hook's file name. */
 const engineConfig = (P) => ({ nodeArgs: [...P.SIZE_FLAGS], hook: "ts-hook.js" });
 
 function main() {
