@@ -6,6 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
+  { date: "2026-12-24", kind: "fix", text: "Version 2.8.1: My setup can adopt a big skill (up to 5,000 files and 200 MB) without freezing the app, and says \"too big\" where Adopt would be refused. A password after a flag on an MCP server's command line is shown as dots and never copied. The Quick window starts on the Claude model you picked." },
   { date: "2026-12-24", kind: "internal", text: "Version 2.8.0: this release reorganises code under the hood. Nothing looks or works differently. The desktop app's engine start and stop, terminal screen reading, the console's start-up code and the per-CLI code each moved into parts of their own." },
   { date: "2026-12-24", kind: "fix", text: "Version 2.7.1: a chat with background work still running no longer shows as Idle. In My setup, a big skill that several accounts link to no longer shows \"Differs\" against itself, the map header says things once, and the store is the app's own folder." },
   { date: "2026-12-24", kind: "new", text: "Version 2.7.0: My setup, the new first tab of the Library. One scan, after you say yes, finds the skills, MCP servers, instructions, commands, agents and memory your Claude Code and Codex accounts already have. Adopt puts an item in one store that every account uses, and every change has an Undo." },

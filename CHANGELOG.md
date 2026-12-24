@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.8.1] - 2026-12-24
+
 ### Changed
 - My setup: on an MCP server's command line, the word after a long flag that names a secret (`--pw`, `--password`, `--token`, `--api-key`, `--auth` and the like, also as `--flag=value`) is shown as dots and becomes a `${NAME}` reference when you adopt the server, as a secret variable does. Such a server was refused before. See [docs/mcp.md](docs/mcp.md).
 
