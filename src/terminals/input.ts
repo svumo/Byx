@@ -87,10 +87,11 @@ type Left = NonNullable<Term["left"]>;
 const shownOf = (l: Left, tail: boolean): string => (l.part && !tail ? "" : l.shown || "");
 export const isLeft = (box: string | null, l: Left, tail = false): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === shownOf(l, tail) || (tail && same(box).length >= 12 && (l.text.endsWith(same(box)) || l.raw.endsWith(box))) || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || shownOf(l, tail).startsWith(box) || (tail && same(box).length >= 12 && (l.text.includes(same(box)) || l.raw.includes(box))))));
 // Is what this terminal's box shows Byx's own text? A scrolled box after a key of the person's never is, whatever its visible rows say. What is left once Byx has begun to clear
-// its own text is, while no key was pressed, in whatever form Claude Code shows it (pictures as "[Image #1]").
-const isOwn = (t: Term, box: string | null, l: Left): boolean => {
+// its own text (begun: in this same go) is too, in whatever form Claude Code shows it (pictures as "[Image #1]"), while no key was pressed and no Stop came since: a Stop can put
+// other text in the box, the person's too.
+const isOwn = (t: Term, box: string | null, l: Left, begun = false): boolean => {
   const still = untouched(t, l), scrolled = scrolledOf(t);
-  return !!box && ((!!l.cut && still) || ((still || !scrolled) && isLeft(box, l, scrolled)));
+  return !!box && ((begun && still && !l.restored && (t.stoppedAt || 0) < l.at) || ((still || !scrolled) && isLeft(box, l, scrolled)));
 };
 // The same, for text that has just been typed into an empty box: a long one may be shown cut (its start or its end), but never as more than itself.
 function onlyTyped(box: string | null, typed: string): boolean {
@@ -226,7 +227,7 @@ export function createInput(d: InputDeps) {
       const box = boxOf(t);
       if (box === "") { t.left = null; return false; }
       if (asks(t)) throw busy(QUESTION);
-      if (box === null || !isOwn(t, box, l)) throw busy(box === null ? UNSEEN : DRAFT);
+      if (box === null || !isOwn(t, box, l, i > 0)) throw busy(box === null ? UNSEEN : DRAFT);
       const was = rowsOf(t); if (!l.cut) { l.shown = box; l.part = scrolledOf(t); } l.cut = true; t.p.write("\x15");
       for (let k = 0; k < 10 && t.p && rowsOf(t) === was; k++) await sleep(30);
       if (rowsOf(t) === was && i > 5) break;

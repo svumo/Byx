@@ -690,6 +690,21 @@ test("pictures in a scrolled box: a start the person trimmed away is their edit 
   }
 });
 
+test("what is left of Byx's text while it is being cleared: other text is not wiped after a Stop, behind a prompt that Stop put back, or on a later try", async (t) => {
+  const swap = (S, box) => { const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15" && S.h.screen != null) { S.h.written.push(d); S.h.box = box; S.h.screen = null; S.h.draw(); } else write(d); }; }, cuts = (S) => S.h.written.filter((w) => w === "\x15").length;
+  // a prompt that Stop put back in front of words that were there before the Stop
+  const A = setup(t), gotA = sentTexts(A); await ready(A); assert.equal(await send(A, LONG), "ok"); await sleep(80); A.m.interrupt(A.term.id, { person: true, settleMs: 50 }); await sleep(120);
+  A.h.box = LONG; A.h.screen = SCROLLED; A.h.draw(); await sleep(80); swap(A, "my own half written words");
+  assert.equal(await send(A, "next"), "busy"); assert.equal(A.h.box, "my own half written words"); assert.equal(cuts(A), 1); assert.deepEqual(gotA, [LONG]);
+  // a held-back message, then a Stop that put other text above it
+  const B = setup(t), gotB = sentTexts(B); await ready(B); await held(B, LONG); closeDialog(B.h); B.m.interrupt(B.term.id, { settleMs: 50 }); await sleep(120);
+  B.h.screen = SCROLLED; B.h.draw(); await sleep(80); swap(B, "a message of mine that was waiting");
+  assert.equal(await send(B, LONG), "busy"); assert.equal(B.h.box, "a message of mine that was waiting"); assert.equal(cuts(B), 1); assert.deepEqual(gotB, []);
+  // half cleared on an earlier try, then other text without a key (an editor's file mention)
+  const C = setup(t), gotC = sentTexts(C); await ready(C); await held(C, LONG); closeDialog(C.h); C.m.get(C.term.id).left.cut = true; C.h.box = "@src/other-file.js"; C.h.draw(); await sleep(80);
+  assert.equal(await send(C, LONG), "busy"); assert.equal(C.h.box, "@src/other-file.js"); assert.equal(cuts(C), 0); assert.deepEqual(gotC, []);
+});
+
 test("Stop puts the prompt back into a scrolled box and the person presses a key there: the next message does not clear it", async (t) => {
   const S = setup(t), got = sentTexts(S); await ready(S);
   assert.equal(await send(S, LONG), "ok"); await sleep(80); assert.deepEqual(got, [LONG]);
