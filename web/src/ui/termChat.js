@@ -67,10 +67,22 @@ const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
  */
 /** history: the card is drawn for work that was already there (a chat opened again, an earlier turn): rows that failed then stay closed. */
 export function createActivityCard({ history = false } = {}) {
-  const head = h("b", { class: "tact-head" }), sub = h("span", { class: "tact-sub" }), side = h("span", { class: "tact-side" }), time = h("span", { class: "tact-t", "aria-live": "off" });      // the log is a live region: a ticking clock must not be read out every second
-  const top = h("div", { class: "tact-top" }, h("span", { class: "tact-dot", "aria-hidden": "true" }), head, sub, side, time);
+  const head = h("b", { class: "tact-head" }), sub = h("span", { class: "tact-sub", "aria-live": "off" }), side = h("span", { class: "tact-side" }), time = h("span", { class: "tact-t", "aria-live": "off" });      // the log is a live region: a ticking clock must not be read out every second
+  const top = h("div", { class: "tact-top" }, h("span", { class: "tact-dot", "aria-hidden": "true" }), head, sub, side, time, h("span", { class: "tact-chev", "aria-hidden": "true" }, icon("chevron", 14)));
   const el = h("div", { class: "tact" }, top), rows = new Map();
   let ticking = false, first = true;
+  // The headline is the parent of its rows: a card whose work is over folds to that one line, a tap opens it. Build choice: work that runs, and work that failed, is open by
+  // itself; what the person chose for this card stays, and a card they opened a row in is one they are reading: it does not fold by itself either.
+  // Without rows there is nothing to fold: the headline is then plain text, not a button. (The line the fold writes is not read out: the log is a live region.)
+  let picked = null, shut = false, words = "", lastSub = "", any = false;
+  const fold = () => {
+    el.classList.toggle("tact--shut", shut); top.classList.toggle("tact-top--none", !any); setText(sub, lastSub || (shut ? words : ""));
+    if (any) { top.setAttribute("role", "button"); top.setAttribute("tabindex", "0"); top.setAttribute("aria-expanded", String(!shut)); }
+    else for (const a of ["role", "tabindex", "aria-expanded"]) top.removeAttribute(a);
+  };
+  const flip = () => { if (!any) return; picked = shut = !shut; fold(); };
+  top.addEventListener("click", flip);
+  top.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
 
   // The open items of one row: one element per call, replaced only when that call changed.
   function fill(rec) {
@@ -98,7 +110,9 @@ export function createActivityCard({ history = false } = {}) {
 
   function makeRow(row) {
     const word = h("span", { class: "tact-word" }), names = h("span", { class: "tact-names" }), count = h("span", { class: "tact-count", "aria-live": "off" }), box = h("div", { class: "tact-items" });
-    const d = h("details", { class: "tact-row tact-row--" + row.kind, dataset: { key: row.key } }, h("summary", null, icon("act-" + row.kind, 18), word, names, count), box);
+    const sum = h("summary", null, icon("act-" + row.kind, 18), word, names, count);
+    const d = h("details", { class: "tact-row tact-row--" + row.kind, dataset: { key: row.key } }, sum, box);
+    sum.addEventListener("click", () => { if (picked == null) picked = false; });      // the person opened or closed a row: they are in this card, so it stays open (a row that opened by itself for a failure does not count)
     const rec = { el: d, word, names, count, box, items: new Map(), sig: null, row, built: false, failures: new Set() };
     d.addEventListener("toggle", () => { if (d.open && !rec.built) { rec.built = true; fill(rec); } });
     return rec;
@@ -131,7 +145,7 @@ export function createActivityCard({ history = false } = {}) {
     const busy = !card && live && current, state = card ? card.state : busy ? "working" : "done";      // no card: only finished waiting calls, drawn for the count of subagent messages
     ticking = !!(card && card.ticking);
     if (el.getAttribute("data-state") !== state) { el.setAttribute("data-state", state); el.className = "tact tact--" + state; }
-    setText(head, card ? card.headline : busy ? nowText(doing) || "Working" : "Finished"); setText(sub, card ? card.sub : "");
+    setText(head, card ? card.headline : busy ? nowText(doing) || "Working" : "Finished"); lastSub = card ? card.sub : "";
     setText(time, !card || card.elapsed == null ? "" : card.ticking || card.elapsed >= 1000 ? secs(card.elapsed) : dur(card.elapsed));
     const list = card ? card.rows : [], agents = list.some((r) => r.key === "agent");
     setText(side, e.side && !agents ? "+" + e.side + " subagent" : "");
@@ -146,9 +160,10 @@ export function createActivityCard({ history = false } = {}) {
       prev = rec.el;
     }
     for (const [k, rec] of rows) if (!keep.has(k)) { rec.el.remove(); rows.delete(k); }
+    words = list.map((r) => r.word).join(", "); any = list.length > 0; shut = !any ? false : picked != null ? picked : state === "done"; fold();
     first = false;
   }
-  return { el, update, get ticking() { return ticking; } };
+  return { el, update, get ticking() { return ticking; }, get shut() { return shut; } };
 }
 
 // One picture as a thumbnail that opens full size: by its file name on the Server (GET /api/v2/term-images/<name>), a data: URL fetched with the auth header in
@@ -219,7 +234,14 @@ export function createTermLog({ media = mediaSrc } = {}) {
         if (e.kind === "tools") {
           const at = { live: live && i >= turn, current: e.key === current, doing: e.key === current ? doing : null };
           if (!r) { r = { e, at, card: createActivityCard({ history: fresh || !at.live }) }; r.el = r.card.el; r.card.update(e, at); rows.set(e.key, r); dirty = true; }
-          else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current || r.at.doing !== at.doing) { r.e = e; r.at = at; r.card.update(e, at); dirty = true; }
+          else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current || r.at.doing !== at.doing) {
+            // A card above what the person reads folds by itself (its work ended): the rows under it would jump up. The view keeps its place: the scroll moves by how far the
+            // card's bottom edge really moved. Measured, not worked out from the heights: a browser with scroll anchoring (Chrome) has already kept the place for a card that
+            // is wholly above the view, so the edge did not move and nothing is added a second time; one without it (Safari) gets the whole height.
+            const box = !stick && !r.card.shut ? r.el.getBoundingClientRect() : null, above = box && box.top < el.getBoundingClientRect().top;
+            r.e = e; r.at = at; r.card.update(e, at); dirty = true;
+            if (above && r.card.shut) el.scrollTop += r.el.getBoundingClientRect().bottom - box.bottom;
+          }
           else r.e = e;
         } else if (!r || !sameEntry(r.e, e)) {                    // by identity of the stream objects: no JSON of every tool output on every update
           const n = build(e, media);
@@ -250,7 +272,7 @@ export function createRunTail() {
   const word = h("span", { class: "trun-w" }), time = h("span", { class: "trun-t" });
   const el = h("div", { class: "trun", role: "status", "aria-live": "off" }, h("span", { class: "trun-dot", "aria-hidden": "true" }), word, time);
   let since = 0, doing = "", i = Math.floor(Math.random() * IDLE_WORDS.length), shownAt = 0, timer = 0;
-  const pick = () => doing || IDLE_WORDS[i % IDLE_WORDS.length];
+  const pick = () => (doing ? "Working" : IDLE_WORDS[i % IDLE_WORDS.length]);      // the card right above already names the running step: the tail does not say it a second time
   function tick() {
     if (!el.isConnected) { clearInterval(timer); timer = 0; return; }
     const now = Date.now();
