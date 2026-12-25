@@ -190,7 +190,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       tag("Permissions: " + modeLabel(chat.picks(LOCAL_ID, st).permission), { title: "The permission mode a new chat starts in (Plan starts in plan mode). The mode chip in the chat changes it later.", onClick: (e) => permMenu(e.currentTarget, "Start new chats in", chat.picks(LOCAL_ID, st)) }));
   }
   function spaceMenu(anchor, spaces) {
-    menu(anchor, [{ title: "Space" }, { label: "No space", value: "", selected: !spaceNow(getState()) && !spaceGone(getState()) }, ...spaces.map((x) => ({ label: x.name, value: x.id, selected: x.id === spaceNow(getState()) }))], (it) => { spaceId = it.value; spaceName = ""; redraw(); });
+    menu(anchor, [{ title: "Space" }, { label: "No space", value: "", selected: !spaceNow(getState()) && !spaceGone(getState()) }, ...spaces.map((x) => ({ label: x.name, value: x.id, selected: x.id === spaceNow(getState()) }))], (it) => { spaceId = it.value; spaceName = it.value ? it.label : ""; redraw(); });
   }
   // Where the chat runs: "On the Server" on a Server's console; on Desktop This computer, a menu of This computer and the Linked Servers when Server switching is on.
   function whereChip(st, mc) {

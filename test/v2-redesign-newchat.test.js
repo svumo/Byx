@@ -893,6 +893,9 @@ test("New chat: the kept folder or Space is gone when you come back: the page sa
     assert.match(whereText(s).join("|"), /Space: Work/); assert.equal(note(s), GONE); s.send("hello"); assert.equal(s.sent.length, 0); assert.equal(heroMsg(s), GONE); assert.equal(note(s), "", "said once");
     pickTag(s, /^Space/, "No space"); assert.equal(heroMsg(s) + note(s), ""); s.send("hello"); assert.equal(s.sent.length, 1);
   }
+  // deleted while the menu was open, then picked
+  const m = await spaceScreen(t, { route: { fresh: "k1" }, store: {} }); m.chip().click(); const row = document.body.querySelector(".menu").querySelectorAll("button").find((b) => text(b).trim().startsWith("Home")); m.state.sidebar = { spaces: ["s\ta\tWork"] }; row.click();
+  assert.match(whereText(m).join("|"), /Space: Home/); assert.equal(note(m), GONE); m.send("hello"); assert.equal(m.sent.length, 0);
   const r = await spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {} }); pickWhere(r, "Studio"); pickTag(r, /^Space/, "Work"); typeIn(r, "hello"); r.state.sidebar = { spaces: [] }; r.nc.update(r.state); r.send("hello"); await flush(); assert.deepEqual([r.started, heroMsg(r)], [[], GONE], "also for a start on a Linked Server");
   r.state.sidebar = { spaces: ["s\ta\tWork"] }; r.nc.update(r.state); assert.equal(heroMsg(r) + note(r), "", "it is back"); r.send("hello"); await flush(); assert.equal(r.started.length, 1);
   const f = await spaceScreen(t, { route: { fresh: "k1" }, store: {} }); await pickFolderRow(f, "notes"); typeIn(f, "hello"); f.nc.hide(); f.state.projects = [PROJECTS[0]]; f.nc.update(f.state);
