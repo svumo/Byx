@@ -45,6 +45,7 @@
 .lg-cp { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; white-space: normal; }
 .lg-cp-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .lg-picks { display: flex; flex-direction: column; gap: 2px; }
+.lg-pick input { accent-color: var(--acc); }
 .lg-pick { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 12.5px; color: var(--tx2); overflow-wrap: anywhere; }
 @media (max-width: 899px) { .lg-cp .btn, .lg-pick { min-height: 44px; } }
 /* a tool that is not installed (ui/logins.js missingRow): its install command, selectable, with Copy next to it */

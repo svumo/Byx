@@ -413,7 +413,7 @@ test("Set up Chrome: one email match is preselected, none or several are not; th
   assert.equal(D.suggestProfile(p, ""), "");
   assert.equal(D.suggestProfile([p[0], { ...p[0], folder: "C" }], "you@example.com"), "");
   const text = D.chromeSignInText({ who: "you@example.com", org: "Example Co" });
-  assert.match(text, /you@example\.com, organization Example Co\. Check both\./);
+  assert.match(text, /you@example\.com, organization Example Co\. Use the same account in both\./);
   assert.doesNotMatch(text, /not signed in/i);
 });
 
@@ -441,4 +441,97 @@ test("Set up Chrome: nothing is read on load, nothing is saved before Use this p
   const server = createLogins(); server.update(); await wait();
   assert.ok(server.el.textContent.includes("works in Byx Desktop only"));
   assert.equal(server.el.querySelectorAll("button").filter((b) => /Chrome/.test(b.textContent) && b.textContent !== "Find Chrome browsers").length, 0);
+});
+
+// Settings > Accounts in Byx Desktop with one account. `answer`: the reply to a chrome-profile call (a function may hold it back, or throw for a lost request).
+async function setupPage(t, { profile = "Home", answer } = {}) {
+  const mini = require("./helpers/mini-dom"), restore = mini.install(), realFetch = globalThis.fetch;
+  t.after(() => { restore(); globalThis.fetch = realFetch; });
+  const reply = (j) => ({ ok: true, status: 200, json: async () => j });
+  const page = { sent: [], account: { id: "default", kind: "claude", label: "Claude", color: "#8b7bff", signedIn: true, who: "you@example.com", sameAs: [], ...(profile ? { chromeProfile: profile } : {}) } };
+  const usual = (b) => (b.op === "list" ? { ok: true, code: "ok", profiles: [{ folder: "Default", name: "Home", email: "you@example.com", extension: true }] } : b.op === "open" ? { ok: true, code: b.target ? "opened" : "not_yet" } : { ok: true, name: "Home" });
+  globalThis.fetch = async (url, o) => {
+    if (String(url).endsWith("/chrome-profile")) { const b = JSON.parse(o.body); page.sent.push(b); return reply(answer ? await answer(b, usual) : usual(b)); }
+    if (String(url).endsWith("/api/v2/logins")) return reply({ ok: true, chromeSetup: true, accounts: [{ ...page.account }], found: [], tools: { claude: { found: true } } });
+    return reply({ ok: true, csrf: "x", accounts: [] });
+  };
+  const { createLogins } = await import("../web/src/ui/logins.js");
+  const handlers = {};
+  page.view = createLogins({ bus: { on: (name, f) => { handlers[name] = f; } } });
+  page.emit = (name) => handlers[name]({});
+  page.wait = () => new Promise((r) => setTimeout(r, 50));
+  page.btn = (text) => page.view.el.querySelectorAll("button").find((b) => b.textContent === text);
+  page.text = () => page.view.el.textContent;
+  page.press = async (text) => { const b = page.btn(text); b.focus(); b.click(); await page.wait(); };
+  page.view.update(); await page.wait();
+  return page;
+}
+
+test("Chrome answers go when the accounts change, and one from before is dropped", async (t) => {
+  let release;
+  const p = await setupPage(t, { answer: (b, usual) => (b.op === "open" && release === null ? new Promise((r) => { release = () => r({ ok: true, code: "connected" }); }) : usual(b)) });
+  await p.press("Open Chrome");
+  assert.match(p.text(), /No connection yet/);
+  p.emit("v2_accounts_changed"); await p.wait();
+  assert.doesNotMatch(p.text(), /No connection yet/);
+  release = null;
+  await p.press("Open Chrome");
+  p.emit("v2_accounts_changed"); release(); await p.wait();
+  assert.doesNotMatch(p.text(), /extension connected|Opening Chrome/);
+  assert.ok(p.btn("Open Chrome") && !p.btn("Open Chrome").disabled);
+});
+
+test("Chrome answers go when a reload shows the account signed in as someone else", async (t) => {
+  const p = await setupPage(t);
+  await p.press("Change");
+  assert.ok(p.btn("Use this profile"));
+  p.account.who = "other@example.com";
+  p.emit("v2_accounts_changed"); await p.wait();
+  assert.equal(p.btn("Use this profile"), undefined);
+  // signed in outside Byx: no message comes, the next reload finds it
+  await p.press("Open Chrome");
+  p.account.who = "third@example.com";
+  const now = Date.now; Date.now = () => now() + 60000;
+  try { p.view.update(); await p.wait(); } finally { Date.now = now; }
+  assert.doesNotMatch(p.text(), /No connection yet/);
+});
+
+test("the focus comes back after every Chrome button, unless the person moved on", async (t) => {
+  const p = await setupPage(t, { profile: "" });
+  const focused = () => document.activeElement.textContent || document.activeElement.getAttribute("type");
+  await p.press("Set up Chrome"); assert.equal(focused(), "radio");
+  await p.press("Cancel"); assert.equal(focused(), "Set up Chrome");
+  await p.press("Set up Chrome"); await p.press("Use this profile"); assert.equal(focused(), "Open Chrome");
+  for (const label of ["Open Chrome", "Get the extension", "Open sign-in page"]) { await p.press(label); assert.equal(focused(), label); }
+  await p.press("Change"); await p.press("Cancel"); assert.equal(focused(), "Change");
+  await p.press("Forget"); assert.equal(focused(), "Set up Chrome");
+  const elsewhere = p.btn("Add an account");
+  p.btn("Set up Chrome").focus(); p.btn("Set up Chrome").click(); elsewhere.focus(); await p.wait();
+  assert.equal(document.activeElement, elsewhere);
+});
+
+test("the second click of a double click does nothing", async (t) => {
+  const p = await setupPage(t);
+  p.btn("Open Chrome").dispatchEvent({ type: "click", detail: 2 }); await p.wait();
+  assert.deepEqual(p.sent, []);
+  p.btn("Open Chrome").dispatchEvent({ type: "click", detail: 1 }); await p.wait();
+  assert.equal(p.sent.length, 1);
+});
+
+test("sign-in steps only when the page opened or a sign-in is asked for, and that is said first", async (t) => {
+  let code = "no_chrome";
+  const p = await setupPage(t, { answer: () => ({ ok: true, code }) });
+  for (code of ["no_app", "no_chrome", "profile_gone"]) { await p.press("Open sign-in page"); assert.doesNotMatch(p.text(), /sign in to claude\.ai/, code); }
+  code = "opened"; await p.press("Open sign-in page"); assert.match(p.text(), /sign in to claude\.ai/);
+  code = "signin"; await p.press("Open Chrome"); assert.match(p.text(), /asks for a new sign-in\..*sign in to claude\.ai/);
+});
+
+test("a failed save and a lost request say so in Byx's own words", async (t) => {
+  let lost = false;
+  const p = await setupPage(t, { profile: "", answer: (b, usual) => { if (lost) throw new TypeError("Failed to fetch"); return b.op === "save" ? { ok: false, code: "not_saved" } : usual(b); } });
+  await p.press("Set up Chrome"); await p.press("Use this profile");
+  assert.match(p.text(), /The profile could not be saved\. Try again\./);
+  lost = true; await p.press("Use this profile");
+  assert.match(p.text(), /Byx did not answer\. Try again\./);
+  assert.doesNotMatch(p.text(), /Failed to fetch|could not be opened/);
 });

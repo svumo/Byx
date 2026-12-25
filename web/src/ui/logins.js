@@ -8,7 +8,7 @@ import { button, armedButton, segmented, card, item, acct } from "../components.
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
-import { signInWait, deferWhile, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, notSignedIn, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText, CHROME_URL, CHROME_BUTTON, CHROME_HINT, CHROME_FAILED, CHROME_CHANGED, canFindChrome, chromeLines, CHROME_PROFILE_URL, CHROME_DESKTOP_ONLY, chromeResultText, suggestProfile, chromeProfileText, chromeSignInText, takesChrome } from "../lib/loginsData.js";
+import { signInWait, deferWhile, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, notSignedIn, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText, CHROME_URL, CHROME_BUTTON, CHROME_HINT, CHROME_FAILED, CHROME_CHANGED, canFindChrome, chromeLines, CHROME_PROFILE_URL, CHROME_DESKTOP_ONLY, chromeResultText, chromeFailText, CHROME_NOT_SAVED, CHROME_NOT_FORGOTTEN, suggestProfile, chromeProfileText, chromeSignInText, takesChrome } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/logins";
 
@@ -49,39 +49,67 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   // Set up Chrome / Open Chrome, per account: { profiles (the open picker), chosen, note, busy }. Changed in place too, for the same reason.
   const setups = new Map(), setupBoxes = new Map();      // account id -> state; account id -> its box in the row
   const setupOf = (id) => { if (!setups.has(id)) setups.set(id, { profiles: null, chosen: "", note: "", busy: false }); return setups.get(id); };
+  // What was found or opened belongs to the accounts as they were: all of it goes when they change, and an answer from before is dropped (setupRound).
+  let setupRound = 0;
+  function forgetAccounts() { forgetChrome(); setups.clear(); setupRound++; for (const id of setupBoxes.keys()) paintSetup(id); }
+  // A press disables the buttons and builds the box again, so the focus falls to the page body. When the answer is in it goes to the first of `to` that is there
+  // ("radio": the checked or first profile), unless the person moved on.
+  const inBox = (id) => { const box = setupBoxes.get(id), at = document.activeElement; return !!(box && at && box.contains(at)); };
+  function refocus(id, had, ...to) {
+    const box = setupBoxes.get(id), at = document.activeElement;
+    if (!had || !box || (at && at !== document.body && !box.contains(at))) return;
+    const find = (label) => {
+      if (label !== "radio") return [...box.querySelectorAll("button")].find((b) => b.textContent === label);
+      const radios = [...box.querySelectorAll("input")];
+      return radios.find((r) => r.checked) || radios[0];
+    };
+    const next = to.map(find).find(Boolean); if (next) next.focus({ preventScroll: true });
+  }
   async function chromeCall(id, body) {
-    const s = setupOf(id); s.busy = true; s.note = body.op === "open" && !body.target ? "Opening Chrome and checking..." : ""; paintSetup(id);
+    const s = setupOf(id), mine = setupRound; s.busy = true; s.note = body.op === "open" && !body.target ? "Opening Chrome and checking..." : ""; paintSetup(id);
     const r = await postJson(CHROME_PROFILE_URL, { ...body, id }); s.busy = false;
-    return r || { ok: false };
+    if (mine === setupRound) return r || { ok: false, lost: true };
+    loadedAt = 0; if (el.isConnected) reload.ask();      // the call may still have saved something
+    return null;
   }
   const rowOf = (id) => ((data && data.accounts) || []).find((a) => a.id === id);
-  async function pickProfile(id) {
-    const r = await chromeCall(id, { op: "list" }), s = setupOf(id), a = rowOf(id);
+  async function pickProfile(id, from) {
+    const had = inBox(id), r = await chromeCall(id, { op: "list" }); if (!r) return refocus(id, had, "Open Chrome", "Set up Chrome");
+    const s = setupOf(id), a = rowOf(id);
     if (r.ok && r.code === "ok" && r.profiles.length) { s.profiles = r.profiles; s.chosen = suggestProfile(r.profiles, a && a.who); }
-    else s.note = r.ok ? chromeResultText(r.code === "ok" ? "no_chrome" : r.code) : r.error || chromeResultText("failed");
-    paintSetup(id);
+    else s.note = r.ok ? chromeResultText(r.code === "ok" ? "no_chrome" : r.code) : chromeFailText(r, chromeResultText("unreadable"));
+    paintSetup(id); refocus(id, had, "radio", from);
   }
   async function saveProfile(id) {
-    const s = setupOf(id), r = await chromeCall(id, { op: "save", folder: s.chosen });
-    if (r.ok) { s.profiles = null; const a = rowOf(id); if (a) a.chromeProfile = r.name; }
-    else s.note = r.code === "shared" ? "That profile is used by " + r.by + ", which holds a different login." : chromeResultText(r.code);
-    paintSetup(id);
+    const had = inBox(id), r = await chromeCall(id, { op: "save", folder: setupOf(id).chosen }); if (!r) return refocus(id, had, "Open Chrome", "Set up Chrome");
+    const s = setupOf(id), a = rowOf(id);
+    if (r.ok) { s.profiles = null; if (a) a.chromeProfile = r.name; }
+    else s.note = chromeFailText(r, CHROME_NOT_SAVED);
+    paintSetup(id); refocus(id, had, r.ok ? "Open Chrome" : "radio");
+  }
+  function cancelPick(id) {
+    const had = inBox(id), s = setupOf(id); s.profiles = null; s.note = "";
+    paintSetup(id); refocus(id, had, "Change", "Set up Chrome");
   }
   async function forgetProfile(id) {
-    const r = await chromeCall(id, { op: "forget" }), s = setupOf(id), a = rowOf(id);
-    if (r.ok) { s.profiles = null; if (a) delete a.chromeProfile; } else s.note = r.error || chromeResultText("failed");
-    paintSetup(id);
+    const had = inBox(id), r = await chromeCall(id, { op: "forget" }); if (!r) return refocus(id, had, "Open Chrome", "Set up Chrome");
+    const s = setupOf(id), a = rowOf(id);
+    if (r.ok) { s.profiles = null; if (a) delete a.chromeProfile; } else s.note = chromeFailText(r, CHROME_NOT_FORGOTTEN);
+    paintSetup(id); refocus(id, had, r.ok ? "Set up Chrome" : "Forget");
   }
-  async function openChrome(id, target) {
-    const r = await chromeCall(id, target ? { op: "open", target } : { op: "open" }), s = setupOf(id), a = rowOf(id);
-    s.note = r.ok ? chromeResultText(r.code) : r.error || chromeResultText("failed");
-    if (a && (target === "signin" || r.code === "signin")) s.note = (r.code === "signin" || r.code === "opened" ? "" : s.note + " ") + chromeSignInText(a);
-    paintSetup(id);
+  async function openChrome(id, target, from) {
+    const had = inBox(id), r = await chromeCall(id, target ? { op: "open", target } : { op: "open" }); if (!r) return refocus(id, had, from, "Set up Chrome");
+    const s = setupOf(id), a = rowOf(id);
+    s.note = r.ok ? chromeResultText(r.code) : chromeFailText(r, chromeResultText("failed"));
+    // sign-in steps only when the sign-in page did open, or a sign-in is asked for (then that is said first)
+    if (a && r.ok && (r.code === "signin" || (target === "signin" && r.code === "opened"))) s.note = (r.code === "signin" ? s.note + " " : "") + chromeSignInText(a);
+    paintSetup(id); refocus(id, had, from);
   }
   function paintSetup(id) {
     const box = setupBoxes.get(id), a = rowOf(id); if (!box || !a) return;
     const s = setupOf(id), at = document.activeElement, had = at && box.contains(at) ? at.textContent : "";
-    const btn = (label, onClick, extra = {}) => button(label, { variant: "ghost", onClick, disabled: s.busy, ...extra });
+    // a double click's second press lands on whatever the first one put there (Open Chrome, where Use this profile was): it does nothing
+    const btn = (label, onClick, extra = {}) => button(label, { variant: "ghost", disabled: s.busy, ...extra, onClick: (e) => { if (!(e && e.detail > 1)) onClick(); } });
     clear(box);
     if (a.chromeProfile) box.append(h("small", { class: "lg-who" }, "Chrome profile: " + a.chromeProfile));
     if (s.profiles) {
@@ -91,12 +119,12 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
         radio.checked = p.folder === s.chosen;
         radio.addEventListener("change", () => { s.chosen = p.folder; use.disabled = false; });
         return h("label", { class: "lg-pick" }, radio, h("span", null, chromeProfileText(p)));
-      })), h("div", { class: "lg-cp-btns" }, use, btn("Cancel", () => { s.profiles = null; s.note = ""; paintSetup(id); })));
+      })), h("div", { class: "lg-cp-btns" }, use, btn("Cancel", () => cancelPick(id))));
     } else if (a.chromeProfile) {
       box.append(h("div", { class: "lg-cp-btns" },
-        btn("Open Chrome", () => openChrome(id), { variant: "primary" }), btn("Change", () => pickProfile(id)), btn("Forget", () => forgetProfile(id)),
-        btn("Get the extension", () => openChrome(id, "extension")), btn("Sign in in Chrome", () => openChrome(id, "signin"))));
-    } else box.append(h("div", { class: "lg-cp-btns" }, btn("Set up Chrome", () => pickProfile(id))));
+        btn("Open Chrome", () => openChrome(id, "", "Open Chrome"), { variant: "primary" }), btn("Change", () => pickProfile(id, "Change")), btn("Forget", () => forgetProfile(id)),
+        btn("Get the extension", () => openChrome(id, "extension", "Get the extension")), btn("Open sign-in page", () => openChrome(id, "signin", "Open sign-in page"))));
+    } else box.append(h("div", { class: "lg-cp-btns" }, btn("Set up Chrome", () => pickProfile(id, "Set up Chrome"), { variant: undefined })));
     if (s.note) box.append(h("small", { class: "lg-who lg-cp-note", role: "status" }, ...byxText(s.note)));
     if (had) { const again = [...box.querySelectorAll("button")].find((b) => b.textContent === had); if (again) again.focus({ preventScroll: true }); }
   }
@@ -108,7 +136,9 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   async function load(force) {
     if (busy || (!force && data && Date.now() - loadedAt < 15000)) return;
     const r = await getJson(URL_); loadedAt = Date.now();
-    if (r && r.ok) data = r; else if (!data) data = { accounts: [], tools: {}, failed: true };
+    // an account signed in as someone else, moved, removed or added since the last look
+    const who = (d) => JSON.stringify((d.accounts || []).map((a) => [a.id, a.kind, a.folder, a.who, a.org, a.signedIn]));
+    if (r && r.ok) { const changed = !!data && who(data) !== who(r); data = r; if (changed) forgetAccounts(); } else if (!data) data = { accounts: [], tools: {}, failed: true };
     draw();
   }
   const say = (t, bad) => { note = t; noteBad = !!bad; draw(); };
@@ -120,12 +150,12 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   async function add() {
     const issue = addIssue(form, data.accounts); if (issue) { say(issue, true); return; }
     busy = true; say("Adding…"); const r = await postJson(URL_, addBody(form)); busy = false;
-    if (await after(r)) { forgetChrome(); fresh = { ...r.account, shared: r.shared }; form = null; note = ""; draw(); } 
+    if (await after(r)) { forgetAccounts(); fresh = { ...r.account, shared: r.shared }; form = null; note = ""; draw(); } 
   }
   // A folder found on this computer becomes an account as it is (nothing in it is touched); the list is read again so it leaves "Found".
   async function adopt(f) {
     busy = true; say("Adding " + f.name + "…"); const r = await postJson(URL_, adoptBody(f, names.get(f.folder))); busy = false;
-    if (await after(r)) { forgetChrome(); names.delete(f.folder); loadedAt = 0; await load(true); say("Added " + ((r.account && r.account.label) || f.label) + ". " + (r.account && (r.account.signedIn || r.account.ownAccess) ? identityText(r.account) + "." : "Sign in to use it.")); }
+    if (await after(r)) { forgetAccounts(); names.delete(f.folder); loadedAt = 0; await load(true); say("Added " + ((r.account && r.account.label) || f.label) + ". " + (r.account && (r.account.signedIn || r.account.ownAccess) ? identityText(r.account) + "." : "Sign in to use it.")); }
   }
   async function rename(a, text) {
     const label = String(text || "").trim(); renaming = null;
@@ -134,21 +164,21 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   }
   async function remove(a) {
     busy = true; const r = await postJson(URL_, { op: "remove", id: a.id }); busy = false;
-    if (await after(r)) { forgetChrome(); setups.delete(a.id); if (fresh && fresh.id === a.id) fresh = null; say("Removed " + a.label + ". Its folder and the login in it were left alone, so adding the same name again brings the login back."); }
+    if (await after(r)) { forgetAccounts(); if (fresh && fresh.id === a.id) fresh = null; say("Removed " + a.label + ". Its folder and the login in it were left alone, so adding the same name again brings the login back."); }
   }
 
   // Open a sign-in terminal for the account (the tool's own sign-in command in its folder), at its Terminal tab.
   function signIn(a) {
     if (!ws || !bus) { say("Not connected to the server. Try again in a moment.", true); return; }
     const rid = wait.begin(a.id);
-    forgetChrome();
+    forgetAccounts();
     say("Starting the sign-in for " + a.label + "…");
     if (!ws.send(signInMessage({ id: a.id, kind: modelKind(a.id) || a.kind, label: a.label, rid }))) { wait.cancel(); say("Not connected to the server. Try again in a moment.", true); }
   }
   if (bus) {
     bus.on("v2_term_created", (m) => { if (!m || !wait.take(m.rid)) return; const id = m.terminal && m.terminal.id; loadedAt = 0; if (id) { note = ""; nav(signInHash(id)); } else say("The server did not say which terminal it opened.", true); });
     bus.on("v2_term_error", (m) => { if (!m || !wait.take(m.rid)) return; say(m.error || "Could not start the sign-in.", true); });
-    bus.on("v2_accounts_changed", () => { forgetChrome(); loadedAt = 0; if (el.isConnected) reload.ask(); });      // an account signed in, or the table changed on another page: Sign in / Sign in again follow
+    bus.on("v2_accounts_changed", () => { forgetAccounts(); loadedAt = 0; if (el.isConnected) reload.ask(); });      // an account signed in, or the table changed on another page: Sign in / Sign in again follow
   }
 
   const field = (label, input, hint) => h("label", { class: "prov-f" }, h("span", null, label), input, hint ? h("small", null, hint) : null);
