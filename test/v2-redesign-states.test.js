@@ -79,7 +79,7 @@ const { fakeSession } = require("./helpers/fake-session.js");
 /** A chat view context like termView.js gives its parts. */
 function ctx(sum, o = {}) {
   let s = sum; const calls = [], navs = [], flashes = [];
-  const v = { summary: () => s, who: () => "Claude", id: () => "t1", changed: () => true, setTab: (x) => calls.push(["tab", x]), nav: (x) => navs.push(x), flash: (k, x) => flashes.push([k, x]),
+  const v = { summary: () => s, who: () => "Claude", id: () => "t1", key: () => "t1", changed: () => true, setTab: (x) => calls.push(["tab", x]), nav: (x) => navs.push(x), flash: (k, x) => flashes.push([k, x]),
     call: async (m) => { calls.push(["call", m.type]); return { type: "v2_term_ack" }; }, errText: (r) => (r && r.error) || "error", redraw() {},
     session: fakeSession({ call: (m, ms) => { calls.push(["ws", m, ms]); return o.reply ? o.reply(m) : { type: "v2_term_ack" }; } }).session, queue: o.queue };
   return { v, set: (x) => { s = x; }, calls, navs, flashes };
@@ -223,6 +223,18 @@ test("needs-you toasts are the toast() card: Open / Open beside, newest on top, 
   assert.equal(n.getAttribute("role"), "status"); assert.match(text(n), /Chat not started Your Server is not connected/);
   mt.prune(() => false); assert.ok(mt.el.querySelector(".mtoast--note"), "a notice stays until dismissed");
   noTrace(mt.el, "toasts");
+});
+
+test("a message that was not sent: the notice says which kind, which chat and where; it goes when that chat is opened, not when it is already on screen", async (t) => {
+  withDom(t); const { createMachineToasts } = await imp("ui/machineToasts.js"), mt = createMachineToasts({ open() {}, beside() {} }), cards = () => mt.el.querySelectorAll(".mtoast--note").map((c) => [c.querySelector(".grow"), c.querySelector(".mtoast-t"), c.querySelector(".mtoast-p")].map((x) => (x ? x.textContent : "")));
+  mt.notSent({ chat: "t1", name: "Tidy up", why: "no room", queued: false }); assert.deepEqual(cards(), [["Message", "A message was not sent: Tidy up", "no room"]]);
+  mt.notSent({ chat: "t1", why: "no room", queued: true }); assert.deepEqual(cards(), [["Queued message", "A queued message was not sent", "no room"]], "one card a chat");
+  mt.notSent({ chat: "s1~t1", server: "Your Server", name: "Copy", why: "busy", queued: true }); assert.deepEqual(cards()[0], ["Your Server", "A queued message was not sent: Copy", "busy"]);
+  mt.notice({ key: "start", from: "Your Server", title: "Can't start", text: "" }); mt.clear();
+  mt.notSent({ chat: "t1", why: "a", queued: false }); mt.opened(["t2", "s1~t1"]); assert.equal(cards().length, 1); mt.opened(["t2", "t1"]); assert.equal(cards().length, 0, "opened");
+  mt.notSent({ chat: "t1", why: "a", queued: false, here: true }); mt.opened(["t1"]); assert.equal(cards().length, 1, "its Terminal tab is on screen"); mt.opened([]); mt.opened(["t1"]); assert.equal(cards().length, 0, "left and opened again");
+  mt.notice({ key: "start", from: "Your Server", title: "Can't start", text: "" }); mt.opened(["t1"]); assert.equal(cards().length, 1, "a notice about no chat stays");
+  let wrote = 0; Object.defineProperty(mt.el.style, "bottom", { configurable: true, get: () => "", set() { wrote++; } }); mt.place(); mt.place(); assert.equal(wrote, 0, "the same place is not written again");
 });
 
 test("chat states stylesheet: only tokens for colours, 44 px targets at 899 px and below, and the rchat rules live in chat.css", () => {

@@ -13,7 +13,7 @@ import { signInMessage, signInHash, signInAgain, liveSignIn, followsAccounts, si
 import { getJson } from "../lib/socket.js";
 import { banner } from "../components.js";
 
-/** v: what it uses of the chat view's state and actions (made in termView.js): id, who, tab, setTab, getState, session, nav, changed, call, flash. banners: the box under the header. */
+/** v: what it uses of the chat view's state and actions (made in termView.js): id, key, who, tab, setTab, getState, session, nav, changed, call, flash. banners: the box under the header. */
 export function createTermBanners(v, { banners }) {
   let signing = false, last = null;
   const hiddenNow = new Set();      // Hide pressed on this page (also kept in localStorage, which may be off)
@@ -62,7 +62,7 @@ export function createTermBanners(v, { banners }) {
   }
   // the "You're set up" banner over a chat that began as a sign-in, until Hide; the email comes from GET /api/v2/logins (read once)
   function readyBanner(s) {
-    if (!s.signedInAt || s.source === "login" || hiddenNow.has(s.id) || readyHidden(s.id)) return null;
+    if (!s.signedInAt || s.source === "login" || hiddenNow.has(v.key()) || readyHidden(v.key())) return null;
     checkLogin(s);
     const who = result.row ? result.row.who : "", label = accountLabel(s.account || "");
     return !s.live && s.status !== "starting" ? signInReadyIdle(label, who) : signInReady(label, who);      // not running (converted at engine start, or its start failed): Start chat
@@ -84,10 +84,10 @@ export function createTermBanners(v, { banners }) {
         : b.action === "terminal" ? h("button", { class: "btn btn--primary", type: "button", onClick: () => v.setTab("term") }, "Open Terminal")
         : b.action === "signin" && acct ? h("button", { class: "btn" + (b.kind === "e" ? " btn--primary" : ""), type: "button", title: "Opens a terminal that runs this account's own sign-in, in its own folder", onClick: () => signIn(acct, s) }, "Sign in again")
         : b.action === "start" || b.action === "start-hide" ? [h("button", { class: "btn btn--primary", type: "button", onClick: () => start(s.id) }, "Start chat"),
-          b.action === "start-hide" ? h("button", { class: "btn", type: "button", onClick: () => hide(s.id) }, "Hide") : h("button", { class: "linkbtn", type: "button", title: "Opens a terminal that runs this account's own sign-in again, in its own folder", onClick: () => signIn(acct) }, "Wrong account? Sign in again")]
+          b.action === "start-hide" ? h("button", { class: "btn", type: "button", onClick: () => hide(v.key()) }, "Hide") : h("button", { class: "linkbtn", type: "button", title: "Opens a terminal that runs this account's own sign-in again, in its own folder", onClick: () => signIn(acct) }, "Wrong account? Sign in again")]
         : b.action === "recheck" ? h("button", { class: "btn", type: "button", onClick: recheck }, "Check again")
         : b.action === "hide" ? [h("button", { class: "linkbtn", type: "button", title: "Opens a terminal that runs this account's own sign-in again, in its own folder", onClick: () => signIn(acct) }, "Wrong account? Sign in again"),
-          h("button", { class: "btn", type: "button", onClick: () => hide(s.id) }, "Hide")]
+          h("button", { class: "btn", type: "button", onClick: () => hide(v.key()) }, "Hide")]
         : null;
       const el = banner(b.kind, b.title, typeof b.text === "string" ? (b.text ? byxText(b.text) : "") : b.text, act);
       el.classList.add("tbanner", "tbanner--" + b.key);

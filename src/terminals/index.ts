@@ -23,7 +23,7 @@ import type { BrowserGrant } from "./agents/claude.ts";
 import { createAgents } from "./agents/index.ts";
 import type { Agent, Launch } from "./agents/types.ts";
 import { cleanEnv } from "./env.ts";
-import { createInput } from "./input.ts";
+import { createInput, forgetTaken } from "./input.ts";
 import { createOutsideGlue } from "./outside.ts";
 import type { OutsideSource } from "./outside.ts";
 import { createPtyRunner } from "./pty-runner.ts";
@@ -360,7 +360,7 @@ export function createTerminals(o: TerminalsOpts) {
     t.closedIdle = null;
     try { fs.writeFileSync(t.eventsFile, ""); } catch {}
     if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; t.perm!.prepare(); } t.permReq = null; t.chromeAsk = undefined;      // a new process: no question of its own has been seen
-    t.events = createTail(t.eventsFile); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.needsLogin = false; t.needsChk = 0;
+    forgetTaken(t); t.events = createTail(t.eventsFile); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.needsLogin = false; t.needsChk = 0;
     // A sign-in terminal (source "login", Settings > Accounts > Sign in): the CLI's own sign-in command in the account's folder instead of a chat, so the sign-in starts by
     // itself and lands in that folder only. It exits when the sign-in is done; nothing of it is read but the screen the person watches.
     const login = t.source === "login";
@@ -489,7 +489,8 @@ export function createTerminals(o: TerminalsOpts) {
   function remove(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} for (const x of [".browser.key.json", ".browser.mcp.json", ".byx.mcp.json"]) { try { fs.unlinkSync(path.join(dataDir, t.id + x)); } catch {} } if (o.browserForget) { try { o.browserForget(t.id); } catch {} } try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} removeChatImages(imagesDir, t.id); persist(); return true; }
   // Keystrokes to the TUI. A write clears the needs-input flag (typing is an answer), unless keepNeeds: the bridge pressing keys inside a form it is
   // still filling in. person: it is the human typing in the raw Terminal tab, so the bridge never pastes an attachment note over a half-typed draft.
-  const write = (id: unknown, data: unknown, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds && !AUTO_REPLY.test(String(data))) t.needsInput = null; if (person) t.lastInputAt = Date.now(); t.p.write(String(data).slice(0, 65536)); return true; };
+  const write = (id: unknown, data: unknown, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds && !AUTO_REPLY.test(String(data))) t.needsInput = null; if (person) { t.lastInputAt = Date.now(); if (/^\x1b+$|\x03/.test(String(data))) forgetTaken(t); }      // (Esc or Ctrl+C: it stops a turn)
+    t.p.write(String(data).slice(0, 65536)); return true; };
   const resize = (id: unknown, cols: number, rows: number) => { const t = get(id); cols = Math.max(20, Math.min(400, cols | 0)); rows = Math.max(5, Math.min(200, rows | 0)); if (t && t.p) runner.resize(t, cols, rows); };
   /** The bridge's count of a Claude chat's background work (sub-agents, background jobs, monitors: src/terminals/bridge/activity.ts): keepReason holds such a chat open. */
   const noteWork = (id: unknown, n: number) => { const t = get(id); if (t) noteBgWork(t, n); };      // its end restarts the idle clock (capacity.ts)

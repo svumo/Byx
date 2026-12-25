@@ -188,7 +188,7 @@ test("the chat view: one document keydown listener for the zoom keys, the wheel 
   const paint = tv.slice(tv.indexOf("function paintZoom()"), tv.indexOf("function doZoom("));
   assert.deepEqual([...paint.matchAll(/([\w.]+)\.style\.zoom =/g)].map((m) => m[1]), ["l", "composer.el"], "only the transcript (log.el) and the composer box");
   assert.doesNotMatch(tv, /dock\.style\.zoom|needsHost\.style\.zoom|queueHost\.style\.zoom/, "not the dock that holds .tneeds-host and .tqueue-host: their height caps stay real");
-  assert.match(src("ui/remoteChat.js"), /zoomKey: \([^)]*\) => remoteId\(machineOfCur\(\), id\)/, "a Linked Server chat's zoom is kept under <machine>~<id>");
+  assert.match(src("ui/remoteChat.js"), /chatKey: \([^)]*\) => remoteId\(machineOfCur\(\), id\)/, "a Linked Server chat's zoom is kept under <machine>~<id>");
   const css = src("chat.css"), phone = css.split("@media (max-width: 899px)").slice(1).join("\n");
   assert.match(phone, /\.chd-zoomchip \{[^}]*min-height: 44px; min-width: 44px/);
 });
