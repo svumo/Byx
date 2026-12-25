@@ -2,6 +2,7 @@
 // split view's windows), so a queued message goes out when its chat's turn is over whether or not that chat is on screen. It lives in the page: it sends while Byx is
 // open, and is gone after a reload.
 import { createFollowQueue } from "./termQueue.js";
+import { createNoteBox } from "./termData.js";
 
 const plain = (/** @type {any} */ r) => (r && r.error) || "the server did not answer";
 
@@ -41,7 +42,7 @@ export function createOutboxes(make) {
  * @param {{ session: import("./engineSession.js").EngineSession, errText?: (r: any) => string, onFail?: (id: string, why: string, queued: boolean) => void, now?: () => number, setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void }} o
  */
 export function createOutbox({ session, errText = plain, onFail = () => {}, now = Date.now, setTimer = (fn, ms) => setInterval(fn, ms), clearTimer = (t) => clearInterval(t) }) {
-  const queue = createFollowQueue({ now });
+  const queue = createFollowQueue({ now }), refused = createNoteBox();
   const call = (/** @type {any} */ m, /** @type {number | undefined} */ ms) => session.call(m, ms);
   const terms = () => (session.open() && session.listed() ? session.terms() || [] : null);      // null while they are not known (not connected, or no list yet)
   /** @type {Set<(id: string, e: { type: string, why?: string }) => boolean | void>} */ const views = new Set();
@@ -97,8 +98,9 @@ export function createOutbox({ session, errText = plain, onFail = () => {}, now 
 
   return {
     queue, deliver, pump, arm,
-    /** A message sent straight from the box of a chat that is no longer on screen was not sent: the app says so. */
-    unsent(/** @type {string} */ id, /** @type {string} */ why) { onFail(id, why, false); },
+    /** A message sent straight from the box of a chat that is no longer on screen was not sent: the app says so, and the first view that shows the chat (refused). since: the chat's createdAt, as its id may be another chat's by then. */
+    unsent(/** @type {string} */ id, /** @type {string} */ why, since = 0) { refused.park(id, { text: why, since }); onFail(id, why, false); },
+    refused,
     /** The chat view changed this chat's queue: every view that shows the chat draws it again. */
     changed(/** @type {string} */ id) { tell(id, { type: "changed" }); },
     /** fn(id, event) for each change; it returns true when it shows that chat. */

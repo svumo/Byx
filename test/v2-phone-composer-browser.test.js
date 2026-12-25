@@ -125,3 +125,10 @@ test("Esc stops the turn like the Stop button: a failed message sent again uncha
   await ev(HOLD); await ev("__type('/btw what is this?')"); await ev("__enter()"); await sleep(200); await ev("__fail()"); await sleep(200); await ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))"); await sleep(800); await ev("__enter()"); await sleep(200);
   const sent = await ev("__sent.map((m) => [m.type, m.mid])"); assert.deepEqual(sent.map((x) => x[0]), ["v2_term_send", "v2_term_interrupt", "v2_term_send"]); assert.notEqual(sent[2][1], sent[0][1]);
 }));
+// Last: the split stays saved in this Chrome for the page after it.
+test("a message that was not sent from the full-size chat, its chat opened in a split window: the window says why", { skip: SKIP, timeout: 60000 }, () => page("t4", 1280, 800, false, async (ev, shot) => {
+  await ev(HOLD); await ev("__type('hello')"); await ev("__enter()"); await sleep(200); await ev("location.hash = '#/sessions/t1'"); await sleep(700); await ev("__fail()"); await sleep(300); assert.ok(await ev(NOTE));
+  await ev("[...document.querySelectorAll('.chat-head button')].find((b) => b.clientWidth && (b.textContent === 'Split' || b.getAttribute('aria-label') === 'Split')).click()"); await sleep(400);
+  await ev("[...document.querySelectorAll('.tp-row[data-row=t7] button')].find((b) => b.textContent === 'Beside').click()"); await sleep(700); assert.ok(await ev("!!document.querySelector('.mtoast--note')"), "still up beside other chats"); await ev("location.hash = '#/sessions/t4'"); await sleep(700); await shot("split-reason");
+  assert.deepEqual(await ev("[document.querySelectorAll('.mwin').length, [...document.querySelectorAll('.mwin .tflash')].filter((x) => x.clientWidth).map((x) => x.textContent), !!document.querySelector('.mtoast--note')]"), [2, ["A message was not sent: no room"], false]);
+}));
