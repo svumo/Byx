@@ -18,7 +18,7 @@ const rowOf = (id, { mode, browsers = [] }) => (mode ? { id, state: STATES[mode]
   browsers: browsers.map((b) => ({ name: b.name, os: b.osPlatform, local: b.onThisComputer ?? null, connectedAt: b.connectedAt ? new Date(b.connectedAt).toISOString() : "", key: b.deviceId })) });
 
 // reader: true reads through the real reader and the stand-in claude, a child process per read
-function world(t, { before = {}, after, extension = true, answer = { ok: true, code: "" }, during, limits = {}, reader = false } = {}) {
+function world(t, { before = {}, after, extension = true, answer = { ok: true, code: "" }, during, late = false, limits = {}, reader = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "byx-chromeo-")), claude = path.join(home, ".claude"), data = path.join(home, "data");
   fs.mkdirSync(claude); fs.mkdirSync(data);
   let now;
@@ -36,7 +36,8 @@ function world(t, { before = {}, after, extension = true, answer = { ok: true, c
   const app = { open: async (folder, target) => { asked.push({ folder, target }); if (after) stand(after); return answer; } };
   // during: runs while the first browser read is out, as a person changing things then would
   let reads = 0, api;
-  const watched = { check: async (id) => { const r = reader ? await browsers.check(id) : await new Promise((res) => setImmediate(() => res([rowOf(id, now)]))); if (!reads++ && during) during(api); return r; } };
+  // late: the first read answers only after the app was asked
+  const watched = { check: async (id) => { while (late && !asked.length) await new Promise((res) => setTimeout(res, 5)); const r = reader ? await browsers.check(id) : await new Promise((res) => setImmediate(() => res([rowOf(id, now)]))); if (!reads++ && during) during(api); return r; } };
   const open = createChromeOpen({ profiles, browsers: watched, app, waitMs: 600, pollMs: 20, ...limits });
   api = { rows, profiles, base, home };
   t.after(async () => {
@@ -52,13 +53,13 @@ test("Open Chrome asks the app once and says connected only for a new or newer b
   assert.equal(await run({ before: { browsers: [] }, after: { browsers: [browser("a")] } }), "connected");
   assert.equal(await run({ before: { browsers: [browser("a")] } }), "already");
   assert.equal(await run({ before: { browsers: [browser("a")] }, after: { browsers: [browser("a", AT + 1000)] } }), "connected");
-  assert.equal(await run({ before: { mode: "shape" }, after: { browsers: [browser("a")] } }), "unchecked", "a failed first read never claims a connection");
+  assert.equal(await run({ before: { mode: "shape" }, after: { browsers: [browser("a")] } }), "listed", "a failed first read never claims that this opening connected it");
   assert.equal(await run({ before: { browsers: [] } }), "not_yet");
   assert.equal(await run({ before: { mode: "auth" } }), "signin");
 });
 
 test("the same through the real reader and the stand-in claude", async (t) => {
-  const run = async (o) => { const w = world(t, { ...o, reader: true, limits: { waitMs: 60000, alreadyMs: 60000 } }); const r = await w.open.open("default", "open"); assert.deepEqual(w.asked, [{ folder: "Profile 1", target: "open" }]); assert.ok(w.started() >= 1); return r.code; };
+  const run = async (o) => { const w = world(t, { ...o, reader: true, limits: { waitMs: 60000, alreadyMs: 60000, firstMs: 60000 } }); const r = await w.open.open("default", "open"); assert.deepEqual(w.asked, [{ folder: "Profile 1", target: "open" }]); assert.ok(w.started() >= 1); return r.code; };
   assert.equal(await run({ before: { browsers: [] }, after: { browsers: [browser("a")] } }), "connected");
   assert.equal(await run({ before: { browsers: [browser("a")] }, after: { browsers: [browser("a", AT + 1000)] } }), "connected");
   assert.equal(await run({ before: { mode: "auth" } }), "signin");
@@ -86,11 +87,12 @@ test("what changed during the first read stops the opening", async (t) => {
   }
 });
 
-test("Chrome not reached at first: nothing is claimed, whatever this computer's clock says; one on another computer never counts", async (t) => {
+test("Chrome not reached at first: a browser seen later is listed, not called new, whatever this computer's clock says; one on another computer never counts", async (t) => {
   const run = async (after) => (await world(t, { before: { mode: "not-connected" }, after }).open.open("default", "open")).code;
-  assert.equal(await run({ browsers: [browser("old")] }), "unchecked");
-  assert.equal(await run({ browsers: [browser("new", Date.now() + 60000)] }), "unchecked");
-  assert.equal(await run({ browsers: [] }), "unchecked");
+  assert.equal(await run({ browsers: [browser("old")] }), "listed");
+  assert.equal(await run({ browsers: [browser("new", Date.now() + 60000)] }), "listed");
+  assert.equal(await run({ browsers: [] }), "not_yet");
+  assert.equal(await run({ browsers: [{ ...browser("far"), onThisComputer: false }] }), "not_yet");
   const w = world(t, { before: { browsers: [] }, after: { browsers: [{ ...browser("far"), onThisComputer: false }] } });
   assert.equal((await w.open.open("default", "open")).code, "not_yet");
 });
@@ -111,8 +113,36 @@ test("a browser already listed before the press ends the wait early", async (t) 
   assert.ok(Date.now() - at < 30000);
 });
 
-test("a failed first read ends the wait early: connected can no longer be the answer", async (t) => {
-  const w = world(t, { before: { mode: "shape" }, after: { browsers: [browser("a")] }, limits: { waitMs: 60000, alreadyMs: 200 } });
+// With Chrome closed claude itself waits about 10 s for the extension before it answers, four times over.
+test("a first read that does not answer in time does not hold up the opening", async (t) => {
+  const run = async (after) => { const w = world(t, { after, late: true, limits: { waitMs: 5000, firstMs: 50 } }); const r = await w.open.open("default", "open"); assert.equal(w.asked.length, 1); return r.code; };
+  assert.equal(await run({ browsers: [browser("a")] }), "listed");
+  assert.equal(await run({ mode: "auth" }), "signin");
+});
+
+test("a closed Chrome gets the full wait, not the short one", async (t) => {
+  const w = world(t, { before: { mode: "not-connected" }, limits: { waitMs: 400, alreadyMs: 1 } }), from = Date.now();
+  assert.equal((await w.open.open("default", "open")).code, "not_yet");
+  assert.ok(Date.now() - from >= 390);
+});
+
+test("a closed Chrome whose later reads all fail says it could not check", async (t) => {
+  const w = world(t, { before: { mode: "not-connected" }, after: { mode: "shape" } });
+  assert.equal((await w.open.open("default", "open")).code, "unchecked");
+  const none = world(t, { before: { browsers: [] }, after: { mode: "shape" } });
+  assert.equal((await none.open.open("default", "open")).code, "unchecked");
+});
+
+test("a browser on another computer before the press does not shorten the wait or count as already connected", async (t) => {
+  const far = { ...browser("far"), onThisComputer: false };
+  const run = async (after) => (await world(t, { before: { browsers: [far] }, after: { browsers: after }, limits: { alreadyMs: 1 } }).open.open("default", "open")).code;
+  assert.equal(await run([far]), "not_yet");
+  assert.equal(await run([far, browser("a")]), "connected");
+  assert.equal(await run([{ ...far, connectedAt: undefined }]), "not_yet", "its connected-since time does not matter");
+});
+
+test("a first read that failed another way ends the wait early", async (t) => {
+  const w = world(t, { before: { mode: "shape" }, limits: { waitMs: 60000, alreadyMs: 200 } });
   const from = Date.now();
   assert.equal((await w.open.open("default", "open")).code, "unchecked");
   assert.ok(Date.now() - from < 30000);

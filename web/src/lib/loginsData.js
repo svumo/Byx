@@ -161,6 +161,7 @@ export const CHROME_PROFILE_URL = "/api/v2/logins/chrome-profile";
 export const CHROME_DESKTOP_ONLY = "Opening a Chrome profile for an account works in " + NAME + " Desktop only.";
 const CHROME_RESULT = {
   connected: "Chrome is open and the Claude extension connected.",
+  listed: "Chrome was asked to open. This account has a connected browser now.",
   already: "Chrome was asked to open. This account already had a connected browser.",
   not_yet: "Chrome was asked to open. No connection yet: check the Claude extension in that window, or press Open sign-in page.",
   signin: "The Claude extension asks for a new sign-in. Open it in that Chrome profile and sign in.",

@@ -6,7 +6,7 @@ import type { ChromeProfiles } from "./chrome-profiles.ts";
 
 export type Target = "open" | "extension" | "signin";
 export interface AppAnswer { ok: boolean; code: string }
-export type OpenCode = "connected" | "already" | "not_yet" | "signin" | "no_extension" | "unchecked" | "opened"
+export type OpenCode = "connected" | "listed" | "already" | "not_yet" | "signin" | "no_extension" | "unchecked" | "opened"
   | "no_match" | "profile_gone" | "shared" | "unsupported" | "no_chrome" | "unreadable" | "no_app" | "no_answer" | "failed" | "changed" | "stopped";
 
 /** The app's private /ws socket: { type: "desktop_chrome_open", rid, folder, target, expires } out, { type: "desktop_chrome_opened", rid, ok, code } back. The app
@@ -38,8 +38,10 @@ export interface OpenOptions {
   browsers: { check(id: string): Promise<ChromeRow[]> };
   app: { open(folder: string, target: Target): Promise<AppAnswer> } | null;
   waitMs?: number;
-  /** the wait when "connected" cannot be told apart or claimed: a browser was already listed before the press, or the first read failed */
+  /** the wait when a browser was already listed before the press, or the first read failed */
   alreadyMs?: number;
+  /** how long the first read may hold up the opening. With Chrome closed claude waits about 10 s for it before it answers "not connected" */
+  firstMs?: number;
   pollMs?: number;
 }
 
@@ -50,7 +52,7 @@ interface Caller { before?: () => boolean; refused: boolean }
 const listed = (r: ChromeRow | null): ChromeBrowser[] | null => (!r ? null : r.state === "ok" ? r.browsers : r.state === "none" || r.state === "unreachable" ? [] : null);
 
 export function createChromeOpen(o: OpenOptions) {
-  const waitMs = o.waitMs ?? 30000, pollMs = o.pollMs ?? 2000, alreadyMs = Math.min(waitMs, o.alreadyMs ?? 10000);
+  const waitMs = o.waitMs ?? 30000, pollMs = o.pollMs ?? 2000, alreadyMs = Math.min(waitMs, o.alreadyMs ?? 10000), firstMs = o.firstMs ?? 4000;
   const running = new Map<string, { code: Promise<OpenCode>; callers: Caller[] }>();
   const wakes = new Set<() => void>();
   let stopped = false;
@@ -72,9 +74,9 @@ export function createChromeOpen(o: OpenOptions) {
     const was = look(id); if (was.code !== null) return was.code;
     if (!o.app) return "no_app";
     const watch = target === "open" && was.profile.extension;
-    const first = watch ? await read(id) : null;
+    const first = watch ? await within(read(id), firstMs) : null;
     if (stopped) return "stopped";
-    // everything is read again: the first read can take 25 s. Nothing is awaited between here and the request to the app.
+    // everything is read again: things can change during the first read. Nothing is awaited between here and the request to the app.
     const now = look(id); if (now.code !== null) return now.code;
     if (now.key !== was.key) return "changed";
     for (const c of callers) c.refused = !!c.before && !c.before();
@@ -85,26 +87,28 @@ export function createChromeOpen(o: OpenOptions) {
     if (!profile.extension) return "no_extension";
     if (first && (first.state === "signed_out" || first.state === "skipped" || first.state === "not_installed")) return "unchecked";
     if (first?.state === "auth") return "signin";
-    // Only a first read that answered says what was connected before: without one no connection is ever claimed. Times are compared only with each other (both are
-    // Anthropic's), never with this computer's clock. A browser on another computer never counts.
+    // Only a first read that answered says what was connected before. Without one (Chrome was closed, say) a browser seen now is "listed": connected, but not said to be
+    // new. Times are compared only with each other (both are Anthropic's), never with this computer's clock. A browser on another computer never counts.
     const base = first?.state === "ok" || first?.state === "none" ? first.browsers : null, seen = new Map((base || []).map((b) => [b.key, b.connectedAt]));
+    const here = (base || []).filter((b) => b.local !== false).length, closed = !first || first.state === "unreachable";
     const fresh = (b: ChromeBrowser) => b.local !== false && (!seen.has(b.key) || (!!seen.get(b.key) && b.connectedAt > seen.get(b.key)!));
-    let last: ChromeBrowser[] = [];
-    for (const end = Date.now() + (!base || base.length ? alreadyMs : waitMs); !stopped;) {
+    let last: ChromeBrowser[] = [], answered = false;      // whether a read after the opening said anything
+    for (const end = Date.now() + (closed || (base && !here) ? waitMs : alreadyMs); !stopped;) {
       const row = await within(read(id), end - Date.now());
       if (row?.state === "auth") return "signin";
       const list = listed(row);
       if (list) {
-        last = list;
-        if (base && list.some(fresh)) return "connected";
+        last = list; answered = true;
+        if (list.some(fresh)) return base ? "connected" : "listed";
       }
       if (Date.now() >= end) break;
       await sleep(pollMs);
     }
     if (stopped) return "stopped";
     // a listed browser with no connected-since time may or may not have connected again
-    if (!base || base.some((b) => !b.connectedAt) || last.some((b) => seen.has(b.key) && !b.connectedAt)) return "unchecked";
-    return base.length ? "already" : "not_yet";
+    if (!base) return answered ? "not_yet" : "unchecked";
+    if ([...base, ...last.filter((b) => seen.has(b.key))].some((b) => b.local !== false && !b.connectedAt)) return "unchecked";
+    return here ? "already" : answered ? "not_yet" : "unchecked";
   }
 
   return {
