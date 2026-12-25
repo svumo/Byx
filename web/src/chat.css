@@ -333,6 +333,8 @@ pre code { background: none; padding: 0; }
 .tflash { margin: 0 0 8px; padding: 6px 12px; border-radius: var(--r-m); background: var(--bg2); color: var(--tx2); font-size: 13px; }
 .tflash.err { color: var(--err); }
 
+.tbanners { max-height: 45%; overflow-y: auto; overscroll-behavior: contain; }      /* banners never take the chat's whole height */
+.tbanner--first .bt span { display: block; max-height: 4.35em; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }      /* the waiting first message: three lines, the rest scrolls */
 .tbanner--ready .linkbtn { color: var(--tx3); font-weight: 400; white-space: nowrap; }   /* "Wrong account? Sign in again": quiet next to Hide */
 
 /* attachment changes for this chat: "Attached skill X, queued until Claude finishes" / "Claude told" */
