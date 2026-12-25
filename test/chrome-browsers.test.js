@@ -94,6 +94,13 @@ test("an account that never answers is timeout, and leaves no process", async (t
   goneAll(w);
 });
 
+test("an authentication error ends at once", async (t) => {
+  const w = world(t, { default: { mode: "auth" } }, { limits: { retryMs: 20 } });
+  assert.deepEqual(await w.chrome.check(), [{ id: "default", state: "auth", browsers: [] }]);
+  assert.equal(w.log().filter((l) => l.got && l.got.method === "tools/call").length, 1);
+  goneAll(w);
+});
+
 test("each account gets 25 seconds: a cold start of claude can take over 10", () => {
   assert.equal(load().LIMITS.ms, 25000);
 });

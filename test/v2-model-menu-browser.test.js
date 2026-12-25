@@ -124,6 +124,7 @@ for (const w of [1280, 400]) {
   test("At " + w + " px a selected older model shows while its group is closed, and search finds a collapsed one", { skip: SKIP, timeout: 120000 }, async () => {
     const p = await newChat(w, { "byx.v2.model.account.default": "claude-old-5" });
     try {
+      await p.waitFor(shows("Older model 6"));      // the list arrives after the page: a menu opened before it ticks the built-in sonnet
       await p.click(CHIP);
       await p.waitFor("!!" + OLDER);
       assert.deepEqual(await p.ev(ROWS), ["sonnet", "fable", "opus", "haiku", "claude-old-5 *", "Older versions (24)"]);
@@ -187,7 +188,7 @@ for (const [w, h] of [[1280, 800], [400, 800], [412, 732], [360, 640]]) {
     for (const store of [{ "byx.v2.model.account.default": "claude-old-5" }, { "byx.v2.accountPref": "cop", "byx.v2.model.account.cop": "gpt-6" }]) {
       const p = await newChat(w, store, h);
       try {
-        if (store["byx.v2.accountPref"]) await p.waitFor(shows("gpt-6"));
+        await p.waitFor(shows(store["byx.v2.accountPref"] ? "gpt-6" : "Older model 6"));
         await p.click(CHIP);
         await p.waitFor("document.querySelectorAll('.mm-group').length > 0");
         const m = await p.ev("(() => { const r = document.querySelector('.mm-rows'), box = " + MENU + ", s = box.getBoundingClientRect(); return { rows: [r.scrollHeight, r.clientHeight], side: r.scrollWidth - r.clientWidth, page: document.documentElement.scrollWidth - innerWidth, box: box.scrollWidth - box.clientWidth, out: s.left < 0 || s.right > innerWidth || s.top < 0 || s.bottom > innerHeight }; })()");

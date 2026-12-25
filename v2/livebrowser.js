@@ -402,6 +402,8 @@ function createLiveBrowser(o = {}) {
     catch (e) { return sendJson(res, 200, { ok: false, error: String((e && e.message) || e).slice(0, 300), ...(e && e.paused ? { paused: true } : {}) }); }
   }
   const matchesAgent = (p) => p.startsWith("/api/browser-agent/");
+  /** The chat a request on the agent's door comes from, by its key, else null (v2/chrome-tool.js). */
+  const chatOf = (req) => { const id = String(req.headers["x-byx-terminal"] || ""), m = /^Bearer (.+)$/.exec(String(req.headers.authorization || "")); return ID.test(id) && m && keyOk(id, m[1]) ? id : null; };
 
   // Chats handed a key file: chat id -> { file, url }. rewrite() fills each one again with this process's address and key (a restart, PORT=0's new port).
   const FILES = new Map();
@@ -433,7 +435,7 @@ function createLiveBrowser(o = {}) {
 
   function start() { if (!sweeper) { sweeper = setInterval(() => { for (const s of [...S.values()]) if (!s.closed && !s.viewers.size && !s.busy && Date.now() - s.lastAct > idleMs) teardown(s, "Closed after being idle."); }, 30000); if (sweeper.unref) sweeper.unref(); } }
   function stop() { if (sweeper) { clearInterval(sweeper); sweeper = null; } for (const s of [...S.values()]) teardown(s, "byx is stopping."); }
-  return { handleWs, handleAgent, matchesAgent, mcpFor, rewrite, forget, agentCall, start, stop, keyFor, session, ensure, _S: S };
+  return { handleWs, handleAgent, chatOf, matchesAgent, mcpFor, rewrite, forget, agentCall, start, stop, keyFor, session, ensure, _S: S };
 }
 
 module.exports = { createLiveBrowser, VIEW, pickView, findBrowser: defaultFindBrowser };

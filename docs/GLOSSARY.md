@@ -152,6 +152,9 @@ _Avoid_: Conflict, fork
 To point every link of an item at one of its side by side copies. The other copy stays in the store, unused.
 _Avoid_: Resolve, merge
 
+**Chrome match**:
+The Google Chrome profile a person confirmed for one Claude account (Byx Desktop, Settings → Accounts).
+
 ## Workflows
 
 - **Workflow**: an ordered list of steps a person starts by hand, on an API key. In the code: a flow (`v2/flows/`).

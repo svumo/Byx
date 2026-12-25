@@ -1,0 +1,9 @@
+{
+  "productName": "Byx Desktop Test",
+  "identifier": "io.github.svumo.byx.test",
+  "plugins": {
+    "updater": {
+      "endpoints": []
+    }
+  }
+}

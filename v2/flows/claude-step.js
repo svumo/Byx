@@ -1,5 +1,5 @@
 "use strict";
-// One AI step: the official claude program, run once with -p. This is the only file of Byx that starts it headless (test/stripped.test.js keeps it so).
+// One AI step: the official claude program, run once with -p. This is the only file of Byx that starts it headless with a prompt (test/stripped.test.js keeps it so).
 // The prompt goes in on stdin, never on a command line. The key is in neither the arguments nor the environment: claude asks Byx for it through an apiKeyHelper,
 // which answers once (runner.js openGate, key-helper.js), so the commands a step runs do not find it. No settings file is read at all (--setting-sources "" and
 // no hooks, in a config folder that is emptied before every step), so neither a repository nor something an earlier step or Check wrote can send the key

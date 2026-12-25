@@ -134,6 +134,7 @@ export const CHROME_CHANGED = "The accounts changed during the check. Try again.
 const CHROME_STATE = {
   none: "No connected browser found. Check that Chrome is open and the Claude extension is signed in to this same account.",
   unreachable: "Claude Code could not reach Chrome. Check that Chrome is open and the Claude extension is signed in to this same account, then try again.",
+  auth: "The Claude extension asks for a new sign-in. Open it in Chrome and sign in to this same account, then try again.",
   signed_out: "Not checked: no Claude sign-in found in this account's folder.",
   skipped: "Not checked: this account uses an API key or another service, or its settings could not be read.",
   timeout: "Claude Code did not answer in time. Try again.",
@@ -154,6 +155,51 @@ export function chromeLines(r) {
   if (r.state === "ok") return (r.browsers || []).map(chromeBrowserText);
   return [CHROME_STATE[r.state] || CHROME_STATE.unsupported];
 }
+
+// ---- Set up Chrome and Open Chrome (Byx Desktop; engine: src/accounts/chrome-profiles.ts, chrome-open.ts). Shown through byxText (ui/logins.js).
+export const CHROME_PROFILE_URL = "/api/v2/logins/chrome-profile";
+export const CHROME_DESKTOP_ONLY = "Opening a Chrome profile for an account works in " + NAME + " Desktop only.";
+const CHROME_RESULT = {
+  connected: "Chrome is open and the Claude extension connected.",
+  listed: "Chrome was asked to open. This account has a connected browser now.",
+  already: "Chrome was asked to open. This account already had a connected browser.",
+  not_yet: "Chrome was asked to open. No connection yet: check the Claude extension in that window, or press Open sign-in page.",
+  signin: "The Claude extension asks for a new sign-in. Open it in that Chrome profile and sign in.",
+  no_extension: "That profile has no Claude extension yet. Press Get the extension.",
+  unchecked: "Chrome was asked to open. " + NAME + " could not check the connection for this account.",
+  opened: "Chrome was asked to open that page.",
+  no_match: "No Chrome profile is set up for this account.",
+  profile_gone: "That Chrome profile is gone. Press Change and pick another.",
+  shared: "Another account with a different login uses that Chrome profile. Press Change and pick another.",
+  unsupported: "Chrome setup is not supported here: it needs the normal Google Chrome with its data folder in the usual place, not Snap, Flatpak, Chromium or WSL.",
+  no_chrome: "Google Chrome was not found on this computer.",
+  unreadable: "Chrome's list of profiles could not be read.",
+  no_app: NAME + " Desktop is still connecting. Try again in a moment.",
+  no_answer: NAME + " Desktop did not answer. Try again.",
+  stopped: "The check was stopped.",
+  changed: "The account or its Chrome profile changed, so Chrome was not opened. Try again.",
+  failed: "Chrome could not be opened. Try again.",
+};
+export const chromeResultText = (code) => CHROME_RESULT[code] || CHROME_RESULT.failed;
+/** A call that did not do what was asked: `otherwise` is said when Byx gave no reason of its own that fits. A lost request never shows the browser's own words. */
+export function chromeFailText(r, otherwise) {
+  if (!r || r.lost) return NAME + " did not answer. Try again.";
+  if (r.code === "shared" && r.by) return "That profile is used by " + r.by + ", which holds a different login.";
+  return (r.code && r.code !== "failed" && CHROME_RESULT[r.code]) || otherwise;
+}
+export const CHROME_NOT_SAVED = "The profile could not be saved. Try again.";
+export const CHROME_NOT_FORGOTTEN = "The profile could not be removed. Try again.";
+/** The profile to preselect: the only one with the account's email, else none. */
+export function suggestProfile(profiles, email) {
+  const e = String(email || "").trim().toLowerCase();
+  const hits = e ? (profiles || []).filter((p) => String(p.email || "").toLowerCase() === e) : [];
+  return hits.length === 1 ? hits[0].folder : "";
+}
+export const chromeProfileText = (p) => [p.name, p.email, p.extension ? "has the Claude extension" : "no Claude extension"].filter(Boolean).join(" · ");
+/** What to check when signing in. It asks; it never says the extension is signed out. */
+export const chromeSignInText = (a) => "In that Chrome window, sign in to claude.ai and to the Claude extension" + (a.who ? " as " + a.who : " with this account's login") + (a.org ? ", organization " + a.org : "") + ". Use the same account in both.";
+/** Whether an account's row gets the Chrome buttons: a Claude account on a Claude login. */
+export const takesChrome = (a) => (a.kind === "claude" || !a.kind) && !a.route && !a.ownAccess;
 
 /** The body that adds a folder found on this computer as an account (POST /api/v2/logins). */
 export const adoptBody = (f, label) => ({ op: "adopt", kind: f.kind, folder: f.folder, label: String(label || f.label || "").trim() });
