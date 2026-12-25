@@ -68,7 +68,7 @@ function plant(home, devs) {
   const flow = (kind, id, row) => put(path.join(home, "data", "flows", kind, id + ".json"), { id, createdAt: now, name: "zqflow", steps: [], limitUsd: 5, limitTokens: 1000, ...row }), run = (id, row) => flow("runs", id, { state: "done", wait: null, at: 0, task: "", cwd: proj, project: proj, ...row });
   flow("defs", "d-aaaaaaaa", { name: "fine", project: proj }); flow("defs", "d-bbbbbbbb", { project: under }); run("r-aaaaaaaa", { name: "fine" }); run("r-bbbbbbbb", { project: under }); run("r-cccccccc", { cwd: store }); run("r-dddddddd", { repo: at("zqshared") }); run("r-eeeeeeee", { tree: notesCopy });
   // Google Chrome's own folder (on Linux it is where XDG_CONFIG_HOME says) and the profile matched to an account
-  put(path.join(at("conf"), "google-chrome", "zqchromefolder", "Preferences"), "zqchromename\n"); put(path.join(home, "data", "chrome-matches.json"), { matches: { plain: { folder: "zqchromefolder", name: "zqchromename" } } });
+  if (process.platform === "linux") put(path.join(at("conf"), "google-chrome", "zqchromefolder", "Preferences"), "zqchromename\n"); put(path.join(home, "data", "chrome-matches.json"), { matches: { plain: { folder: "zqchromefolder", name: "zqchromename" } } });
   put(path.join(home, "data", "term-images", "t1-1700000000000-0a1b2c.png"), "x");
   return { first, folders, proj };
 }

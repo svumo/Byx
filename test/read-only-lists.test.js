@@ -11,7 +11,7 @@ test("a Read only device's project lists: one look-up for any number of folders,
     const at = (...n) => path.join(home, "box", ...n), f = path.join(home, "accounts.json"), all = JSON.parse(fs.readFileSync(f, "utf8"));
     put(at("projects", "zqbare", "CACHE"), "x"); put(at("projects", "empty", "CACHE"), "x"); put(at("projects", "nogit", "package.json"), "{}"); fs.mkdirSync(at("zqshut")); fs.mkdirSync(at("zqshut-too")); put(at("zqpicked", "package.json"), "{}"); fs.mkdirSync(at("projects", "off", ".git"), { recursive: true });
     const t = path.join(home, "terminals", "terminals.json"), j = JSON.parse(fs.readFileSync(t, "utf8")); j.terminals.push({ ...j.terminals[0], id: "t20", cwd: path.join(home, ".claude-zqfound") }); fs.writeFileSync(t, JSON.stringify(j));      // a chat in a login folder that is no account
-   
+
     for (const [id, dir] of [["bare", at("projects", "zqbare")], ["shut", at("zqshut")], ["picked", at("zqpicked")]]) all.accounts.push({ id, label: id, kind: "claude", configDir: dir }); fs.writeFileSync(f, JSON.stringify(all));
   } });
   const box = path.join(s.home, "box"), at = (...n) => path.join(box, ...n), names = (l) => l.map((p) => path.basename(p)).sort(), add = (op, p) => s.req("POST", "/api/projects/folders", J, JSON.stringify({ op, path: p }));

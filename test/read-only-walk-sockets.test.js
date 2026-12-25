@@ -14,6 +14,8 @@ const SAY = { v2_sync: () => [{}], v2_term_list: () => [{}], v2_models: () => [{
 const PUSHES = { v2_term_created: "answers a message a Read only device may not send", v2_term_ack: "the same", v2_term_mode_note: "a chat's mode, by name", v2_web_error: "the live browser: an error sentence", v2_web_frame: "the live browser's picture", v2_web_log: "its log",
   v2_flow_changed: "a run's id and state", v2_term_items: "a chat's transcript", v2_notify: "Byx Desktop's own window only" };
 
+const USAGE = process.platform === "linux" ? ["v2_server_usage"] : []; if (!USAGE.length) PUSHES.v2_server_usage = "this machine's load; only a Server on Linux measures it";
+
 test("the sockets keep to the short view for a Read only device; Full control gets the whole", { timeout: 170000 }, async (t) => {
   const { s, live, chats, as, auth, post, note, check } = await walkRig(t, { live: true });
   const open = async (k, p) => {
@@ -24,7 +26,7 @@ test("the sockets keep to the short view for a Read only device; Full control ge
   const type = (m) => JSON.parse(m).type, has = (sock, name) => waitFor(() => sock.got.some((m) => type(m) === name), 15000);
   const socks = { read: await open("read", "/ws"), full: await open("full", "/ws") }, terms = { read: await open("read", "/term-ws?id=" + live), full: await open("full", "/term-ws?id=" + live) };
   const say = () => { for (const sock of Object.values(socks)) for (const name of WS_READ_ONLY_TYPES) { assert.ok(SAY[name], "add " + name + " to SAY"); for (const m of SAY[name](chats)) sock.ws.send(JSON.stringify({ ...m, type: name, rid: 1, csrf: sock.csrf })); } };
-  say(); for (const sock of Object.values(socks)) for (const name of ["v2_term_list", "v2_term_snapshot", "v2_models", "attach_pending", "v2_settings", "v2_term_error", "v2_server_usage"]) assert.ok(await has(sock, name), name);
+  say(); for (const sock of Object.values(socks)) for (const name of ["v2_term_list", "v2_term_snapshot", "v2_models", "attach_pending", "v2_settings", "v2_term_error", ...USAGE]) assert.ok(await has(sock, name), name);
   socks.read.ws.send(JSON.stringify({ type: "v2_term_stop", id: live, rid: 2, csrf: socks.read.csrf })); assert.ok(await has(socks.read, "v2_denied"));
   await post("/api/v2/attachments", { scope: "project:proj", type: "memory", id: HUB + "-two", mode: "on" });      // t1 has had turns, so it is told
   for (const sock of Object.values(socks)) assert.ok(await has(sock, "attach_note"));
@@ -43,7 +45,7 @@ test("the sockets keep to the short view for a Read only device; Full control ge
   const notes = socks.read.got.map((m) => JSON.parse(m)).flatMap((m) => (m.summary ? [m.summary] : m.terminals || [])).filter((x) => x.id === live).flatMap((x) => x.credentialNotes || []);
   assert.deepEqual([...new Set(notes)], ["A credential was not loaded."], "a general note stays");
 
-  const union = /export type WsServerMessage =([\s\S]*?);\nexport type/.exec(fs.readFileSync(path.join(ROOT, "src", "protocol.ts"), "utf8"))[1], came = new Set(socks.read.got.map(type));
+  const union = /export type WsServerMessage =([\s\S]*?);\r?\nexport type/.exec(fs.readFileSync(path.join(ROOT, "src", "protocol.ts"), "utf8"))[1], came = new Set(socks.read.got.map(type));
   const known = [...new Set([...union.matchAll(/\btype: "(\w+)"/g)].map((m) => m[1])), "v2_term_created", "v2_term_ack", "v2_term_mode_note"]; assert.ok(known.length > 20);
   assert.deepEqual(known.filter((x) => !came.has(x) && !PUSHES[x]), [], "a push this walk does not see: make it happen above, or say in PUSHES why it holds nothing");
 });

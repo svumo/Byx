@@ -2,6 +2,8 @@
 // The Files tab of a Read only device in the usual git layouts: the folders it leaves out (v2/files.js privateDirs) are the same ones however git ties a folder to its repository. Real git, no server.
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), { execFile, execFileSync } = require("child_process");
+// (Windows keeps the temp folder inside the home folder, in AppData, which is too broad to browse: a home of its own, as in v2-files.test.js)
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "byx-hidden-home-")); process.env.USERPROFILE = HOME; process.env.HOME = HOME; test.after(() => fs.rmSync(HOME, { recursive: true, force: true }));
 const { createFiles, privateDirs, isProtected } = require("../v2/files"), { createRoutes } = require("../server/http-kit");
 
 const GIT = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always"];
@@ -28,7 +30,8 @@ test("one rule for every git layout, and a repository of its own as usual", asyn
   put(path.join(at("w4"), ".git", "commondir"), path.join(store, ".git") + "\n"); fs.copyFileSync(path.join(store, ".git", "HEAD"), path.join(at("w4"), ".git", "HEAD")); cases.w4 = at("w4");
   put(path.join(at("w5"), ".git"), "gitdir: " + path.relative(at("w5"), path.join(store, ".git")) + "\n"); cases.w5 = at("w5");
   put(path.join(at("w6"), ".git"), "gitdir: " + sepGit + "\n"); cases.w6 = at("w6");
-  git(store, "worktree", "add", "-q", at("w8"), "-b", "w8"); put(path.join(at("w8"), ".git"), "gitdir: ../store/.git/worktrees/w8\n"); cases.w8 = at("w8");
+  git(store, "worktree", "add", "-q", at("w8"), "-b", "w8"); fs.rmSync(path.join(at("w8"), ".git")); put(path.join(at("w8"), ".git"), "gitdir: ../store/.git/worktrees/w8\n");      // (removed first: git hides the file on Windows, and a hidden one is not opened for writing)
+  cases.w8 = at("w8");
   const inner = repo(path.join(store, "inner"), { "note.md": "kept note\n" }); git(inner, "worktree", "add", "-q", at("w7"), "-b", "w7"); cases.w7 = at("w7"); put(path.join(at("w7"), "note.md"), "kept note, changed\n");
   put(path.join(at("w1"), "sub", "deep", "note.md"), "kept note\n"); fs.mkdirSync(path.join(at("w1"), "sub", ".git")); cases.w1sub = path.join(at("w1"), "sub", "deep");
   for (const dir of [at("w4"), at("w5"), at("w6"), at("w1"), at("w2"), at("w3"), at("w8")]) put(path.join(dir, "note.md"), "kept note, changed\n");
