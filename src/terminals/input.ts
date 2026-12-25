@@ -83,7 +83,11 @@ type Left = NonNullable<Term["left"]>;
 //  In a box that is not scrolled, the end of Byx's text alone is what the person made of it: theirs, never wiped.)
 //  tail: the box is scrolled and the person pressed no key since Byx left the text (tailOf): rows that are out of view cannot be read, so after a key of theirs the
 //  visible end proves nothing. raw: as the screen shows it, a loaded credential's value masked.)
-export const isLeft = (box: string | null, l: Left, tail = false): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === l.shown || (tail && same(box).length >= 12 && (l.text.endsWith(same(box)) || l.raw.endsWith(box))) || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || (l.shown || "").startsWith(box) || (tail && same(box).length >= 12 && (l.text.includes(same(box)) || l.raw.includes(box))))));
+//  What the box looked like (shown) can itself be only the end of the text: then it counts as an end does, and not by itself.
+const shownOf = (l: Left, tail: boolean): string => { const s = l.shown || ""; return !tail && s !== l.raw && same(s) !== l.text && (l.raw.endsWith(s) || l.text.endsWith(same(s))) ? "" : s; };
+export const isLeft = (box: string | null, l: Left, tail = false): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === shownOf(l, tail) || (tail && same(box).length >= 12 && (l.text.endsWith(same(box)) || l.raw.endsWith(box))) || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || shownOf(l, tail).startsWith(box) || (tail && same(box).length >= 12 && (l.text.includes(same(box)) || l.raw.includes(box))))));
+// Is what this terminal's box shows Byx's own text? A scrolled box after a key of the person's never is, whatever its visible rows say.
+const isOwn = (t: Term, box: string | null, l: Left): boolean => { const tail = tailOf(t, l); return (tail || !scrolledOf(t)) && isLeft(box, l, tail); };
 // The same, for text that has just been typed into an empty box: a long one may be shown cut (its start or its end), but never as more than itself.
 function onlyTyped(box: string | null, typed: string): boolean {
   const flat = same(typed), b = same(box || "");
@@ -175,8 +179,8 @@ export function createInput(d: InputDeps) {
       t.unseenAt = 0;
       if (box) {
         // A paste given up on that came after all: Byx's own text, whatever has gone since. It is cleared like text that Esc put back.
-        if (!l && t.late && isLeft(box, t.late, tailOf(t, t.late))) { t.left = { ...t.late, seen: true, restored: true }; t.late = null; return ""; }
-        if (!l || !isLeft(box, l, tailOf(t, l))) { if (l) l.emptyAt = 0; return DRAFT; }
+        if (!l && t.late && isOwn(t, box, t.late)) { t.left = { ...t.late, seen: true, restored: true }; t.late = null; return ""; }
+        if (!l || !isOwn(t, box, l)) { if (l) l.emptyAt = 0; return DRAFT; }
         l.seen = true; l.prompted = false; l.emptyAt = 0; return "";      // Byx's own: cleared before anything is typed (clearToType)
       }
     } else if (l && !l.prompted && lineHolds(rows, l)) { l.seen = true; l.emptyAt = 0; return WAITING; }
@@ -218,7 +222,7 @@ export function createInput(d: InputDeps) {
       const box = boxOf(t);
       if (box === "") { t.left = null; return false; }
       if (asks(t)) throw busy(QUESTION);
-      if (box === null || !isLeft(box, l, tailOf(t, l))) throw busy(box === null ? UNSEEN : DRAFT);
+      if (box === null || !isOwn(t, box, l)) throw busy(box === null ? UNSEEN : DRAFT);
       const was = rowsOf(t); if (!l.cut) l.shown = box; l.cut = true; t.p.write("\x15");
       for (let k = 0; k < 10 && t.p && rowsOf(t) === was; k++) await sleep(30);
       if (rowsOf(t) === was && i > 5) break;

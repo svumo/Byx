@@ -646,6 +646,9 @@ test("isLeft: the end or a part of Byx's text counts only with the tail flag (a 
   const l = { mid: "m", typed, text: flat(typed), raw: flat(shown), head: flat(typed).slice(0, 12), seen: true, at: 1 };
   const end = flat("run the long check of every page"), masked = flat("the key •••••••• and then run the long check of every page"), part = flat("then run the long check");
   assert.equal(isLeft(end, l, true), true); assert.equal(isLeft(end, l, false), false, "not scrolled, or a key since: the person's");
+  assert.equal(isLeft(end, { ...l, shown: end }, false), false, "also when that end is what the box showed before"); assert.equal(isLeft(end, { ...l, shown: end }, true), true);
+  assert.equal(isLeft(end.slice(0, 14), { ...l, cut: true, shown: end }, false), false, "nor the start of that end, while it is being cleared");
+  assert.equal(isLeft("[Video#1]", { ...l, shown: "[Video#1]" }, false), true, "a form of Claude Code's own is Byx's");
   assert.equal(isLeft(masked, l, true), true, "a masked value in the visible end"); assert.equal(isLeft(masked, l, false), false);
   assert.equal(isLeft(flat("every page"), l, true), false, "under 12 characters proves nothing");
   assert.equal(isLeft(part, l, true), false, "a part counts only while Byx clears it"); assert.equal(isLeft(part, { ...l, cut: true }, true), true); assert.equal(isLeft(part, { ...l, cut: true }, false), false);
@@ -658,6 +661,18 @@ test("a key during the paste holds the message back; the retry does not clear th
   S.m.write(S.term.id, "\x1b[D", { person: true });
   assert.equal(await send(S, LONG), "busy"); await sleep(1200);      // (well past the moment the message was held back)
   assert.equal(await send(S, LONG), "busy", "the retry waits too"); assert.ok(!S.h.written.includes("\x15"), "the box is not cleared"); assert.deepEqual(got, []); assert.equal(enters(S.h), 0);
+});
+
+test("a question that opens after the paste showed in a scrolled box: the retry clears it only while the person has pressed no key", async (t) => {
+  for (const key of [true, false]) {
+    const S = setup(t, {}, { pasteWaitMs: 6000, pasteQuietMs: 2000 }), got = sentTexts(S); await ready(S);
+    S.h.onPaste = () => { S.h.screen = SCROLLED; setTimeout(() => openDialog(S.h), 300); };
+    assert.equal(await send(S, LONG), "busy"); S.h.onPaste = null; assert.ok(S.m.get(S.term.id).left.shown, "the visible end was seen before the question");
+    closeDialog(S.h); S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
+    const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15" && S.h.screen != null) { S.h.written.push(d); S.h.box = ""; S.h.screen = null; S.h.onPaste = null; S.h.draw(); } else write(d); };
+    if (key) { S.m.write(S.term.id, "\x1b[H", { person: true }); await sleep(30); }      // Home: the person edits rows that are out of view, the visible end stays the same
+    assert.equal(await send(S, LONG), key ? "busy" : "ok", S.logs.join("\n")); assert.equal(S.h.written.includes("\x15"), !key); assert.deepEqual(got, key ? [] : [LONG]);
+  }
 });
 
 test("Stop puts the prompt back into a scrolled box and the person presses a key there: the next message does not clear it", async (t) => {
