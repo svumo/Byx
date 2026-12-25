@@ -557,7 +557,7 @@ const CLOSED = ["/", "/ver", "/2fa", "/api/projects", "/api/projects/discover", 
   "/api/v2/setup/memory",      // the setup map's memory adopt (v2/setup-memory.js)
   "/api/v2/setup/adopt", "/api/v2/setup/item",      // the setup store and Adopt (v2/setup-adopt.js)
   "/v2/index.html", "/v2/assets/x.js", "/vendor/xterm/xterm.js", "/data/x", "/nonexistent", "/server.js", "/package.json", "/..%2fserver.js", "/hook/x", "/bridge", "/ws", "/term-ws", "/api/local/ws-ticket", "/api/local/running"];
-const OTHER = ["/setup", "/api/browser-agent/"];      // /setup: this computer only (SG-2 tests); /api/browser-agent/: loopback and a per-chat key (tested below)
+const OTHER = ["/setup", "/api/browser-agent/", "/api/browser-agent/open_my_chrome"];      // /setup: this computer only (SG-2 tests); /api/browser-agent/: loopback and a per-chat key (tested below)
 // A paired Byx Desktop's routes (gate.js checkDevice, devices.js): the allowed login still on every one, but no second factor (the device key is its proof; test/devices-http.test.js).
 // Sync (sync-store.js): a device's Sync token only, never a cookie (test/sync-http.test.js).
 const DEVICE = ["/api/hello", ...Object.values(require("../src/protocol.ts").DEVICE_ROUTES), ...Object.values(require("../src/protocol.ts").SYNC_ROUTES)];

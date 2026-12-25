@@ -6,6 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 - Byx Desktop, Settings → Accounts: **Set up Chrome** matches a Google Chrome profile to a Claude account, and **Open Chrome** opens it and says whether the account's browser connected. See [docs/accounts.md](docs/accounts.md#set-up-chrome-and-open-chrome).
+- Byx Desktop: a Claude Code chat can ask to open its own account's Chrome. You are asked every time.
 - Settings → Accounts: **Find Chrome browsers** lists the Chrome browsers connected to each signed-in Claude account. Only on a press; no prompt is sent. See [docs/accounts.md](docs/accounts.md#find-chrome-browsers).
 
 ## [2.8.1] - 2026-12-24

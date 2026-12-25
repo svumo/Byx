@@ -157,13 +157,14 @@ The `--claude-in-chrome-mcp` flag is not documented by Anthropic and can change 
 
 Byx Desktop only, for Google Chrome. **Settings → Accounts → Set up Chrome** on a Claude account lists your Chrome profiles; you confirm which one belongs to it. A single profile with the account's email is preselected. Two accounts can share a profile only when they hold the same Claude login.
 
-- **Read, on a press only:** `Local State`, Chrome's own settings file, of which Byx keeps only each profile's folder, name and email, and whether the Claude extension's folder exists in a profile. Nothing inside the extension is listed or read.
+- **Read, only on a press or a chat request you approve:** `Local State`, Chrome's own settings file, of which Byx keeps only each profile's folder, name and email, and whether the Claude extension's folder exists in a profile. Nothing inside the extension is listed or read.
 - **Saved:** `chrome-matches.json` in Byx's data folder, owner-only: account id, profile folder and Chrome name. No email. Removing the account drops its match.
 - **Open Chrome** has the app start that profile, then asks the account's browser list (as Find Chrome browsers does) until about 30 seconds after (about 10 when a browser that may be on this computer was already listed), so up to about a minute in all. It says connected only for a browser that was not listed before or has a newer connected-since time, and never for one known to be on another computer. The first read holds up the opening for 4 seconds at most: with Chrome closed `claude` waits much longer before it answers. A browser that shows up after such a read is reported as connected now, not as new. When a connected-since time is missing or the reads fail, it says it could not check; it never compares those times with this computer's clock. Right before asking the app, the account, the profile and the sharing rule are read again, and the app refuses a profile folder that is missing or a link.
 - **Get the extension** and **Open sign-in page** only open the extension's Chrome Web Store page or claude.ai in that profile.
 - The app starts Chrome, not the engine: on Windows everything the engine starts is closed when Byx quits.
 - Snap, Flatpak, Chromium and WSL are not supported.
 - A Chrome data folder moved by the `UserDataDir` policy is not found: Byx reads the usual folder. On Linux, with `CHROME_USER_DATA_DIR` or `CHROME_CONFIG_HOME` set, setup says it is not supported.
+- **From a chat:** a Claude Code chat on a matched account has `open_my_chrome`, from its next start. Claude Code asks you every time, and Byx opens nothing unless it saw that question (good for 6 minutes, counted again when the question is left to the Terminal tab; a refusal, Stop, an interrupt or the chat moving on ends it sooner). A turn stopped before Chrome is started opens nothing. Each such call is noted in the audit log with the account's id in Byx only. The answer names no profile or email. The question covers this tool only: a chat that may already run commands could start Chrome itself.
 
 ## What each tool gets in Byx
 

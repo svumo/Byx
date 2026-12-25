@@ -24,6 +24,10 @@ test("the test build has its own identifier and no update address; the shipped o
   assert.match(rust("linked.rs"), /pub const KEYCHAIN_SERVICE: &str = "io\.github\.svumo\.byx\.device";/);
 });
 
+test("the packaged engine keeps the byx-browser server's second file", () => {
+  assert.match(fs.readFileSync(path.join(desktop, "scripts", "assemble.js"), "utf8"), /KEEP_FILES = new Set\(\[[^\]]*"scripts\/browser-mcp\.js", "scripts\/browser-mcp-chrome\.js"/);
+});
+
 test("the window loads the bundled Web console, never a dev server or a remote page", () => {
   const dist = path.resolve(tauri, conf.build.frontendDist);
   assert.equal(dist, path.join(__dirname, "..", "public"));
