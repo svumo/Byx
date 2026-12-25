@@ -49,8 +49,8 @@ test("a slow test fails the fast tier and is named with its file and time", (t) 
   assert.match(r.stderr, /test\/slow-tests\.json/);
 });
 
-test("a test that is slow only the first time passes after its file runs again alone", (t) => {
-  const r = fastRun(t, 'test("slow once", () => { if (fs.existsSync("seen")) return; fs.writeFileSync("seen", ""); return ' + sleep(LIMIT_MS + 300) + "; });");
+test("a test that is slow in the full run and once alone passes on its second run alone", (t) => {
+  const r = fastRun(t, 'test("slow twice", () => { fs.appendFileSync("seen", "x"); if (fs.readFileSync("seen", "utf8").length < 3) return ' + sleep(LIMIT_MS + 300) + "; });");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /Running the file again/);
 });

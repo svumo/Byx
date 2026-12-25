@@ -1,6 +1,6 @@
 "use strict";
 // npm run test:fast and npm run test:slow: the files of npm test, split in two. Slow = *-browser.test.js and the files listed in
-// test/slow-tests.json. test:fast also fails on a test over the limit, after running its file once more on its own.
+// test/slow-tests.json. test:fast also fails on a test over the limit, after running its file up to twice more on its own.
 const fs = require("fs"), os = require("os"), path = require("path");
 const { suite, run, posix } = require("./suite");
 
@@ -39,10 +39,15 @@ function main(argv, root = ROOT) {
     const still = [];
     for (const file of new Set(first.over.map((t) => t.file))) {
       const rel = posix(path.relative(fs.realpathSync(root), fs.realpathSync(file)));
-      console.log("test:fast: a test in " + rel + " took over " + LIMIT_MS / 1000 + " s. Running the file again on its own.");
-      const again = timed([rel]);
-      if (again.code !== 0) return again.code;
-      still.push(...again.over.map((t) => ({ ...t, rel })));
+      console.log("test:fast: a test in " + rel + " took over " + LIMIT_MS / 1000 + " s. Running the file again on its own, up to twice.");
+      // the better of two runs alone: one busy moment on the machine must not fail a test that is close to the limit
+      let over = null;
+      for (let i = 0; i < 2 && (!over || over.length); i++) {
+        const again = timed([rel]);
+        if (again.code !== 0) return again.code;
+        over = !over ? again.over : over.flatMap((a) => again.over.filter((b) => b.name === a.name).map((b) => (b.ms < a.ms ? b : a)));
+      }
+      still.push(...over.map((t) => ({ ...t, rel })));
     }
     if (!still.length) return 0;
     console.error("\ntest:fast: too slow for the fast tier (over " + LIMIT_MS / 1000 + " s, also when run alone):");

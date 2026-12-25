@@ -21,7 +21,8 @@ Tests that start the whole server are not followed through the server: they run 
 
 ## Slow tests
 
-`test:fast` fails on a test over 3 s (9 s on Windows) after running its file once more on its own. Make it faster, or add the file to
+`test:fast` fails on a test over 3 s (9 s on Windows) after running its file up to twice more on its own: it fails
+only if the test is over the limit every time. Make it faster, or add the file to
 `test/slow-tests.json` with a short reason.
 
 ## The runaway guard
