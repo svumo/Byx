@@ -235,10 +235,12 @@ export function createTermLog({ media = mediaSrc } = {}) {
           const at = { live: live && i >= turn, current: e.key === current, doing: e.key === current ? doing : null };
           if (!r) { r = { e, at, card: createActivityCard({ history: fresh || !at.live }) }; r.el = r.card.el; r.card.update(e, at); rows.set(e.key, r); dirty = true; }
           else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current || r.at.doing !== at.doing) {
-            // A card above what the person reads folds by itself (its work ended): the rows under it would jump up. The view keeps its place: the height that went is taken off the scroll.
-            const was = r.card.shut, high = !stick && !was ? r.el.offsetHeight : 0;
+            // A card above what the person reads folds by itself (its work ended): the rows under it would jump up. The view keeps its place: the scroll moves by how far the
+            // card's bottom edge really moved. Measured, not worked out from the heights: a browser with scroll anchoring (Chrome) has already kept the place for a card that
+            // is wholly above the view, so the edge did not move and nothing is added a second time; one without it (Safari) gets the whole height.
+            const box = !stick && !r.card.shut ? r.el.getBoundingClientRect() : null, above = box && box.top < el.getBoundingClientRect().top;
             r.e = e; r.at = at; r.card.update(e, at); dirty = true;
-            if (high && r.card.shut && r.el.getBoundingClientRect().top < el.getBoundingClientRect().top) el.scrollTop += r.el.offsetHeight - high;
+            if (above && r.card.shut) el.scrollTop += r.el.getBoundingClientRect().bottom - box.bottom;
           }
           else r.e = e;
         } else if (!r || !sameEntry(r.e, e)) {                    // by identity of the stream objects: no JSON of every tool output on every update

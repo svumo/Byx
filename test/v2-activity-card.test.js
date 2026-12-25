@@ -270,23 +270,27 @@ test("a card the person opened a row in is being read: it does not fold when its
   assert.equal(fc().getAttribute("data-state"), "done"); assert.ok(fc().classList.contains("tact--shut"), "no choice of the person's: it folds");
 });
 
-test("a card that folds by itself above what the person reads does not move the view: the height that went is taken off the scroll; at the bottom, or below the view, nothing is added", async (t) => {
+test("a card that folds by itself above what the person reads does not move the view: the scroll moves by how far the card's bottom edge moved, so nothing is added when the browser already kept the place; at the bottom, or below the view, nothing is added", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const a = use("1", "Read", { file_path: "/w/a.js" }), run = running("2", "Bash", { command: "npm test" }), ran = use("2", "Bash", { command: "npm test" });
   const later = { kind: "text", key: "x1", text: "more" };
-  const go = async (cardTop, far) => {
+  // anchoring: the browser keeps the place itself when the card folds (Chrome's scroll anchoring), so the card's bottom edge stays where it was
+  const go = async (cardTop, far, anchoring = false) => {
     const { log } = await setup(t), el = log.el;
     log.sync([entry(a, run), later], null, { live: true });
-    const card = el.querySelector(".tact");
-    Object.defineProperty(card, "offsetHeight", { get: () => (card.classList.contains("tact--shut") ? 44 : 220) });
-    card.getBoundingClientRect = () => ({ top: cardTop }); el.getBoundingClientRect = () => ({ top: 100 });
+    const card = el.querySelector(".tact"), start = far ? 1000 : 2400; let pos = start;      // far: the person scrolled up; else at the bottom
+    Object.defineProperty(el, "scrollTop", { get: () => pos - (anchoring && card.classList.contains("tact--shut") ? 176 : 0), set: (v) => { pos = v + (anchoring && card.classList.contains("tact--shut") ? 176 : 0); } });
+    card.getBoundingClientRect = () => { const top = cardTop - (el.scrollTop - start); return { top, bottom: top + (card.classList.contains("tact--shut") ? 44 : 220) }; };
+    el.getBoundingClientRect = () => ({ top: 100, bottom: 700 });
     Object.defineProperty(el, "scrollHeight", { get: () => 3000 }); Object.defineProperty(el, "clientHeight", { get: () => 600 });
-    el.scrollTop = far ? 1000 : 2400; el.dispatchEvent(dom.makeEvent("scroll"));      // far: the person scrolled up; else at the bottom
+    el.dispatchEvent(dom.makeEvent("scroll"));
     log.sync([entry(a, ran), later], null, { live: false });
     assert.ok(card.classList.contains("tact--shut"));
     return el.scrollTop;
   };
   assert.equal(await go(-400, true), 1000 - 176, "the card is above the view: the view keeps its place");
+  assert.equal(await go(-100, true), 1000 - 176, "the card is partly above the view: the same");
+  assert.equal(await go(-400, true, true), 1000 - 176, "the browser kept the place itself: nothing is added a second time");
   assert.equal(await go(300, true), 1000, "the card is in or below the view: the scroll is left alone");
   assert.equal(await go(-400, false), 3000, "at the bottom the log follows the end as before");
 });
