@@ -228,3 +228,20 @@ test("a card without rows has nothing to fold: no chevron, never folded", async 
   assert.equal(card.getAttribute("data-state"), "done"); assert.equal(card.querySelectorAll("details.tact-row").length, 0);
   assert.ok(top.classList.contains("tact-top--none")); assert.ok(!card.classList.contains("tact--shut")); assert.ok(top.querySelector(".tact-chev"));
 });
+
+test("a card the person opened never folds by itself: not when it is drawn again, not when its work ends, not when more work comes and ends", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const a = use("1", "Read", { file_path: "/w/a.js" }), run = running("2", "Bash", { command: "npm test" }), ran = use("2", "Bash", { command: "npm test" });
+  const { log } = await setup(t), card = () => log.el.querySelector(".tact"), shut = () => card().classList.contains("tact--shut"), top = () => card().querySelector(".tact-top");
+  log.sync([entry(a, run)], null, { live: true }); top().click(); assert.equal(shut(), true); top().click(); assert.equal(shut(), false, "folded, then opened again by the person");
+  log.sync([entry(a, ran)], null, { live: false });
+  assert.equal(card().getAttribute("data-state"), "done"); assert.equal(shut(), false, "the work ended: it stays open");
+  log.sync([entry(a, ran, running("3", "Read", { file_path: "/w/c.js" }))], null, { live: true }); assert.equal(shut(), false);
+  log.sync([entry(a, ran, use("3", "Read", { file_path: "/w/c.js" }))], null, { live: false }); assert.equal(shut(), false, "more work came and ended: still open");
+  assert.equal(top().getAttribute("aria-expanded"), "true");
+
+  const D = await setup(t), dc = () => D.log.el.querySelector(".tact");
+  D.log.sync([entry(a, ran)], null); assert.ok(dc().classList.contains("tact--shut")); dc().querySelector(".tact-top").click();
+  D.log.sync([entry(a, ran, run)], null, { live: true }); D.log.sync([entry(a, ran, ran)], null, { live: false });
+  assert.ok(!dc().classList.contains("tact--shut"), "a finished card the person opened stays open through working and done");
+});

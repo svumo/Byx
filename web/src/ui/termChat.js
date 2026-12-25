@@ -258,7 +258,7 @@ export function createRunTail() {
   const word = h("span", { class: "trun-w" }), time = h("span", { class: "trun-t" });
   const el = h("div", { class: "trun", role: "status", "aria-live": "off" }, h("span", { class: "trun-dot", "aria-hidden": "true" }), word, time);
   let since = 0, doing = "", i = Math.floor(Math.random() * IDLE_WORDS.length), shownAt = 0, timer = 0;
-  const pick = () => doing || IDLE_WORDS[i % IDLE_WORDS.length];
+  const pick = () => (doing ? "Working" : IDLE_WORDS[i % IDLE_WORDS.length]);      // the card right above already names the running step: the tail does not say it a second time
   function tick() {
     if (!el.isConnected) { clearInterval(timer); timer = 0; return; }
     const now = Date.now();
