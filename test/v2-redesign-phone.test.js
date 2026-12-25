@@ -76,6 +76,15 @@ test("CSS: keys and the Chat | Terminal tabs are 44 px on a phone; the keys are 
   assert.doesNotMatch(src("chat.css"), /#[0-9a-fA-F]{3,8}\b/, "colours come from tokens.css only");
 });
 
+test("CSS: on iOS no field is under 16 px (Safari zooms into a smaller one); banners keep to 45% of the chat and the waiting first message to three lines", () => {
+  const shell = src("shell.css"), chat = src("chat.css"), ios = shell.slice(shell.indexOf("@supports (-webkit-touch-callout: none)"));
+  const block = ios.slice(0, ios.indexOf("\n}\n"));
+  assert.match(block, /input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\):not\(\[type="range"\]\), textarea, select \{ font-size: 16px !important; \}/);
+  assert.equal(shell.split("font-size: 16px !important").length, 2, "only inside the iOS block");
+  assert.match(chat, /\n\.tbanners \{ max-height: 45%; overflow-y: auto;/);
+  assert.match(chat, /\n\.tbanner--first \.bt span \{ display: block; max-height: 4\.35em; overflow-y: auto;/);
+});
+
 test("the phone's chat and terminal screens show no private-only trace without the capability (spec 4)", async (t) => {
   const restore = dom.install(); t.after(restore);
   const { createRawTerm } = await imp("ui/termRaw.js");

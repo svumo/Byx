@@ -1,0 +1,11 @@
+● Done. The notes are in the docs folder.
+
+● Tell me what to look at next.
+
+─── ↑ 8 more ──────────────────────────────────
+  the old pages, and a short list of the ones
+  that can go. Keep the names of the folders
+  as they are and tell me before you remove
+  anything. Does that sound right to you
+───────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (alt+m to cycle)

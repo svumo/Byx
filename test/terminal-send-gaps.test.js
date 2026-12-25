@@ -553,3 +553,174 @@ test("a held-back message the person sent by hand is not sent again by its queue
     await after(S); await sleep(120); assert.equal(await send(S), "ok", name); assert.deepEqual(got, [MSG], name);
   }
 });
+
+// A long message in a phone-wide terminal: Claude Code's input box scrolls, its upper rule says "↑ 8 more" and the row with the ❯ is above the view (a 2.1.x screen, 47 columns).
+const SCROLLED = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", "input-box-scrolled-47.txt"), "utf8").split(/\r?\n/).join("\r\n").trimEnd();
+const TAIL = ["the old pages, and a short list of the ones", "that can go. Keep the names of the folders", "as they are and tell me before you remove", "anything. Does that sound right to you"];
+const LONG = "Please go through the docs folder of this project. " + "Some pages are out of date and a reader cannot tell which ones. ".repeat(5) + "Write down what each page is for, mark " + TAIL.join(" ");
+const pastes = (h) => h.written.filter((w) => w.startsWith("\x1b[200~")).length;
+
+test("a scrolled input box (↑ 8 more, no ❯ row in view) is read: the end of the paste shows, so Enter is pressed", async (t) => {
+  const { inputBox } = await import("../src/terminals/input.ts");
+  assert.equal(inputBox(SCROLLED.split("\r\n")), TAIL.join("").replace(/\s+/g, ""));
+  const S = setup(t); await ready(S);
+  S.h.onPaste = () => { S.h.screen = SCROLLED; };
+  S.h.onSubmit = (p) => { S.h.screen = null; S.h.draw(); S.ev({ hook_event_name: "UserPromptSubmit", prompt: p }); };
+  await S.m.submit(S.term.id, LONG);
+  assert.equal(enters(S.h), 1, "Enter once: " + S.logs.join("\n")); assert.equal(S.h.box, ""); assert.equal(pastes(S.h), 1);
+  assert.match(S.logs.join("\n"), /paste on screen after \d+ ms, pressing Enter/);
+});
+
+test("the person presses Enter on the paste in the Terminal tab while Byx still looks for it: it went, Byx presses nothing and does not type it again; after Stop the same id is typed again", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 3000 }); await ready(S);
+  S.h.onPaste = () => { S.h.screen = "a screen Byx cannot read a box on"; setTimeout(() => S.m.write(S.term.id, "\r", { person: true }), 150); };      // (the fake sends what its box holds and says UserPromptSubmit)
+  await S.m.submit(S.term.id, LONG, { mid: "first" });
+  assert.equal(enters(S.h), 1, "the person's Enter, none of Byx's"); assert.equal(pastes(S.h), 1, "pasted once");
+  assert.match(S.logs.join("\n"), /the paste was sent from the Terminal tab/);
+  assert.equal(S.m.known(S.term.id, "first"), true, "the id is known: it went in");
+  S.h.onPaste = null; S.h.screen = null; S.h.draw(); await sleep(60);
+  await S.m.submit(S.term.id, LONG, { mid: "first" }); assert.equal(pastes(S.h), 1, "tried again under its id: not typed");
+  S.m.interrupt(S.term.id, { person: true, settleMs: 50 }); await sleep(120);
+  await S.m.submit(S.term.id, LONG, { mid: "first" }); assert.equal(pastes(S.h), 2, "after Stop the id is forgotten: typed again"); assert.equal(enters(S.h), 2);
+});
+
+test("a prompt with the paste's words and no key of the person's since the paste is not taken for their Enter: the message is handed back, not reported as sent", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 600 }); await ready(S);
+  S.h.onPaste = () => { S.h.screen = "a screen Byx cannot read a box on"; setTimeout(() => S.ev({ hook_event_name: "UserPromptSubmit", prompt: LONG }), 100); };
+  await assert.rejects(S.m.submit(S.term.id, LONG, { mid: "first" }), (e) => e.code === "busy");
+  assert.doesNotMatch(S.logs.join("\n"), /sent from the Terminal tab/);
+});
+
+test("the same words sent twice on purpose both go: an earlier prompt with these words does not end the wait, whenever its event is read", async (t) => {
+  const TEXT = "please run the tests and tell me what failed", say = (S, at) => S.ev({ hook_event_name: "UserPromptSubmit", prompt: TEXT, ...(at ? { t: at } : {}) });
+  for (const [name, late] of [
+    ["the first one's event is read late, with its own earlier time", (S) => { S.h.onPaste = () => say(S, Date.now() - 4000); }],
+    ["a prompt with these words comes while the paste is in the box", (S) => { S.h.onPaste = () => setTimeout(() => say(S), 20); }],
+    ["the first one's event comes late, after the second paste was written and before it is drawn", (S) => { const iv = setInterval(() => { if (pastes(S.h) === 2) { clearInterval(iv); say(S); } }, 5); }],
+  ]) {
+    const S = setup(t, { pasteMs: 250 }), got = sentTexts(S); await ready(S);
+    await S.m.submit(S.term.id, TEXT, { mid: "a" }); await sleep(60); S.ev({ hook_event_name: "Stop" }); await sleep(120); assert.deepEqual(got, [TEXT], name);
+    late(S);
+    await S.m.submit(S.term.id, TEXT, { mid: "b" });
+    assert.equal(enters(S.h), 2, name + ": Enter for each"); assert.deepEqual(got, [TEXT, TEXT], name); assert.doesNotMatch(S.logs.join("\n"), /sent from the Terminal tab/, name);
+  }
+});
+
+test("the end of Byx's text in the box is Byx's own only when the box is scrolled: in a plain box it is what the person made of it, and it is never wiped", async (t) => {
+  const end = TAIL.slice(-2).join(" ");
+  const P = setup(t), gotP = sentTexts(P); await ready(P); await held(P, LONG); P.h.box = end; closeDialog(P.h); await sleep(80); const n = P.h.written.length;
+  assert.equal(await send(P, LONG), "busy"); assert.equal(P.h.box, end); assert.equal(P.h.written.length, n, "nothing typed, nothing cleared"); assert.deepEqual(gotP, []);
+
+  const S = setup(t), got = sentTexts(S); await ready(S); await held(S, LONG); closeDialog(S.h);
+  const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15" && S.h.screen != null) { S.h.written.push(d); S.h.box = ""; S.h.screen = null; S.h.draw(); } else write(d); };      // (the fake clears nothing while a screen is set)
+  S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
+  assert.equal(await send(S, LONG), "ok", S.logs.join("\n")); assert.ok(S.h.written.includes("\x15"), "the scrolled box held Byx's own text: cleared"); assert.deepEqual(got, [LONG]);
+});
+
+test("a scrolled box after a key of the person's: its rows out of view cannot be read, so the text is theirs and is not wiped; what the Terminal tab sends by itself is not a key", async (t) => {
+  const scrolledLeft = async () => {
+    const S = setup(t), got = sentTexts(S); await ready(S); await held(S, LONG); closeDialog(S.h);
+    const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15" && S.h.screen != null) { S.h.written.push(d); S.h.box = ""; S.h.screen = null; S.h.draw(); } else write(d); };
+    S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
+    return { S, got };
+  };
+  const A = await scrolledLeft(); A.S.m.write(A.S.term.id, "\x1b[D", { person: true }); await sleep(30);      // an arrow key: the person is in the box
+  assert.equal(await send(A.S, LONG), "busy"); assert.ok(!A.S.h.written.includes("\x15"), "nothing cleared"); assert.deepEqual(A.got, []);
+
+  const B = await scrolledLeft(), was = B.S.m.get(B.S.term.id).lastInputAt || 0;
+  for (const auto of ["\x1b[I", "\x1b[O", "\x1b[12;40R", "\x1b[?1;2c", "\x1b]11;rgb:0000/0000/0000\x07"]) B.S.m.write(B.S.term.id, auto, { person: true });      // focus in and out, a cursor report, a device report, a colour answer
+  assert.equal(B.S.m.get(B.S.term.id).lastInputAt || 0, was, "the view's own replies are not the person's keys");
+  assert.equal(await send(B.S, LONG), "ok", B.S.logs.join("\n")); assert.ok(B.S.h.written.includes("\x15")); assert.deepEqual(B.got, [LONG]);
+});
+
+test("a paste that shows scrolled right after a key of the person's is not sent: what they typed may be in the rows out of view", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 4000 }); await ready(S);
+  S.h.onPaste = () => { S.h.screen = SCROLLED; };
+  S.m.write(S.term.id, "\x1b[D", { person: true });
+  await assert.rejects(S.m.submit(S.term.id, LONG), (e) => e.code === "busy"); assert.equal(enters(S.h), 0);
+});
+
+test("isLeft: the end or a part of Byx's text counts only with the tail flag (a scrolled box, no key since), by its words or as the screen shows it", async () => {
+  const { isLeft } = await import("../src/terminals/input.ts");
+  const flat = (x) => x.replace(/\s+/g, ""), typed = "deploy with the key sk-live-1234567890 and then run the long check of every page", shown = typed.replace("sk-live-1234567890", "••••••••");
+  const l = { mid: "m", typed, text: flat(typed), raw: flat(shown), head: flat(typed).slice(0, 12), seen: true, at: 1 };
+  const end = flat("run the long check of every page"), masked = flat("the key •••••••• and then run the long check of every page"), part = flat("then run the long check");
+  assert.equal(isLeft(end, l, true), true); assert.equal(isLeft(end, l, false), false, "not scrolled, or a key since: the person's");
+  assert.equal(isLeft(masked, l, true), true, "a masked value in the visible end"); assert.equal(isLeft(masked, l, false), false);
+  assert.equal(isLeft(flat("every page"), l, true), false, "under 12 characters proves nothing");
+  assert.equal(isLeft(part, l, true), false, "a part counts only while Byx clears it"); assert.equal(isLeft(part, { ...l, cut: true }, true), true); assert.equal(isLeft(part, { ...l, cut: true }, false), false);
+  assert.equal(isLeft(flat("the key •••••••• and then"), { ...l, cut: true }, true), true); assert.equal(isLeft(flat(typed), l, false), true, "the whole text is Byx's own either way");
+});
+
+test("a key during the paste holds the message back; the retry does not clear the scrolled box: what the person typed may be in the rows out of view", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 4000 }), got = sentTexts(S); await ready(S);
+  S.h.onPaste = () => { S.h.screen = SCROLLED; };
+  S.m.write(S.term.id, "\x1b[D", { person: true });
+  assert.equal(await send(S, LONG), "busy"); await sleep(1200);      // (well past the moment the message was held back)
+  assert.equal(await send(S, LONG), "busy", "the retry waits too"); assert.ok(!S.h.written.includes("\x15"), "the box is not cleared"); assert.deepEqual(got, []); assert.equal(enters(S.h), 0);
+});
+
+test("Stop puts the prompt back into a scrolled box and the person presses a key there: the next message does not clear it", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S);
+  assert.equal(await send(S, LONG), "ok"); await sleep(80); assert.deepEqual(got, [LONG]);
+  S.m.interrupt(S.term.id, { person: true, settleMs: 50 }); await sleep(120);
+  S.h.box = LONG; S.h.screen = SCROLLED; S.h.draw(); await sleep(80);      // Esc put the stopped prompt back; it is taller than the box
+  S.m.write(S.term.id, "\x1b[D", { person: true }); await sleep(60);      // the person is in it
+  const n = S.h.written.filter((w) => w === "\x15").length;
+  assert.equal(await send(S, "and now something else"), "busy"); assert.equal(S.h.written.filter((w) => w === "\x15").length, n, "the box is not cleared"); assert.equal(got.length, 1);
+});
+
+test("Stop puts the prompt back into a scrolled box and no key is pressed: it is Byx's own, cleared, and the next message goes", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S);
+  assert.equal(await send(S, LONG), "ok"); await sleep(80);
+  S.m.interrupt(S.term.id, { person: true, settleMs: 50 }); await sleep(120);
+  const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15" && S.h.screen != null) { S.h.written.push(d); S.h.box = ""; S.h.screen = null; S.h.draw(); } else write(d); };
+  S.h.box = LONG; S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
+  assert.equal(await send(S, "and now something else"), "ok", S.logs.join("\n")); assert.deepEqual(got, [LONG, "and now something else"]);
+});
+
+// The person's own Enter during the wait for a paste (sendPrompt) needs every one of: a prompt that went in since, its time after the paste, the paste's words, a box without the paste, a key of theirs.
+test("the person's own Enter is not assumed when one of its signs is missing: an earlier time, other words, no new prompt, or a box that still holds the paste", async (t) => {
+  const blind = (S, then) => { S.h.onPaste = () => { S.h.screen = "a screen Byx cannot read a box on"; S.m.write(S.term.id, "\x1b[D", { person: true }); setTimeout(then, 100); }; };      // (a key of the person's since the paste: that sign is there in every case)
+  const notTaken = (S) => assert.doesNotMatch(S.logs.join("\n"), /sent from the Terminal tab/);
+
+  const A = setup(t, {}, { pasteWaitMs: 600 }); await ready(A);
+  blind(A, () => A.ev({ hook_event_name: "UserPromptSubmit", prompt: LONG, t: Date.now() - 5000 }));
+  assert.equal(await send(A, LONG), "busy", "a prompt from before the paste"); notTaken(A);
+
+  const B = setup(t, {}, { pasteWaitMs: 600 }); await ready(B);
+  blind(B, () => B.ev({ hook_event_name: "UserPromptSubmit", prompt: "something else the person asked meanwhile" }));
+  assert.equal(await send(B, LONG), "busy", "other words"); notTaken(B);
+
+  const C = setup(t, {}, { pasteWaitMs: 600 }); await ready(C);
+  C.ev({ hook_event_name: "UserPromptSubmit", prompt: LONG, t: Date.now() + 60000 }); await sleep(80); C.ev({ hook_event_name: "Stop" }); await sleep(80);      // an earlier prompt with these words, its clock ahead
+  assert.ok(C.term.lastTyped.at > Date.now() + 30000); blind(C, () => {});
+  assert.equal(await send(C, LONG), "busy", "no prompt went in since the paste"); notTaken(C);
+
+  const D = setup(t, {}, { pasteQuietMs: 500 }), got = sentTexts(D); await ready(D);      // (Byx looks at the drawn paste for half a second before its Enter)
+  D.h.onPaste = () => setTimeout(() => { D.m.write(D.term.id, "\x1b[D", { person: true }); D.ev({ hook_event_name: "UserPromptSubmit", prompt: "hello there, a short one" }); }, 120);
+  assert.equal(await send(D, "hello there, a short one"), "ok"); notTaken(D); assert.equal(enters(D.h), 1, "the paste is still in the box: Byx sends it"); assert.deepEqual(got, ["hello there, a short one"]);
+});
+
+test("the time a prompt went in is the event's own, for Claude Code's hook and for the text a Codex turn began with", async (t) => {
+  const S = setup(t); await ready(S);
+  S.ev({ hook_event_name: "UserPromptSubmit", prompt: "first words", t: 1234567 }); await sleep(80);
+  assert.equal(S.term.lastTyped.typed, "first words"); assert.equal(S.term.lastTyped.at, 1234567);
+  S.ev({ hook_event_name: "PromptText", prompt: "second words", t: 7654321 }); await sleep(80);
+  assert.equal(S.term.lastTyped.typed, "second words"); assert.equal(S.term.lastTyped.at, 7654321);
+});
+
+test("a paste that was given up on and shows late in a scrolled box: Byx's own while no key was pressed since it began, the person's after one", async (t) => {
+  const flat = LONG.replace(/\s+/g, ""), late = (at) => ({ mid: "m", typed: LONG, text: flat, raw: flat, head: flat.slice(0, 12), seen: false, at });
+  const S = setup(t); await ready(S); S.h.box = LONG; S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
+  S.term.left = null; S.term.late = late(Date.now() - 500);
+  assert.equal(S.m.blocked(S.term.id), "", "no key since: it is the paste, late"); assert.equal(S.term.left.restored, true); assert.equal(S.term.late, null);
+
+  const K = setup(t); await ready(K); K.h.box = LONG; K.h.screen = SCROLLED; K.h.draw(); await sleep(80);
+  K.term.left = null; K.term.late = late(Date.now() - 500); K.m.write(K.term.id, "\x1b[D", { person: true });
+  assert.match(K.m.blocked(K.term.id), /unsent text/, "a key since: the person's text"); assert.equal(K.term.left, null); assert.ok(K.term.late);
+
+  const N = setup(t); await ready(N); N.h.box = LONG; N.h.screen = SCROLLED; N.h.draw(); await sleep(80);
+  N.term.left = null; N.term.late = late(0);
+  assert.match(N.m.blocked(N.term.id), /unsent text/, "no time known: in doubt it is not Byx's to clear");
+});

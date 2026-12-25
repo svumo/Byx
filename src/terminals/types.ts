@@ -59,7 +59,7 @@ export interface Term {
    *  again; prompted: another prompt went in since; restored: a prompt that Esc put back there; cut: Byx has begun to clear it; mid: the message's id, null for a command). lastTyped: the last prompt that went in, the same way.
    *  settled: held-back messages that are no longer in the box (sure: they went in), looked up when the same message is tried again. late: one that never showed and was typed again: it may still arrive. took: ids of messages that went in. unseenAt: since when the input box cannot be read. */
   left?: { mid?: string | null; typed: string; shown?: string; text: string; raw: string; head: string; seen: boolean; at: number; emptyAt?: number; prompted?: boolean; restored?: boolean; cut?: boolean } | null;
-  late?: Term["left"]; took?: string[]; /** how often a turn was cut off (forgetTaken) */ cuts?: number; lastTyped?: { typed: string; text: string; raw: string; head: string }; settled?: { mid: string; text: string; sure: boolean; at: number }[]; unseenAt?: number;
+  late?: Term["left"]; took?: string[]; /** how often a turn was cut off (forgetTaken) */ cuts?: number; lastTyped?: { typed: string; text: string; raw: string; head: string; /** when it went in */ at?: number }; settled?: { mid: string; text: string; sure: boolean; at: number }[]; unseenAt?: number;
   /** bridge/create.ts: why the first message of a new chat has not gone in yet, or was not sent (then with its text), for the page */
   firstNote?: { note: string; text?: string } | null;
   // ---- the cap and idle closing (capacity.ts): prompts being typed now, who has it open, and why it was last closed by Byx
