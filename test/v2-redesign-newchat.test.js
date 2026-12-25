@@ -883,7 +883,7 @@ test("New chat: a folder and a Space picked by hand stay while a message waits, 
   }
   const n = await page(); away(n, { project: "", fresh: "k9" }); assert.match(whereText(n).join("|"), /Folder: Default folder.*Space: none/, "nothing typed");
   const p = await page(); typeIn(p, "hello"); away(p, { project: PROJECTS[0].path, fresh: "k9" }); assert.match(whereText(p).join("|"), /Folder: demo-app.*Space: none/, "a link with a folder");
-  const sp = await page(); typeIn(sp, "hello"); away(sp, { project: "", space: "b", fresh: "k9" }); assert.match(whereText(sp).join("|"), /Folder: notes.*Space: Home/, "a link with a Space only"); assert.equal(document.body.querySelector(".fpl"), null, "the folder is picked already");
+  const sp = await page(); typeIn(sp, "hello"); away(sp, { project: "", space: "b", fresh: "k9" }); assert.match(whereText(sp).join("|"), /Folder: notes.*Space: Home/, "a link with a Space only"); assert.ok(!document.body.querySelector(".fpl"), "the folder is picked already");
 });
 
 test("New chat: the kept folder or Space is gone when you come back: the page says so and Start is refused until another is picked", async (t) => {
