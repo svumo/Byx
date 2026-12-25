@@ -54,6 +54,7 @@ test("two callers at once share one run", async (t) => {
 test("extension missing, the app's answers, the help targets, no match and a profile that is gone", async (t) => {
   assert.equal((await world(t, { extension: false }).open.open("default", "open")).code, "no_extension");
   assert.equal((await world(t, { answer: { ok: false, code: "no_chrome" } }).open.open("default", "open")).code, "no_chrome");
+  assert.equal((await world(t, { answer: { ok: false, code: "expired" } }).open.open("default", "open")).code, "no_answer");
   const w = world(t);
   assert.equal((await w.open.open("default", "signin")).code, "opened");
   assert.equal((await w.open.open("nobody", "open")).code, "no_match");
@@ -101,9 +102,11 @@ test("the app connection: no socket, no answer, and an answer by rid", async () 
   assert.deepEqual(await createShellChrome({ send: () => false }).open("Default", "open"), { ok: false, code: "no_app" });
   assert.deepEqual(await createShellChrome({ send: () => true, timeoutMs: 20 }).open("Default", "open"), { ok: false, code: "no_answer" });
   const sent = [], shell = createShellChrome({ send: (m) => (sent.push(m), true) });
-  const p = shell.open("Default", "extension");
+  const before = Date.now(), p = shell.open("Default", "extension"), after = Date.now();
   assert.equal(shell.onMessage({ type: "desktop_chrome_opened", rid: "other", ok: true }), true);
   shell.onMessage({ type: "desktop_chrome_opened", rid: sent[0].rid, ok: true, code: "" });
   assert.deepEqual(await p, { ok: true, code: "" });
-  assert.deepEqual({ ...sent[0], rid: "" }, { type: "desktop_chrome_open", rid: "", folder: "Default", target: "extension" });
+  // the app's time limit ends before the engine's 10 s, so a request given up on cannot open later
+  assert.ok(sent[0].expires >= before + 8000 && sent[0].expires <= after + 8000);
+  assert.deepEqual({ ...sent[0], rid: "", expires: 0 }, { type: "desktop_chrome_open", rid: "", folder: "Default", target: "extension", expires: 0 });
 });

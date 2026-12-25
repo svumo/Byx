@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The Claude extension's page in the Chrome Web Store, and claude.ai to sign in. The only addresses this module opens.
 pub const EXTENSION_URL: &str = "https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn";
@@ -21,6 +22,8 @@ pub struct Ask {
     pub rid: String,
     /// None: the request had a folder or target that is not allowed.
     pub what: Option<(String, Target)>,
+    /// When the engine stops waiting, in milliseconds since 1970 (same computer, same clock). 0 when missing: already expired.
+    pub expires: u64,
 }
 
 /// The same rule as the engine's (chrome-profiles.ts validFolder).
@@ -49,7 +52,8 @@ pub fn ask(text: &str) -> Option<Ask> {
         Some("signin") => Some(Target::SignIn),
         _ => None,
     };
-    Some(Ask { rid: rid.to_string(), what: folder.map(str::to_string).zip(target) })
+    let expires = v.get("expires").and_then(|e| e.as_u64()).unwrap_or(0);
+    Some(Ask { rid: rid.to_string(), what: folder.map(str::to_string).zip(target), expires })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -107,8 +111,15 @@ fn start(folder: &str, target: Target) -> Result<(), &'static str> {
 
 /// The answer to send for one message from the engine, or None when it is not a Chrome request.
 pub fn answer(text: &str) -> Option<String> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(u64::MAX, |d| d.as_millis() as u64);
+    answer_at(text, now, start)
+}
+
+/// A request read after its expiry starts nothing: the engine has given up on it, and its account checks are out of date.
+fn answer_at(text: &str, now: u64, start: impl FnOnce(&str, Target) -> Result<(), &'static str>) -> Option<String> {
     let a = ask(text)?;
     let r = match &a.what {
+        Some(_) if now >= a.expires => Err("expired"),
         Some((folder, target)) => start(folder, *target),
         None => Err("bad_request"),
     };
@@ -133,6 +144,18 @@ mod tests {
         }
         assert!(ask(r#"{"type":"v2_notify"}"#).is_none());
         assert!(ask(r#"{"type":"desktop_chrome_open","rid":"a b"}"#).is_none());
+    }
+
+    #[test]
+    fn an_expired_request_never_starts_chrome() {
+        let at = |expires: Option<u64>| serde_json::json!({ "type": "desktop_chrome_open", "rid": "c1-a", "folder": "Default", "target": "open", "expires": expires }).to_string();
+        for expires in [Some(999), Some(1000), None] {
+            let reply = answer_at(&at(expires), 1000, |_, _| panic!("Chrome was started")).unwrap();
+            assert!(reply.contains("\"code\":\"expired\""), "{reply}");
+        }
+        let mut started = false;
+        let reply = answer_at(&at(Some(1001)), 1000, |_, _| { started = true; Ok(()) }).unwrap();
+        assert!(started && reply.contains("\"ok\":true"), "{reply}");
     }
 
     #[test]

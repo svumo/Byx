@@ -64,7 +64,7 @@ New chats: `{ type: "v2_term_create", ..., attach: [{ type, id, mode }] }` saves
 
 A sign-in terminal is not a chat: it is never sent a note or a preamble.
 
-`POST /api/v2/logins/chrome-profile` (`account-store.js` `chromeProfileRoutes`; Byx Desktop only, 403 `desktop_only` elsewhere): `op` list, save, forget or open. The engine asks the app with `desktop_chrome_open` and takes `desktop_chrome_opened` from the shell's socket only (`src/accounts/chrome-open.ts`).
+`POST /api/v2/logins/chrome-profile` (`account-store.js` `chromeProfileRoutes`; Byx Desktop only, 403 `desktop_only` elsewhere): `op` list, save, forget or open. The engine asks the app with `desktop_chrome_open` (which carries an expiry: the app starts nothing after it) and takes `desktop_chrome_opened` from the shell's socket only (`src/accounts/chrome-open.ts`).
 
 ## WebSocket
 

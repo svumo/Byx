@@ -9,7 +9,8 @@ export interface AppAnswer { ok: boolean; code: string }
 export type OpenCode = "connected" | "already" | "not_yet" | "signin" | "no_extension" | "unchecked" | "opened"
   | "no_match" | "profile_gone" | "shared" | "unsupported" | "no_chrome" | "unreadable" | "no_app" | "no_answer" | "failed" | "changed" | "stopped";
 
-/** The app's private /ws socket: { type: "desktop_chrome_open", rid, folder, target } out, { type: "desktop_chrome_opened", rid, ok, code } back. */
+/** The app's private /ws socket: { type: "desktop_chrome_open", rid, folder, target, expires } out, { type: "desktop_chrome_opened", rid, ok, code } back. The app
+ *  starts nothing for a request read after expires, which is earlier than the time-out here: what was given up on never opens late. */
 export function createShellChrome({ send, timeoutMs = 10000 }: { send: (m: object) => boolean; timeoutMs?: number }) {
   const waits = new Map<string, (a: AppAnswer) => void>();
   let n = 0;
@@ -20,7 +21,7 @@ export function createShellChrome({ send, timeoutMs = 10000 }: { send: (m: objec
         const done = (a: AppAnswer) => { clearTimeout(timer); waits.delete(rid); resolve(a); };
         const timer = setTimeout(() => done({ ok: false, code: "no_answer" }), timeoutMs);
         waits.set(rid, done);
-        if (!send({ type: "desktop_chrome_open", rid, folder, target })) done({ ok: false, code: "no_app" });
+        if (!send({ type: "desktop_chrome_open", rid, folder, target, expires: Date.now() + Math.floor(timeoutMs * 0.8) })) done({ ok: false, code: "no_app" });
       });
     },
     /** A message from the app's socket (server.js hands over no other): true when it was this answer. */
@@ -64,7 +65,7 @@ export function createChromeOpen(o: OpenOptions) {
     if (stopped) return "stopped";
     if (before && !before()) return "changed";
     const answer = await o.app.open(profile.folder, target);
-    if (!answer.ok) return answer.code === "no_chrome" || answer.code === "no_app" || answer.code === "no_answer" ? answer.code : "failed";
+    if (!answer.ok) return answer.code === "expired" ? "no_answer" : answer.code === "no_chrome" || answer.code === "no_app" || answer.code === "no_answer" ? answer.code : "failed";
     if (target !== "open") return "opened";
     if (!profile.extension) return "no_extension";
     if (first && (first.state === "signed_out" || first.state === "skipped" || first.state === "not_installed")) return "unchecked";
