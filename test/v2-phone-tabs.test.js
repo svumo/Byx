@@ -241,6 +241,8 @@ test("CSS: the strip under the status bar (.ios-top) is iPhone/iPad only, a real
   const outside = bare.slice(0, at) + bare.slice(at + block.length);
   assert.doesNotMatch(bare, /\.app::before/, "a pseudo-element is not found by Safari"); assert.match(ruleOf(outside, ".ios-top"), /display: none;/, "no strip outside the iOS-only block");
   assert.match(src("../index.html"), /<div class="ios-top" aria-hidden="true"><\/div>/, "the strip is a real element of the page");
+  assert.match(ruleOf(block, ".app"), /padding-top: max\(env\(safe-area-inset-top, 0px\), 6px\);/, "the app starts under the strip, so the strip covers nothing and takes no tap meant for the top bars");
+  assert.doesNotMatch(ruleOf(outside, ".app"), /6px\)/, "a desktop keeps the plain inset");
   assert.match(src("lib/theme.js"), /CHROME = \{ dark: "#121317", light: "#fbfaf7" \}/, "the theme-color (browser chrome) is --bg1 of each palette");
   assert.match(src("tokens.css"), /--bg1: #121317/i, "the dark theme-color is --bg1"); assert.match(src("tokens.css"), /--bg1: #fbfaf7/i, "the light theme-color is --bg1");
 });

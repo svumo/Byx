@@ -34,7 +34,8 @@ button, input, textarea { font-family: inherit; }
   /* iOS 26 paints the status bar area itself, from the page's background, with a soft edge that runs some 15 px into the page: on --bg0 that edge lay over the top bars (--bg1) and
      greyed the chat tabs. The page behind the app is the top bars' colour, so the edge has nothing to show; the app keeps its own fill. */
   html, body { background: var(--bg1); }
-  .app { background: var(--bg0); }
+  /* (nothing of the app sits under the strip: in Safari, where the inset is 0, its 6 px would cover the top of the phone's chat tabs and take their taps) */
+  .app { background: var(--bg0); padding-top: max(env(safe-area-inset-top, 0px), 6px); }
 }
 /* The panel can be dragged very wide (a browser or a file preview wants room), but the chat keeps at least 380px: the width that is drawn is the saved one, held back on a small window. */
 .app { --panel-eff: max(280px, min(var(--panel-w), calc(100vw - var(--sidebar-w) - 380px))); }
