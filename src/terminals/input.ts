@@ -33,9 +33,9 @@ export function inputBox(rows: readonly string[] | null | undefined): string | n
 const rowsOf = (t: Term): readonly string[] | null => { try { return t.screen ? t.screen.lines() : null; } catch { return null; } };
 const readOf = (t: Term) => READING.readingOf(rowsOf(t));      // the reading of the terminal's screen now (null: no emulator)
 const scrolledOf = (t: Term): boolean => { const r = readOf(t); return !!(r && r.input && r.input.scrolled); };      // the input box shows the end of a text taller than itself
-// ... and the person pressed no key since Byx began to type this text (l.at: when its paste began, less the lag of a key; for a prompt that Stop put back, the Stop).
+// The person pressed no key since Byx began to type this text (l.at: when its paste began, less the lag of a key; for a prompt that Stop put back, the Stop).
 // In doubt (no such time) the text is not Byx's to clear: the message waits.
-const tailOf = (t: Term, l: Left): boolean => scrolledOf(t) && !!l.at && (t.lastInputAt || 0) < l.at;
+const untouched = (t: Term, l: Left): boolean => !!l.at && (t.lastInputAt || 0) < l.at;
 
 // Claude Code's input line can be aimed at a background agent ("❯ Message @Explore…"), and then a pasted message goes to that agent, not to the main conversation.
 // The way back, as a person does it (captured on Claude Code 2.1.333): Down (the footer, "enter to view tasks"), Down (the agent list, cursor on "main"), Enter.
@@ -81,13 +81,17 @@ type Left = NonNullable<Term["left"]>;
 // (shown: what the box looked like with it; cut: Byx has begun to clear it, so the start of it is Byx's too)
 // (scrolled: the text is taller than the box, whose upper rule says "↑ 8 more". Only then does the box show the end of the text, or while it is being cleared a part of it.
 //  In a box that is not scrolled, the end of Byx's text alone is what the person made of it: theirs, never wiped.)
-//  tail: the box is scrolled and the person pressed no key since Byx left the text (tailOf): rows that are out of view cannot be read, so after a key of theirs the
+//  tail: the box is scrolled and the person pressed no key since Byx left the text (untouched): rows that are out of view cannot be read, so after a key of theirs the
 //  visible end proves nothing. raw: as the screen shows it, a loaded credential's value masked.)
-//  What the box looked like (shown) can itself be only the end of the text: then it counts as an end does, and not by itself.
-const shownOf = (l: Left, tail: boolean): string => { const s = l.shown || ""; return !tail && s !== l.raw && same(s) !== l.text && (l.raw.endsWith(s) || l.text.endsWith(same(s))) ? "" : s; };
+//  part: the box was scrolled when it looked like that (shown), so that is only the end of the text: it counts as an end does, not by itself.
+const shownOf = (l: Left, tail: boolean): string => (l.part && !tail ? "" : l.shown || "");
 export const isLeft = (box: string | null, l: Left, tail = false): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === shownOf(l, tail) || (tail && same(box).length >= 12 && (l.text.endsWith(same(box)) || l.raw.endsWith(box))) || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || shownOf(l, tail).startsWith(box) || (tail && same(box).length >= 12 && (l.text.includes(same(box)) || l.raw.includes(box))))));
-// Is what this terminal's box shows Byx's own text? A scrolled box after a key of the person's never is, whatever its visible rows say.
-const isOwn = (t: Term, box: string | null, l: Left): boolean => { const tail = tailOf(t, l); return (tail || !scrolledOf(t)) && isLeft(box, l, tail); };
+// Is what this terminal's box shows Byx's own text? A scrolled box after a key of the person's never is, whatever its visible rows say. What is left once Byx has begun to clear
+// its own text is, while no key was pressed, in whatever form Claude Code shows it (pictures as "[Image #1]").
+const isOwn = (t: Term, box: string | null, l: Left): boolean => {
+  const still = untouched(t, l), scrolled = scrolledOf(t);
+  return !!box && ((!!l.cut && still) || ((still || !scrolled) && isLeft(box, l, scrolled)));
+};
 // The same, for text that has just been typed into an empty box: a long one may be shown cut (its start or its end), but never as more than itself.
 function onlyTyped(box: string | null, typed: string): boolean {
   const flat = same(typed), b = same(box || "");
@@ -223,7 +227,7 @@ export function createInput(d: InputDeps) {
       if (box === "") { t.left = null; return false; }
       if (asks(t)) throw busy(QUESTION);
       if (box === null || !isOwn(t, box, l)) throw busy(box === null ? UNSEEN : DRAFT);
-      const was = rowsOf(t); if (!l.cut) l.shown = box; l.cut = true; t.p.write("\x15");
+      const was = rowsOf(t); if (!l.cut) { l.shown = box; l.part = scrolledOf(t); } l.cut = true; t.p.write("\x15");
       for (let k = 0; k < 10 && t.p && rowsOf(t) === was; k++) await sleep(30);
       if (rowsOf(t) === was && i > 5) break;
     }
@@ -232,23 +236,23 @@ export function createInput(d: InputDeps) {
   // (at: when Byx began to type it, less KEY_LAG_MS; 0: not known)
   const leftOf = (typed: string, seen: boolean, mid: string | null, at = 0): Left => ({ mid, typed, text: same(typed), raw: shownAs(typed), head: shownAs(typed).slice(0, 12), seen, at });
   // Enter is not pressed. The caller gets "busy" and keeps the message; what was typed may still be in the input box or arrive there late, so it is remembered.
-  function holdBack(t: Term, typed: string, mid: string | null, seen: boolean, why: string, shown = "", at = 0): never {
-    t.left = { ...leftOf(typed, seen && readsBox(t), mid, at), shown };      // (Codex and Copilot: what was seen are words in the output, the chat may show them too; lineHolds looks once the question is gone)
+  function holdBack(t: Term, typed: string, mid: string | null, seen: boolean, why: string, shown = "", at = 0, part = false): never {
+    t.left = { ...leftOf(typed, seen && readsBox(t), mid, at), shown, part };      // (Codex and Copilot: what was seen are words in the output, the chat may show them too; lineHolds looks once the question is gone)
     log("terminal " + t.id + ": Enter not pressed, the message is handed back: " + why);
     throw busy(why);
   }
   const gone = (t: Term) => fail(d.agentOf(t).label + " stopped before the message was sent", { code: "exited" });
   // The last look before Enter: no question, and (Claude Code) an input box that holds what Byx typed and nothing else. The look and the Enter are in one tick. What is left: a
   // dialog the program has opened and Byx has not been told of yet (its bytes or its hook event are still on their way here), and one that Byx cannot read as a dialog in Codex or Copilot.
-  async function enter(t: Term, typed: string, mid: string | null, seen: boolean, shown = "", at = 0): Promise<void> {
+  async function enter(t: Term, typed: string, mid: string | null, seen: boolean, shown = "", at = 0, part = false): Promise<void> {
     for (const end = Date.now() + LOOK_MS; ;) {
       await sleep(5);      // the emulator parses what has already arrived
       if (!t.p) throw gone(t);
       d.pollEvents(t);
-      if (asks(t, typed)) holdBack(t, typed, mid, seen, QUESTION, shown, at);
+      if (asks(t, typed)) holdBack(t, typed, mid, seen, QUESTION, shown, at, part);
       if (!readsBox(t) || !rowsOf(t)) break;
       const box = boxOf(t); if (onlyTyped(box, typed) || (shown && box === shown)) break;
-      if (Date.now() > end) holdBack(t, typed, mid, seen, box ? DRAFT : UNSEEN, shown, at);
+      if (Date.now() > end) holdBack(t, typed, mid, seen, box ? DRAFT : UNSEEN, shown, at, part);
       await sleep(45);
     }
     t.p.write("\r");
@@ -279,7 +283,7 @@ export function createInput(d: InputDeps) {
     if (asks(t)) throw busy(QUESTION);
     const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12), reads = readsBox(t) && !!rowsOf(t);
     t.p.write("\x1b[200~" + clean + "\x1b[201~");
-    const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0, asked = 0, was = "", wasAt = 0;
+    const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0, asked = 0, was = "", wasAt = 0, part = false;
     // The box was empty before the paste. While the person has pressed no key in the Terminal tab since (or just before: it may not have been drawn yet), what is in it now is what Claude Code made of the paste, whatever it looks like.
     const from = started - KEY_LAG_MS, own = () => ((t.lastInputAt || 0) < from ? was : "");
     // The person pressed Enter on the paste in the Terminal tab while Byx was still looking for it: it went, and must not be typed again. That takes all of: a key of the
@@ -289,13 +293,13 @@ export function createInput(d: InputDeps) {
     while (t.p && Date.now() < end) {
       await sleep(50);
       d.pollEvents(t); if (sentByHand()) { log("terminal " + t.id + ": the paste was sent from the Terminal tab"); return true; }
-      asked = asks(t, clean) ? asked + 1 : 0; if (asked >= 2) holdBack(t, clean, mid, !!shownAt, QUESTION, own(), from);      // the box is gone behind a dialog: the paste will not show
+      asked = asks(t, clean) ? asked + 1 : 0; if (asked >= 2) holdBack(t, clean, mid, !!shownAt, QUESTION, own(), from, part);      // the box is gone behind a dialog: the paste will not show
       const fresh = nows(t.buf.slice(-Math.min((t.outTotal || 0) - mark + 400, t.buf.length))), box = reads ? boxOf(t) : null;
       const onMain = !guarded || (readOf(t) || { target: null }).target === "main", shown = (t.outTotal || 0) > mark && (reads
         ? onlyTyped(box, clean) && onMain && (!scrolledOf(t) || (t.lastInputAt || 0) < started - KEY_LAG_MS)      // (scrolled: what the person typed just before the paste may be in the rows out of view)
         : PASTED.test(fresh) || (head && fresh.includes(head)) || (tail && fresh.includes(tail)));
       if (shown && !shownAt) shownAt = Date.now();
-      if (box && box !== was) { was = box; wasAt = Date.now(); }
+      if (box && box !== was) { was = box; wasAt = Date.now(); part = scrolledOf(t); }
       // It does not look like the paste and has stopped changing: a form Byx does not know, or the person typed there at the same moment.
       if (box && !shown && onMain && Date.now() - wasAt > settleMs + 1000) { if (!own()) holdBack(t, clean, mid, true, DRAFT, "", from); log("terminal " + t.id + ": the box shows the paste in a form of its own"); seen = true; break; }
       // shown and the output has gone quiet; or, on a busy Claude whose spinner never stops, shown and settled for a moment (it used to wait out the whole cap, then press blind)
@@ -311,7 +315,7 @@ export function createInput(d: InputDeps) {
     if (!seen && reads) holdBack(t, clean, mid, false, UNSEEN, "", from);
     log("terminal " + t.id + (seen ? ": paste on screen after " + (Date.now() - started) + " ms, pressing Enter" : ": paste not seen on screen after " + Math.round(d.pasteWaitMs / 1000) + " s, pressing Enter anyway"));
     const turn = t.turnStart;
-    await enter(t, clean, mid, seen, own(), from);
+    await enter(t, clean, mid, seen, own(), from, part);
     if (t.p && seen) await confirmEnter(t, clean, head, tail, turn, own());
     return seen;
   }
