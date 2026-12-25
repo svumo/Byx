@@ -106,6 +106,19 @@ test("lib/permView.js: the card for opening your own Chrome asks in plain words;
   assert.equal(v("mcp__byx-browser__navigate").title, "Use Byx-browser: navigate?");
 });
 
+test("the card for opening your own Chrome does not offer 'don't ask again this session': it is asked every time", async (t) => {
+  const needsFor = (tool) => {
+    const req = { rid: "aaaaaa", at: 5, tool, input: {}, label: "", preview: "", canAlways: true };
+    const term = { id: "t1", p: { pid: 1 }, permReq: req, needsInput: { type: "permission_hook", hook: true, message: "Allow " + tool + "?", at: 5 } };
+    const sn = createScreenNeeds({ terms: { permRequest: () => req, flagNeeds: () => false, clearNeeds: () => false, write: () => true }, now: () => 1000, formHoldMs: 0, sleep: async () => {} });
+    return sn.needsOf({ id: "t1", scr: sn.newState(), norm: null }, term);
+  };
+  const c = await card(t, needsFor("mcp__byx-browser__open_my_chrome"));
+  assert.equal(c.title(), "Open your own Chrome?"); assert.deepEqual(c.names(), ["Allow once", "Deny"]); assert.equal(c.links().length, 1);
+  const other = await card(t, needsFor("mcp__byx-browser__navigate"));
+  assert.equal(other.names().length, 3); assert.ok(other.names().some((n) => /this session/.test(n)), other.names().join(" | "));
+});
+
 test("lib/permView.js: Codex and Copilot names, argv commands and patches", async () => {
   const { permView } = await imp("lib/permView.js");
   const v = (tool, input) => permView({ needs: held({ tool, input }), items: [] });

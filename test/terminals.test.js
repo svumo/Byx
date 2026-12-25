@@ -272,15 +272,16 @@ test("pid: resolved once node-pty reports it, kept on the terminal, in list/info
   const logs = []; const S = setup({ pidDelayMs: 150, log: (s) => logs.push(s) }); const t = S.m.create({ cwd: S.cwd, name: "pid" });
   assert.equal(S.m.info(t).pid, null, "0 is not a pid"); assert.equal(S.m.get(t.id).pid, null);
   assert.match(logs.join("\n"), /terminal t1 started \(pid follows\)/);
-  await sleep(450);
+  const onDisk = () => { try { return JSON.parse(fs.readFileSync(path.join(S.dir, "terminals.json"), "utf8")).terminals[0].pid; } catch { return undefined; } };      // (the save follows a moment later, longer on a slow machine)
+  await until(() => onDisk() === 4000);
   assert.equal(S.m.get(t.id).pid, 4000, "t.pid follows the live process"); assert.equal(S.m.info(t).pid, 4000); assert.equal(S.m.list()[0].pid, 4000);
   assert.match(logs.join("\n"), /terminal t1 pid=4000/);
   let hello = null; const off = S.m.attach(t.id, (m) => { if (m.type === "hello") hello = m; }); off(); assert.equal(hello.info.pid, 4000, "a reattached viewer sees the right pid");
-  const saved = JSON.parse(fs.readFileSync(path.join(S.dir, "terminals.json"), "utf8")); assert.equal(saved.terminals[0].pid, 4000, "persisted while alive");
-  S.m.kill(t.id); await sleep(450);
+  assert.equal(onDisk(), 4000, "persisted while alive");
+  S.m.kill(t.id); await until(() => onDisk() === null);
   assert.equal(S.m.get(t.id).pid, null, "cleared on exit"); assert.equal(S.m.info(t).pid, null); assert.equal(S.m.list()[0].live, false);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(S.dir, "terminals.json"), "utf8")).terminals[0].pid, null, "no stale pid on disk");
-  S.m.resume(t.id); assert.equal(S.m.get(t.id).pid, null); await sleep(450); assert.equal(S.m.get(t.id).pid, 4001, "a resume gets its own pid"); S.m.stop();
+  assert.equal(onDisk(), null, "no stale pid on disk");
+  S.m.resume(t.id); assert.equal(S.m.get(t.id).pid, null); await until(() => S.m.get(t.id).pid); assert.equal(S.m.get(t.id).pid, 4001, "a resume gets its own pid"); S.m.stop();
 });
 test("pid: a node-pty that reports the pid straight away is recorded at once", () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd }); assert.equal(S.m.get(t.id).pid, 4000); assert.equal(S.m.info(t).pid, 4000); S.m.stop();

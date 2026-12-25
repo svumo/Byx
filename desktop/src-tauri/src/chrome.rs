@@ -3,8 +3,8 @@
 //! both web addresses and the arguments are decided here, and nothing goes through a shell.
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The Claude extension's page in the Chrome Web Store, and claude.ai to sign in. The only addresses this module opens.
 pub const EXTENSION_URL: &str = "https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn";
@@ -121,6 +121,21 @@ fn prepare(os: Os, var: impl Fn(&str) -> Option<OsString>, folder: &str, target:
     Ok(command_line(os, &chrome, folder, target))
 }
 
+/// How long macOS's open gets to say that it could not launch. Short: the engine waits 10 s for the answer, and a request is up to 8 s old when it is read.
+const OPEN_WAIT: Duration = Duration::from_millis(1500);
+
+/// Whether the program ended within `wait` with a status that is not 0. Still running, or not known, is no failure.
+fn failed_soon(child: &mut Child, wait: Duration) -> bool {
+    let end = Instant::now() + wait;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return !status.success(),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => return false,
+        }
+    }
+}
+
 fn start(folder: &str, target: Target) -> Result<(), &'static str> {
     let (program, args) = prepare(OS, |n| std::env::var_os(n), folder, target)?;
     let mut c = Command::new(program);
@@ -128,6 +143,8 @@ fn start(folder: &str, target: Target) -> Result<(), &'static str> {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut c, 0);
     let mut child = c.spawn().map_err(|_| "failed")?;
+    // on macOS the child is open, not Chrome: it ends at once, and its status says whether Chrome was launched
+    if OS == Os::Mac && failed_soon(&mut child, OPEN_WAIT) { return Err("failed"); }
     // collected on a thread of its own: Chrome can run for days
     let _ = std::thread::Builder::new().name("chrome-wait".into()).spawn(move || { let _ = child.wait(); });
     Ok(())
@@ -180,6 +197,21 @@ mod tests {
         let mut started = false;
         let reply = answer_at(&at(Some(1001)), 1000, |_, _| { started = true; Ok(()) }).unwrap();
         assert!(started && reply.contains("\"ok\":true"), "{reply}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_quick_bad_exit_is_a_failure() {
+        let run = |script: &str, ms: u64| {
+            let mut child = Command::new("/bin/sh").args(["-c", script]).spawn().unwrap();
+            let failed = failed_soon(&mut child, Duration::from_millis(ms));
+            let _ = child.kill();
+            let _ = child.wait();
+            failed
+        };
+        assert!(run("exit 1", 10000));
+        assert!(!run("exit 0", 10000));
+        assert!(!run("exec sleep 30", 50));
     }
 
     #[test]

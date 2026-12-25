@@ -93,10 +93,12 @@ function decisionOutput(res, suggestions) {
   }
   return null;
 }
+// The ask rule (server/terminals.js) has this tool asked every time, so "don't ask again this session" would do nothing.
+const ALWAYS_ASKED = "mcp__byx-browser__open_my_chrome";
 /** The numbered choices the chat card draws for a held request. Same shape as a dialog read off the screen, so the card needs no special case. */
 function optionsOf(req) {
   const out = [{ n: 1, label: "Yes", choice: "allow_once", via: "allow" }];
-  if (req && req.canAlways) out.push({ n: out.length + 1, label: "Yes, and don't ask again this session", choice: "allow_task", via: "always" });
+  if (req && req.canAlways && req.tool !== ALWAYS_ASKED) out.push({ n: out.length + 1, label: "Yes, and don't ask again this session", choice: "allow_task", via: "always" });
   out.push({ n: out.length + 1, label: "No", choice: "deny", via: "deny" });
   out.push({ n: out.length + 1, label: "Answer in the terminal instead", choice: null, via: "defer" });
   return out;

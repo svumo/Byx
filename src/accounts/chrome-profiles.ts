@@ -68,20 +68,23 @@ export function createChromeProfiles(o: ProfilesOptions) {
     return { code: "ok", profiles };
   }
 
-  function matches(): Record<string, Match> {
+  /** The saved matches, for a change to them. A file that is there but cannot be read just now throws: written back as empty, every other account would lose its match. */
+  function saved(): Record<string, Match> {
     const out: Record<string, Match> = Object.create(null);
-    try {
-      const j = JSON.parse(fs.readFileSync(o.file, "utf8"));
-      for (const [id, m] of Object.entries(j?.matches || {}) as [string, Match][]) if (m && validFolder(m.folder)) out[id] = { folder: m.folder, name: clean(m.name, 80) || m.folder };
-    } catch { /* none yet, or damaged: nothing is matched */ }
+    let text: string, j: any;
+    try { text = fs.readFileSync(o.file, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return out; throw e; }
+    try { j = JSON.parse(text); } catch { return out; }      // damaged: nothing is matched
+    for (const [id, m] of Object.entries(j?.matches || {}) as [string, Match][]) if (m && validFolder(m.folder)) out[id] = { folder: m.folder, name: clean(m.name, 80) || m.folder };
     return out;
   }
+  /** The same to look at: nothing is matched while the file cannot be read. */
+  const matches = (): Record<string, Match> => { try { return saved(); } catch { return Object.create(null); } };
   const store = (m: Record<string, Match>): void => writeSecretFile(o.file, JSON.stringify({ matches: m }) + "\n");
   const match = (id: string): Match | null => matches()[id] || null;
 
   /** The account that already uses this folder and holds another login than `id`, or null. */
-  function takenBy(id: string, folder: string): MatchAccount | null {
-    const rows = o.accounts(), me = rows.find((r) => r.id === id), all = matches();
+  function takenBy(id: string, folder: string, all = matches()): MatchAccount | null {
+    const rows = o.accounts(), me = rows.find((r) => r.id === id);
     const same = new Set((me?.sameAs || []).map((x) => x.id));
     return rows.find((r) => r.id !== id && all[r.id]?.folder === folder && !same.has(r.id)) || null;
   }
@@ -94,21 +97,21 @@ export function createChromeProfiles(o: ProfilesOptions) {
 
   return {
     list, match, takenBy, account,
-    /** Saves only a folder from a list read just now. */
+    /** Saves only a folder from a list read just now. Throws when the matches cannot be read or written, as forget and prune do. */
     save(id: string, folder: unknown): { ok: true; match: Match } | { ok: false; code: ProfilesCode | "profile_gone" | "shared"; by?: string } {
       const found = list();
       if (found.code !== "ok") return { ok: false, code: found.code };
       const p = found.profiles.find((x) => x.folder === folder);
       if (!p) return { ok: false, code: "profile_gone" };
-      const other = takenBy(id, p.folder);
+      const m = saved(), other = takenBy(id, p.folder, m);
       if (other) return { ok: false, code: "shared", by: other.label || other.id };
-      const m = matches(); m[id] = { folder: p.folder, name: p.name }; store(m);
+      m[id] = { folder: p.folder, name: p.name }; store(m);
       return { ok: true, match: m[id]! };
     },
-    forget(id: string): void { const m = matches(); if (m[id]) { delete m[id]; store(m); } },
+    forget(id: string): void { const m = saved(); if (m[id]) { delete m[id]; store(m); } },
     /** Drops the matches of accounts that are gone. */
     prune(): void {
-      const m = matches(), ids = new Set(o.accounts().map((a) => a.id)), gone = Object.keys(m).filter((id) => !ids.has(id));
+      const m = saved(), ids = new Set(o.accounts().map((a) => a.id)), gone = Object.keys(m).filter((id) => !ids.has(id));
       if (gone.length) { for (const id of gone) delete m[id]; store(m); }
     },
   };
