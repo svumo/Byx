@@ -112,6 +112,8 @@ function action({ tool, input, raw, asked }, cwd) {
   const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
   const out = (title, icon, body) => ({ title, icon, body: raw != null ? text : body });
   const i = plain(input) ? input : {};
+  // Byx's own tool that opens the person's Chrome (v2/chrome-tool.js) takes no input: its card says what it does
+  if (tool === "mcp__byx-browser__open_my_chrome") return { title: "Open your own Chrome?", icon: "act-web", body: { also: ["Opens the Chrome profile you set up for this chat's account."] } };
   if (mcp) return out("Use " + (SERVERS[mcp[1].toLowerCase()] || mcp[1].charAt(0).toUpperCase() + mcp[1].slice(1)) + ": " + mcp[2] + "?", "act-mcp", rows(i));
   const patch = raw == null && (name === "apply_patch" || COMMAND.has(name)) ? patchText(name, input) : "";
   if (name === "apply_patch" || patch) { const body = patch ? patchBody(patch) : null; return out(body && body.files > 1 ? "Edit these files?" : "Edit this file?", "act-edit", body || (patch ? { type: "text", text: patch } : rows(i))); }

@@ -83,10 +83,11 @@ impl Linked {
     }
 
     /// The real one: HTTPS with ureq (rustls, the webpki roots: a *.ts.net name has a public certificate), the OS keychain, the list in `root`.
-    pub fn open(root: PathBuf) -> Linked {
+    pub fn open(root: PathBuf, service: String) -> Linked {
         let computer = std::env::var("COMPUTERNAME").ok().or_else(|| std::env::var("HOSTNAME").ok())
             .or_else(|| fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()));
         let keys = KeychainKeys {
+            service,
             #[cfg(all(unix, not(target_os = "macos")))]
             fallback: root.join("device-keys"),
         };
@@ -423,14 +424,16 @@ impl Http for UreqHttp {
 }
 
 struct KeychainKeys {
+    /// KEYCHAIN_SERVICE in a shipped build (policy::keychain_service)
+    service: String,
     /// Linux without a Secret Service: <app data>/device-keys/<hex of the origin>, owner-only
     #[cfg(all(unix, not(target_os = "macos")))]
     fallback: PathBuf,
 }
 
 impl KeychainKeys {
-    fn entry(origin: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(KEYCHAIN_SERVICE, origin).map_err(|e| e.to_string())
+    fn entry(&self, origin: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(&self.service, origin).map_err(|e| e.to_string())
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -447,7 +450,7 @@ impl KeychainKeys {
 
 impl Keys for KeychainKeys {
     fn get(&self, origin: &str) -> Result<Option<String>, String> {
-        match Self::entry(origin)?.get_password() {
+        match self.entry(origin)?.get_password() {
             Ok(s) => Ok(Some(s)),
             Err(keyring::Error::NoEntry) => self.fallback_get(origin),
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -457,7 +460,7 @@ impl Keys for KeychainKeys {
     }
 
     fn set(&self, origin: &str, secret: &str) -> Result<(), String> {
-        match Self::entry(origin)?.set_password(secret) {
+        match self.entry(origin)?.set_password(secret) {
             Ok(()) => Ok(()),
             #[cfg(all(unix, not(target_os = "macos")))]
             Err(e) if Self::no_service(&e) => write_owner_only(&self.file(origin), secret).map_err(|e| e.to_string()),
@@ -468,7 +471,7 @@ impl Keys for KeychainKeys {
     fn delete(&self, origin: &str) -> Result<(), String> {
         #[cfg(all(unix, not(target_os = "macos")))]
         { let _ = fs::remove_file(self.file(origin)); }
-        match Self::entry(origin)?.delete_credential() {
+        match self.entry(origin)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             #[cfg(all(unix, not(target_os = "macos")))]
             Err(e) if Self::no_service(&e) => Ok(()),
@@ -842,6 +845,7 @@ mod tests {
     #[ignore]
     fn the_os_keychain_keeps_and_deletes_a_key() {
         let k = KeychainKeys {
+            service: KEYCHAIN_SERVICE.to_string(),
             #[cfg(all(unix, not(target_os = "macos")))]
             fallback: std::env::temp_dir().join("byx-keychain-test"),
         };

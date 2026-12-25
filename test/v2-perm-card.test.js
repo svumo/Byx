@@ -97,6 +97,15 @@ test("an answer that repeats the whole command says so in short; a wider or diff
   }
 });
 
+test("lib/permView.js: the card for opening your own Chrome asks in plain words; other tools of the same server are as before", async () => {
+  const { permView } = await imp("lib/permView.js");
+  const v = (tool) => permView({ needs: held({ tool, input: {} }), items: [] });
+  const card = v("mcp__byx-browser__open_my_chrome");
+  assert.equal(card.title, "Open your own Chrome?");
+  assert.deepEqual(card.body, { also: ["Opens the Chrome profile you set up for this chat's account."] });
+  assert.equal(v("mcp__byx-browser__navigate").title, "Use Byx-browser: navigate?");
+});
+
 test("lib/permView.js: Codex and Copilot names, argv commands and patches", async () => {
   const { permView } = await imp("lib/permView.js");
   const v = (tool, input) => permView({ needs: held({ tool, input }), items: [] });

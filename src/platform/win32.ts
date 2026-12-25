@@ -60,6 +60,7 @@ const win32: Platform = {
   binaryNames: (name, o = {}) => (o.shims ? [name + ".exe", name + ".cmd", name + ".bat"] : [name + ".exe"]),
   chromeCandidates: () => ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"],
   chromeArgs: () => [],
+  chromeUserDataDir: (env) => { const e = envOf(env); return e.LOCALAPPDATA ? path.join(e.LOCALAPPDATA, "Google", "Chrome", "User Data") : null; },
   chromeProfileBase: (env) => { const e = envOf(env); return e.LOCALAPPDATA ? path.join(e.LOCALAPPDATA, "byx", "chrome-profiles") : path.join(os.homedir(), ".byx", "chrome-profiles"); },
   killProfileHolders,
   homeDir: (env) => { const e = envOf(env); return e.USERPROFILE || e.HOME || ""; },

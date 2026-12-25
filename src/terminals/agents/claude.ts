@@ -69,7 +69,7 @@ export const CLAUDE: Cli = {
 
 /** What the live browser adds to one Claude terminal (terminals.js owns that grant: SG-7). allowed: the tools pre-approved with it; args and env: its MCP server. */
 /** keyFile: hand the address and key over in an owner-only file (only with the tmux backend, where a chat can outlive Byx; elsewhere, Windows included, the environment). */
-export type BrowserGrant = (t: Term, ext: boolean, opts?: { keyFile?: boolean }) => { allowed: string[]; args: string[]; env: Record<string, string> | null };
+export type BrowserGrant = (t: Term, ext: boolean, opts?: { keyFile?: boolean }) => { allowed: string[]; args: string[]; env: Record<string, string> | null; ask?: string[] };
 
 export interface ClaudeDeps {
   nodeBin: string;
@@ -101,11 +101,11 @@ export function claudeNeedsSignIn(tail: string, rows?: readonly string[] | null,
 
 export function createClaude(d: ClaudeDeps): Agent {
   const { log } = d;
-  function settingsJson(t: Term): string {
+  function settingsJson(t: Term, ask: string[] = []): string {
     const cmd = '"' + fwd(d.nodeBin) + '" "' + fwd(d.hookScript) + '" "' + fwd(t.eventsFile) + '"';       // forward slashes: hooks run under bash on Windows
     const hooks: Record<string, unknown> = {}; for (const e of HOOK_EVENTS) hooks[e] = [{ hooks: [{ type: "command", command: cmd, timeout: 10 }] }];
     if (d.permHook) hooks.PermissionRequest = [{ hooks: [{ type: "command", command: '"' + fwd(d.nodeBin) + '" "' + fwd(d.permScript) + '" "' + fwd(d.permDir(t)) + '"', timeout: 330 }] }];      // holds up to ~5 min for an answer from the chat, then lets Claude Code ask
-    return JSON.stringify({ hooks });
+    return JSON.stringify(ask.length ? { hooks, permissions: { ask } } : { hooks });
   }
   // A provider added in Settings (account kind "api"): a config folder that already counts as set up, so Claude Code starts with no sign-in or welcome screens.
   function prepareDir(account: string, dir: string | null): void {
@@ -123,13 +123,14 @@ export function createClaude(d: ClaudeDeps): Agent {
     ...CLAUDE,
     notLoggedMsg: (t) => "account " + (t.account || "default") + " is not logged in on this machine. Open this terminal's Terminal tab, finish the sign-in there (type /login if it is not already asking you to sign in), then carry on",
     args(t, l) {
-      const args = [l.resume ? "--resume" : "--session-id", t.sid, "--settings", settingsJson(t)];
+      // SG-7: of the live browser's tools only the READ-ONLY ones are pre-approved (terminals.js, browserGrant); the rest stay a permission prompt in the terminal.
+      // The grant comes first: a tool that must ask every time brings its ask rule into the settings.
+      const g = d.browser ? d.browser(t, false) : { allowed: [...(t.allowedTools || [])], args: [], env: null };
+      const args = [l.resume ? "--resume" : "--session-id", t.sid, "--settings", settingsJson(t, g.ask)];
       if (t.model) args.push("--model", t.model);
       // always explicit: a profile's own defaultMode would otherwise make "ask me each time" a lie. A terminal saved in bypass mode starts in "default" while bypass is off.
       args.push("--permission-mode", d.modes().includes(t.permissionMode) ? t.permissionMode : "default");
       if (d.allowBypass()) args.push("--allow-dangerously-skip-permissions");      // BYX_ALLOW_BYPASS=1 or the Desktop switch: makes bypass mode reachable with Shift+Tab (same as launching `claude` yourself with the flag); it does not start in it
-      // SG-7: of the live browser's tools only the READ-ONLY ones are pre-approved (terminals.js, browserGrant); the rest stay a permission prompt in the terminal.
-      const g = d.browser ? d.browser(t, false) : { allowed: [...(t.allowedTools || [])], args: [], env: null };
       if (g.allowed.length) args.push("--allowedTools", g.allowed.join(","));
       if (t.disallowedTools && t.disallowedTools.length) args.push("--disallowedTools", t.disallowedTools.join(","));      // deny rules beat allow rules
       for (const dir of t.addDirs || []) args.push("--add-dir", dir);      // extra folders Claude may read

@@ -212,7 +212,7 @@ export function createTerminals(o: TerminalsOpts) {
   const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, killPtyGroupSync: o.killPtyGroupSync, screen: o.screen, notify, syncPid: status.syncPid, tmux, log,
     conpty: o.pty ? null : PLAT.conptyMode(envOf()),
     exited(t, e) {
-      pollEvents(t); if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.permReq = null; t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null; t.memWarn = null;
+      pollEvents(t); if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.permReq = null; t.chromeAsk = undefined; t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null; t.memWarn = null;
       try { fs.unlinkSync(path.join(dataDir, t.id + ".browser.key.json")); } catch {}      // its live-browser key goes with it (written again at the next start or re-attach)
       t.browserRestart = false; if (o.browserForget) { try { o.browserForget(t.id); } catch {} }
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
@@ -359,7 +359,7 @@ export function createTerminals(o: TerminalsOpts) {
     if (others.length >= limits.max) { noteBackground(); const v = pickRecycle(others, queued); if (!v) throw fail(fullMessage(others.length, limits.max), { code: "at_capacity" }); closeIdle(v, "recycled"); }
     t.closedIdle = null;
     try { fs.writeFileSync(t.eventsFile, ""); } catch {}
-    if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; t.perm!.prepare(); } t.permReq = null;
+    if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; t.perm!.prepare(); } t.permReq = null; t.chromeAsk = undefined;      // a new process: no question of its own has been seen
     forgetTaken(t); t.events = createTail(t.eventsFile); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.needsLogin = false; t.needsChk = 0;
     // A sign-in terminal (source "login", Settings > Accounts > Sign in): the CLI's own sign-in command in the account's folder instead of a chat, so the sign-in starts by
     // itself and lands in that folder only. It exits when the sign-in is done; nothing of it is read but the screen the person watches.
@@ -511,6 +511,6 @@ export function createTerminals(o: TerminalsOpts) {
   for (const t of [...T.values()]) if (t.source === "login" && !t.p) convertLogin(t, { start: false });      // sign-in chats that ended under an older Byx
   const { liveOwn, outside, takeOver, closeOutside } = glue;
   const { typeLine, waitReady, submit, blocked, known } = input;
-  const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, settleInterrupted, setChanging, takeInterrupted } = status;
-  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, /** fn(account): a sign-in terminal's account now holds a login */ setSignedIn: (fn: (account: string) => void) => { signedIn = typeof fn === "function" ? fn : () => {}; }, limits, modes, get allowBypass() { return bypassOn(); }, liveOwn, outside, takeOver, closeOutside, available, create, setModel, noteModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, settleInterrupted, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, noteWork, attach, waitReady, submit, blocked, known, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
+  const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, takeAsked, settleNeeds, settleInterrupted, setChanging, takeInterrupted } = status;
+  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, /** fn(account): a sign-in terminal's account now holds a login */ setSignedIn: (fn: (account: string) => void) => { signedIn = typeof fn === "function" ? fn : () => {}; }, limits, modes, get allowBypass() { return bypassOn(); }, liveOwn, outside, takeOver, closeOutside, available, create, setModel, noteModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, takeAsked, settleNeeds, settleInterrupted, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, noteWork, attach, waitReady, submit, blocked, known, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
 }

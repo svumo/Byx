@@ -20,6 +20,7 @@ console the engine's address and per-launch secret; the shell keeps a connection
 | `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart; the running-chat count for Quit |
 | `src-tauri/src/linked.rs` | Linked Servers: the six window commands, the device keys in the OS keychain, the challenge-response and the 15-minute tokens in memory, the list in `<app data>/linked-servers.json` |
 | `src-tauri/src/device.rs` | pure rules with unit tests: the `*.ts.net` address, the Ed25519 key and its proof, the token cache, the Server's answers, the list file |
+| `src-tauri/src/chrome.rs` | Settings > Accounts > Open Chrome: finds Google Chrome and starts one profile with an argument list, when the engine asks over the shell's own socket |
 | `src-tauri/src/update.rs` | The automatic check, the banner's install and "Check for updates" in the tray: the Tauri updater against the fixed `desktop-updates` feed, signature and signed version checked, never a downgrade |
 | `src-tauri/src/policy.rs` | pure rules with unit tests: navigation lock, the external-link check, the command allow-list, the hand-off script, the ticket request and answer, `v2_notify`, the running-chat count and Quit's question, the no-downgrade rule, the interface scale for a screen's size |
 | `isolation/` | the isolation app (Tauri's isolation pattern): every IPC message of the window passes its hook first, which lets only the allow-listed commands with their exact arguments through |
@@ -39,6 +40,20 @@ npm run build          # node scripts/assemble.js, then tauri build
 The installer lands in `src-tauri/target/release/bundle/nsis/` (or under `$CARGO_TARGET_DIR` when that is set). The first build compiles
 every crate and takes several minutes. `cargo test` in `src-tauri/` runs the shell's unit tests; `npm test` at the repo root checks
 `tauri.conf.json` and the capability (`test/desktop-config.test.js`).
+
+### A test build beside an installed copy
+
+`tauri.test.conf.json` gives the build another identifier, so it has its own data folder, window lock, webview data and keychain entries, and no update address. Use a separate checkout with `CARGO_TARGET_DIR` unset, in PowerShell:
+
+```powershell
+cd desktop
+npm ci
+node scripts/assemble.js
+npx tauri build --no-bundle --config src-tauri/tauri.test.conf.json
+.\src-tauri\target\release\byx-desktop.exe
+```
+
+Start it in the signed-in desktop session. It makes no installer: do not run one for this, and leave "Start at login" off. It uses your real Claude account folders; matches and settings are its own. First check the separation: with the installed copy running, start the test copy. Both stay open, and the installed copy's data folder, saved links and running chats are unchanged. To clean up, quit it from its tray icon, then delete `%LOCALAPPDATA%\Byx Desktop Test` and `%LOCALAPPDATA%\io.github.svumo.byx.test`.
 
 ## Byx Setup (Windows)
 

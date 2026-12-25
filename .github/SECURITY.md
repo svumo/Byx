@@ -88,6 +88,12 @@ Tests: `test/local-auth.test.js` (every refusal, the ticket, CORS, the 404 pages
 
 Unlocking sets a signed cookie that is valid for the configured number of hours. It is `HttpOnly`, `SameSite=Strict` and, over https, `Secure`. The signature is tied to the signed-in Tailscale identity, so it is no use to a different identity. **Lock now** on the Security page clears it. "Cut off access" revokes every unlocked device, and the revocation is remembered across restarts.
 
+## Opening Chrome (Byx Desktop)
+
+**Open Chrome** (Settings → Accounts) starts one of your own Google Chrome profiles. The app starts it, asked by the engine over the shell's own socket; an answer from any other socket is ignored. A request names only a profile folder (a strict rule, checked by the engine and again by the app) and a fixed target. The program and the two web addresses are in the app's code, with an argument list and no shell. A Server refuses the route before reading anything of Chrome's. From Chrome's `Local State` only profile folder, name and email are kept in memory; folder and name are saved.
+
+A chat can ask too (`open_my_chrome`, on the live browser's loopback route with the chat's key, which fixes the account). Claude Code gets an explicit ask rule for it, and the engine also requires that Byx's permission hook reported the question, once per question. That question covers this tool only: a chat which may already run commands could start Chrome itself or use its own key.
+
 ## Secret files
 
 The authenticator secret, the passkey store and its cookie secret, the push (VAPID) keys and subscriptions, the custom-provider API keys and the audit log are written owner-only (`icacls` on Windows, `chmod 600` elsewhere), and the data folder is locked at start (SG-6). If the permissions cannot be set, the secret is not written. Secrets are never logged, and the audit log redacts anything that looks like a code, token or key (SG-5). Children that Byx starts (claude, copilot, ssh, git, chrome, powershell, tailscale) get a cleaned environment with no `BYX_*` settings or secrets (SG-1).

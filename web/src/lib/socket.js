@@ -64,7 +64,7 @@ export async function postJson(path, body) {
     let r = await go();
     if (r.status === 403) { await freshCsrf(); r = await go(); }      // the token changes with every unlock: ask again once
     return await r.json();
-  } catch (/** @type {any} */ e) { return { ok: false, error: String((e && e.message) || e) }; }
+  } catch (/** @type {any} */ e) { return { ok: false, lost: true, error: String((e && e.message) || e) }; }      // lost: no answer of Byx's was read
 }
 
 /** @param {string} path @returns {Promise<any>} */
