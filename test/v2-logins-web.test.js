@@ -201,7 +201,7 @@ test("New chat's account menu says Not signed in for a Claude account with no lo
     assert.deepEqual(A.accountList().map((a) => [a.id, A.accountHint(a)]), [["default", "a@example.com"], ["work", "Not signed in"], ["old", ""], ["codex", ""], ["both", "b@example.com"]]);
     assert.equal(A.accountList().length, 5, "none is hidden");
   } finally { A.setAccounts([]); }
-  // that both start forms show it: test/start-chat.test.js
+  // that both start forms show it: test/v2-redesign-newchat.test.js and test/v2-redesign-split.test.js
 });
 
 test("a changed account table is read again by every page, and a Linked Server's lists are asked for again", async () => {

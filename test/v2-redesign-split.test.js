@@ -8,6 +8,7 @@ const fs = require("fs"), path = require("path");
 const { pathToFileURL } = require("url");
 const dom = require("./helpers/mini-dom.js");
 const gate = require("./helpers/private-gate.js");
+const { fakeSession } = require("./helpers/fake-session");
 
 const ROOT = path.join(__dirname, "..");
 const imp = (f) => import(pathToFileURL(path.join(ROOT, "web", "src", f)).href);
@@ -201,7 +202,7 @@ test("window chrome: header with the hint, Attach a chat and Exit split; panel t
   assert.ok(app.includes('matchMedia("(max-width: 599px)")') && app.includes("phone: muxOff.matches,"), "the split shows from 600 px up");
   const S = await imp("lib/showing.js"), X = await imp("lib/mux.js"), st = { route: { dest: "sessions", id: "t2" }, mux: X.open(X.emptyMux(), "t2", "t1"), v2terms: [{ id: "t1" }, { id: "t2" }], termsLoaded: true, panelTabs: { def: [], chats: {} } };
   assert.equal(S.whatShows(st, { prevRouteId: "t2", phone: false }).key, "mux"); assert.equal(S.whatShows(st, { prevRouteId: "t2", phone: true }).key, "term", "under 600 px: the one chat the route names");
-  assert.ok(app.includes("openAttachPopover(anchor,") && app.includes("popRecent(chatRows(st), taken)") && app.includes("onOpen: (id) => openHere(id, into)"), "the + is the new popover");
+  assert.ok(app.includes("openAttachPopover(anchor,") && app.includes("popRecent(chatRows(st), taken)") && app.includes("onOpen: (id) => openHere(id, into)") && app.includes("onState: (fn) => store.subscribe(fn)"), "the + is the new popover, and its form hears when a Server drops");
   for (const sel of [".tp-new", ".tp-row", ".tp-pkg", ".tp-pk", ".tp-ta", ".tp-acts", ".mmeta", ".mwin-tl", ".mux-acts"]) assert.ok(css.includes(sel + " {"), "rule for " + sel);
   assert.match(css, /@media \(max-width: 899px\) \{\n  \.ctab \{ height: 44px; \}\n  \.mwin-tabs \.mtab \{ min-height: 44px; min-width: 44px; \}/, "44 px tabs on touch widths");
   assert.ok(!/#[0-9a-f]{3,8}\b/i.test(css), "no colour outside tokens.css");
@@ -260,6 +261,176 @@ test("quick start form on a Linked Server: the Server's own account, model and p
   pk2("Where").click(); document.body.querySelector(".menu").querySelector('[data-value="studio"]').click(); pk2("Where").click(); document.body.querySelector(".menu").querySelector('[data-value="local"]').click();
   assert.ok(p2.el.querySelectorAll(".pkb").every((b) => !b.disabled), "and going Server then This computer turns them back on");
   assert.ok(!/Waiting for|did not list/.test(gate.visibleText(p2.el)));
+});
+
+// The quick start form with a Linked Server, "Studio", that can drop, come back and be unlinked while the form is open. tell(): the page's state changed (app.js: the store's subscribe).
+async function onStudio(t, { answer = async () => ({ ok: true, id: "studio~t1" }), sidebar = {} } = {}) {
+  const sent = [], notes = [], layout = [], { Q, anchor, opts, calls, bus } = await openPop(t, { sent }); Q.closeQuickNew();
+  const origin = "https://studio.example.ts.net", machine = { id: "studio", name: "Studio", baseUrl: origin, status: "connected", problem: "", sshHosts: [], projects: ["app"], chats: [] }, subs = new Set(), asks = [];
+  const box = { state: { projects: PROJECTS, termModes: ["plan", "acceptEdits", "default"], switching: true, machines: [machine], sidebar }, dropped: false };
+  const sess = fakeSession({ accounts: [{ name: "far" }, { name: "away" }], modes: ["plan", "default", "acceptEdits"], extra: { origin, level: () => 12, access: () => "full", dropped: () => box.dropped } });
+  const openForm = () => { const pop = Q.openAttachPopover(anchor, { ...opts, notice: (n) => notes.push(n), setLayout: (x) => { layout.push(x); }, getState: () => box.state, onState: (fn) => { subs.add(fn); return () => subs.delete(fn); }, sessionOf: (id) => (id === "studio" && box.state.machines.length ? sess.session : null),
+    remoteStart: (id, ask) => { asks.push([id, ask]); return answer(); } }); pop.el.querySelector(".tp-new").click(); return pop; };
+  let p = openForm();
+  const pk = (label) => p.el.querySelectorAll(".pkb").find((b) => (b.getAttribute("aria-label") || "").startsWith(label + ":"));
+  const choose = (label, value) => { pk(label).click(); document.body.querySelector(".menu").querySelector('[data-value="' + value + '"]').click(); };
+  const tell = (patch) => { box.state = { ...box.state, ...patch }; for (const f of [...subs]) f(box.state); };
+  const model = p.el.querySelectorAll(".pkb").find((b) => (b.getAttribute("aria-label") || "").startsWith("Model:")), three = () => [model, pk("Permissions"), pk("Account")];
+  return { get p() { return p; }, reopen() { p = openForm(); }, close: () => p.el.querySelector(".tp-x").click(), ta: () => p.el.querySelector(".tp-ta"), label: (l) => pk(l).getAttribute("aria-label").replace(l + ": ", ""), notes, layout, bus, sess, Q, pk, choose, model, three, sent, asks, calls, subs, machine, msg: () => p.el.querySelector(".tp-msg").textContent, go: () => p.el.querySelectorAll(".tp-acts button")[1].click(), tell,
+    drop() { box.dropped = true; sess.set({ listed: false }); tell({ machines: [{ ...machine, status: "reconnecting" }] }); }, back() { box.dropped = false; sess.set({ listed: true }); tell({ machines: [machine] }); } };
+}
+const NOT_LINKED = "That Server is no longer linked. Pick where the chat runs.";
+
+test("quick start form: the picked Linked Server is unlinked while the form is open: Start is refused and starts nothing here; picking This computer starts there", async (t) => {
+  for (const [what, gone] of [["unlinked", { machines: [] }], ["Server switching went off", { switching: false, machines: [] }]]) {
+    const r = await onStudio(t); r.choose("Where", "studio"); r.tell(gone);
+    assert.equal(r.msg(), NOT_LINKED, what + ": said before Start is pressed"); assert.ok(r.three().every((b) => b.disabled), "its pickers are off");
+    assert.match(r.pk("Where").getAttribute("aria-label"), /Studio/, "Where stays on what was picked");
+    r.go(); assert.deepEqual([r.sent, r.asks, r.calls], [[], [], []], what); assert.equal(r.msg(), NOT_LINKED); assert.ok(r.p.el.querySelector(".tp-msg").classList.contains("err"));
+    r.choose("Where", "local"); assert.equal(r.msg(), "", "the refusal goes with the pick"); assert.ok(r.three().every((b) => !b.disabled));
+    r.go(); assert.equal(r.sent.length, 1); assert.equal(r.sent[0].account, "work"); r.Q.closeQuickNew();
+  }
+  // nothing told the form (the state changed as Start was pressed): refused all the same
+  const r = await onStudio(t); r.choose("Where", "studio"); r.subs.clear(); r.tell({ machines: [] }); r.go(); assert.deepEqual([r.sent, r.asks], [[], []]); assert.equal(r.msg(), NOT_LINKED);
+});
+
+test("quick start form: the picked Linked Server drops: its pickers go off and say so, never this computer's model, and come back with it", async (t) => {
+  const r = await onStudio(t); localStorage.setItem("byx.v2.model.account.work", "haiku"); r.choose("Where", "studio"); assert.match(r.model.textContent, /Sonnet/);
+  r.drop(); assert.ok(r.three().every((b) => b.disabled)); assert.match(r.model.textContent, /Not connected/); assert.equal(r.msg(), "Studio is not connected");
+  const L = await imp("lib/modelList.js"); L.putList("", { type: "v2_models", account: "work", source: "tool", fetchedAt: 1, ...LISTS.claude }); t.after(() => L.forgetLists());
+  assert.match(r.model.textContent, /Not connected/, "nor when a list of this computer's arrives");
+  r.back(); assert.ok(r.three().every((b) => !b.disabled)); assert.match(r.model.textContent, /Sonnet/); assert.equal(r.msg(), "");
+  r.Q.closeQuickNew(); assert.equal(r.subs.size, 0, "a closed form follows nothing");
+});
+
+test("quick start form: the Server drops while a start waits: the box keeps saying how the start goes, then how it ended", async (t) => {
+  let done; const r = await onStudio(t, { answer: () => new Promise((res) => { done = res; }) }); r.choose("Where", "studio"); r.go(); assert.equal(r.msg(), "Starting on Studio…");
+  r.drop(); assert.equal(r.msg(), "Starting on Studio…"); assert.ok(r.model.disabled);
+  done({ ok: false, error: "Lost the connection" }); await new Promise((res) => setTimeout(res, 0)); assert.equal(r.msg(), "Lost the connection");
+  r.back(); assert.equal(r.msg(), "Lost the connection"); assert.ok(!r.model.disabled);
+});
+
+test("quick start form: closed while a start on a Linked Server waits: the chat that started is not opened", async (t) => {
+  let done; const r = await onStudio(t, { answer: () => new Promise((res) => { done = res; }) }); r.choose("Where", "studio"); r.go(); assert.equal(r.asks.length, 1);
+  r.p.el.querySelector(".tp-x").click(); done({ ok: true, id: "studio~t1" }); await new Promise((res) => setTimeout(res, 0)); assert.deepEqual(r.calls, []);
+});
+
+const later = () => new Promise((res) => setTimeout(res, 0));
+const KEPT = " Your message is kept: press + and Create new chat.";
+
+test("quick start form: closed while a start here waits, and it fails: a notice gives the reason, and the next form has the message and every pick again", async (t) => {
+  const r = await onStudio(t, { sidebar: { spaces: ["s\ta\tWork"] } });
+  r.ta().value = "fix the login"; r.choose("Account", "alice"); r.choose("Permissions", "acceptEdits"); r.choose("Project", "/home/demo/projects/notes"); r.choose("Space", "a"); r.p.el.querySelector(".tp-form").querySelectorAll("button")[1].click();
+  r.go(); r.close(); r.bus.emit("v2_term_error", { type: "v2_term_error", rid: r.sent[0].rid, error: "No room" });
+  assert.equal(r.notes.length, 1); assert.deepEqual([r.notes[0].from, r.notes[0].title, r.notes[0].text], ["New chat", "A chat did not start", "No room." + KEPT]);
+  r.reopen(); assert.equal(r.ta().value, "fix the login"); assert.deepEqual(["Where", "Account", "Permissions", "Project", "Space"].map(r.label), ["This computer", "alice", "Edits allowed", "notes", "Work"]);
+  r.close(); r.reopen(); assert.equal(r.ta().value, "fix the login", "closed again without a start: still kept");
+  r.go(); const { rid, ...again } = r.sent[1], { rid: _, ...was } = r.sent[0]; assert.deepEqual(again, was, "Start sends the same chat");
+  r.bus.emit("v2_term_created", { type: "v2_term_created", rid, terminal: { id: "t9" } }); assert.deepEqual(r.calls, [["started", "t9", false]]); assert.deepEqual(r.layout, [{ spaces: ["s\ta\tWork", "c\tt9\ta"] }]);
+  r.reopen(); assert.equal(r.ta().value, "", "it started: nothing is kept"); assert.equal(r.label("Account"), "work"); assert.equal(r.notes.length, 1);
+});
+
+test("quick start form: closed while a start here waits, and it works: no notice, not opened, and the chat goes into the picked Space", async (t) => {
+  const r = await onStudio(t, { sidebar: { spaces: ["s\ta\tWork"] } }); r.choose("Space", "a"); r.ta().value = "x"; r.go(); r.close();
+  r.bus.emit("v2_term_created", { type: "v2_term_created", rid: r.sent[0].rid, terminal: { id: "t9" } }); assert.deepEqual([r.calls, r.notes, r.layout], [[], [], [{ spaces: ["s\ta\tWork", "c\tt9\ta"] }]]); r.reopen(); assert.equal(r.ta().value, "");
+});
+
+test("quick start form: closed while a start on a Linked Server waits, and it fails: the next form is on that Server with the message; unlinked meanwhile, Start is refused", async (t) => {
+  for (const [end, words] of [[() => ({ ok: false, error: "Studio is full" }), "Studio is full."], [() => ({ ok: false }), "Could not start the chat on Studio."], [() => Promise.reject(new Error("x")), "Could not start the chat on Studio."]]) {
+    let done; const r = await onStudio(t, { answer: () => new Promise((res) => { done = res; }) }); r.choose("Where", "studio"); r.choose("Project", "app"); r.ta().value = "hello there"; r.go(); r.close(); done(end()); await later();
+    assert.deepEqual(r.notes.map((n) => n.text), [words + KEPT]);
+    r.reopen(); assert.equal(r.ta().value, "hello there"); assert.deepEqual(["Where", "Project", "Account"].map(r.label), ["Studio", "app", "far"]); assert.equal(r.msg(), ""); r.close();
+    for (const gone of [{ machines: [] }, { switching: false, machines: [] }]) {
+      r.tell(gone); r.reopen(); assert.equal(r.label("Where"), "Studio"); assert.equal(r.msg(), NOT_LINKED); assert.equal(r.ta().value, "hello there");
+      r.go(); assert.deepEqual([r.sent, r.asks.length], [[], 1], "nothing starts here instead"); r.close();
+    }
+    r.reopen(); r.choose("Where", "local"); r.go(); assert.equal(r.sent[0].text, "hello there"); r.bus.emit("v2_term_created", { type: "v2_term_created", rid: r.sent[0].rid, terminal: { id: "t9" } });
+  }
+});
+
+test("quick start form: the kept folder or Space is gone when the message comes back: the form says so and Start is refused until another is picked; closing it keeps the pick", async (t) => {
+  const FOLDER = "That folder is gone. Pick another.", SPACE = "That Space is gone. Pick another, or No space.", bad = (r) => r.bus.emit("v2_term_error", { type: "v2_term_error", rid: r.sent[r.sent.length - 1].rid, error: "No room" });
+  const refused = (r, words) => { const n = [r.sent.length, r.asks.length]; assert.equal(r.msg(), words, "said at once"); r.go(); assert.deepEqual([r.sent.length, r.asks.length], n); assert.equal(r.msg(), words); assert.ok(r.p.el.querySelector(".tp-msg").classList.contains("err")); };
+  const started = (r) => r.bus.emit("v2_term_created", { type: "v2_term_created", rid: r.sent[r.sent.length - 1].rid, terminal: { id: "t9" } });
+  // a folder of this computer, then a Space: the last one there was, and one of two
+  let r = await onStudio(t); r.choose("Project", "/home/demo/projects/notes"); r.ta().value = "x"; r.go(); r.close(); bad(r); r.tell({ projects: [PROJECTS[0]] });
+  for (let i = 0; i < 2; i++) { r.reopen(); assert.equal(r.label("Project"), "notes"); refused(r, FOLDER); r.close(); }
+  r.reopen(); r.choose("Project", ""); assert.equal(r.msg(), ""); r.go(); assert.equal(r.sent.length, 2); started(r);
+  for (const left of [[], ["s\tb\tHome"]]) {
+    r = await onStudio(t, { sidebar: { spaces: ["s\ta\tWork", ...left] } }); r.choose("Space", "a"); r.ta().value = "x"; r.go(); r.close(); bad(r); r.tell({ sidebar: { spaces: left } });
+    for (let i = 0; i < 2; i++) { r.reopen(); assert.equal(r.label("Space"), "Work"); refused(r, SPACE); r.close(); }
+    r.reopen(); r.go(); r.tell({ sidebar: { spaces: ["s\ta\tWork"] } }); assert.equal(r.msg(), "", "it is back"); r.tell({ sidebar: { spaces: left } }); assert.equal(r.msg(), SPACE, "deleted while the form is open");
+    r.choose("Space", ""); assert.equal(r.msg(), ""); r.go(); assert.equal(r.sent.length, 2); started(r); assert.deepEqual(r.layout, []);
+  }
+  // a Linked Server's folder: gone there, and still kept while that Server is not linked
+  let done; r = await onStudio(t, { answer: () => new Promise((res) => { done = res; }) }); r.choose("Where", "studio"); r.choose("Project", "app"); r.ta().value = "x"; r.go(); r.close(); done({ ok: false, error: "full" }); await later();
+  r.tell({ machines: [] }); r.reopen(); assert.equal(r.label("Project"), "app"); refused(r, NOT_LINKED); r.close();
+  r.tell({ machines: [{ ...r.machine, projects: ["web"] }] }); r.reopen(); assert.equal(r.label("Project"), "app"); refused(r, FOLDER); r.close();
+  r.tell({ machines: [r.machine] }); r.reopen(); assert.equal(r.msg(), ""); assert.equal(r.label("Project"), "app"); r.go(); assert.equal(r.asks[1][1].project, "app"); done({ ok: true, id: "studio~t1" }); await later();
+  r.reopen(); assert.equal(r.ta().value, "");
+});
+
+test("quick start form: a start with no answer after the form closed gives up with a notice; with no message typed there is nothing to keep", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW }); const r = await onStudio(t); r.go(); r.close(); t.mock.timers.tick(30000);
+  assert.equal(r.notes.length, 1); assert.match(r.notes[0].text, /did not answer/); assert.doesNotMatch(r.notes[0].text, /kept/); r.reopen(); assert.equal(r.ta().value, "");
+});
+
+test("quick start form: a form already open takes the message back only when nothing is typed in it; a message cleared by hand is not kept", async (t) => {
+  const r = await onStudio(t), fail = () => r.bus.emit("v2_term_error", { type: "v2_term_error", rid: r.sent[r.sent.length - 1].rid, error: "No room" });
+  r.ta().value = "first"; r.go(); r.close(); r.reopen(); assert.equal(r.ta().value, ""); fail(); assert.equal(r.ta().value, "first", "the open form was empty"); assert.match(r.notes[0].text, /Your message is back in the form\.$/);
+  r.go(); r.close(); r.reopen(); r.ta().value = "second"; fail(); assert.equal(r.ta().value, "second", "what is typed there stays"); r.close();
+  r.reopen(); assert.equal(r.ta().value, "first"); r.ta().value = ""; r.close(); r.reopen(); assert.equal(r.ta().value, "");
+  assert.equal(r.subs.size, 1, "one form follows the state");
+});
+
+test("quick start form: the reason of a failed start stays when the Server drops after it; changing Where while a start waits keeps Starting…", async (t) => {
+  let done; const r = await onStudio(t, { answer: () => new Promise((res) => { done = res; }) }); r.choose("Where", "studio"); r.go();
+  r.choose("Where", "local"); assert.equal(r.msg(), "Starting on Studio…"); r.choose("Where", "studio"); assert.equal(r.msg(), "Starting on Studio…");
+  done({ ok: false, error: "Studio is full" }); await later(); r.drop(); assert.ok(r.model.disabled); assert.equal(r.msg(), "Studio is full"); r.back(); assert.equal(r.msg(), "Studio is full");
+});
+
+test("quick start form: an unlinked Server's Project list never shows this computer's folders; a closed form does not listen to the Server any more", async (t) => {
+  const r = await onStudio(t), options = () => { r.pk("Project").click(); const o = document.body.querySelector(".menu").querySelectorAll("[role=option]").map((b) => b.getAttribute("data-value")); r.pk("Project").click(); return o; };
+  r.choose("Where", "studio"); assert.deepEqual(options(), ["", "app"]); assert.equal(r.sess.listeners(), 1); r.choose("Where", "local"); assert.equal(r.sess.listeners(), 0); r.choose("Where", "studio");
+  r.close(); assert.equal(r.sess.listeners(), 0); r.reopen();
+  // still listed when the menu opened, unlinked when it was picked
+  r.pk("Where").click(); const row = document.body.querySelector(".menu").querySelector('[data-value="studio"]'); r.tell({ machines: [] }); row.click(); assert.deepEqual(options(), [""]); assert.equal(r.msg(), NOT_LINKED);
+});
+
+test("the popover stays in view: its + is gone when the window gets narrow, and it follows a resize only while it is open", async (t) => {
+  const on = {}, prev = [globalThis.addEventListener, globalThis.removeEventListener]; t.after(() => { [globalThis.addEventListener, globalThis.removeEventListener] = prev; });
+  globalThis.addEventListener = (k, f) => { (on[k] = on[k] || new Set()).add(f); }; globalThis.removeEventListener = (k, f) => { on[k].delete(f); };
+  const { anchor, Q, opts } = await openPop(t); Q.closeQuickNew(); let rect = { left: 900, right: 930, top: 60, bottom: 90, width: 30, height: 30 }; anchor.getBoundingClientRect = () => rect;
+  const p = Q.openAttachPopover(anchor, opts); for (const [k, value] of [["offsetWidth", 340], ["scrollHeight", 500], ["offsetHeight", 500]]) Object.defineProperty(p.el, k, { value }); const resize = () => { for (const f of [...on.resize]) f(); };
+  resize(); assert.deepEqual([p.el.style.left, p.el.style.top], ["900px", "96px"]);
+  rect = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }; globalThis.innerWidth = 390; resize(); assert.deepEqual([p.el.style.left, p.el.style.top], ["42px", "96px"], "moved in from the right, no further");
+  globalThis.innerHeight = 540; resize(); assert.deepEqual([p.el.style.top, p.el.style.maxHeight], ["26px", "500px"], "and up, so Start is in view");
+  globalThis.innerHeight = 400; resize(); assert.deepEqual([p.el.style.top, p.el.style.maxHeight], ["8px", "378px"]);
+  Q.closeQuickNew(); assert.equal(on.resize.size, 0);
+});
+
+test("quick start form: the Account list says who an account is signed in as, or Not signed in", async (t) => {
+  const { Q, anchor, opts } = await openPop(t); Q.closeQuickNew(); const A = await imp("lib/accounts.js"); t.after(() => A.setAccounts([]));
+  A.setAccounts([{ id: "work", kind: "claude", default: true, who: "a@example.com" }, { id: "alt", kind: "claude", signedIn: false }]);
+  const p = Q.openAttachPopover(anchor, opts); p.el.querySelector(".tp-new").click(); p.el.querySelectorAll(".pkb").find((b) => b.getAttribute("aria-label").startsWith("Account:")).click();
+  assert.deepEqual(document.body.querySelector(".menu").querySelectorAll("[role=option]").map((b) => b.querySelector("small").textContent), ["a@example.com", "Not signed in"]);
+});
+
+test("quick start form: closed while a start here waits: its answer opens nothing and nothing listens any more; a press outside does not close it while the start waits", async (t) => {
+  const { pop, bus, calls, sent, Q } = await openPop(t, { sent: [] }), subs = { n: 0 }, on = bus.on;
+  bus.on = (type, f) => { subs.n++; const off = on(type, f); return () => { subs.n--; off(); }; };
+  const outside = () => document.body.dispatchEvent(dom.makeEvent("pointerdown", { target: document.body })), startOf = (p) => { p.el.querySelector(".tp-new").click(); p.el.querySelectorAll(".tp-acts button")[1].click(); return sent[sent.length - 1]; };
+  let m = startOf(pop); outside(); assert.equal(Q.quickNewOpen(), pop, "it stays");
+  bus.emit("v2_term_error", { type: "v2_term_error", rid: m.rid, error: "no" }); outside(); assert.equal(Q.quickNewOpen(), null, "with nothing waiting it closes"); assert.equal(subs.n, 0);
+  const again = await openPop(t, { sent }); m = startOf(again.pop); again.pop.el.querySelector(".tp-x").click();
+  again.bus.emit("v2_term_created", { type: "v2_term_created", rid: m.rid, terminal: { id: "t9" } }); assert.deepEqual([calls, again.calls], [[], []]);
+});
+
+test("quick start form: Edits allowed is not offered when the server does not list it", async (t) => {
+  const { Q, anchor, opts } = await openPop(t); Q.closeQuickNew();
+  const p = Q.openAttachPopover(anchor, { ...opts, getState: () => ({ projects: PROJECTS, termModes: ["plan", "default"] }) }); p.el.querySelector(".tp-new").click();
+  p.el.querySelectorAll(".pkb").find((b) => b.getAttribute("aria-label").startsWith("Permissions:")).click();
+  assert.deepEqual(document.body.querySelector(".menu").querySelectorAll("[role=option]").map((b) => b.getAttribute("data-value")), ["default"]);
 });
 
 const LISTS = {
