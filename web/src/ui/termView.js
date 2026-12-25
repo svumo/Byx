@@ -108,7 +108,9 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   const parked = createNoteBox();
   function flashFor(id, kind, text) { id = String(id); if (id === curId && summary()) { flash(kind, text); return; } parked.park(chatKey(id), { kind, text }); }
   function replayParked() {
-    const list = parked.take(keyNow()); if (!list.length) return;
+    const list = parked.take(keyNow());
+    if (tab === "chat" && !el.closest("[hidden]")) for (const n of box().refused.take(curId)) if (!n.since || n.since === createdAtOf()) list.push({ kind: "err", text: "A message was not sent: " + n.text });      // kept while nobody can see it here
+    if (!list.length) return;
     flash(list.some((f) => f.kind === "err") ? "err" : "", list.map((f) => f.text).join(" "));
   }
   // Attachment changes ("Attached skill X"): the server keeps each one until the terminal's turn is over or the next message goes out, then tells Claude once.
@@ -148,7 +150,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
       const here = key === keyNow();
       if (o.kind === "answered" && here) planFb = null;
       if (o.gone) { if (o.box === undefined) dropDraft(key, o.gone.text); else composer.setText(o.box); dropSent(key, o.gone.images, o.gone.files); }
-      if (!o.ok && !(here && noticeSeen())) { if (!here) parked.park(key, { kind: "err", text: o.why }); from.unsent(o.id, o.why); }      // the app says it now, and the chat when it is opened again
+      if (!o.ok && !(here && noticeSeen())) from.unsent(o.id, o.why, s.createdAt || 0);      // the app says it now, and the chat in the view that shows it next
       if (!here) return;
       if (o.redraw === "queue") followUps.draw(); else if (o.redraw === "chat") draw();
       if (o.why) flash(o.ok ? "" : "err", o.why);
@@ -343,7 +345,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
         loadZoom(createdAtOf());      // a chat opens at the levels it was left at (100% when new)
       } else if (createdAtOf() && createdAtOf() !== zoomStamp) loadZoom(createdAtOf());      // the list came after the chat, or the id is a new chat now
       const open = session.open();
-      if (session.listed()) { const live = (session.terms() || []).map((t) => chatKey(t.id)); parked.prune(live, chatKey("")); pendingFirst.prune(live, chatKey("")); }
+      if (session.listed()) { const live = (session.terms() || []).map((t) => chatKey(t.id)); box().refused.prune((session.terms() || []).map((t) => t.id)); parked.prune(live, chatKey("")); pendingFirst.prune(live, chatKey("")); }
       if (!open) opened = false;
       if (curId && isTermId(curId) && open && !opened) { opened = true; session.send({ type: "v2_term_open", id: curId, limit: wantLimit }); }
       if (wantTerm && opened) { wantTerm = false; setTab("term"); return; }      // opened by link on the Terminal tab (sign-in chat): once, after the chat is open

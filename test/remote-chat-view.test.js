@@ -111,7 +111,7 @@ test("two Servers, and this computer, each have a chat with the same id: what is
   // sent on the first, which fails once the second is on screen
   await send(); assert.equal(waiting.length, 1); show("s2"); waiting.shift().ok({ type: "v2_term_error", code: "failed", error: "no room" }); await wait();
   assert.equal(flash(), "", "the second says nothing"); assert.deepEqual(told, [["s1", "t1", "no room", false]]); assert.equal(rc.composer.getText(), "for the second");
-  show("s1"); assert.equal(flash(), "no room"); assert.equal(rc.composer.getText(), "for the first Server");
+  show("s1"); assert.equal(flash(), "A message was not sent: no room"); assert.equal(rc.composer.getText(), "for the first Server");
   // sent again, and taken once the second is on screen
   await send(); show("s2"); rc.composer.setText("for the first Server"); waiting.shift().ok({ type: "v2_term_ack", ok: true }); await wait();
   assert.equal(rc.composer.getText(), "for the first Server", "the same words in the second Server's box are its own"); show("s1"); assert.deepEqual([rc.composer.getText(), rc.composer.pictures().length], ["", 0]);
@@ -132,7 +132,7 @@ test("answers that come once another Server's chat with the same id is on screen
   show("s1"); S.s1.emit({ type: "v2_term_snapshot", id: "t1", items: [], truncatedBefore: 10 }); button(/earlier item/).click(); button(/^\W*1?\s*Yes/).click(); await wait(); assert.deepEqual([pages.length, calls.length], [1, 1]);
   show("s2"); assert.match(rc.el.querySelectorAll(".tbanners").map((b) => b.textContent).join(), /You're set up/, "hidden for this computer's t1 only");
   calls[0].ok({ type: "v2_term_ack", ok: true }); pages[0]({ ok: true, items: [{ type: "message", id: "u0", role: "user", at: 1, blocks: [{ type: "text", text: "older words of the first Server" }] }], truncatedBefore: 0 }); await wait();
-  assert.equal(rc.el.querySelector(".tneeds--done"), null, "no answered card"); assert.doesNotMatch(text(rc.el), /older words of the first Server/);
+  assert.ok(rc.el.querySelector(".tneeds--done") === null, "no answered card"); assert.doesNotMatch(text(rc.el), /older words of the first Server/);
 });
 
 test("each Server's own: a note about a failed send waits for its chat while another Server is on screen; an answered card stays when another Server's answer comes; a note taken back leaves the queue it was put in", async (t) => {
@@ -146,7 +146,7 @@ test("each Server's own: a note about a failed send waits for its chat while ano
     const rc = createRemoteChat({ getState: () => st, sessionOf: (id) => S[id].session, outboxFor: (id) => boxes.for(id) }), show = (id) => { st = { ...st, route: { id: id + "~t1" } }; rc.update(st); };
     return { rc, calls, boxes, show, send: async (text) => { const ta = rc.el.querySelector("textarea"); ta.value = text; ta.dispatchEvent(dom.makeEvent("input")); dom.key(ta, "Enter"); await wait(); }, yes: async () => { rc.el.querySelectorAll("button").find((b) => /^\W*1?\s*Yes/.test(text(b))).click(); await wait(); } };
   };
-  { const p = start({}); p.show("s1"); await p.send("hello"); p.show("s2"); p.calls[0].ok({ type: "v2_term_error", code: "failed", error: "no room" }); await wait(); p.show("s2"); p.show("s1"); assert.equal(p.rc.el.querySelector(".tflash").textContent, "no room"); }
+  { const p = start({}); p.show("s1"); await p.send("hello"); p.show("s2"); p.calls[0].ok({ type: "v2_term_error", code: "failed", error: "no room" }); await wait(); p.show("s2"); p.show("s1"); assert.equal(p.rc.el.querySelector(".tflash").textContent, "A message was not sent: no room"); }
   { const p = start({ s1: PERM(5), s2: PERM(6) }); p.show("s1"); await p.yes(); p.show("s2"); await p.yes(); assert.deepEqual(p.calls.map((c) => c.id), ["s1", "s2"]);
     p.calls[1].ok({ type: "v2_term_ack", ok: true }); await wait(); assert.ok(p.rc.el.querySelector(".tneeds--done")); p.calls[0].ok({ type: "v2_term_ack", ok: true }); await wait(); p.show("s2"); assert.ok(p.rc.el.querySelector(".tneeds--done"), "still the second's answer"); }
   { const p = start({ s1: PERM(5) }), q = (id) => p.boxes.for(id).queue; p.show("s1"); q("s2").add("t1", { text: "theirs" }); await p.send("not that"); assert.equal(q("s1").size("t1"), 1); p.show("s2"); p.calls[0].ok({ type: "v2_term_error", code: "failed", error: "no" }); await wait(); assert.deepEqual([q("s1").size("t1"), q("s2").list("t1").map((i) => i.text)], [0, ["theirs"]]); }

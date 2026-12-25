@@ -234,6 +234,7 @@ test("a message that was not sent: the notice says which kind, which chat and wh
   mt.notSent({ chat: "t1", why: "a", queued: false }); mt.opened(["t2", "s1~t1"]); assert.equal(cards().length, 1); mt.opened(["t2", "t1"]); assert.equal(cards().length, 0, "opened");
   mt.notSent({ chat: "t1", why: "a", queued: false, here: true }); mt.opened(["t1"]); assert.equal(cards().length, 1, "its Terminal tab is on screen"); mt.opened([]); mt.opened(["t1"]); assert.equal(cards().length, 0, "left and opened again");
   mt.notice({ key: "start", from: "Your Server", title: "Can't start", text: "" }); mt.opened(["t1"]); assert.equal(cards().length, 1, "a notice about no chat stays");
+  let wrote = 0; Object.defineProperty(mt.el.style, "bottom", { configurable: true, get: () => "", set() { wrote++; } }); mt.place(); mt.place(); assert.equal(wrote, 0, "the same place is not written again");
 });
 
 test("chat states stylesheet: only tokens for colours, 44 px targets at 899 px and below, and the rchat rules live in chat.css", () => {

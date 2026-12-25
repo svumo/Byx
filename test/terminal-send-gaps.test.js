@@ -533,12 +533,25 @@ test("a message is known by its id until the turn is cut off: after a turn that 
     ["the turn failed", (S) => S.ev({ hook_event_name: "StopFailure", error: "rate_limit" }), 2],
     ["the CLI says it was aborted", (S) => S.ev({ hook_event_name: "Abort" }), 2],
     ["/clear", (S) => S.ev({ hook_event_name: "SessionStart", source: "clear" }), 2],
+    ["/resume of another conversation", (S) => S.ev({ hook_event_name: "SessionStart", source: "resume", session_id: "11111111-2222-4333-8444-555555555555" }), 2],
+    ["the same conversation again", (S) => S.ev({ hook_event_name: "SessionStart", source: "resume" }), 1],
   ]) {
     const S = setup(t); S.h.draw(); S.ev({ hook_event_name: "SessionStart" }); await sleep(200);
     await S.m.submit(S.term.id, TEXT, { mid: "m1" }); await sleep(60); cut(S); await sleep(120); await S.m.submit(S.term.id, TEXT, { mid: "m1" }); assert.equal(types(S.h), again, name);
   }
   const S = setup(t); S.h.draw(); S.ev({ hook_event_name: "SessionStart" }); await sleep(200);
   const going = S.m.submit(S.term.id, TEXT, { mid: "m1" }); await sleep(60); S.m.interrupt(S.term.id, { settleMs: 50 }); await going.catch(() => {}); await sleep(200); await S.m.submit(S.term.id, TEXT, { mid: "m1" }); assert.equal(types(S.h), 2, "stopped while it was being typed");
+  const F = setup(t); F.h.draw(); await sleep(60); await F.m.submit(F.term.id, TEXT, { mid: "m1" }); F.ev({ hook_event_name: "SessionStart", source: "resume", session_id: "11111111-2222-4333-8444-555555555555" }); await sleep(120); await F.m.submit(F.term.id, TEXT, { mid: "m1" }); assert.equal(types(F.h), 1, "the CLI's own start");
+});
+test("a held-back message the person sent by hand is not sent again by its queue, whatever became of its turn", async (t) => {
+  for (const [name, after] of [
+    ["the turn failed", async (S) => S.ev({ hook_event_name: "StopFailure", error: "rate_limit" })],
+    ["Esc", async (S) => { S.m.write(S.term.id, "\x1b", { person: true }); S.ev({ hook_event_name: "Abort" }); }],
+    ["Esc for a menu, then a normal end", async (S) => { S.m.write(S.term.id, "\x1b", { person: true }); await sleep(60); S.ev({ hook_event_name: "Stop" }); }],
+  ]) {
+    const S = setup(t), got = sentTexts(S); await ready(S); await held(S); closeDialog(S.h); await sleep(60); S.m.write(S.term.id, "\r", { person: true }); await sleep(100); assert.deepEqual(got, [MSG], name);
+    await after(S); await sleep(120); assert.equal(await send(S), "ok", name); assert.deepEqual(got, [MSG], name);
+  }
 });
 
 // A long message in a phone-wide terminal: Claude Code's input box scrolls, its upper rule says "↑ 8 more" and the row with the ❯ is above the view (a 2.1.x screen, 47 columns).

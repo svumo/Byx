@@ -114,9 +114,10 @@ function lineHolds(rows: readonly string[], l: Left): boolean {
 }
 
 /** The turn was cut off, or what the tool was given is gone (Stop, Esc in the Terminal tab, a failed turn, /clear, the CLI started again): a message that went in before may never be
- *  answered. The same message sent again after that is meant, so it is typed: rather twice than taken for done and lost. */
+ *  answered. The same message sent again after that is meant, so it is typed: rather twice than taken for done and lost.
+ *  settled stays: a held-back message the person sent by hand still has its copy in the page's queue, which goes again by itself. */
 export function forgetTaken(t: Term): void {
-  t.cuts = (t.cuts || 0) + 1; t.took = []; t.settled = (t.settled || []).filter((x) => !x.sure);
+  t.cuts = (t.cuts || 0) + 1; t.took = [];
 }
 
 export function createInput(d: InputDeps) {

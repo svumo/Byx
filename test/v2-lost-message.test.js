@@ -166,11 +166,11 @@ test("a send that is refused keeps both: busy queues the first and leaves what w
 // ---- each chat keeps its own: what is written, attached and said there
 const FAIL = { type: "v2_term_error", code: "failed", error: "no room" };
 test("a send that fails is said in the chat it came from, and by the app at once; not in the chat on screen", async (t) => {
-  const s = await chat(t, { reply: () => FAIL }), flash = () => { const f = s.view.el.querySelector(".tflash"); return f.hidden ? "" : f.textContent; }, told = []; s.box.unsent = (id, why) => told.push([id, why]);
+  const s = await chat(t, { reply: () => FAIL }), flash = () => { const f = s.view.el.querySelector(".tflash"); return f.hidden ? "" : f.textContent; };
   s.type(FIRST); await s.enter(); s.show("t2"); await s.ack();
-  assert.equal(flash(), "", "t2 says nothing about t1"); assert.deepEqual(told, [["t1", "no room"]]);
-  s.show("t1"); assert.deepEqual([flash(), s.text()], ["no room", FIRST], "t1 says it, with the text still there"); s.show("t2"); s.show("t1"); assert.equal(flash(), "", "once");
-  await s.enter(); s.view.hide(); await s.ack(); s.show("t1"); assert.equal(flash(), "no room", "also when no chat was on screen");
+  assert.equal(flash(), "", "t2 says nothing about t1"); assert.deepEqual(s.told, [["t1", "no room", false]]);
+  s.show("t1"); assert.deepEqual([flash(), s.text()], ["A message was not sent: no room", FIRST], "t1 says it, with the text still there"); s.show("t2"); s.show("t1"); assert.equal(flash(), "", "once");
+  await s.enter(); s.view.hide(); await s.ack(); s.show("t1"); assert.equal(flash(), "A message was not sent: no room", "also when no chat was on screen");
 });
 test("a message queued because the terminal was busy is not announced in another chat, nor as a failure", async (t) => {
   const s = await chat(t, { reply: () => ({ type: "v2_term_error", code: "busy", error: "busy" }) }), told = []; s.box.unsent = (...a) => told.push(a);
@@ -212,6 +212,18 @@ test("two views of one chat: a message queued in the one shows Retry there at on
   s.type("first"); await s.enter(); ta.value = "second"; ta.dispatchEvent(dom.makeEvent("input")); dom.key(ta, "Enter"); await tick(); assert.match(box(there), /Queued \(1\)/); assert.match(box(s.view), /second/, "the first view shows it too");
   await s.ack(); assert.match(box(there), /Retry/); assert.match(box(there), /did not go through/);
 });
+test("a message that failed while its chat was off screen: whichever view opens the chat first says so, once, also after a visit to its Terminal tab", async (t) => {
+  const s = await chat(t, { reply: () => FAIL }), { createTermView } = await imp("ui/termView.js"), there = createTermView({ session: s.eng.session, getState: () => ({ route: { id: "t1" } }), compact: true, outbox: () => s.box });
+  const said = (v) => { const f = v.el.querySelector(".tflash"); return f.hidden ? "" : f.textContent; }, tab = (v, name) => v.el.querySelectorAll("[role=tab]").find((b) => b.textContent === name || b.getAttribute("aria-label") === name).click();
+  document.body.append(there.el);
+  s.type("hello"); await s.enter(); s.view.hide(); await s.ack(); assert.equal(s.told.length, 1, "the app's notice"); there.update({ route: { id: "t1" } }); assert.match(said(there), new RegExp(FAIL.error), "sent in the one, opened in the other");
+  s.show("t1"); assert.equal(said(s.view), "", "said once");
+  s.type("again"); await s.enter(); tab(s.view, "Terminal"); await s.ack(); assert.equal(s.told.length, 2); s.show(); there.hide(); there.update({ route: { id: "t1" } }); assert.match(said(there), new RegExp(FAIL.error), "it failed behind the Terminal tab");
+  s.type("third"); tab(s.view, "Chat"); await s.enter(); s.view.hide(); await s.ack(); there.hide(); const pane = document.createElement("div"); pane.hidden = true; pane.append(there.el); document.body.append(pane);
+  there.update({ route: { id: "t1" } }); assert.equal(said(there), "", "behind a split window's Files tab"); pane.hidden = false; there.update({ route: { id: "t1" } }); assert.match(said(there), new RegExp(FAIL.error), "kept until it can be seen");
+  s.show("t1"); s.type("fourth"); await s.enter(); s.view.hide(); await s.ack(); s.list = s.list.map((x) => (x.id === "t1" ? { ...x, createdAt: 2 } : x)); s.show("t1"); assert.equal(said(s.view), "", "another chat has the id now");
+  s.type("fifth"); await s.enter(); s.show("t2"); await s.ack(); const all = s.list; s.list = [all[1]]; s.show("t2"); s.list = all; s.show("t1"); assert.equal(said(s.view), "", "the chat was closed");
+});
 test("the chat view's Stop pauses what is queued, and a failed message sent again unchanged after it is a new one", async (t) => {
   {
     const s = await chat(t, { reply: () => FAIL }); s.type("hello"); await s.enter(); await s.ack(); s.status("running"); s.box.queue.add("t1", { text: "waits" }); s.show();
@@ -229,5 +241,11 @@ test("a chat closed for good takes what was kept for it along, so another chat t
   { const s = await draft(); born(s, "t2", 2); s.show(); assert.deepEqual(holds(s), ["", 0], "while it was on screen"); }
   { const s = await draft(); const all = s.list; s.list = [all[0]]; s.show(); s.list = all; s.show(); assert.deepEqual(holds(s), ["old words", 1], "on screen it stays until the chat is left"); }
   for (const away of [{ open: false }, { listed: false }]) { const s = await draft(), all = s.list; s.show("t1"); s.eng.set(away); s.list = []; s.show(); s.eng.set({ open: true, listed: true }); s.list = all; s.show("t2"); assert.deepEqual(holds(s), ["old words", 1], JSON.stringify(away)); }
+  { const s = await chat(t); born(s, "t2", 0); s.show("t2"); s.type("old words"); s.show("t1"); born(s, "t2", 5); s.show("t1"); born(s, "t2", 6); s.show("t2"); assert.deepEqual(holds(s), ["", 0], "its creation time came late, then another chat has the id"); }
+  {
+    const s = await chat(t), { createTermView } = await imp("ui/termView.js"), full = createTermView({ session: s.eng.session, getState: () => ({ route: { id: "t2" } }), outbox: () => s.box }), show = (id) => full.update({ route: { id } }), agent = () => full.el.querySelectorAll("[title]").map((x) => x.getAttribute("title")).find((x) => /^Agent: /.test(x));
+    const mode = (permissionMode) => { s.list = s.list.map((x) => (x.id === "t2" ? { ...x, permissionMode } : x)); }; document.body.append(full.el);
+    mode("acceptEdits"); show("t2"); mode("plan"); show("t2"); const was = agent(); assert.ok(was); show("t1"); born(s, "t2", 2); show("t2"); assert.notEqual(agent(), was, "and the mode Agent went back to");
+  }
   { const s = await chat(t, { reply: () => FAIL }); s.show("t2"); s.type("hello"); await s.enter(); await s.ack(); s.show("t1"); born(s, "t2", 2); s.show("t2"); s.type("hello"); await s.enter(); assert.equal(s.sent.length, 2); assert.notEqual(s.sent[1].mid, s.sent[0].mid, "and the id of its failed message"); }
 });
