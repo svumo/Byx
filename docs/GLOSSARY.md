@@ -158,3 +158,6 @@ _Avoid_: Resolve, merge
 - **Run**: one start of a workflow: running, waiting, interrupted, done, failed or stopped.
 - **Step**: an AI step, Your approval, or a Check.
 - **Workflow key**: a Claude API key only workflows use. Not an account: a chat cannot pick it.
+
+**Chrome match**:
+The Google Chrome profile a person confirmed for one Claude account (Byx Desktop, Settings → Accounts).

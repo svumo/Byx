@@ -152,6 +152,17 @@ Only when you press it, Byx starts the official `claude` with `--claude-in-chrom
 
 The `--claude-in-chrome-mcp` flag is not documented by Anthropic and can change or stop working with any Claude Code update.
 
+## Set up Chrome and Open Chrome
+
+Byx Desktop only, for Google Chrome. **Settings → Accounts → Set up Chrome** on a Claude account lists your Chrome profiles; you confirm which one belongs to it. A single profile with the account's email is preselected. Two accounts can share a profile only when they hold the same Claude login.
+
+- **Read, on a press only:** `Local State`, Chrome's own settings file, of which Byx keeps only each profile's folder, name and email, and whether the Claude extension's folder exists in a profile. Nothing inside the extension is listed or read.
+- **Saved:** `chrome-matches.json` in Byx's data folder, owner-only: account id, profile folder and Chrome name. No email. Removing the account drops its match.
+- **Open Chrome** has the app start that profile, then asks the account's browser list (as Find Chrome browsers does) until about 30 seconds after, so up to about a minute in all. It says connected only for a browser that was not listed before or has a newer connected-since time.
+- **Get the extension** and **Sign in in Chrome** only open the extension's Chrome Web Store page or claude.ai in that profile.
+- The app starts Chrome, not the engine: on Windows everything the engine starts is closed when Byx quits.
+- Snap, Flatpak, Chromium and WSL are not supported.
+
 ## What each tool gets in Byx
 
 | | Claude Code | GitHub Copilot CLI | OpenAI Codex CLI |
