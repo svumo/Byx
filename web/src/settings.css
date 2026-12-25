@@ -42,6 +42,11 @@
 @keyframes lg-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .lg-chrome [aria-busy="true"]::before { animation: none; } }
 .lg-row .li-t small.lg-chrome-line { margin-top: 2px; }
+.lg-cp { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; white-space: normal; }
+.lg-cp-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.lg-picks { display: flex; flex-direction: column; gap: 2px; }
+.lg-pick { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 12.5px; color: var(--tx2); overflow-wrap: anywhere; }
+@media (max-width: 899px) { .lg-cp .btn, .lg-pick { min-height: 44px; } }
 /* a tool that is not installed (ui/logins.js missingRow): its install command, selectable, with Copy next to it */
 .lg-cmd { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; }
 .lg-cmd code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; user-select: all; padding: 4px 8px; border-radius: 6px; background: var(--bg2); font-size: 12px; }

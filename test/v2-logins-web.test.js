@@ -404,3 +404,41 @@ test("accounts that change during a check say so instead of dropping the answer 
   p.btn("Find Chrome browsers").click(); await p.wait();
   assert.ok(!p.view.el.textContent.includes("The accounts changed during the check."), "gone at the next press");
 });
+
+test("Set up Chrome: one email match is preselected, none or several are not; the sign-in help asks and states nothing", async () => {
+  const D = await import("../web/src/lib/loginsData.js");
+  const p = [{ folder: "A", email: "you@example.com" }, { folder: "B", email: "work@example.com" }];
+  assert.equal(D.suggestProfile(p, "You@example.com"), "A");
+  assert.equal(D.suggestProfile(p, "other@example.com"), "");
+  assert.equal(D.suggestProfile(p, ""), "");
+  assert.equal(D.suggestProfile([p[0], { ...p[0], folder: "C" }], "you@example.com"), "");
+  const text = D.chromeSignInText({ who: "you@example.com", org: "Example Co" });
+  assert.match(text, /you@example\.com, organization Example Co\. Check both\./);
+  assert.doesNotMatch(text, /not signed in/i);
+});
+
+test("Set up Chrome: nothing is read on load, nothing is saved before Use this profile; a Server has one line and no buttons", async (t) => {
+  const restore = require("./helpers/mini-dom").install(), realFetch = globalThis.fetch;
+  t.after(() => { restore(); globalThis.fetch = realFetch; });
+  const reply = (j) => ({ ok: true, status: 200, json: async () => j });
+  let desktop = true; const sent = [];
+  globalThis.fetch = async (url, o) => {
+    if (String(url).endsWith("/chrome-profile")) { const b = JSON.parse(o.body); sent.push(b.op); return reply(b.op === "list" ? { ok: true, code: "ok", profiles: [{ folder: "Default", name: "Home", email: "you@example.com", extension: true }] } : { ok: true, name: "Home" }); }
+    if (String(url).endsWith("/api/v2/logins")) return reply({ ok: true, chromeSetup: desktop, accounts: [{ id: "default", kind: "claude", label: "Claude", color: "#8b7bff", signedIn: true, who: "you@example.com", sameAs: [] }], found: [], tools: { claude: { found: true } } });
+    return reply({ ok: true, csrf: "x", accounts: [] });
+  };
+  const { createLogins } = await import("../web/src/ui/logins.js");
+  const wait = () => new Promise((r) => setTimeout(r, 50));
+  const view = createLogins(); view.update(); await wait();
+  const btn = (text) => view.el.querySelectorAll("button").find((b) => b.textContent === text);
+  assert.deepEqual(sent, []);
+  btn("Set up Chrome").click(); await wait();
+  assert.deepEqual(sent, ["list"]);
+  btn("Use this profile").click(); await wait();
+  assert.deepEqual(sent, ["list", "save"]);
+  assert.ok(view.el.textContent.includes("Chrome profile: Home") && btn("Open Chrome"));
+  desktop = false;
+  const server = createLogins(); server.update(); await wait();
+  assert.ok(server.el.textContent.includes("works in Byx Desktop only"));
+  assert.equal(server.el.querySelectorAll("button").filter((b) => /Chrome/.test(b.textContent) && b.textContent !== "Find Chrome browsers").length, 0);
+});
