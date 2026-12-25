@@ -78,6 +78,16 @@ if (process.env.BYX_FAKE_CARDS === "1") {      // activity cards: finished, fail
   };
   const chats = { claude: { run: "Bash", read: "Read", edit: "Edit", grep: "Grep" }, copilot: { run: "powershell", read: "view", edit: "edit" }, codex: { run: "shell", read: "read_file", edit: "apply_patch", grep: "rg" } };
   Object.entries(chats).forEach(([cli, names], i) => { const id = "t" + (80 + i); T_[id] = { ...T_.t6, id, name: "Activity " + cli, title: "Activity card (" + cli + ")", pid: 4180 + i, sid: "act-" + cli, items: cards(id, cli, names) }; });
+  // t83: a long running chat for the fold (test/v2-activity-fold-browser.test.js): two finished cards, then an open card whose last call still runs, a marker line, a long text
+  // and the card the chat works in. GET /fake/cards-step?id=&step=&status= ends that call (the card folds) or starts it again (it opens).
+  const para = (w, n) => Array.from({ length: n }, (_, i) => w + " paragraph " + (i + 1) + ": the total is summed per line, and a hidden line counts for nothing.").join("\n\n");
+  const tk = (i, name, input, status) => tool("t83" + i, name, "", input, status);
+  T_.t83 = { ...T_.t6, id: "t83", name: "Activity fold", title: "Activity card (fold)", pid: 4183, sid: "act-fold", items: [user("t83p1", at(0), "The cart total counts hidden items."),
+    asst("t831", at(1), [timed(tk("a", "Read", { file_path: "/demo/cart.js" }), 0, 1)]), asst("t832", at(2), [{ type: "text", text: para("Before", 24) }]),
+    asst("t833", at(3), [timed(tk("b", "Grep", { pattern: "hidden" }), 2, 3)]), asst("t834", at(4), [{ type: "text", text: "Reading the cart." }]),
+    asst("t835", at(5), [timed(tk("c", "mcp__github__list_issues", {}), 4, 5), timed(tk("d", "Grep", { pattern: "total" }), 5, 6), timed(tk("e", "Read", { file_path: "/demo/cart.test.js" }), 6, 7), timed(tk("f", "Edit", { file_path: "/demo/cart.js", old_string: "a", new_string: "b" }), 7, 8), timed(tk("g", "Bash", { command: "npm test" }, "running"), 9, null)]),
+    asst("t836", at(10), [{ type: "text", text: para("Between", 8) }]), asst("t837", at(11), [{ type: "text", text: "MARK-BELOW the card" }]), asst("t838", at(12), [{ type: "text", text: para("After", 40) }]),
+    asst("t839", at(13), [timed(tk("h", "Bash", { command: "npm run build" }, "running"), 14, null)])] };
 }
 if (process.env.BYX_FAKE_FULL === "1") Object.assign(T_.t4, { status: "running", stats: { ...T_.t4.stats, tokens: 188000, pct: 94 }, activity: { subagents: 1, background: 2, monitors: 1 } });
 // BYX_FAKE_ACTIVITY=1: chats whose main turn ended but whose background work still runs (src/terminals/bridge/activity.ts), for the chat list pictures
@@ -316,6 +326,12 @@ const server = http.createServer(async (req, res) => {
   if (MODELS && p === "/fake/models-push") {
     const t = T_[u.searchParams.get("id")]; if (t) setStatus(t, u.searchParams.get("status") || t.status);
     for (const a of ["default", "work", "spare"]) bcast(modelList(a));
+    return json(res, 200, { ok: true });
+  }
+  if (process.env.BYX_FAKE_CARDS === "1" && p === "/fake/cards-step") {
+    const t = T_[u.searchParams.get("id")], step = u.searchParams.get("step"), run = u.searchParams.get("status") === "running", it = t && t.items.find((x) => x.blocks && x.blocks.some((b) => b.id === step));
+    if (!it) return json(res, 404, { ok: false, error: "no such step" });
+    upsert(t, { ...it, blocks: it.blocks.map((b) => (b.id !== step ? b : { ...b, status: run ? "running" : "done", result: run ? null : { text: "ok", isError: false, decision: "once" }, endedAt: run ? undefined : b.startedAt + 4000 })) });
     return json(res, 200, { ok: true });
   }
   if (p === "/fake/browser-key") return json(res, 200, { key: LB.keyFor(u.searchParams.get("id") || "t4") });      // so a driver can speak as that chat's MCP server
