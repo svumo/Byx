@@ -25,7 +25,7 @@ const ROUTES = [
   ["POST", "/api/v2/setup", "view"], ["GET", "/api/v2/server-usage", "same"], ["GET", "/api/v2/accounts", "same"], ["GET", "/api/v2/attachments", "same"], ["POST", "/api/v2/attachments"],
   ["GET", "/api/v2/credentials", "view"], ["GET", "/api/v2/credentials/status", "same"], ["POST", "/api/v2/credentials"], ["GET", "/api/v2/mcp", "same"], ["GET", "/api/v2/setup/mcp", "view"],
   ["POST", "/api/v2/setup/mcp"], ["GET", "/api/v2/custom-providers", "same"], ["POST", "/api/v2/custom-providers"], ["GET", "/api/v2/clis", "same"], ["GET", "/api/v2/logins", "same"],
-  ["POST", "/api/v2/logins"], ["GET", "/api/v2/shared", "same"], ["POST", "/api/v2/shared"], ["GET", "/api/v2/setup/adopt", "view"], ["GET", "/api/v2/setup/item", "view"],
+  ["POST", "/api/v2/logins"], ["POST", "/api/v2/logins/chrome-browsers"], ["GET", "/api/v2/shared", "same"], ["POST", "/api/v2/shared"], ["GET", "/api/v2/setup/adopt", "view"], ["GET", "/api/v2/setup/item", "view"],
   ["POST", "/api/v2/setup/adopt"], ["GET", "/api/v2/earlier-chats", "same"], ["GET", "/api/v2/earlier-chats/a%20b", "same"], ["GET", "/api/v2/changelog", "same"],
   ["GET", "/api/v2/setup/memory", "view"], ["POST", "/api/v2/setup/memory", "view"], ["GET", "/api/v2/settings", "same"], ["POST", "/api/v2/settings"], ["GET", "/api/v2/prompts", "same"],
   ["POST", "/api/v2/prompts"],
@@ -37,7 +37,7 @@ function rig(t) {
     writeAllowed: (req, type) => req.headers["x-byx"] === "1" && (!type || type.test(req.headers["content-type"] || "")), deviceScope: (req) => req.headers["x-device"] || "",
     terminals: { list: () => [], get: () => null, subscribe: () => () => {} }, termAccounts: () => ["default"],
     credentials: createCredentialStore({ file: path.join(dir, "credentials.json") }), setupMcp: createSetupMcp({ home: dir, dataDir, mcpFile: () => path.join(dir, "mcp.json") }),
-    customProviders: { presets: () => [], list: () => [] }, clis: { status: async () => ({ clis: [] }) }, accountStore: { list: () => [], tools: () => ({}) },
+    customProviders: { presets: () => [], list: () => [] }, clis: { status: async () => ({ clis: [] }) }, accountStore: { list: () => [], tools: () => ({}) }, chromeBrowsers: { check: async () => [], stop() {} },
     sharedSetup: { dir: () => "", view: () => ({}), state: () => ({}) }, synced: { list: () => [] }, syncOut: { out: {}, recordOf: () => null }, pushSender: () => {} });
   t.after(() => { v2.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
   const call = async (method, p, { headers = { "x-byx": "1" }, body = "" } = {}) => { const res = { statusCode: 200, setHeader() {}, end(b) { if (this.code === undefined) { this.code = this.statusCode; this.body = b; } } }; await v2.handleApi(Object.assign(Readable.from(body ? [Buffer.from(body)] : []), { method, headers }), res, new URL(p, "http://x")); return res; };

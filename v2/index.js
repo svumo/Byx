@@ -23,7 +23,7 @@ const { createFiles, protectedDirs } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
 const { createClaudeMemory, memoryDirOf } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder)
-const { accountRoutes, loginRoutes } = require("./account-store");
+const { accountRoutes, loginRoutes, chromeBrowserRoutes } = require("./account-store");
 const { customProviderRoutes } = require("./custom-providers");
 const { sharedSetupRoutes } = require("./shared-setup");
 const { earlierChatRoutes } = require("../server/earlier-history");
@@ -36,7 +36,7 @@ const { createServerUsage } = require("./server-usage");                    // S
 const { mcpRoutes } = require("../server/mcp");                            // Library > MCP: the servers listed in one JSON file (read-only)
 const CRED = require("../server/credentials");                         // Library > Credentials: references into a password manager, never values (credentials.js)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, chromeBrowsers = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below
   const bcast = bcastRaw;
@@ -143,6 +143,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     customProviders && customProviderRoutes(customProviders),
     clis && cliRoutes(clis),
     accountStore && loginRoutes({ accountStore, sharedSetup }),
+    chromeBrowsers && chromeBrowserRoutes({ chromeBrowsers, record: (e) => security.record(e) }),
     sharedSetup && sharedSetupRoutes(sharedSetup),
     setupAdopt && setupAdopt.routes,
     earlierChatRoutes(earlierHistory),
@@ -167,7 +168,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     return true;
   }
 
-  return { credentialEnv, record: (e) => security.record(e), handleApi, routes: table.list, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); flows.stop(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
+  return { credentialEnv, record: (e) => security.record(e), handleApi, routes: table.list, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); flows.stop(); if (chromeBrowsers) chromeBrowsers.stop(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
 }
 
 module.exports = { createV2 };

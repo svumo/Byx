@@ -134,6 +134,24 @@ The **account chip** under the composer (the coloured name next to the model) op
 - It is a note, not a transfer: the new chat does not have the old one's memory, tool results or files read. For a long job it is a way to pick the thread up, not a copy of the conversation.
 - The same account is in the menu too (marked "same account"): a fresh chat that starts with the note, which is the nearest thing to a compact start.
 
+## Find Chrome browsers
+
+**Settings → Accounts → Find Chrome browsers** lists, under each Claude account, the Chrome browsers connected to it through the Claude in Chrome extension: name, OS, whether it is on the computer Byx runs on and since when (each left out when Claude Code does not say). It only lists; it does not pick, open or drive a browser. Claude Code 2.1.358 does not say whether a browser is on this computer, only when it runs another operating system, so the place is often left out. Under WSL another operating system proves nothing (Chrome runs on Windows), so it is left out there too. Any change to the accounts, a rename too, clears the list; if that happens while a check runs, the page says so. The first check after the computer starts can take 15 seconds or more; the button shows a spinner until it ends.
+
+Only when you press it, Byx starts the official `claude` with `--claude-in-chrome-mcp` in each signed-in account's folder for a few seconds, without a terminal, and asks for that one list. No prompt is sent. `claude` itself contacts Anthropic with that account's login, and Byx reads no token. The answers stay in the open page and are not saved.
+
+| It says | What it means |
+|---|---|
+| No connected browser found | Claude Code answered with an empty list. Check that Chrome is open and the extension is signed in to this same account. |
+| Claude Code could not reach Chrome | `claude` said the extension is not connected, or asked for a new extension sign-in. Byx asks a few times first, as `claude` may still be connecting. |
+| Not checked: no Claude sign-in | The account's folder holds no login, so nothing was started. |
+| Not checked: API key or another service | The folder has its own key, key helper, Bedrock, Vertex, Foundry or another endpoint, or its settings cannot be read, so nothing was started. |
+| Claude Code did not answer in time | No answer within 25 seconds. Try again. |
+| This Claude Code could not list browsers | An error or an answer Byx does not understand. Updating Claude Code may help. |
+| Claude Code was not found | There is no `claude` on the computer Byx runs on. |
+
+The `--claude-in-chrome-mcp` flag is not documented by Anthropic and can change or stop working with any Claude Code update.
+
 ## What each tool gets in Byx
 
 | | Claude Code | GitHub Copilot CLI | OpenAI Codex CLI |

@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Settings → Accounts: **Find Chrome browsers** lists the Chrome browsers connected to each signed-in Claude account. Only on a press; no prompt is sent. See [docs/accounts.md](docs/accounts.md#find-chrome-browsers).
+
 ### Fixed
 - Text and pictures you have not sent yet stay with their own chat. With two Linked Servers, what you wrote in a chat on one could show up in a chat on the other. Notices, a chosen agent and other things Byx remembers about a chat are kept apart in the same way.
 - A message that was cut off by a lost connection and is sent again unchanged no longer arrives twice. An Engine that restarted in between can still take it twice. If you pressed Stop in between, the message does go again.

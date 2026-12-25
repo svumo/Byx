@@ -101,4 +101,4 @@ starting a second terminal. Continue in Claude Code and New chat share one folde
 
 ## flows/
 
-Steps a person starts by hand on an API key: `GET /api/v2/flows`, `GET /api/v2/flows/run?id=`, `POST /api/v2/flows { op }`. Modules: store, template, runner, keys, accounts-rule, claude-step (the only headless start of claude), permission-mcp, worktree, cost. A change sends `v2_flow_changed`.
+Steps a person starts by hand on an API key: `GET /api/v2/flows`, `GET /api/v2/flows/run?id=`, `POST /api/v2/flows { op }`. Modules: store, template, runner, keys, accounts-rule, claude-step (the only headless start of claude that sends a prompt), permission-mcp, worktree, cost. A change sends `v2_flow_changed`.
