@@ -140,6 +140,7 @@ export function makeLinux(o: LinuxOpts = {}): Platform {
     systemReader,
     chromeCandidates: () => ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"],
     chromeArgs: () => ["--disable-dev-shm-usage"],
+    chromeUserDataDir: (env) => { const e = env || process.env, base = e.XDG_CONFIG_HOME || (e.HOME ? path.join(e.HOME, ".config") : ""); return base ? path.join(base, "google-chrome") : null; },
   });
 }
 

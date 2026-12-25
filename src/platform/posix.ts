@@ -37,6 +37,7 @@ export function makePosix(name: PlatformName, over: Partial<Platform> = {}): Pla
     binaryNames: (n) => [n],
     chromeCandidates: () => ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
     chromeArgs: () => [],
+    chromeUserDataDir: () => null,
     chromeProfileBase: (env) => { const e = envOf(env); return e.LOCALAPPDATA ? path.join(e.LOCALAPPDATA, "byx", "chrome-profiles") : path.join(os.homedir(), ".byx", "chrome-profiles"); },      // as before this layer: LOCALAPPDATA when set
     killProfileHolders,
     homeDir: (env) => { const e = envOf(env); return e.HOME || e.USERPROFILE || ""; },

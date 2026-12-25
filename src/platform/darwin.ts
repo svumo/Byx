@@ -212,6 +212,7 @@ export function makeDarwin(o: DarwinOpts = {}): Platform {
       return [...app("Google Chrome", "Google Chrome"), ...app("Chromium", "Chromium"), ...app("Microsoft Edge", "Microsoft Edge")];
     },
     chromeArgs: () => [],
+    chromeUserDataDir: (env) => { const h = homeOf(env); return h ? P.join(h, "Library", "Application Support", "Google", "Chrome") : null; },
     chromeProfileBase: (env) => P.join(homeOf(env), "Library", "Caches", "byx", "chrome-profiles"),
     tailscaleBin: (env) => envOf(env).TAILSCALE_BIN || ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"].find((p) => exists(p)) || "tailscale",
     sshBin: (env) => envOf(env).BYX_SSH_BIN || "/usr/bin/ssh",

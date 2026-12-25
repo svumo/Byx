@@ -77,6 +77,8 @@ export interface Platform {
   binaryNames(name: string, o?: { shims?: boolean }): string[];
   /** Where Chrome or Edge usually lives here, most likely first. */
   chromeCandidates(): string[];
+  /** Google Chrome's user data folder (not Edge's or Chromium's), whether it exists or not; null where Byx does not know it. */
+  chromeUserDataDir(env?: Env): string | null;
   /** Extra Chrome flags this OS needs (Linux: --disable-dev-shm-usage, since a container's /dev/shm is often too small for it). */
   chromeArgs(): string[];
   /** The folder that holds Byx's fixed Chrome profiles (chrome-profile.js), before BYX_CHROME_DIR. */
