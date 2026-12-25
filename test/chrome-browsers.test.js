@@ -40,7 +40,9 @@ function world(t, accounts, o = {}) {
     const pids = [...leftovers], started = spawned.map((s) => s.child);
     for (const p of pids) try { process.kill(p, "SIGKILL"); } catch { /* gone */ }
     assert.ok(await until(() => pids.every((p) => !alive(p)) && started.every((c) => !c.pid || c.exitCode !== null || c.signalCode !== null)), "every process of this test is gone");
-    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    // Windows lets go of a dead process's working folder a moment later and answers EPERM meanwhile, which rmSync's own maxRetries did not wait out
+    let held;
+    assert.ok(await until(() => { try { fs.rmSync(home, { recursive: true, force: true }); return true; } catch (e) { held = e; return false; } }), String(held));
   });
   return { home, data, dirs, rows, env, chrome, spawned, log, leftovers };
 }
