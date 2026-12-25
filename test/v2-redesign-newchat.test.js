@@ -870,6 +870,41 @@ test("New chat: a remembered Edits allowed shows as Asks first for a Copilot log
   const c = await spaceScreen(t, { store }); A.setAccounts([{ id: "work", kind: "claude", default: true }]); c.nc.update(c.state); assert.match(whereText(c).join("|"), /Permissions: Edits allowed/); c.state.termModes = ["plan", "default"]; c.nc.update(c.state); assert.match(whereText(c).join("|"), /Permissions: Asks first/);
 });
 
+const pickTag = (s, re, row) => { s.nc.el.querySelectorAll(".hero-ctx .tag, .hero-ctx button").find((c) => re.test(text(c).trim())).click(); document.body.querySelector(".menu").querySelectorAll("button").find((b) => text(b).trim().startsWith(row)).click(); };
+const pickFolderRow = async (s, name) => { s.nc.el.querySelectorAll(".hero-ctx .tag, .hero-ctx button").find((c) => /^Folder/.test(text(c).trim())).click(); await flush(); document.body.querySelectorAll(".fpr").find((b) => text(b).trim().startsWith(name)).click(); document.body.querySelectorAll("button").find((b) => /^Use /.test(b.textContent)).click(); };
+const typeIn = (s, x) => { s.nc.el.querySelector(".composer textarea").value = x; };
+
+test("New chat: a folder and a Space picked by hand stay while a message waits, back by the same link or a plain New chat; a link that names a place moves them; with nothing typed the link is read", async (t) => {
+  const page = async () => { const s = await spaceScreen(t, { route: { fresh: "k1" }, store: {} }); await pickFolderRow(s, "notes"); pickTag(s, /^Space/, "Work"); assert.match(whereText(s).join("|"), /Folder: notes.*Space: Work/); return s; };
+  const away = (s, route = {}) => { s.nc.hide(); s.state.route = { ...s.state.route, ...route }; s.nc.update(s.state); };
+  for (const back of [{}, { project: "", fresh: "k9" }]) {
+    const s = await page(); typeIn(s, "hello"); away(s, back); assert.match(whereText(s).join("|"), /Folder: notes.*Space: Work/, JSON.stringify(back)); assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path);
+    s.send("hello"); assert.equal(s.sent[0].project || s.sent[0].cwd, PROJECTS[1].path); s.handlers.v2_term_created({ type: "v2_term_created", rid: s.sent[0].rid, terminal: { id: "t9" } }); assert.deepEqual(s.layout, [{ spaces: ["s\ta\tWork", "s\tb\tHome", "c\tt9\ta"] }]);
+  }
+  const n = await page(); away(n, { project: "", fresh: "k9" }); assert.match(whereText(n).join("|"), /Folder: Default folder.*Space: none/, "nothing typed");
+  const p = await page(); typeIn(p, "hello"); away(p, { project: PROJECTS[0].path, fresh: "k9" }); assert.match(whereText(p).join("|"), /Folder: demo-app.*Space: none/, "a link with a folder");
+  const sp = await page(); typeIn(sp, "hello"); away(sp, { project: "", space: "b", fresh: "k9" }); assert.match(whereText(sp).join("|"), /Folder: notes.*Space: Home/, "a link with a Space only"); assert.equal(document.body.querySelector(".fpl"), null, "the folder is picked already");
+});
+
+test("New chat: the kept folder or Space is gone when you come back: the page says so and Start is refused until another is picked", async (t) => {
+  const GONE = "That Space is gone. Pick another, or No space.", note = (s) => s.nc.el.querySelectorAll(".nc-pick").filter((x) => !x.hidden).map((x) => x.textContent).join("");
+  for (const left of [["s\tb\tHome"], []]) {
+    const s = await spaceScreen(t, { route: { fresh: "k1" }, store: {} }); pickTag(s, /^Space/, "Work"); typeIn(s, "hello"); s.nc.hide(); s.state.sidebar = { spaces: left }; s.state.route = { ...s.state.route, fresh: "k9", project: "" }; s.nc.update(s.state);
+    assert.match(whereText(s).join("|"), /Space: Work/); assert.equal(note(s), GONE); s.send("hello"); assert.equal(s.sent.length, 0); assert.equal(heroMsg(s), GONE); assert.equal(note(s), "", "said once");
+    pickTag(s, /^Space/, "No space"); assert.equal(heroMsg(s) + note(s), ""); s.send("hello"); assert.equal(s.sent.length, 1);
+  }
+  const r = await spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {} }); pickWhere(r, "Studio"); pickTag(r, /^Space/, "Work"); typeIn(r, "hello"); r.state.sidebar = { spaces: [] }; r.nc.update(r.state); r.send("hello"); await flush(); assert.deepEqual([r.started, heroMsg(r)], [[], GONE], "also for a start on a Linked Server");
+  r.state.sidebar = { spaces: ["s\ta\tWork"] }; r.nc.update(r.state); assert.equal(heroMsg(r) + note(r), "", "it is back"); r.send("hello"); await flush(); assert.equal(r.started.length, 1);
+  const f = await spaceScreen(t, { route: { fresh: "k1" }, store: {} }); await pickFolderRow(f, "notes"); typeIn(f, "hello"); f.nc.hide(); f.state.projects = [PROJECTS[0]]; f.nc.update(f.state);
+  assert.match(whereText(f).join("|"), /Folder: notes/); assert.match(f.nc.el.querySelector(".hero-ctx").textContent, /is not one of this server's projects/); f.send("hello"); assert.equal(f.sent.length, 0); assert.match(heroMsg(f), /is not one of this server's projects/);
+});
+
+test("New chat: a Linked Server's folder that is no longer in its list stays on the chip and is what is asked for, so that Server's refusal is shown; never its home folder instead", async (t) => {
+  const s = await spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {}, machines: [{ id: "studio", name: "Studio", status: "connected", sshHosts: [], projects: ["api"], chats: [] }] }); pickWhere(s, "Studio"); pickTag(s, /^Folder/, "api"); typeIn(s, "hello");
+  s.nc.hide(); s.state.machines = [{ ...s.state.machines[0], projects: ["web"] }]; s.nc.update(s.state); assert.match(whereText(s).join("|"), /Folder: api/); s.state.remoteAnswer = { ok: false, error: "api is not a project on Studio (any more). Pick another folder." };
+  s.send("hello"); await flush(); assert.equal(s.started[0][1].project, "api"); assert.match(heroMsg(s), /not a project on Studio/);
+});
+
 test("New chat: nobody who never picked a Server is held up when one is unlinked", async (t) => {
   const s = await spaceScreen(t, { remote: true, desktop: true, machinesLoaded: true, store: {} }); s.state.machines = []; s.nc.update(s.state);
   assert.equal(noteText(s), ""); assert.match(whereText(s)[0], /This computer/); s.send("hello"); await flush(); assert.equal(s.sent.length, 1);

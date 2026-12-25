@@ -12,7 +12,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Closing the Quick window while a chat starts on a Linked Server no longer opens that chat. It is in the sidebar.
 - A chat that could not start after you closed the Quick window or left New chat says so in the corner, with the reason. Your message is kept, with what you picked. Before, nobody told you and the Quick window's message was gone.
 - A chat you put in a Space from the Quick window goes into it, also when you close the window before the chat has started.
-- New chat stays on the Linked Server you picked while a message waits there, also when you open Settings or another page and come back. It went back to this computer without a word, and Start ran there.
+- New chat stays on the Linked Server you picked while a message waits there, also when you open Settings or another page and come back. It went back to this computer without a word, and Start ran there. The folder and the Space you picked stay as well. When one of them is gone by then, New chat says so and Start is refused until you pick another.
 - New chat shows and uses Asks first for a GitHub Copilot or OpenAI Codex account, which has no Edits allowed, when Edits allowed was your last pick.
 - The Quick window's New chat stays in view when you make the window narrow.
 - New chat no longer offers Edits allowed when the server does not list that mode. Such a chat started in Asks first.

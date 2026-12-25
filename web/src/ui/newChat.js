@@ -29,6 +29,7 @@ import { checkSlash, toolOfKind } from "../lib/slashData.js";
 import { modeLabel } from "../lib/termControls.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
+const SPACE_GONE = "That Space is gone. Pick another, or No space.";
 const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
 // The chats as rows (the app's state holds the terminals; a test may hand rows in directly)
 const chatsOf = (st) => (st && Array.isArray(st.sessions) ? st.sessions : termRows((st && st.v2terms) || []));
@@ -45,10 +46,12 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   const chat = createStartChat({ ws, bus, getState, rules: NEW_CHAT, remoteStart, sessionOf, setLayout, changed: () => redraw() });
   let routeKey = null, lastLink = null, lastSig = "";      // routeKey: the link that was read; null: read it again (shown again). lastLink: the same, never null after the first
   let openOn = "";      // "?tab=term": the new chat opens on its Terminal tab (Fleet's New terminal here)
-  let spaceId = "";      // the Space the chat goes into once it has started (the route's, or the Space chip's); one that is not in sidebar.spaces counts as none
+  let spaceId = "";      // the Space the chat goes into once it has started (the route's, or the Space chip's); one that is not in sidebar.spaces counts as none, unless it was there on this visit (spaceGone)
+  let spaceName = "";    // its name when it was last listed
   let whereName = "";    // its name when it was last listed, for the Where chip once it is not
   const spacesOf = (st) => readSpaces(st && st.sidebar && st.sidebar.spaces).spaces;
   const spaceNow = (st) => (spacesOf(st).some((x) => x.id === spaceId) ? spaceId : "");
+  const spaceGone = (st) => !!(spaceId && spaceName && !spaceNow(st));      // deleted while the page was on it: the page says so and Start is refused until another, or No space, is picked
   let where = LOCAL_ID;      // the "where" chip (Server switching on): This computer, or a Linked Server (lib/machines.js). Back to This computer each time New session opens, unless a message waits in the composer
   let remoteProject = "";    // with a Linked Server picked: one of its projects by name ("" = its home folder). Its folders are its own, never this computer's
   const slashTool = () => (where === LOCAL_ID ? toolOfKind(chat.picks(LOCAL_ID).kind) : "claude");      // a Linked Server starts its own default, a Claude Code terminal
@@ -67,7 +70,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   });
   const ctxRow = h("div", { class: "hero-ctx chipsrow", role: "group", "aria-label": "Where this chat works" });
   const pickLine = h("p", { class: "nc-pick", role: "status" });      // Desktop's first chat: "Pick the folder this chat works in first." until one is chosen
-  const noteLine = h("p", { class: "nc-pick", role: "status" });      // "That Server is no longer linked. Pick where the chat runs."
+  const noteLine = h("p", { class: "nc-pick", role: "status" });      // "That Server is no longer linked. Pick where the chat runs.", or the same for a Space (SPACE_GONE)
   const msg = h("div", { class: "hero-msg", role: "status" });
   const pickUp = h("section", { class: "recent nc-pickup", "aria-label": "Pick up where you left off" });
   const openRow = h("div", { class: "nc-open-row" });      // "Open chats (N running)": back to the open chat tabs (drawOpen)
@@ -95,7 +98,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     },
     crashed: (t) => onStart.failed(t),
     started(id) {
-      spaceId = "";      // started: the next New chat starts from its own link, not from this visit's chip
+      spaceId = spaceName = "";      // started: the next New chat starts from its own link, not from this visit's chip
       composer.clear(); composer.setBusy(false); flash("", "");
       if (location.hash.startsWith("#/new")) location.hash = "#/sessions/" + encodeURIComponent(id) + openOn;      // the chat is already in the sidebar if you moved on meanwhile
     },
@@ -108,9 +111,11 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     if (where !== LOCAL_ID) {
       if (files.length) { flash("err", "Files can't be sent to a chat on a Linked Server yet. Remove them, or pick This computer."); return; }
       if (heldNow(st)) { flash("err", heldWhy(st)); redraw(); return; }
+      if (spaceGone(st)) { flash("err", SPACE_GONE); redraw(); return; }
       chat.start(where, { ...ask, project: remoteProject }, onStart); return;
     }
     if (folderNeeded(transportMode(), store())) { flash("err", "Pick the folder this chat works in first."); pickFolder(); return; }      // this computer's first chat needs a folder picked on purpose
+    if (spaceGone(st)) { flash("err", SPACE_GONE); redraw(); return; }
     chat.start(LOCAL_ID, { ...ask, files, project }, onStart);
   }
 
@@ -162,11 +167,13 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     pickLine.textContent = need ? PICK_FIRST : ""; pickLine.hidden = !need;
     const away = st.switching && where !== LOCAL_ID ? machineOf(st.machines, where) : null;
     const proj = projectOf(project, st.projects), issue = st.projects.length ? folderIssue(project, st.projects) : "";     // a folder from an older visit that is not a project: said here, not at the first failed Start
-    const gone = unlinked(st), said = msg.textContent === startRefusal(null);      // said: Start was pressed and the line under the chips says it. Once, and not after the Server is linked again
-    noteLine.textContent = gone && !said ? startRefusal(null) : ""; noteLine.hidden = !gone || said; if (said && !gone) flash("", "");
-    const spaces = spacesOf(st), chips = contextChips({ mode: transportMode(), switching: st.switching, folderNeeded: need, folder: proj ? proj.name : project ? baseName(project) : "", spaces, space: spaceNow(st) });
+    const spaces = spacesOf(st), listed = spaces.find((x) => x.id === spaceId), lost = spaceGone(st); if (listed) spaceName = listed.name;
+    // Why Start would be refused. Once Start was pressed the line under the chips (msg) says it instead: never twice, and not after the Server or the Space is back
+    const why = unlinked(st) ? startRefusal(null) : lost ? SPACE_GONE : "", said = msg.textContent;
+    noteLine.textContent = said === why ? "" : why; noteLine.hidden = !noteLine.textContent; if (said !== why && [startRefusal(null), SPACE_GONE].includes(said)) flash("", "");
+    const chips = contextChips({ mode: transportMode(), switching: st.switching, folderNeeded: need, folder: proj ? proj.name : project ? baseName(project) : "", spaces, space: spaceNow(st) });
     const [mc, fc, wc] = ["machine", "folder", "worktree"].map((k) => chips.find((c) => c.key === k)), sc = chips.find((c) => c.key === "space");
-    const spaceChip = sc ? tag(sc.label, { title: "The Space this chat goes into once it has started", onClick: (e) => spaceMenu(e.currentTarget, spaces) }) : null;
+    const spaceChip = sc || lost ? tag(lost ? "Space: " + spaceName : sc.label, { warn: lost, title: "The Space this chat goes into once it has started", onClick: (e) => spaceMenu(e.currentTarget, spaces) }) : null;
     if (heldNow(st)) { put(ctxRow, whereChip(st, mc), spaceChip); return; }      // only Where and the Space, no folder of this computer
     if (away) {      // a Linked Server: its own folders and permission modes
       const p = chat.picks(where, st);
@@ -183,7 +190,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       tag("Permissions: " + modeLabel(chat.picks(LOCAL_ID, st).permission), { title: "The permission mode a new chat starts in (Plan starts in plan mode). The mode chip in the chat changes it later.", onClick: (e) => permMenu(e.currentTarget, "Start new chats in", chat.picks(LOCAL_ID, st)) }));
   }
   function spaceMenu(anchor, spaces) {
-    menu(anchor, [{ title: "Space" }, { label: "No space", value: "", selected: !spaceNow(getState()) }, ...spaces.map((x) => ({ label: x.name, value: x.id, selected: x.id === spaceNow(getState()) }))], (it) => { spaceId = it.value; redraw(); });
+    menu(anchor, [{ title: "Space" }, { label: "No space", value: "", selected: !spaceNow(getState()) && !spaceGone(getState()) }, ...spaces.map((x) => ({ label: x.name, value: x.id, selected: x.id === spaceNow(getState()) }))], (it) => { spaceId = it.value; spaceName = ""; redraw(); });
   }
   // Where the chat runs: "On the Server" on a Server's console; on Desktop This computer, a menu of This computer and the Linked Servers when Server switching is on.
   function whereChip(st, mc) {
@@ -194,9 +201,8 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       onClick: (e) => menu(e.currentTarget, [{ title: "Where the chat runs" }, ...whereOptions(getState().machines).map((o) => (o.ok ? { label: o.name, value: o.id, hint: o.hint, selected: o.id === where } : { note: o.name + " · " + o.hint }))],
         (it) => { if (it.value !== where) { remoteProject = ""; whereName = ""; } where = it.value; flash("", ""); redraw(); }) });
   }
-  // The folder on a Linked Server: its home folder or one of the projects it lists (names only; the Server turns a name into its own path)
+  // The folder on a Linked Server: its home folder or one of the projects it lists (names only; the Server turns a name into its own path). One it no longer lists stays: the start is refused with that reason (lib/linkedServers.js), never moved to the home folder
   function remoteFolderChip(m) {
-    if (remoteProject && !m.projects.includes(remoteProject)) remoteProject = "";
     return tag(h("span", { class: "tag-l" }, "Folder: " + (remoteProject || "Home folder")), { title: "The folder on " + m.name + " the chat runs in",
       onClick: (e) => menu(e.currentTarget, [{ title: "Folder on " + m.name }, { label: "Home folder", value: "~", selected: !remoteProject }, ...m.projects.map((p) => ({ label: p, value: p, selected: p === remoteProject }))],
         (it) => { remoteProject = it.value === "~" ? "" : it.value; redraw(); }) });
@@ -238,23 +244,25 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     el, composer,
     hide() { away = true; },
     update(st) {
-      if (away) { away = false; routeKey = null; firstRun.reopen(); }      // shown again: read the link again, even when it is the same one (a Space or folder picked on the chip last visit is not kept)
+      if (away) { away = false; routeKey = null; firstRun.reopen(); }      // shown again: read the link again, even when it is the same one (a Space or folder picked on the chip last visit is kept only while a message waits)
       const key = "new:" + (st.route.project || "") + ":" + (st.route.fresh || "") + ":" + (st.route.on || "") + ":" + (st.route.tab || "") + ":" + (st.route.space || "");
       if (key !== routeKey) {
-        // With a message still in the composer Where stays as it is, also when that Server was unlinked meanwhile (heldNow): only a link that names another place moves it
-        const stay = composer.hasContent() && (key === lastLink || !(st.route.on || st.route.project));
-        routeKey = lastLink = key; spaceId = st.route.space || "";
+        // With a message still in the composer Where, the folder and the Space stay as they are, also when that Server, folder or Space is gone meanwhile (heldNow, folderIssue, spaceGone).
+        // Only a new link that names another place moves them; one that names just a Space moves the Space
+        const again = key === lastLink, stay = composer.hasContent() && (again || !(st.route.on || st.route.project));
+        routeKey = lastLink = key; if (!stay || (!again && st.route.space)) { spaceId = st.route.space || ""; spaceName = ""; }
         const far = !!st.route.on;      // on=<Server>: the link's project is a project NAME on that Server (its own folders), never a folder on this computer
-        if (far) { if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } }
+        if (stay) { /* the folder stays */ }
+        else if (far) { if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } }
         else if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); }
         if (!stay) { where = st.route.on && (st.switching || switchingAvailable(transportMode())) ? st.route.on : LOCAL_ID; whereName = ""; remoteProject = where !== LOCAL_ID && st.route.project ? st.route.project : ""; }
         openOn = st.route.tab === "term" ? "?tab=term" : ""; composer.focus();
-        if (spaceNow(st) && !st.route.project && where === LOCAL_ID) pickFolder();      // from a Space: no folder came with the link, so the folder list opens at once (a Linked Server has its own Folder chip)
+        if (spaceNow(st) && !st.route.project && where === LOCAL_ID && !(stay && (again || project))) pickFolder();      // from a Space: no folder came with the link, so the folder list opens at once (a Linked Server has its own Folder chip)
       }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
       if (st.conn !== "open") chat.lost();
       const target = targetOf(st), rows = pickUpRows(st, target);
       const here = chat.picks(LOCAL_ID, st), rsig = where !== LOCAL_ID ? picksSig(chat.picks(where, st)) : "";      // a Linked Server's list arriving (or its accounts changing) redraws the chips
-      const sig = [here.label, key, project, here.account, mode, here.model, here.permission, rsig, here.accounts.length, st.projects.length, folderNeeded(transportMode(), store()), where, heldNow(st) ? heldWhy(st) : "", spaceNow(st), spacesOf(st).map((x) => x.id + ":" + x.name).join(","), remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
+      const sig = [here.label, key, project, here.account, mode, here.model, here.permission, rsig, here.accounts.length, st.projects.length, folderNeeded(transportMode(), store()), where, heldNow(st) ? heldWhy(st) : "", spaceNow(st), spaceGone(st), spacesOf(st).map((x) => x.id + ":" + x.name).join(","), remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
         firstRunNow(st), st.termsLoaded !== false, chatsOf(st).length > 0, target ? target.id + ":" + target.label : "", rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
       if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table; the cards turn into the short list once there is a chat
       if (sig === lastSig) return;               // nothing this screen shows changed: don't rebuild (keeps open menus anchored)
