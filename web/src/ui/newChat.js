@@ -16,7 +16,7 @@ import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { accountColor, baseName, projectOf } from "../lib/group.js";
 import { LOCAL_ID, whereOptions, machineOf, startRefusal, switchingAvailable } from "../lib/machines.js";
-import { createStartChat, picksSig, startNotice, NEW_CHAT } from "../lib/startChat.js";
+import { createStartChat, picksSig, startNotice, SPACE_GONE, NEW_CHAT } from "../lib/startChat.js";
 import { openModelMenu } from "./modelMenu.js";
 import { folderIssue, pickUpChats, contextChips, PICK_FIRST, openChatsTarget, pickUpBeside } from "../lib/newChatModels.js";
 import { transportMode } from "../lib/transport.js";
@@ -29,7 +29,6 @@ import { checkSlash, toolOfKind } from "../lib/slashData.js";
 import { modeLabel } from "../lib/termControls.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
-const SPACE_GONE = "That Space is gone. Pick another, or No space.";
 const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
 // The chats as rows (the app's state holds the terminals; a test may hand rows in directly)
 const chatsOf = (st) => (st && Array.isArray(st.sessions) ? st.sessions : termRows((st && st.v2terms) || []));

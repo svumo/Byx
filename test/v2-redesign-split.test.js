@@ -348,6 +348,28 @@ test("quick start form: closed while a start on a Linked Server waits, and it fa
   }
 });
 
+test("quick start form: the kept folder or Space is gone when the message comes back: the form says so and Start is refused until another is picked; closing it keeps the pick", async (t) => {
+  const FOLDER = "That folder is gone. Pick another.", SPACE = "That Space is gone. Pick another, or No space.", bad = (r) => r.bus.emit("v2_term_error", { type: "v2_term_error", rid: r.sent[r.sent.length - 1].rid, error: "No room" });
+  const refused = (r, words) => { const n = [r.sent.length, r.asks.length]; assert.equal(r.msg(), words, "said at once"); r.go(); assert.deepEqual([r.sent.length, r.asks.length], n); assert.equal(r.msg(), words); assert.ok(r.p.el.querySelector(".tp-msg").classList.contains("err")); };
+  const started = (r) => r.bus.emit("v2_term_created", { type: "v2_term_created", rid: r.sent[r.sent.length - 1].rid, terminal: { id: "t9" } });
+  // a folder of this computer, then a Space: the last one there was, and one of two
+  let r = await onStudio(t); r.choose("Project", "/home/demo/projects/notes"); r.ta().value = "x"; r.go(); r.close(); bad(r); r.tell({ projects: [PROJECTS[0]] });
+  for (let i = 0; i < 2; i++) { r.reopen(); assert.equal(r.label("Project"), "notes"); refused(r, FOLDER); r.close(); }
+  r.reopen(); r.choose("Project", ""); assert.equal(r.msg(), ""); r.go(); assert.equal(r.sent.length, 2); started(r);
+  for (const left of [[], ["s\tb\tHome"]]) {
+    r = await onStudio(t, { sidebar: { spaces: ["s\ta\tWork", ...left] } }); r.choose("Space", "a"); r.ta().value = "x"; r.go(); r.close(); bad(r); r.tell({ sidebar: { spaces: left } });
+    for (let i = 0; i < 2; i++) { r.reopen(); assert.equal(r.label("Space"), "Work"); refused(r, SPACE); r.close(); }
+    r.reopen(); r.go(); r.tell({ sidebar: { spaces: ["s\ta\tWork"] } }); assert.equal(r.msg(), "", "it is back"); r.tell({ sidebar: { spaces: left } }); assert.equal(r.msg(), SPACE, "deleted while the form is open");
+    r.choose("Space", ""); assert.equal(r.msg(), ""); r.go(); assert.equal(r.sent.length, 2); started(r); assert.deepEqual(r.layout, []);
+  }
+  // a Linked Server's folder: gone there, and still kept while that Server is not linked
+  let done; r = await onStudio(t, { answer: () => new Promise((res) => { done = res; }) }); r.choose("Where", "studio"); r.choose("Project", "app"); r.ta().value = "x"; r.go(); r.close(); done({ ok: false, error: "full" }); await later();
+  r.tell({ machines: [] }); r.reopen(); assert.equal(r.label("Project"), "app"); refused(r, NOT_LINKED); r.close();
+  r.tell({ machines: [{ ...r.machine, projects: ["web"] }] }); r.reopen(); assert.equal(r.label("Project"), "app"); refused(r, FOLDER); r.close();
+  r.tell({ machines: [r.machine] }); r.reopen(); assert.equal(r.msg(), ""); assert.equal(r.label("Project"), "app"); r.go(); assert.equal(r.asks[1][1].project, "app"); done({ ok: true, id: "studio~t1" }); await later();
+  r.reopen(); assert.equal(r.ta().value, "");
+});
+
 test("quick start form: a start with no answer after the form closed gives up with a notice; with no message typed there is nothing to keep", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW }); const r = await onStudio(t); r.go(); r.close(); t.mock.timers.tick(30000);
   assert.equal(r.notes.length, 1); assert.match(r.notes[0].text, /did not answer/); assert.doesNotMatch(r.notes[0].text, /kept/); r.reopen(); assert.equal(r.ta().value, "");

@@ -8,7 +8,7 @@ import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { segmented, picker, ptag, placeBox, trapTab, focusables } from "../components.js";
 import { baseName } from "../lib/group.js";
-import { createStartChat, picksSig, startNotice, QUICK_START } from "../lib/startChat.js";
+import { createStartChat, picksSig, startNotice, FOLDER_GONE, SPACE_GONE, QUICK_START } from "../lib/startChat.js";
 import { openModelMenu } from "./modelMenu.js";
 import { folderIssue, contextChips } from "../lib/newChatModels.js";
 import { readSpaces } from "../lib/spaces.js";
@@ -75,14 +75,14 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     let mode = kept ? kept.mode : "agent";
     const chat = createStartChat({ ws, bus, getState, rules: QUICK_START, account: kept ? kept.account : winAccount, remoteStart, sessionOf, setLayout, changed: () => drawModel() });
     if (kept) { const p = chat.picks(LOCAL_ID); if (p.modes.some((m) => m.value === kept.permission)) p.pick({ permission: kept.permission }); }
-    const from = !kept ? project : kept.where === LOCAL_ID ? kept.folder : "";
-    let folder = projects.length && folderIssue(from, projects) ? "" : from;      // a window outside every project starts at home
-    // The Space the chat goes into once it has started (none by default). Shown only when a Space exists; one deleted meanwhile is ignored (moveChat leaves the entries alone)
+    let folder = kept ? (kept.where === LOCAL_ID ? kept.folder : "") : projects.length && folderIssue(project, projects) ? "" : project;      // a window outside every project starts at home; a kept folder is never swapped for it (goneNow)
+    // The Space the chat goes into once it has started (none by default). Shown only when a Space exists; one deleted meanwhile is said and Start is refused (goneNow)
     const spacesOf = () => readSpaces((getState().sidebar || {}).spaces).spaces;
     const spaces = spacesOf();
-    let space = kept && spaces.some((x) => x.id === kept.space) ? kept.space : "";
-    const sPick = contextChips({ spaces, space }).some((c) => c.key === "space")
-      ? picker({ label: "Space", value: space, options: [{ value: "", label: "No space" }, ...spaces.map((x) => ({ value: x.id, label: x.name }))], onChange: (v) => { space = v; } }) : null;
+    let space = kept ? kept.space : "";
+    const spaceRows = [...spaces.map((x) => ({ value: x.id, label: x.name })), ...(space && !spaces.some((x) => x.id === space) ? [{ value: space, label: kept.spaceName, hint: "Gone", disabled: true }] : [])];
+    const sPick = contextChips({ spaces, space }).some((c) => c.key === "space") || space
+      ? picker({ label: "Space", value: space, options: [{ value: "", label: "No space" }, ...spaceRows], onChange: (v) => { space = v; repicked(); } }) : null;
     // With a Linked Server picked the three pickers are that Server's: a pick is remembered for that Server and is what Start sends. Where stays on it when it drops or is
     // unlinked (picksNow() is null then): the pickers go off and Start is refused, never moved to this computer
     let where = LOCAL_ID;
@@ -99,7 +99,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
       openModelMenu(mPick, { ...p.modelMenu(), onPick: (v) => { p.pick({ model: v }); drawModel(); } });
     } }, mText, h("i", { class: "pkb-c", "aria-hidden": "true" }, "▾"));
     const pPick = picker({ label: "Permissions", options: picksNow().modes, value: picksNow().permission, onChange: (v) => take({ permission: v }) });
-    const fPick = picker({ label: "Project", value: folder, onChange: (v) => { folder = v; },
+    const fPick = picker({ label: "Project", value: folder, onChange: (v) => { folder = v; repicked(); },
       options: [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))] });
     const acctOpts = (p) => (p.accounts.length ? p.accounts : [{ value: p.account, label: p.account, dot: null }]);
     const aPick = picker({ label: "Account", value: picksNow().account, disabled: picksNow().accounts.length < 2, options: acctOpts(picksNow()), onChange: (v) => take({ account: v }) });      // another account has its own models and modes
@@ -107,21 +107,29 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     // pickers are that Server's own (applyWhere), off until its list has arrived.
     let wopts = st.switching && remoteStart ? whereOptions(st.machines || []) : [];
     if (kept && kept.where !== LOCAL_ID && !wopts.some((o) => o.id === kept.where)) wopts = [...(wopts.length ? wopts : whereOptions([])), { id: kept.where, name: kept.whereName, ok: false, hint: "Not linked" }];      // unlinked meanwhile: Where stays on it and Start is refused
-    const folderOpts = () => { const m = remoteM(); return where !== LOCAL_ID ? [{ value: "", label: "Home", hint: "its home folder" }, ...((m && m.projects) || []).map((n) => ({ value: n, label: n }))] : [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))]; };
+    const folderGone = () => { const m = remoteM(); return !!folder && (where === LOCAL_ID ? !!projects.length && !!folderIssue(folder, projects) : !m || !m.projects.includes(folder)); };
+    // The picked folder or Space no longer exists: why Start is refused ("" when both do). An unlinked Server is said first (startRefusal)
+    const goneNow = () => (where !== LOCAL_ID && !remoteM() ? "" : folderGone() ? FOLDER_GONE : space && !spacesOf().some((x) => x.id === space) ? SPACE_GONE : "");
+    const folderOpts = () => [...folderRows(), ...(folderGone() ? [{ value: folder, label: baseName(folder), hint: "Gone", disabled: true }] : [])];
+    const folderRows = () => { const m = remoteM(); return where !== LOCAL_ID ? [{ value: "", label: "Home", hint: "its home folder" }, ...((m && m.projects) || []).map((n) => ({ value: n, label: n }))] : [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))]; };
     const wPick = wopts.length > 1 ? picker({ label: "Where", value: where, options: wopts.map((o) => ({ value: o.id, label: o.name, hint: o.hint, disabled: !o.ok })),
-      onChange: (v) => { where = v; folder = ""; fPick.setOptions(folderOpts()); fPick.setValue(""); if (!chat.busy()) say("", ""); watch(); applyWhere(); } }) : null;
-    let noted = false /* the line says why the pickers are off */, lastSig = picksSig(picksNow()), unwatch = () => {};
+      onChange: (v) => { where = v; folder = ""; fPick.setOptions(folderOpts()); fPick.setValue(""); repicked(); watch(); } }) : null;
+    const repicked = () => { if (!chat.busy()) say("", ""); applyWhere(); };      // what the line said was about the pick before
+    const sigNow = () => picksSig(picksNow()) + "|" + goneNow();
+    let noted = false /* the line says why the pickers are off, or what is gone */, lastSig = sigNow(), unwatch = () => {};
     // The Server's list arriving (or its accounts changing), or the Server dropping, coming back or being unlinked, updates the pickers while the form is open
-    const refresh = () => { if (picksSig(picksNow()) !== lastSig) applyWhere(); };
+    const refresh = () => { if (sigNow() !== lastSig) applyWhere(); };
     function watch() { unwatch(); unwatch = () => {}; const m = remoteM(), sess = m ? sessionOf(m.id) : null; if (sess && typeof sess.on === "function") unwatch = sess.on(refresh); }
     function applyWhere() {
-      const c = picksNow(); lastSig = picksSig(c);
+      const c = picksNow(), gone = goneNow(), said = msg.textContent; lastSig = sigNow();
+      fPick.setOptions(folderOpts()); fPick.setValue(folder);
+      if (said !== gone && [FOLDER_GONE, SPACE_GONE].includes(said)) say("", "");      // it is back
       if (c && c.state === "ready") {
         drawModel();
         pPick.setOptions(c.modes); pPick.setValue(c.permission);
         aPick.setOptions(acctOpts(c)); aPick.setValue(c.account);
         mPick.disabled = pPick.disabled = false; aPick.disabled = c.accounts.length < 2;
-        if (noted) say("", "");
+        if (gone && !chat.busy() && !msg.classList.contains("err")) { say("", gone); noted = true; } else if (noted) say("", "");
         return;
       }
       const word = !c || c.state === "dropped" ? "Not connected" : c.state === "waiting" ? "Waiting…" : "Default";      // off, with the reason in the message line
@@ -147,9 +155,10 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const say = (k, t) => { noted = false; msg.className = "tp-msg" + (k ? " " + k : ""); msg.textContent = t; place(); };      // the box grows with its line, so Start stays in view
     const lock = (on) => { for (const b of [go, beside, ta]) b.disabled = on; };
     const fail = (t) => { lock(false); say("err", t); ta.focus(); };
-    const draft = () => { const p = chat.picks(LOCAL_ID); return { text: ta.value.trim(), mode, where, whereName: (wopts.find((o) => o.id === where) || {}).name || "", folder, space, account: p.account, permission: p.permission }; };
+    const draft = () => { const p = chat.picks(LOCAL_ID); return { text: ta.value.trim(), mode, where, whereName: (wopts.find((o) => o.id === where) || {}).name || "", folder, space, spaceName: (spaceRows.find((x) => x.value === space) || {}).label || "", account: p.account, permission: p.permission }; };
     function start(beside) {
-      const to = remoteM(), sent = draft();
+      const to = remoteM(), sent = draft(), gone = goneNow();
+      if (gone && !chat.busy()) { say("err", gone); return; }
       // A failure with the form closed: a notice, and the message goes back to the form that is open (when nothing is typed there) or to the next one
       const failed = (t) => {
         const why = t || "Could not start the chat on " + to.name + ".";
@@ -167,10 +176,9 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(false); } });
     if (kept) ta.value = kept.text;
     if (kept && kept.where !== LOCAL_ID) {
-      where = kept.where; wPick.setValue(where);
-      const list = folderOpts(); folder = list.some((o) => o.value === kept.folder) ? kept.folder : ""; fPick.setOptions(list); fPick.setValue(folder);
-      watch(); applyWhere();
-    } else drawModel();
+      where = kept.where; folder = kept.folder; wPick.setValue(where); watch();
+    }
+    if (kept) applyWhere(); else drawModel();
     const unstate = onState(refresh);
     stop = () => { closed = true; if (kept && !chat.busy() && ta.value.trim()) drafts.push(draft()); chat.stop(); unwatch(); unstate(); };
     api.busy = chat.busy;

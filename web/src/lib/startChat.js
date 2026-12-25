@@ -66,6 +66,8 @@ export function chatName(text) {
   const name = String(text || "").replace(/\s+/g, " ").trim();
   return name.length > 40 ? name.slice(0, 40).replace(/\s\S*$/, "") + "…" : name;
 }
+/** The folder or Space picked for a chat is gone: a form says so and starts nothing until another is picked, never somewhere else instead. */
+export const FOLDER_GONE = "That folder is gone. Pick another.", SPACE_GONE = "That Space is gone. Pick another, or No space.";
 /** The notice (ui/machineToasts.js) for a start that failed after its form was closed or left. kept: where what was typed is now, "" when nothing was. */
 export const startNotice = (reason, kept) => ({ key: "new-chat:" + reason, from: "New chat", title: "A chat did not start", text: (/[.!?…]$/.test(reason) ? reason : reason + ".") + (kept ? " " + kept : "") });
 /** What picks() says in one string: it changes when a picker would look different ("" for null). */
