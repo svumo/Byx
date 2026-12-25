@@ -26,7 +26,7 @@ async function card(t, needs, o = {}) {
   const composer = createComposer({ placeholder: "Message Claude", onSend: (x) => messages.push(x.text), onFlash: (k, x) => { flashed.push(x); kinds.push(k); }, slashTool: () => "claude" });
   composer.setText(o.draft || "");
   const box = composer.el.querySelector("textarea"), send = composer.el.querySelector(".sendbtn");
-  const v = { readOnly: () => "", dropDraft: (i, x) => { if (i === id) composer.dropText(x); }, id: () => id, who: () => o.who || "Claude", summary: () => s, doc: () => ({ items }), setTab: (x) => tabs.push(x), flash() {}, lastErr: () => "no_prompt", drawQueue() {},
+  const v = { readOnly: () => "", dropDraft: (i, x) => { if (i === id) composer.dropText(x); }, id: () => id, key: () => id, who: () => o.who || "Claude", summary: () => s, doc: () => ({ items }), setTab: (x) => tabs.push(x), flash() {}, lastErr: () => "no_prompt", drawQueue() {},
     queue: { add: (i, m) => { queued.push(m.text); return { ok: true, item: { qid: "q1" } }; }, cancel: (i, q) => cancelled.push(q) },
     call: async (m) => { sent.push(m); return o.call ? o.call(m) : { type: "v2_term_ack" }; }, redraw: () => n.draw(s) };
   n = mod.createTermNeeds(v, { needsHost: host, composer }); n.draw(s);

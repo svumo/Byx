@@ -8,6 +8,13 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Settings → Accounts: **Find Chrome browsers** lists the Chrome browsers connected to each signed-in Claude account. Only on a press; no prompt is sent. See [docs/accounts.md](docs/accounts.md#find-chrome-browsers).
 
 ### Fixed
+- Text and pictures you have not sent yet stay with their own chat. With two Linked Servers, what you wrote in a chat on one could show up in a chat on the other. Notices, a chosen agent and other things Byx remembers about a chat are kept apart in the same way.
+- A message that was cut off by a lost connection and is sent again unchanged no longer arrives twice. An Engine that restarted in between can still take it twice. If you pressed Stop in between, the message does go again.
+- When a message was not sent, the chat it came from says so, not the chat you are looking at. If that chat is not on screen, a notice names it. On a phone the notice sits above the message box, and it closes when you open the chat, which then says why, in a split window too.
+- After Stop, a queued message no longer goes out right behind the new one you send. It waits until the chat has worked on the new one.
+- Pressing Enter twice on your feedback to a plan sends it once.
+- A new chat that gets the number of a closed one no longer opens with the closed chat's unsent text.
+- A chat shown in two places (full size and in a split) knows about a message still on its way from the other place, and puts yours behind it.
 - The Quick window's New chat never starts a chat somewhere you did not pick. When the Linked Server you picked is unlinked while the form is open, Start says so and starts nothing. It started the chat on this computer.
 - New chat keeps the same rule: when the Linked Server you picked under Where, or came from, is no longer linked, it says so and Start is refused until you pick where the chat runs. It went back to this computer.
 - New chat starts on the Claude model you picked, also when you press Start before the account's model list has arrived, here and on a Linked Server. It could start on Sonnet instead.

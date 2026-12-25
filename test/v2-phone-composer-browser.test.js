@@ -94,3 +94,41 @@ test("a sheet with fields stays above the keyboard and scrolls inside", { skip: 
   assert.equal((await at()).bottom, 740); await ev(keyboard(336)); await shot("sheet");
   const k = await at(); assert.equal(k.bottom, 404, JSON.stringify(k)); assert.ok(k.top === 0 && k.sheet <= 404 - 15, JSON.stringify(k));
 }));
+
+// The page's sends are held back by hand here, so a test can fail one when it likes.
+const HOLD = "(() => { window.__sent = []; window.__held = []; const send = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { let m = null; try { m = JSON.parse(d); } catch { /* not ours */ } if (m && /^v2_term_(send|interrupt)$/.test(m.type)) { __sent.push(m); if (m.type === 'v2_term_send') { __held.push({ ws: this, m }); return; } } return send.call(this, d); };"
+  + " window.__fail = () => { const { ws, m } = __held.shift(); ws.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'v2_term_error', id: m.id, op: 'send', error: 'no room', code: 'failed', rid: m.rid }) })); };"
+  + " window.__box = () => [...document.querySelectorAll('.tchat .composer .ta')].find((x) => x.clientWidth); window.__type = (t) => { const b = __box(); b.focus(); b.value = t; b.dispatchEvent(new Event('input', { bubbles: true })); }; window.__enter = () => __box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()";
+const NOTE = "(() => { const n = document.querySelector('.mtoast--note'), b = __box(), d = b && b.closest('.dock'), s = b && [...b.closest('.composer').querySelectorAll('.sendbtn')].find((x) => x.clientWidth); if (!n) return null; const r = n.getBoundingClientRect(), q = s.getBoundingClientRect(), at = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return { text: n.textContent, top: r.top, bottom: r.bottom, dock: d.getBoundingClientRect().top, send: !!at && s.contains(at) }; })()";
+for (const [w, h, mobile] of [[390, 844, true], [1280, 800, false]]) test("a message that was not sent, its chat off screen: the notice leaves the message box free and goes when the chat is opened (" + w + " px)", { skip: SKIP, timeout: 60000 }, () => page("t4", w, h, mobile, async (ev, shot) => {
+  await ev(HOLD); await ev("__type('hello')"); await ev("__enter()"); await sleep(200); await ev("location.hash = '#/sessions/t1'"); await sleep(700); await ev("__fail()"); await sleep(400);
+  let n = await ev(NOTE); await shot("notice-" + w); assert.ok(n && /A message was not sent/.test(n.text), JSON.stringify(n)); assert.ok(n.send, "Send can be pressed: " + JSON.stringify(n));
+  if (mobile) {
+    assert.ok(n.bottom <= n.dock, "over the box: " + JSON.stringify(n)); await ev(TYPE.replace(/\.tchat \.composer \.ta/, ".tchat .composer .ta")); await sleep(300); n = await ev(NOTE); assert.ok(n.bottom <= n.dock && n.top >= 0, "also when the text grows: " + JSON.stringify(n));
+    await ev(keyboard(300)); await sleep(300); n = await ev(NOTE); assert.ok(n.bottom <= n.dock && n.top >= 0, "and with the keyboard up: " + JSON.stringify(n)); await ev(keyboard(0));
+  }
+  await ev("location.hash = '#/sessions/t4'"); await sleep(700); assert.equal(await ev(NOTE), null, "its chat is open"); assert.equal(await ev("__box().value"), "hello");
+}));
+// How often the page works out where the notice goes (it asks for the message boxes each time), and how often it writes the place.
+const COUNT = "(() => { const all = document.querySelectorAll.bind(document); window.__asked = window.__wrote = 0; document.querySelectorAll = (q) => { if (q === '.dock') __asked++; return all(q); }; new MutationObserver((l) => { __wrote += l.length; }).observe(document.querySelector('.mtoasts'), { attributes: true, attributeFilter: ['style'] }); })()";
+for (const [w, h, mobile] of [[390, 844, true], [1280, 800, false]]) test("a notice that is up costs nothing while nothing moves, and follows the message box when it does (" + w + " px)", { skip: SKIP, timeout: 60000 }, () => page("t4", w, h, mobile, async (ev) => {
+  await ev(HOLD); await ev(COUNT); await ev("__type('hello')"); await ev("__enter()"); await sleep(200); await ev("location.hash = '#/settings'"); await sleep(700); await ev("__fail()"); await sleep(300); assert.ok(await ev("!!document.querySelector('.mtoast--note')"));
+  await ev("location.hash = '#/sessions/t1'"); await sleep(1500);
+  const gap = async (at) => { if (!mobile) return; const n = await ev(NOTE); assert.ok(n && n.dock - n.bottom >= 0 && n.dock - n.bottom <= 12 && n.top >= 0, at + ": just over the box: " + JSON.stringify(n)); };
+  const calm = async (at) => { await ev("__asked = __wrote = 0"); await sleep(1000); assert.deepEqual(await ev("[__asked, __wrote]"), [0, 0], at + ": nothing in a second"); };
+  await gap("opened from a page with no box"); await calm("at rest");
+  await ev("__type(Array(6).fill('a line of text').join('\\n'))"); await sleep(300); assert.ok(await ev("__asked > 0"), "the box grew: worked out again"); await gap("the box grew"); await calm("after it grew");
+  if (mobile) { await ev(keyboard(300)); await sleep(300); await gap("keyboard up"); await calm("keyboard up"); await ev(keyboard(0)); await sleep(300); await gap("keyboard gone"); }
+  await ev("location.hash = '#/sessions/t6'"); await sleep(700); await gap("another chat"); await calm("another chat");
+}));
+test("Esc stops the turn like the Stop button: a failed message sent again unchanged after it is a new one", { skip: SKIP, timeout: 60000 }, () => page("t6", 1280, 800, false, async (ev) => {
+  await ev(HOLD); await ev("__type('/btw what is this?')"); await ev("__enter()"); await sleep(200); await ev("__fail()"); await sleep(200); await ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))"); await sleep(800); await ev("__enter()"); await sleep(200);
+  const sent = await ev("__sent.map((m) => [m.type, m.mid])"); assert.deepEqual(sent.map((x) => x[0]), ["v2_term_send", "v2_term_interrupt", "v2_term_send"]); assert.notEqual(sent[2][1], sent[0][1]);
+}));
+// Last: the split stays saved in this Chrome for the page after it.
+test("a message that was not sent from the full-size chat, its chat opened in a split window: the window says why", { skip: SKIP, timeout: 60000 }, () => page("t4", 1280, 800, false, async (ev, shot) => {
+  await ev(HOLD); await ev("__type('hello')"); await ev("__enter()"); await sleep(200); await ev("location.hash = '#/sessions/t1'"); await sleep(700); await ev("__fail()"); await sleep(300); assert.ok(await ev(NOTE));
+  await ev("[...document.querySelectorAll('.chat-head button')].find((b) => b.clientWidth && (b.textContent === 'Split' || b.getAttribute('aria-label') === 'Split')).click()"); await sleep(400);
+  await ev("[...document.querySelectorAll('.tp-row[data-row=t7] button')].find((b) => b.textContent === 'Beside').click()"); await sleep(700); assert.ok(await ev("!!document.querySelector('.mtoast--note')"), "still up beside other chats"); await ev("location.hash = '#/sessions/t4'"); await sleep(700); await shot("split-reason");
+  assert.deepEqual(await ev("[document.querySelectorAll('.mwin').length, [...document.querySelectorAll('.mwin .tflash')].filter((x) => x.clientWidth).map((x) => x.textContent), !!document.querySelector('.mtoast--note')]"), [2, ["A message was not sent: no room"], false]);
+}));
