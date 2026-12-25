@@ -678,3 +678,49 @@ test("Stop puts the prompt back into a scrolled box and no key is pressed: it is
   S.h.box = LONG; S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
   assert.equal(await send(S, "and now something else"), "ok", S.logs.join("\n")); assert.deepEqual(got, [LONG, "and now something else"]);
 });
+
+// The person's own Enter during the wait for a paste (sendPrompt) needs every one of: a prompt that went in since, its time after the paste, the paste's words, a box without the paste, a key of theirs.
+test("the person's own Enter is not assumed when one of its signs is missing: an earlier time, other words, no new prompt, or a box that still holds the paste", async (t) => {
+  const blind = (S, then) => { S.h.onPaste = () => { S.h.screen = "a screen Byx cannot read a box on"; S.m.write(S.term.id, "\x1b[D", { person: true }); setTimeout(then, 100); }; };      // (a key of the person's since the paste: that sign is there in every case)
+  const notTaken = (S) => assert.doesNotMatch(S.logs.join("\n"), /sent from the Terminal tab/);
+
+  const A = setup(t, {}, { pasteWaitMs: 600 }); await ready(A);
+  blind(A, () => A.ev({ hook_event_name: "UserPromptSubmit", prompt: LONG, t: Date.now() - 5000 }));
+  assert.equal(await send(A, LONG), "busy", "a prompt from before the paste"); notTaken(A);
+
+  const B = setup(t, {}, { pasteWaitMs: 600 }); await ready(B);
+  blind(B, () => B.ev({ hook_event_name: "UserPromptSubmit", prompt: "something else the person asked meanwhile" }));
+  assert.equal(await send(B, LONG), "busy", "other words"); notTaken(B);
+
+  const C = setup(t, {}, { pasteWaitMs: 600 }); await ready(C);
+  C.ev({ hook_event_name: "UserPromptSubmit", prompt: LONG, t: Date.now() + 60000 }); await sleep(80); C.ev({ hook_event_name: "Stop" }); await sleep(80);      // an earlier prompt with these words, its clock ahead
+  assert.ok(C.term.lastTyped.at > Date.now() + 30000); blind(C, () => {});
+  assert.equal(await send(C, LONG), "busy", "no prompt went in since the paste"); notTaken(C);
+
+  const D = setup(t, {}, { pasteQuietMs: 500 }), got = sentTexts(D); await ready(D);      // (Byx looks at the drawn paste for half a second before its Enter)
+  D.h.onPaste = () => setTimeout(() => { D.m.write(D.term.id, "\x1b[D", { person: true }); D.ev({ hook_event_name: "UserPromptSubmit", prompt: "hello there, a short one" }); }, 120);
+  assert.equal(await send(D, "hello there, a short one"), "ok"); notTaken(D); assert.equal(enters(D.h), 1, "the paste is still in the box: Byx sends it"); assert.deepEqual(got, ["hello there, a short one"]);
+});
+
+test("the time a prompt went in is the event's own, for Claude Code's hook and for the text a Codex turn began with", async (t) => {
+  const S = setup(t); await ready(S);
+  S.ev({ hook_event_name: "UserPromptSubmit", prompt: "first words", t: 1234567 }); await sleep(80);
+  assert.equal(S.term.lastTyped.typed, "first words"); assert.equal(S.term.lastTyped.at, 1234567);
+  S.ev({ hook_event_name: "PromptText", prompt: "second words", t: 7654321 }); await sleep(80);
+  assert.equal(S.term.lastTyped.typed, "second words"); assert.equal(S.term.lastTyped.at, 7654321);
+});
+
+test("a paste that was given up on and shows late in a scrolled box: Byx's own while no key was pressed since it began, the person's after one", async (t) => {
+  const flat = LONG.replace(/\s+/g, ""), late = (at) => ({ mid: "m", typed: LONG, text: flat, raw: flat, head: flat.slice(0, 12), seen: false, at });
+  const S = setup(t); await ready(S); S.h.box = LONG; S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
+  S.term.left = null; S.term.late = late(Date.now() - 500);
+  assert.equal(S.m.blocked(S.term.id), "", "no key since: it is the paste, late"); assert.equal(S.term.left.restored, true); assert.equal(S.term.late, null);
+
+  const K = setup(t); await ready(K); K.h.box = LONG; K.h.screen = SCROLLED; K.h.draw(); await sleep(80);
+  K.term.left = null; K.term.late = late(Date.now() - 500); K.m.write(K.term.id, "\x1b[D", { person: true });
+  assert.match(K.m.blocked(K.term.id), /unsent text/, "a key since: the person's text"); assert.equal(K.term.left, null); assert.ok(K.term.late);
+
+  const N = setup(t); await ready(N); N.h.box = LONG; N.h.screen = SCROLLED; N.h.draw(); await sleep(80);
+  N.term.left = null; N.term.late = late(0);
+  assert.match(N.m.blocked(N.term.id), /unsent text/, "no time known: in doubt it is not Byx's to clear");
+});
