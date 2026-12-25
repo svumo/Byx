@@ -193,6 +193,7 @@
      "who": "string"
     }
    ],
+   "chromeSetup": "boolean",
    "found": [
     "empty array"
    ],
