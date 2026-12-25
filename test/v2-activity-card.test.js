@@ -180,3 +180,51 @@ test("a card with only finished Poll calls and hidden subagent messages does not
   log.sync([e], null, { live: false });
   assert.equal(head(), "Finished"); assert.equal(card().getAttribute("data-state"), "done");
 });
+
+test("the headline folds its rows: a finished card is folded by itself and says what it did, a tap or Enter opens it, and the person's choice stays", async (t) => {
+  const { log, rows } = await setup(t);
+  const a = use("1", "Read", { file_path: "/w/a.js" }), b = use("2", "Grep", { pattern: "x" });
+  log.sync([entry(a, b)], null);
+  const card = log.el.querySelector(".tact"), top = card.querySelector(".tact-top"), sub = card.querySelector(".tact-sub");
+  assert.equal(card.getAttribute("data-state"), "done"); assert.ok(card.classList.contains("tact--shut"), "finished: folded");
+  assert.equal(top.getAttribute("role"), "button"); assert.equal(top.getAttribute("tabindex"), "0"); assert.equal(top.getAttribute("aria-expanded"), "false");
+  assert.equal(sub.textContent, rows().map((r) => r.querySelector(".tact-word").textContent).join(", "), "folded, the headline names the kinds of work"); assert.match(sub.textContent, /^\S+, \S+$/);
+  assert.equal(rows().length, 2, "the rows are still there, only hidden");
+  top.click();
+  assert.ok(!card.classList.contains("tact--shut")); assert.equal(top.getAttribute("aria-expanded"), "true"); assert.equal(sub.textContent, "", "open: the rows say it");
+  log.sync([entry(a, b, use("3", "Bash", { command: "ls" }))], null);
+  assert.ok(!card.classList.contains("tact--shut"), "the person opened it: it stays open when the card is drawn again");
+  const enter = dom.makeEvent("keydown", { key: "Enter" }); top.dispatchEvent(enter);
+  assert.ok(card.classList.contains("tact--shut")); assert.equal(enter.defaultPrevented, true); assert.equal(top.getAttribute("aria-expanded"), "false");
+  top.dispatchEvent(dom.makeEvent("keydown", { key: " " })); assert.ok(!card.classList.contains("tact--shut"), "Space too");
+  top.dispatchEvent(dom.makeEvent("keydown", { key: "a" })); assert.ok(!card.classList.contains("tact--shut"), "another key does nothing");
+});
+
+test("a card that works is open and folds by itself when the work is over; one that failed stays open; one the person folded stays folded while it works", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });      // (a working card ticks: no real timer is left behind)
+  const { log } = await setup(t);
+  const a = use("1", "Read", { file_path: "/w/a.js" }), run = running("2", "Bash", { command: "npm test" }), card = () => log.el.querySelector(".tact"), shut = () => card().classList.contains("tact--shut");
+  log.sync([entry(a, run)], null, { live: true });
+  assert.equal(card().getAttribute("data-state"), "working"); assert.equal(shut(), false, "working: open"); assert.equal(card().querySelector(".tact-top").getAttribute("aria-expanded"), "true");
+  log.sync([entry(a, use("2", "Bash", { command: "npm test" }))], null, { live: false });
+  assert.equal(card().getAttribute("data-state"), "done"); assert.equal(shut(), true, "over: folded");
+
+  const F = await setup(t), bad = use("1", "Bash", { command: "npm test" }, { status: "error", result: { text: "boom", isError: true } }), fc = () => F.log.el.querySelector(".tact");
+  F.log.sync([entry(bad)], null, { live: false });
+  assert.equal(fc().getAttribute("data-state"), "failed"); assert.equal(fc().classList.contains("tact--shut"), false, "failed: open"); assert.match(fc().querySelector(".tact-sub").textContent, /failed/);
+  F.log.sync([entry(use("0", "Edit", { file_path: "/w/b.js", old_string: "x", new_string: "y" }))], null, { live: false });
+  assert.equal(fc().classList.contains("tact--shut"), true); assert.equal(fc().querySelector(".tact-sub").textContent, "1 file changed", "the card's own line comes before the kinds of work");
+
+  const P = await setup(t), pc = () => P.log.el.querySelector(".tact");
+  P.log.sync([entry(a, run)], null, { live: true }); pc().querySelector(".tact-top").click();
+  P.log.sync([entry(a, run, running("3", "Read", { file_path: "/w/c.js" }))], null, { live: true });
+  assert.equal(pc().getAttribute("data-state"), "working"); assert.equal(pc().classList.contains("tact--shut"), true, "the person folded it");
+});
+
+test("a card without rows has nothing to fold: no chevron, never folded", async (t) => {
+  const { log } = await setup(t);
+  log.sync([{ ...entry(use("1", "Poll", {}), use("2", "ToolSearch", {})), side: 2 }], null, { live: false });
+  const card = log.el.querySelector(".tact"), top = card.querySelector(".tact-top");
+  assert.equal(card.getAttribute("data-state"), "done"); assert.equal(card.querySelectorAll("details.tact-row").length, 0);
+  assert.ok(top.classList.contains("tact-top--none")); assert.ok(!card.classList.contains("tact--shut")); assert.ok(top.querySelector(".tact-chev"));
+});

@@ -7,6 +7,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Added
 - Settings → Accounts: **Find Chrome browsers** lists the Chrome browsers connected to each signed-in Claude account. Only on a press; no prompt is sent. See [docs/accounts.md](docs/accounts.md#find-chrome-browsers).
 
+### Changed
+- The activity card in a chat folds. Its top line opens and closes the rows under it. A card whose work is over is folded and says in one line what was done. A card that is working or has a failure is open. A card you opened or folded yourself stays that way.
+
 ## [2.8.1] - 2026-12-24
 
 ### Changed

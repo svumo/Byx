@@ -68,9 +68,16 @@ const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
 /** history: the card is drawn for work that was already there (a chat opened again, an earlier turn): rows that failed then stay closed. */
 export function createActivityCard({ history = false } = {}) {
   const head = h("b", { class: "tact-head" }), sub = h("span", { class: "tact-sub" }), side = h("span", { class: "tact-side" }), time = h("span", { class: "tact-t", "aria-live": "off" });      // the log is a live region: a ticking clock must not be read out every second
-  const top = h("div", { class: "tact-top" }, h("span", { class: "tact-dot", "aria-hidden": "true" }), head, sub, side, time);
+  const top = h("div", { class: "tact-top", role: "button", tabindex: "0" }, h("span", { class: "tact-dot", "aria-hidden": "true" }), head, sub, side, time, h("span", { class: "tact-chev", "aria-hidden": "true" }, icon("chevron", 14)));
   const el = h("div", { class: "tact" }, top), rows = new Map();
   let ticking = false, first = true;
+  // The headline is the parent of its rows: a card whose work is over folds to that one line, a tap opens it. Build choice: work that runs, and work that failed, is open by
+  // itself; what the person chose for this card stays.
+  let picked = null, shut = false, words = "", lastSub = "";
+  const fold = () => { el.classList.toggle("tact--shut", shut); top.setAttribute("aria-expanded", String(!shut)); setText(sub, lastSub || (shut ? words : "")); };
+  const flip = () => { picked = shut = !shut; fold(); };
+  top.addEventListener("click", flip);
+  top.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
 
   // The open items of one row: one element per call, replaced only when that call changed.
   function fill(rec) {
@@ -131,7 +138,7 @@ export function createActivityCard({ history = false } = {}) {
     const busy = !card && live && current, state = card ? card.state : busy ? "working" : "done";      // no card: only finished waiting calls, drawn for the count of subagent messages
     ticking = !!(card && card.ticking);
     if (el.getAttribute("data-state") !== state) { el.setAttribute("data-state", state); el.className = "tact tact--" + state; }
-    setText(head, card ? card.headline : busy ? nowText(doing) || "Working" : "Finished"); setText(sub, card ? card.sub : "");
+    setText(head, card ? card.headline : busy ? nowText(doing) || "Working" : "Finished"); lastSub = card ? card.sub : "";
     setText(time, !card || card.elapsed == null ? "" : card.ticking || card.elapsed >= 1000 ? secs(card.elapsed) : dur(card.elapsed));
     const list = card ? card.rows : [], agents = list.some((r) => r.key === "agent");
     setText(side, e.side && !agents ? "+" + e.side + " subagent" : "");
@@ -146,6 +153,7 @@ export function createActivityCard({ history = false } = {}) {
       prev = rec.el;
     }
     for (const [k, rec] of rows) if (!keep.has(k)) { rec.el.remove(); rows.delete(k); }
+    words = list.map((r) => r.word).join(", "); shut = !list.length ? false : picked != null ? picked : state === "done"; top.classList.toggle("tact-top--none", !list.length); fold();
     first = false;
   }
   return { el, update, get ticking() { return ticking; } };

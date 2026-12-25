@@ -217,6 +217,13 @@ pre code { background: none; padding: 0; }
 .tact-head { color: var(--tx); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .tact-sub, .tact-side { white-space: nowrap; }
 .tact-top > .tact-t { margin-left: auto; }
+.tact-top { cursor: pointer; border-radius: var(--r-m); -webkit-tap-highlight-color: transparent; }      /* the headline folds and opens its rows (ui/termChat.js) */
+.tact-top:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+.tact-sub { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tact-chev { display: inline-flex; flex: none; transform: rotate(180deg); transition: transform .12s ease; }
+.tact--shut .tact-chev { transform: none; }
+.tact--shut > .tact-row { display: none; }
+.tact-top--none { cursor: default; } .tact-top--none .tact-chev { display: none; }
 .tact-t { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--tx3); }
 .tact-row { border-top: 1px solid var(--line); --k: var(--tx3); }
 .tact-row--read { --k: var(--c-read); } .tact-row--find { --k: var(--c-find); } .tact-row--edit { --k: var(--c-edit); } .tact-row--run { --k: var(--c-run); } .tact-row--mcp { --k: var(--c-mcp); }
@@ -236,7 +243,7 @@ pre code { background: none; padding: 0; }
 .tact-note { flex: none; font-size: 12px; color: var(--tx3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tact-items pre, .tact-items .tdiff { scrollbar-width: thin; overscroll-behavior: contain; }
 .tact-items .tdiff { max-height: 320px; overflow: auto; }
-@media (max-width: 899px) { .tact-row > summary { min-height: 44px; } .tact-items { padding-left: 12px; } }
+@media (max-width: 899px) { .tact-row > summary { min-height: 44px; } .tact-items { padding-left: 12px; } .tact-top { min-height: 44px; box-sizing: border-box; } }
 @media (prefers-reduced-motion: reduce) { .tact--working .tact-dot { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .trun-dot::after, .trun-w, .trun-w.in { animation: none; } .trun-w { color: var(--tx2); background: none; } }
 
