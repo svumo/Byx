@@ -170,7 +170,7 @@ const CHROME_RESULT = {
   no_match: "No Chrome profile is set up for this account.",
   profile_gone: "That Chrome profile is gone. Press Change and pick another.",
   shared: "Another account with a different login uses that Chrome profile. Press Change and pick another.",
-  unsupported: "Chrome setup is not supported here: it needs the normal Google Chrome, not Snap, Flatpak, Chromium or WSL.",
+  unsupported: "Chrome setup is not supported here: it needs the normal Google Chrome with its data folder in the usual place, not Snap, Flatpak, Chromium or WSL.",
   no_chrome: "Google Chrome was not found on this computer.",
   unreadable: "Chrome's list of profiles could not be read.",
   no_app: NAME + " Desktop is still connecting. Try again in a moment.",

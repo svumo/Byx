@@ -405,6 +405,16 @@ test("accounts that change during a check say so instead of dropping the answer 
   assert.ok(!p.view.el.textContent.includes("The accounts changed during the check."), "gone at the next press");
 });
 
+test("found browser lines go when the accounts change, also while a Rename box is open", async (t) => {
+  const p = await chromePage(t);
+  p.btn("Find Chrome browsers").click(); await p.wait(); p.answer(); await p.wait();
+  assert.match(p.view.el.textContent, /No connected browser found/);
+  p.btn("Rename").click(); await p.wait();
+  p.emit("v2_accounts_changed"); await p.wait();
+  assert.doesNotMatch(p.view.el.textContent, /No connected browser found/);
+  assert.ok(p.view.el.querySelector("input"), "the box stays");
+});
+
 test("Set up Chrome: one email match is preselected, none or several are not; the sign-in help asks and states nothing", async () => {
   const D = await import("../web/src/lib/loginsData.js");
   const p = [{ folder: "A", email: "you@example.com" }, { folder: "B", email: "work@example.com" }];
@@ -516,6 +526,18 @@ test("the second click of a double click does nothing", async (t) => {
   assert.deepEqual(p.sent, []);
   p.btn("Open Chrome").dispatchEvent({ type: "click", detail: 1 }); await p.wait();
   assert.equal(p.sent.length, 1);
+});
+
+test("a double click's second press does nothing anywhere on the list; Enter, Space and a single click still work", async (t) => {
+  const p = await setupPage(t), click = (el, detail) => el.dispatchEvent({ type: "click", detail });
+  // Sign in again is what a second click lands on once a saved row got shorter
+  assert.equal(click(p.btn("Sign in again"), 2), false, "prevented");
+  assert.doesNotMatch(p.text(), /Not connected to the server/, "no sign-in was started");
+  await p.press("Change");
+  const radio = p.view.el.querySelectorAll("input").find((i) => i.getAttribute("type") === "radio");
+  assert.equal(click(radio, 2), false, "a profile nobody chose is not ticked");
+  assert.equal(click(radio, 1), true);
+  for (const detail of [0, 1]) { click(p.btn("Sign in again"), detail); assert.match(p.text(), /Not connected to the server/, "detail " + detail); }
 });
 
 test("sign-in steps only when the page opened or a sign-in is asked for, and that is said first", async (t) => {

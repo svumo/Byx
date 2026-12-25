@@ -51,7 +51,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   const setupOf = (id) => { if (!setups.has(id)) setups.set(id, { profiles: null, chosen: "", note: "", busy: false }); return setups.get(id); };
   // What was found or opened belongs to the accounts as they were: all of it goes when they change, and an answer from before is dropped (setupRound).
   let setupRound = 0;
-  function forgetAccounts() { forgetChrome(); setups.clear(); setupRound++; for (const id of setupBoxes.keys()) paintSetup(id); }
+  function forgetAccounts() { forgetChrome(); setups.clear(); setupRound++; if (findBtn) showChrome(); for (const id of setupBoxes.keys()) paintSetup(id); }
   // A press disables the buttons and builds the box again, so the focus falls to the page body. When the answer is in it goes to the first of `to` that is there
   // ("radio": the checked or first profile), unless the person moved on.
   const inBox = (id) => { const box = setupBoxes.get(id), at = document.activeElement; return !!(box && at && box.contains(at)); };
@@ -108,8 +108,7 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   function paintSetup(id) {
     const box = setupBoxes.get(id), a = rowOf(id); if (!box || !a) return;
     const s = setupOf(id), at = document.activeElement, had = at && box.contains(at) ? at.textContent : "";
-    // a double click's second press lands on whatever the first one put there (Open Chrome, where Use this profile was): it does nothing
-    const btn = (label, onClick, extra = {}) => button(label, { variant: "ghost", disabled: s.busy, ...extra, onClick: (e) => { if (!(e && e.detail > 1)) onClick(); } });
+    const btn = (label, onClick, extra = {}) => button(label, { variant: "ghost", disabled: s.busy, ...extra, onClick });
     clear(box);
     if (a.chromeProfile) box.append(h("small", { class: "lg-who" }, "Chrome profile: " + a.chromeProfile));
     if (s.profiles) {
@@ -132,6 +131,9 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   // a reload asked for by another page's change waits while a rename box or the add form is open (it would be rebuilt mid-typing), and runs when they close
   const reload = deferWhile(() => !!renaming || !!form || busy, () => { loadedAt = 0; load(true); });
   const el = h("div", { class: "grp lg" });
+  // A double click's second press lands on whatever the first one put there (Open Chrome where Use this profile was, Sign in again once a row got shorter, a profile
+  // nobody chose): nothing on this list takes it. Enter and Space count 0, and a text box still selects its word (that is the mouse going down, not the click).
+  el.addEventListener("click", (e) => { if (e.detail > 1) { e.stopPropagation(); e.preventDefault(); } }, true);
 
   async function load(force) {
     if (busy || (!force && data && Date.now() - loadedAt < 15000)) return;

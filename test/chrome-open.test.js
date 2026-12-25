@@ -71,13 +71,22 @@ test("what changed during the first read stops the opening", async (t) => {
   }
 });
 
-test("Chrome not reached at first: only a connection made after the press counts, and never one on another computer", async (t) => {
+test("Chrome not reached at first: nothing is claimed, whatever this computer's clock says; one on another computer never counts", async (t) => {
   const run = async (after) => (await world(t, { before: { mode: "not-connected" }, after }).open.open("default", "open")).code;
   assert.equal(await run({ browsers: [browser("old")] }), "unchecked");
-  assert.equal(await run({ browsers: [browser("new", Date.now() + 60000)] }), "connected");
-  assert.equal(await run({ browsers: [{ ...browser("far", Date.now() + 60000), onThisComputer: false }] }), "unchecked");
+  assert.equal(await run({ browsers: [browser("new", Date.now() + 60000)] }), "unchecked");
+  assert.equal(await run({ browsers: [] }), "unchecked");
   const w = world(t, { before: { browsers: [] }, after: { browsers: [{ ...browser("far"), onThisComputer: false }] } });
   assert.equal((await w.open.open("default", "open")).code, "not_yet");
+});
+
+test("a browser whose connected-since time is missing is never called connected or already", async (t) => {
+  const run = async (before, after) => (await world(t, { before: { browsers: [before] }, after: { browsers: [after] } }).open.open("default", "open")).code;
+  const timeless = { ...browser("a"), connectedAt: undefined };
+  assert.equal(await run(timeless, browser("a")), "unchecked");
+  assert.equal(await run(browser("a"), timeless), "unchecked");
+  assert.equal(await run(timeless, timeless), "unchecked");
+  assert.equal(await run(timeless, browser("b")), "connected", "a browser that was not in the first read");
 });
 
 test("a browser already listed before the press ends the wait early", async (t) => {

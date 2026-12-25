@@ -158,10 +158,11 @@ Byx Desktop only, for Google Chrome. **Settings → Accounts → Set up Chrome**
 
 - **Read, on a press only:** `Local State`, Chrome's own settings file, of which Byx keeps only each profile's folder, name and email, and whether the Claude extension's folder exists in a profile. Nothing inside the extension is listed or read.
 - **Saved:** `chrome-matches.json` in Byx's data folder, owner-only: account id, profile folder and Chrome name. No email. Removing the account drops its match.
-- **Open Chrome** has the app start that profile, then asks the account's browser list (as Find Chrome browsers does) until about 30 seconds after (about 10 when a browser was already listed), so up to about a minute in all. It says connected only for a browser that was not listed before or has a newer connected-since time, and never for one known to be on another computer. When Chrome could not be reached before the press, only a connection made after it counts. Right before asking the app, the account, the profile and the sharing rule are read again, and the app refuses a profile folder that is missing or a link.
+- **Open Chrome** has the app start that profile, then asks the account's browser list (as Find Chrome browsers does) until about 30 seconds after (about 10 when a browser was already listed), so up to about a minute in all. It says connected only for a browser that was not listed before or has a newer connected-since time, and never for one known to be on another computer. When the first read did not answer (Chrome not reached, say) or a connected-since time is missing, it says it could not check; it never compares those times with this computer's clock. Right before asking the app, the account, the profile and the sharing rule are read again, and the app refuses a profile folder that is missing or a link.
 - **Get the extension** and **Open sign-in page** only open the extension's Chrome Web Store page or claude.ai in that profile.
 - The app starts Chrome, not the engine: on Windows everything the engine starts is closed when Byx quits.
 - Snap, Flatpak, Chromium and WSL are not supported.
+- A Chrome data folder moved by the `UserDataDir` policy is not found: Byx reads the usual folder. On Linux, with `CHROME_USER_DATA_DIR` or `CHROME_CONFIG_HOME` set, setup says it is not supported.
 
 ## What each tool gets in Byx
 

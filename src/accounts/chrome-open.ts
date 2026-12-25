@@ -46,7 +46,7 @@ export interface OpenOptions {
 // One caller of a shared run. refused: its own check failed when the app was about to be asked.
 interface Caller { before?: () => boolean; refused: boolean }
 
-// The browsers a row lists; "none" and "not reached" count as an empty list, any other failure as not known.
+// The browsers a row lists; "none" and "not reached" count as an empty list (so the reads go on), any other failure as not known.
 const listed = (r: ChromeRow | null): ChromeBrowser[] | null => (!r ? null : r.state === "ok" ? r.browsers : r.state === "none" || r.state === "unreachable" ? [] : null);
 
 export function createChromeOpen(o: OpenOptions) {
@@ -69,7 +69,6 @@ export function createChromeOpen(o: OpenOptions) {
   }
 
   async function run(id: string, target: Target, callers: Caller[], release: () => void): Promise<OpenCode> {
-    const pressed = Date.now();
     const was = look(id); if (was.code !== null) return was.code;
     if (!o.app) return "no_app";
     const watch = target === "open" && was.profile.extension;
@@ -86,10 +85,10 @@ export function createChromeOpen(o: OpenOptions) {
     if (!profile.extension) return "no_extension";
     if (first && (first.state === "signed_out" || first.state === "skipped" || first.state === "not_installed")) return "unchecked";
     if (first?.state === "auth") return "signin";
-    const base = listed(first), seen = new Map((base || []).map((b) => [b.key, b.connectedAt]));
-    // Chrome not reached at first says nothing about what was connected: only a connection made after the press counts then. One on another computer never does.
-    const fresh = (b: ChromeBrowser) => b.local !== false &&
-      (first?.state === "unreachable" ? Date.parse(b.connectedAt) > pressed : !seen.has(b.key) || b.connectedAt > seen.get(b.key)!);
+    // Only a first read that answered says what was connected before: without one no connection is ever claimed. Times are compared only with each other (both are
+    // Anthropic's), never with this computer's clock. A browser on another computer never counts.
+    const base = first?.state === "ok" || first?.state === "none" ? first.browsers : null, seen = new Map((base || []).map((b) => [b.key, b.connectedAt]));
+    const fresh = (b: ChromeBrowser) => b.local !== false && (!seen.has(b.key) || (!!seen.get(b.key) && b.connectedAt > seen.get(b.key)!));
     let last: ChromeBrowser[] = [];
     for (const end = Date.now() + (base?.length ? alreadyMs : waitMs); !stopped;) {
       const row = await within(read(id), end - Date.now());
@@ -103,8 +102,9 @@ export function createChromeOpen(o: OpenOptions) {
       await sleep(pollMs);
     }
     if (stopped) return "stopped";
-    if (base?.length) return "already";
-    return last.length && (!base || first?.state === "unreachable") ? "unchecked" : "not_yet";
+    // a listed browser with no connected-since time may or may not have connected again
+    if (!base || base.some((b) => !b.connectedAt) || last.some((b) => seen.has(b.key) && !b.connectedAt)) return "unchecked";
+    return base.length ? "already" : "not_yet";
   }
 
   return {
