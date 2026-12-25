@@ -11,10 +11,18 @@ const { createChromeOpen, createShellChrome } = require("../src/accounts/chrome-
 const STAND_IN = path.join(__dirname, "fixtures", "chrome-mcp.js");
 const AT = Date.UTC(2026, 0, 2), browser = (name, at = AT) => ({ deviceId: "id-" + name, name, osPlatform: "Windows", connectedAt: at });
 
-function world(t, { before = {}, after, extension = true, answer = { ok: true, code: "" }, during, limits = {} } = {}) {
+// What the real reader answers for a stand-in's { mode, browsers } (chrome-browsers.test.js covers the reader itself), with no child process: the short waits below then
+// measure Open Chrome and not how fast this computer starts a program.
+const STATES = { "not-connected": "unreachable", auth: "auth", shape: "unsupported" };
+const rowOf = (id, { mode, browsers = [] }) => (mode ? { id, state: STATES[mode], browsers: [] } : { id, state: browsers.length ? "ok" : "none",
+  browsers: browsers.map((b) => ({ name: b.name, os: b.osPlatform, local: b.onThisComputer ?? null, connectedAt: b.connectedAt ? new Date(b.connectedAt).toISOString() : "", key: b.deviceId })) });
+
+// reader: true reads through the real reader and the stand-in claude, a child process per read
+function world(t, { before = {}, after, extension = true, answer = { ok: true, code: "" }, during, limits = {}, reader = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "byx-chromeo-")), claude = path.join(home, ".claude"), data = path.join(home, "data");
   fs.mkdirSync(claude); fs.mkdirSync(data);
-  const stand = (o) => fs.writeFileSync(path.join(claude, "stand-in.json"), JSON.stringify(o));
+  let now;
+  const stand = (o) => { now = o; fs.writeFileSync(path.join(claude, "stand-in.json"), JSON.stringify(o)); };
   stand(before);
   const rows = [{ id: "default", kind: "claude", signedIn: true, who: "you@example.com", sameAs: [] }];
   const base = chromeData(path.join(home, "User Data"), { "Profile 1": { name: "Work", extension } });
@@ -28,7 +36,7 @@ function world(t, { before = {}, after, extension = true, answer = { ok: true, c
   const app = { open: async (folder, target) => { asked.push({ folder, target }); if (after) stand(after); return answer; } };
   // during: runs while the first browser read is out, as a person changing things then would
   let reads = 0, api;
-  const watched = { check: async (id) => { const r = await browsers.check(id); if (!reads++ && during) during(api); return r; } };
+  const watched = { check: async (id) => { const r = reader ? await browsers.check(id) : await new Promise((res) => setImmediate(() => res([rowOf(id, now)]))); if (!reads++ && during) during(api); return r; } };
   const open = createChromeOpen({ profiles, browsers: watched, app, waitMs: 600, pollMs: 20, ...limits });
   api = { rows, profiles, base, home };
   t.after(async () => {
@@ -36,7 +44,7 @@ function world(t, { before = {}, after, extension = true, answer = { ok: true, c
     await Promise.all(children.map((c) => (c.exitCode !== null || c.signalCode !== null ? null : new Promise((r) => c.once("exit", r)))));
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
-  return { open, asked, profiles, base, reads: () => reads };
+  return { open, asked, profiles, base, reads: () => reads, started: () => children.length };
 }
 
 test("Open Chrome asks the app once and says connected only for a new or newer browser", async (t) => {
@@ -46,6 +54,13 @@ test("Open Chrome asks the app once and says connected only for a new or newer b
   assert.equal(await run({ before: { browsers: [browser("a")] }, after: { browsers: [browser("a", AT + 1000)] } }), "connected");
   assert.equal(await run({ before: { mode: "shape" }, after: { browsers: [browser("a")] } }), "unchecked", "a failed first read never claims a connection");
   assert.equal(await run({ before: { browsers: [] } }), "not_yet");
+  assert.equal(await run({ before: { mode: "auth" } }), "signin");
+});
+
+test("the same through the real reader and the stand-in claude", async (t) => {
+  const run = async (o) => { const w = world(t, { ...o, reader: true, limits: { waitMs: 60000, alreadyMs: 60000 } }); const r = await w.open.open("default", "open"); assert.deepEqual(w.asked, [{ folder: "Profile 1", target: "open" }]); assert.ok(w.started() >= 1); return r.code; };
+  assert.equal(await run({ before: { browsers: [] }, after: { browsers: [browser("a")] } }), "connected");
+  assert.equal(await run({ before: { browsers: [browser("a")] }, after: { browsers: [browser("a", AT + 1000)] } }), "connected");
   assert.equal(await run({ before: { mode: "auth" } }), "signin");
 });
 
