@@ -3,7 +3,9 @@
 //   node scripts/run-tests.js --test-timeout=180000 "test/*.test.js"
 // Everything the run puts in the temp folder goes into byxr-<this pid>-XXXXXX, removed at the end. A runner killed outright leaves its folder;
 // the next run removes it. BYX_TEST_RUN_PARENT moves the parent folder (test/run-tests.test.js only).
+// A run that hangs or takes too much memory is stopped (scripts/tests/guard.js; BYX_TEST_RUN_MINUTES, BYX_TEST_MEMORY_MAX).
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
+const guard = require("./tests/guard");
 
 const NAME = /^byxr-(\d+)-[A-Za-z0-9]{6}$/;
 const CHILD_PID = "child.pid";
@@ -43,14 +45,18 @@ function remove(dir) {
   }
 }
 
+let limit;
+try { limit = guard.limits(process.env); }
+catch (e) { console.error("run-tests: " + e.message); process.exit(1); }
+
 sweep();
 const runDir = fs.mkdtempSync(path.join(parent, "byxr-" + process.pid + "-"));
-const child = cp.spawn(process.execPath, ["--test", ...process.argv.slice(2)], {
-  stdio: "inherit",
-  env: { ...process.env, TMPDIR: runDir, TMP: runDir, TEMP: runDir, BYX_TEST_RUN_DIR: runDir, BYX_TEST_BASE_TMP: process.env.BYX_TEST_BASE_TMP || os.tmpdir() },
-});
+const env = { ...process.env, TMPDIR: runDir, TMP: runDir, TEMP: runDir, BYX_TEST_RUN_DIR: runDir, BYX_TEST_BASE_TMP: process.env.BYX_TEST_BASE_TMP || os.tmpdir() };
+if (limit.heapMB) env.NODE_OPTIONS = guard.nodeOptions(env.NODE_OPTIONS, limit.heapMB);
+const child = cp.spawn(process.execPath, ["--test", ...process.argv.slice(2)], { stdio: "inherit", env });
 
-let stopped = null, killTimer = null;
+let stopped = null, killTimer = null, over = null;      // over: the exit code of a run the guard stopped
+const unwatch = guard.watch(child, limit, (code, message) => { over = code; console.error(message); });
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
   process.on(signal, () => {
     if (stopped) return;
@@ -64,8 +70,9 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
 
 function finish(code) {
   clearTimeout(killTimer);
+  unwatch();
   remove(runDir);
-  process.exit(stopped ? 128 + os.constants.signals[stopped] : code);
+  process.exit(over ?? (stopped ? 128 + os.constants.signals[stopped] : code));
 }
 child.once("error", (e) => { console.error("run-tests: could not start node --test: " + e.message); finish(1); });
 child.once("exit", (code, signal) => finish(signal ? 128 + os.constants.signals[signal] : code));

@@ -44,7 +44,7 @@ main() {
 
   echo "== node scripts/run-tests.js"
   rm -f mac-results.xml
-  node scripts/run-tests.js --test-concurrency=2 --test-timeout=300000 \
+  BYX_TEST_RUN_MINUTES=90 node scripts/run-tests.js --test-concurrency=2 --test-timeout=300000 \
     --test-reporter=spec --test-reporter-destination=stdout \
     --test-reporter=junit --test-reporter-destination=mac-results.xml \
     "test/*.test.js" "test/parity/*.test.js"

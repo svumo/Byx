@@ -21,15 +21,19 @@ Please run the tests yourself before you open a pull request. CI then runs them 
 
 ```
 npm install
-npm test
+npm run test:changed   the tests your change can affect
+npm run test:fast      everything but the slow tests
 ```
 
-It needs Node.js 24 and takes about a minute. If you touch the web console, also run `npm run web:install` and `npm run web:build`.
+It needs Node.js 24. The whole suite, `npm test`, took about 9 minutes on a busy 6-core Linux machine, and takes about 40 minutes on Windows in CI; leave it to CI unless `test:changed` cannot place your change. If you touch the web console, also run `npm run web:install` and `npm run web:build`.
 
 ## Development
 
 ```
-npm test                  node scripts/run-tests.js --test-timeout=180000 "test/*.test.js" "test/parity/*.test.js" (about a minute; a stuck test fails after 3 minutes)
+npm test                  node scripts/run-tests.js --test-timeout=180000 "test/*.test.js" "test/parity/*.test.js" (about 9 minutes on Linux; a stuck test fails after 3 minutes)
+npm run test:changed      only the tests a change can affect; "-- --list" prints the choice
+npm run test:fast         every test file that is not slow
+npm run test:slow         the browser tests and the files in test/slow-tests.json
 npm run web:install       npm ci inside web/
 npm run web:build         builds the console from web/ into public/v2
 npm run web:check         rebuilds into a temp folder and checks that the committed public/v2 is up to date
@@ -37,6 +41,8 @@ npm --prefix web run dev  Vite dev server on port 5173
 ```
 
 `npm test` runs `node --test` inside one temp folder per run, which `scripts/run-tests.js` removes at the end (a killed run's folder is removed by the next one). A file run directly with `node --test` gets no such clean-up.
+
+The runner also stops a run that passes its time limit (`BYX_TEST_RUN_MINUTES`, 30, on Windows 90) or, on Linux and macOS, its memory cap (`BYX_TEST_MEMORY_MAX`, half the machine's memory up to 8 GB; on Windows a heap limit of 2 GB per Node process). `0` or `off` switches one off; in CI both are off unless set. To add a slow test, list its file in `test/slow-tests.json` with a short reason: `test:fast` fails on a test over 3 s (9 s on Windows). More in [docs/agents/tests.md](docs/agents/tests.md).
 
 The console is a Vite app in `web/`. The server (plain Node, no framework) serves the built `public/v2` at `/`, behind the same gates as everything else. If you change `web/`, rebuild and commit `public/v2`.
 

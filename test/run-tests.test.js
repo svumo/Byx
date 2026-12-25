@@ -28,9 +28,10 @@ function setup(t, source) {
   const env = { ...process.env, BYX_TEST_RUN_PARENT: parent, SAMPLE_NOTE: note };
   delete env.NODE_TEST_CONTEXT;      // or the inner node --test would not really run
   delete env.NODE_OPTIONS;           // CI passes --test-shard this way, which would leave the one sample out
+  delete env.BYX_TEST_RUN_MINUTES; delete env.BYX_TEST_MEMORY_MAX;      // a case that wants a limit gives it
   const pids = [];
   t.after(() => { for (const p of pids) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } } fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });      // Windows: a process just killed can hold its folder for a moment
-  const run = (...args) => cp.spawnSync(process.execPath, [RUNNER, ...args, file], { cwd: dir, env, encoding: "utf8", timeout: 60000 });
+  const run = (...args) => cp.spawnSync(process.execPath, [RUNNER, ...args, file], { cwd: dir, env, encoding: "utf8", timeout: 45000 });
   const start = () => { const c = cp.spawn(process.execPath, [RUNNER, file], { cwd: dir, env, stdio: "ignore" }); pids.push(c.pid); c.done = new Promise((r) => c.once("exit", (code, signal) => r({ code, signal }))); return c; };
   const noted = async () => { await until(() => fs.existsSync(note), "the sample started"); const n = JSON.parse(fs.readFileSync(note, "utf8")); pids.push(n.pid); return n; };
   return { dir, parent, file, env, pids, run, start, noted, left: () => fs.readdirSync(parent) };
@@ -125,6 +126,75 @@ test("short-tmp: inside the run folder while that path is short, otherwise /tmp"
   const short = made[0];      // a real folder with a short path
   assert.equal(make(short), short);
   assert.equal(make("/tmp/" + "x".repeat(40)), "/tmp", "too long for a socket path");
+});
+
+test("a run past BYX_TEST_RUN_MINUTES is stopped: exit 124, the limit and its setting named, nothing left", { timeout: 60000 }, async (t) => {
+  const s = setup(t, HANG);
+  s.env.BYX_TEST_RUN_MINUTES = "0.05";
+  const r = s.run();
+  assert.equal(r.status, 124, r.stdout + r.stderr);
+  assert.match(r.stderr, /time limit of 0\.05 minutes.*BYX_TEST_RUN_MINUTES/);
+  const n = await s.noted();
+  await until(() => !alive(n.pid), "the sample is gone");
+  assert.deepEqual(s.left(), []);
+});
+
+// the sample starts a child that leaves a detached grandchild behind, and the child grows past the cap
+const GROW = sample(`const cp = require("child_process");
+  const grow = "const cp = require('child_process'); const g = cp.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });"
+    + "require('fs').writeFileSync(process.env.SAMPLE_NOTE + '.pids', JSON.stringify([process.pid, g.pid])); const held = [];"
+    + "setTimeout(() => { setInterval(() => { if (held.length < 12) held.push(Buffer.alloc(64 << 20, 1)); }, 100); }, 2000);";
+  cp.spawn(process.execPath, ["-e", grow], { stdio: "ignore" });
+  await new Promise(() => setInterval(() => {}, 1000));`);
+
+test("a run over BYX_TEST_MEMORY_MAX is stopped: exit 137, the cap and the largest process named, the detached grandchild gone too", { skip: WIN && "Windows gets a heap limit per process instead", timeout: 60000 }, async (t) => {
+  const s = setup(t, GROW);
+  s.env.BYX_TEST_MEMORY_MAX = "500M";
+  const r = s.run();
+  assert.equal(r.status, 137, r.stdout + r.stderr);
+  assert.match(r.stderr, /over the memory cap of 500 MB.*BYX_TEST_MEMORY_MAX/);
+  assert.match(r.stderr, /Largest process: pid \d+, \d+ MB: .*node/);
+  const n = await s.noted(), pids = JSON.parse(fs.readFileSync(s.env.SAMPLE_NOTE + ".pids", "utf8"));
+  s.pids.push(...pids);
+  await until(() => [n.pid, ...pids].every((p) => !alive(p)), "the whole tree is gone");
+  assert.deepEqual(s.left(), []);
+});
+
+test("a setting that cannot be read stops the run and says so", (t) => {
+  const s = setup(t, PASS);
+  s.env.BYX_TEST_MEMORY_MAX = "lots";
+  const r = s.run();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /BYX_TEST_MEMORY_MAX=lots cannot be read/);
+  assert.equal(fs.existsSync(s.env.SAMPLE_NOTE), false, "no test ran");
+});
+
+test("the limits: 30 minutes (90 on Windows), half the machine up to 8 GB, off in CI unless set, 0 or off switches one off", () => {
+  const { limits } = require("../scripts/tests/guard"), GB = 2 ** 30;
+  assert.deepEqual(limits({}, "linux", 32 * GB), { timeMs: 30 * 60000, memBytes: 8 * GB, heapMB: 0 });
+  assert.deepEqual(limits({}, "darwin", 8 * GB), { timeMs: 30 * 60000, memBytes: 4 * GB, heapMB: 0 });
+  assert.deepEqual(limits({}, "win32", 32 * GB), { timeMs: 90 * 60000, memBytes: 0, heapMB: 2048 });
+  for (const os_ of ["linux", "win32"]) assert.deepEqual(limits({ CI: "true" }, os_, 32 * GB), { timeMs: 0, memBytes: 0, heapMB: 0 });
+  assert.deepEqual(limits({ CI: "true", BYX_TEST_RUN_MINUTES: "5", BYX_TEST_MEMORY_MAX: "6G" }, "linux", 32 * GB), { timeMs: 300000, memBytes: 6 * GB, heapMB: 0 });
+  assert.deepEqual(limits({ BYX_TEST_RUN_MINUTES: "off", BYX_TEST_MEMORY_MAX: "0" }, "linux", 32 * GB), { timeMs: 0, memBytes: 0, heapMB: 0 });
+  assert.throws(() => limits({ BYX_TEST_RUN_MINUTES: "half an hour" }, "linux", GB), /BYX_TEST_RUN_MINUTES/);
+  assert.throws(() => limits({ BYX_TEST_MEMORY_MAX: "6000" }, "linux", GB), /BYX_TEST_MEMORY_MAX/);
+});
+
+test("Windows: the heap limit goes into NODE_OPTIONS and keeps what is there", () => {
+  const { nodeOptions } = require("../scripts/tests/guard");
+  assert.equal(nodeOptions("--test-shard=1/4", 2048), "--test-shard=1/4 --max-old-space-size=2048");
+  assert.equal(nodeOptions(undefined, 2048), "--max-old-space-size=2048");
+  assert.equal(nodeOptions("--max_old_space_size=512", 2048), "--max_old_space_size=512");
+  assert.equal(nodeOptions("--test-shard=1/4", 0), "--test-shard=1/4");
+});
+
+test("a re-parented process stays counted, a reused pid and the runner do not", () => {
+  const { tracker } = require("../scripts/tests/guard");
+  const p = (ppid, start) => ({ ppid, start, rss: 1 }), ids = (procs) => procs.map((x) => x.pid).sort();
+  const update = tracker(10, 5);
+  assert.deepEqual(ids(update(new Map([[5, p(1, "r")], [10, p(5, "a")], [11, p(10, "b")], [12, p(11, "c")], [20, p(1, "z")]]))), [10, 11, 12]);
+  assert.deepEqual(ids(update(new Map([[10, p(5, "a")], [12, p(1, "c")], [11, p(1, "new")]]))), [10, 12]);
 });
 
 test("npm test goes through the runner, with the parity tests and the 180 s timeout", () => {
