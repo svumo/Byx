@@ -97,7 +97,7 @@ test("renderMarkdown: task list boxes, a quote, and a fenced block with a Copy b
 });
 
 // ---- the live working line (ui/termChat.js createRunTail)
-test("createRunTail: a pulsing dot, the running tool's name or a changing word, and the elapsed time; it stops its timer once it leaves the page", async (t) => {
+test("createRunTail: a pulsing dot, Working while a tool runs (the card above names it) or a changing word, and the elapsed time; it stops its timer once it leaves the page", async (t) => {
   const mkNode = (tag) => ({ tag, nodeType: 1, className: "", style: {}, dataset: {}, kids: [], textContent: "", isConnected: true, offsetWidth: 0, attrs: {},
     classList: { add() {}, remove() {} }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {}, append(...k) { this.kids.push(...k); } });
   globalThis.document = { createElement: mkNode, createTextNode: (s) => ({ nodeType: 3, textContent: String(s) }) };
@@ -106,9 +106,9 @@ test("createRunTail: a pulsing dot, the running tool's name or a changing word, 
   const tail = createRunTail(), [dot, word, time] = tail.el.kids;
   assert.match(dot.className, /trun-dot/); assert.equal(tail.el.attrs.role, "status");
   tail.set({ since: 1_000_000 - 65_000, step: { name: "Bash", status: "running", input: { command: "npm test" } } });
-  assert.equal(word.textContent, "Running npm test…"); assert.equal(time.textContent, "1m 05s");
+  assert.equal(word.textContent, "Working…", "the card above says what runs: not said twice"); assert.equal(time.textContent, "1m 05s");
   t.mock.timers.tick(3000);
-  assert.equal(time.textContent, "1m 08s", "the time keeps counting"); assert.equal(word.textContent, "Running npm test…", "while a tool runs, its name stays");
+  assert.equal(time.textContent, "1m 08s", "the time keeps counting"); assert.equal(word.textContent, "Working…", "while a tool runs, the word stays");
   tail.set({ since: 1_000_000 - 65_000, step: { name: "Poll", status: "running" } });                      // plumbing counts as thinking
   assert.match(word.textContent, /^(Thinking|Working|Pondering|Tinkering|Mulling it over|Piecing it together|Cooking|Figuring it out)…$/);
   tail.el.isConnected = false; t.mock.timers.tick(1000); const frozen = time.textContent; t.mock.timers.tick(5000);
