@@ -35,6 +35,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - iPhone and iPad: tapping a text field no longer zooms the page and leaves it slid under the notch. Fields are 16 px there.
 - iPhone, iOS 26: the chat tabs and the top bar no longer look faded and soft under the status bar. Safari drew its own blurred edge over them.
 - The notices above a chat take at most 45% of its height and scroll. A long first message that is still waiting shows three lines and scrolls.
+- Settings → Accounts, Set up Chrome: saving or removing one account's Chrome profile no longer drops the other accounts' profiles when the saved file cannot be read for a moment. Byx says it was not saved.
+- Open Chrome on a Mac says so when macOS could not start Chrome. It said that Chrome was opened.
+- The question to open your own Chrome no longer offers "Yes, and don't ask again this session". You are asked every time, so that answer did nothing.
 
 ## [2.8.1] - 2026-12-24
 

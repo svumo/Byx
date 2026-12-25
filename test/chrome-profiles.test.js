@@ -56,3 +56,19 @@ test("the saved file holds no email; one profile for two accounts only with the 
   assert.equal(w.p.match("work"), null); assert.equal(w.p.match("default").name, "Home");
   w.p.forget("default"); assert.equal(w.p.match("default"), null);
 });
+
+test("a matches file that cannot be read just now is never written over; a missing or damaged one counts as empty", (t) => {
+  const w = world(t, { Default: { name: "Home" }, "Profile 1": { name: "Work" } });
+  assert.equal(w.p.save("default", "Default").ok, true); assert.equal(w.p.save("work", "Profile 1").ok, true);
+  const before = fs.readFileSync(w.file, "utf8"), real = fs.readFileSync;
+  const locked = t.mock.method(fs, "readFileSync", (f, ...a) => { if (f === w.file) throw Object.assign(new Error("locked"), { code: "EBUSY" }); return real(f, ...a); });
+  assert.throws(() => w.p.save("work", "Profile 1"), { code: "EBUSY" });
+  assert.throws(() => w.p.forget("work"), { code: "EBUSY" });
+  const gone = w.rows.pop(); assert.throws(() => w.p.prune(), { code: "EBUSY" }); w.rows.push(gone);
+  assert.equal(w.p.match("work"), null, "looking does not throw"); assert.equal(w.p.takenBy("work", "Default"), null);
+  locked.mock.restore();
+  assert.equal(fs.readFileSync(w.file, "utf8"), before);
+  w.p.forget("work"); assert.equal(w.p.match("default").name, "Home");
+  fs.writeFileSync(w.file, "{ nonsense"); assert.equal(w.p.match("default"), null); assert.equal(w.p.save("work", "Profile 1").ok, true);
+  fs.rmSync(w.file); w.p.forget("work"); assert.equal(w.p.save("default", "Default").ok, true);
+});

@@ -57,6 +57,9 @@ test("decisionOutput: allow, allow for the session (only the session suggestions
 test("optionsOf: Yes / Yes for this session (when offered) / No / answer in the terminal, numbered in order", () => {
   assert.deepEqual(P.optionsOf({ canAlways: true }).map((o) => [o.n, o.choice, o.via]), [[1, "allow_once", "allow"], [2, "allow_task", "always"], [3, "deny", "deny"], [4, null, "defer"]]);
   assert.deepEqual(P.optionsOf({ canAlways: false }).map((o) => [o.n, o.choice, o.via]), [[1, "allow_once", "allow"], [2, "deny", "deny"], [3, null, "defer"]]);
+  const chrome = P.optionsOf({ canAlways: true, tool: "mcp__byx-browser__open_my_chrome" });
+  assert.deepEqual(chrome.map((o) => [o.n, o.choice, o.via]), [[1, "allow_once", "allow"], [2, "deny", "deny"], [3, null, "defer"]], "opening your own Chrome is asked every time");
+  assert.equal(P.optionsOf({ canAlways: true, tool: "mcp__byx-browser__navigate" }).length, 4, "other tools of the same server as before");
 });
 
 test("hook: holds until the chat answers, then prints the allow decision and cleans up its files", async () => {
