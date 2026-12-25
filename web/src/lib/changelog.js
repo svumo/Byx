@@ -6,6 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
+  { date: "2026-12-25", kind: "new", text: "Version 2.9.0: messages stay with their own chat and are sent once, also after a lost connection. Set up Chrome matches a Chrome profile to each Claude account. Activity cards fold, and iPhone fields no longer zoom the page. Update your Servers to 2.9.0 too." },
   { date: "2026-12-24", kind: "fix", text: "Version 2.8.1: My setup can adopt a big skill (up to 5,000 files and 200 MB) without freezing the app, and says \"too big\" where Adopt would be refused. A password after a flag on an MCP server's command line is shown as dots and never copied. The Quick window starts on the Claude model you picked." },
   { date: "2026-12-24", kind: "internal", text: "Version 2.8.0: this release reorganises code under the hood. Nothing looks or works differently. The desktop app's engine start and stop, terminal screen reading, the console's start-up code and the per-CLI code each moved into parts of their own." },
   { date: "2026-12-24", kind: "fix", text: "Version 2.7.1: a chat with background work still running no longer shows as Idle. In My setup, a big skill that several accounts link to no longer shows \"Differs\" against itself, the map header says things once, and the store is the app's own folder." },

@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-25
+
+Update your Servers to 2.9.0 too: with an older Server, a message you stopped and send again after a lost connection may not arrive.
+
 ### Added
 - Byx Desktop, Settings → Accounts: **Set up Chrome** matches a Google Chrome profile to a Claude account, and **Open Chrome** opens it and says whether the account's browser connected. See [docs/accounts.md](docs/accounts.md#set-up-chrome-and-open-chrome).
 - Byx Desktop: a Claude Code chat can ask to open its own account's Chrome. You are asked every time.
