@@ -1,0 +1,126 @@
+"use strict";
+// The rules of npm run test:changed. Pure: no file system, no git. scripts/tests/changed.js reads both and prints the answer.
+const path = require("path").posix;
+
+const GUARDS = ["test/stripped.test.js", "test/no-personal-data.test.js", "test/root-layout.test.js", "test/security-release-gate.test.js"];
+// a change here can touch any test
+const EVERYTHING = [/(^|\/)package\.json$/, /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock)$/, /(^|\/)tsconfig[^/]*\.json$/, /^scripts\//, /^test\/helpers\//, /^test\/fixtures\//];
+// names that say nothing on their own: a test has to name the path
+const COMMON = new Set(["index.js", "index.ts", "index.html", "claude.ts", "claude.js", "web.css", "types.ts", "main.js", "README.md"]);
+// feature names too broad to match a test's file name on
+const BROAD = new Set(["index", "main", "types", "utils", "util", "app", "web", "server", "v2", "readme", "test"]);
+const SERVER_HELPER = "test/helpers/server.js";
+const DOC_OR_IMAGE = /\.(md|txt|png|jpe?g|gif|svg|ico|webp)$/i;
+// the tests that check the console build itself, for a public/v2 change that comes with its source
+const BUILD_CHECKS = ["test/start.test.js", "test/v2-private-gate.test.js", "test/v2-route.test.js", "test/desktop-config.test.js"];
+// documents that tests read without naming the file
+const DOC_TABLE = [
+  [/^(docs\/[^/]+\.md|README\.md)$/, "test/desktop-features.test.js"],
+  [/^docs\/platform-differences\.md$/, "test/parity/table.test.js"],
+  [/^docs\/(library|memory|mcp|copilot|codex|accounts)\.md$/, "test/restored.test.js"],
+];
+
+const esc = (s) => s.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
+/** "a", "b" (path.join parts) reads as "a/b" */
+const joined = (text) => text.replace(/(["'`])\s*,\s*["'`]/g, "/");
+const kebab = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/[._]+/g, "-").toLowerCase();
+
+/** does the text of a test name this file? */
+function names(text, file, shared) {
+  const base = path.basename(file);
+  if (!shared.has(base) && !COMMON.has(base)) return new RegExp("(^|[^\\w.-])" + esc(base) + "(?![\\w-])").test(text);
+  const ways = [file];
+  const web = /^web\/src\/(.+\/.+)$/.exec(file);
+  if (web) ways.push(web[1]);      // imp("ui/sidebar.js")
+  // a file at the root: not the same name under some folder
+  return ways.some((w) => new RegExp((w.includes("/") ? "(^|[^\\w-])" : "(^|[\"'`( ]|\\.\\./|\\./)") + esc(w) + "(?![\\w-])").test(text));
+}
+
+const SPEC = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s+|\bimport\s+)(["'])(\.{1,2}\/[^"'\n]*)\1/g;
+const LOADER = /\bimp\s*\(\s*(["'])([^"'\n]+)\1/g;
+
+/** the repo files that `file` requires or imports */
+function imports(file, text, has) {
+  const out = [];
+  const add = (p) => {
+    const tries = [p, p + ".ts", p + ".js", p + ".mjs", p + ".cjs", p + "/index.js", p + "/index.ts"];
+    if (p.endsWith(".js")) tries.push(p.slice(0, -3) + ".ts");
+    const found = tries.find(has);
+    if (found) out.push(found);
+  };
+  for (const m of text.matchAll(SPEC)) add(path.join(path.dirname(file), m[2]));
+  // the suite's own loader: imp("ui/sidebar.js") is under web/src, under web/src/lib in some files
+  if (file.startsWith("test/")) for (const m of text.matchAll(LOADER)) { add("web/src/" + m[2]); add("web/src/lib/" + m[2]); }
+  return out;
+}
+
+/**
+ * changed: repo paths with "/" (old and new path of a rename, deleted ones too). files: Map of repo path -> text ("" for a file not read).
+ * tests: the files npm test runs. views: VIEWS of test/helpers/web-src.js.
+ * -> { all: null | why everything runs, picked: [{ file, reasons }], left: [{ file, reason }] }
+ */
+function pick({ changed, files, tests, views = {} }) {
+  const all = (why) => ({ all: why, picked: tests.map((file) => ({ file, reasons: [why] })), left: [] });
+  const wide = changed.find((c) => EVERYTHING.some((re) => re.test(c)));
+  if (wide) return all(wide + " changed");
+
+  const isTest = new Set(tests), reasons = new Map();
+  const add = (file, why) => { if (!isTest.has(file)) return false; if (!reasons.has(file)) reasons.set(file, new Set()); reasons.get(file).add(why); return true; };
+
+  const known = new Set([...files.keys(), ...changed]);
+  const counts = new Map();
+  for (const f of known) counts.set(path.basename(f), (counts.get(path.basename(f)) || 0) + 1);
+  const shared = new Set([...counts].filter(([, n]) => n > 1).map(([b]) => b));
+
+  const memo = new Map();
+  const deps = (f) => { if (!memo.has(f)) memo.set(f, imports(f, files.get(f) || "", (p) => known.has(p))); return memo.get(f); };
+  const reach = new Map();      // test -> everything it reaches; the chain stops at the whole-server helper
+  for (const t of tests) {
+    const seen = new Set([t]);
+    for (const f of seen) if (f !== SERVER_HELPER) for (const d of deps(f)) seen.add(d);
+    reach.set(t, seen);
+  }
+  const texts = new Map(tests.map((t) => [t, joined(files.get(t) || "")]));
+  const each = (test, why) => { let hit = false; for (const t of tests) if (test(texts.get(t), t)) hit = add(t, why) || hit; return hit; };
+
+  const webSource = changed.some((c) => c.startsWith("web/src/"));
+  let built = false;
+  for (const file of changed) {
+    if (isTest.has(file)) { add(file, "changed"); continue; }
+    if (/^test\/(parity\/)?[^/]+\.test\.js$/.test(file)) continue;      // a deleted test
+    if (file.startsWith("public/v2/")) { built = true; continue; }
+    let found = false;
+    const count = (hit) => { found = hit || found; };
+    for (const t of tests) {
+      if (GUARDS.includes(t)) continue;      // they run anyway, and naming a file is not testing it
+      if (names(texts.get(t), file, shared)) count(add(t, "names " + file));
+      else if (reach.get(t).has(file)) count(add(t, "imports " + file));
+    }
+    const feature = kebab(path.basename(file).replace(/\.[^.]+$/, ""));
+    if (!DOC_OR_IMAGE.test(file) && !BROAD.has(feature)) {
+      const re = new RegExp("(^|-)" + esc(feature) + "(-|$)");
+      count(each((_, t) => !GUARDS.includes(t) && re.test(path.basename(t, ".test.js")), "named after " + feature));
+    }
+    if (/^web\/src\/.+\.css$/.test(file)) count(each((s) => /\bweb\b/.test(s) && /\.css\b/.test(s), "reads the console's styles (" + file + ")"));
+    const ui = /^web\/src\/ui\/([^/]+)$/.exec(file);
+    if (ui) for (const [view, parts] of Object.entries(views)) {
+      if (parts.includes(ui[1])) count(each((s) => s.includes("web-src") && new RegExp("[\"'`]" + esc(view) + "[\"'`]|VIEWS\\." + esc(view) + "\\b").test(s), "reads the " + view + " view (" + file + ")"));
+    }
+    for (const [re, t] of DOC_TABLE) if (re.test(file)) add(t, "reads " + file);
+    if (!found && !DOC_OR_IMAGE.test(file)) return all("no test found for " + file);
+  }
+  if (built) {
+    if (webSource) for (const t of BUILD_CHECKS) add(t, "checks the console build (public/v2 changed)");
+    else each((s) => s.includes("public/v2"), "names public/v2");
+  }
+  for (const g of GUARDS) add(g, "whole-repo guard");
+
+  const picked = [], left = [];
+  for (const file of tests) {
+    if (reasons.has(file)) picked.push({ file, reasons: [...reasons.get(file)] });
+    else left.push({ file, reason: reach.get(file).has(SERVER_HELPER) ? "starts the whole server and names nothing that changed; CI runs it" : "does not reach anything that changed" });
+  }
+  return { all: null, picked, left };
+}
+
+module.exports = { pick, names, imports, GUARDS };
