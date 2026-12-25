@@ -21,7 +21,7 @@ const all = (el, sel) => el.querySelectorAll(sel);
 function ctx(sum, { narrow = false, phone = false, opens = [] } = {}) {
   let s = sum;
   return { set: (x) => { s = x; }, v: { doc: () => ({ stats: { pct: 40, tokens: 80000, window: 200000, usd: 1.5, aic: 1.5 }, items: [] }), changed: () => true, narrow: { matches: narrow || phone }, phone: { matches: phone },
-    summary: () => s, who: () => "Claude", id: () => "t1", queue: { size: () => 0, pause() {} }, call: async () => null, flash() {}, zoomLevel: () => 1, zoomTab: () => "chat", doZoom() {},
+    summary: () => s, who: () => "Claude", id: () => "t1", key: () => "t1", queue: { size: () => 0, pause() {} }, call: async () => null, flash() {}, zoomLevel: () => 1, zoomTab: () => "chat", doZoom() {},
     carry: { open: (anchor, x) => opens.push([anchor, x]) } } };
 }
 const SUM = { id: "t1", status: "idle", title: "Tidy the header", cwd: "/home/demo/projects/demo-app", project: "demo-app", account: "alice", model: "opus", permissionMode: "default" };
@@ -166,7 +166,7 @@ test("Esc stops a running turn on the Chat tab only, after any open layer, slide
   const tv = src("ui/termView.js"), i = tv.indexOf('e.key !== "Escape"'), body = tv.slice(i, i + 600);
   assert.ok(i > 0, "the full-size chat listens for Esc");
   assert.match(tv, /if \(!compact\) document\.addEventListener\("keydown"/, "split windows do not (one chat at a time)");
-  for (const re of [/e\.defaultPrevented/, /tab !== "chat"/, /openLayers\(\)/, /\.app--sheet, \.app--drawer/, /status !== "running"/, /v2_term_interrupt/]) assert.match(body, re);
+  for (const re of [/e\.defaultPrevented/, /tab !== "chat"/, /openLayers\(\)/, /\.app--sheet, \.app--drawer/, /status !== "running"/, / stop\(\);/]) assert.match(body, re);
 });
 
 test("Carry on in a new chat (public form): the account menu offers a new chat on each account, never Move; the server's answer opens it", async (t) => {

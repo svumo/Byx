@@ -5,7 +5,7 @@ import fs from "node:fs";
 import READING from "../../v2/screen-reading.js";
 import turnFailure from "../../server/turn-failure.js";
 import { settleNote } from "./bridge/model.ts";
-import { promptTaken } from "./input.ts";
+import { forgetTaken, promptTaken } from "./input.ts";
 import type { Agent } from "./agents/types.ts";
 import type { HookEvent, Lazy, Msg, PermReq, Term } from "./types.ts";
 
@@ -34,11 +34,13 @@ export function createStatus(d: StatusDeps) {
   const staleTranscript = (t: Term, p: string): boolean => { try { return !!t.transcript && fs.existsSync(t.transcript) && !fs.existsSync(String(p).replace(/[\\/][^\\/]*$/, "")); } catch { return false; } };
   function onEvent(t: Term, ev: HookEvent): void {
     t.lastEventAt = Date.now();
+    const other = !!ev.session_id && ev.session_id !== t.sid && t.sessionStarted;      // /resume in the CLI itself: another conversation
     if (ev.session_id && ev.session_id !== t.sid && /^[0-9a-f-]{36}$/i.test(ev.session_id) && d.agentOf(t).adoptsSid) { t.sid = ev.session_id; persist(); }
     if (ev.transcript_path && ev.transcript_path !== t.transcript && !staleTranscript(t, ev.transcript_path)) t.transcript = ev.transcript_path;
     const k = ev.hook_event_name;
     // The turn moved on (it ended, failed, was stopped, or a new prompt went in): a permission request held from before that is no longer what Claude Code waits on (permPoll hands it back).
     if (TURN_MOVES.has(k)) t.permMarkAt = Math.max(t.permMarkAt || 0, Number(ev.t) || Date.now());
+    if (k === "Abort" || k === "StopFailure" || (k === "SessionStart" && (ev.source === "clear" || (ev.source === "resume" && other)))) forgetTaken(t);
     if (k === "Abort") { if (t.status === "busy") { t.status = "idle"; t.idleSince = Date.now(); } t.needsInput = null; }
     else if (k === "PermissionResolved") { if (t.needsInput && !/^screen_/.test(String(t.needsInput.type))) t.needsInput = null; }
     else if (k === "ModelChange" || k === "ModeChange") { /* read from the events file by the bridge */ }
@@ -128,7 +130,7 @@ export function createStatus(d: StatusDeps) {
   /** The transcript says the person interrupted the turn that is still marked running: it is over. */
   function settleInterrupted(id: unknown, at: number): boolean {
     const t = get(id); if (!t || t.status !== "busy" || !(at > (t.turnStart || 0))) return false;
-    t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; state(t);
+    forgetTaken(t); t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; state(t);
     return true;
   }
   /** Answer the held permission request: via "allow" | "always" | "deny" | "defer". false when nothing is held. */
@@ -153,6 +155,7 @@ export function createStatus(d: StatusDeps) {
   // The one Esc rule (used by Stop in the chat). person: a person asked for it from the chat, so the answer to any open prompt is Esc (the flag goes) and the stopped prompt
   // is remembered (takeInterrupted). settleMs: how long to wait for a Stop hook that never comes. onSettled: called after that wait, whatever it found.
   function pressEsc(t: Term, { person = false, settleMs = 2000, onSettled }: { person?: boolean; settleMs?: number; onSettled?: () => void } = {}): void {
+    forgetTaken(t);
     const ts = t.turnStart; try { if (t.p) t.p.write(d.agentOf(t).interruptKey); } catch {}      // Copilot: Ctrl+C once stops a running turn (Esc does nothing there)
     if (person) { t.needsInput = null; t.interruptedAt = Date.now(); }
     const tm = setTimeout(() => {

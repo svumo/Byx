@@ -25,6 +25,7 @@ async function setup() {
     const out = []; const done = sendMessage({ text, images, files }, { id: "t1", status: "idle", who: "Claude", tool: "claude", readOnly: "", feedback: null, ...chat }, (o) => { log.push(o.kind); out.push(o); });
     return { out, done };
   };
+  s.edited = (id, text) => sendMessage.edited(id, text); s.stopped = (id) => sendMessage.stopped(id); s.forget = (id) => sendMessage.forget(id);
   s.answer = async (r) => { waiting.shift().ok(r); await new Promise((f) => setImmediate(f)); };
   s.queued = (id = "t1") => s.box.queue.list(id).map((i) => i.text);
   s.add = (text, error = "") => { const q = s.box.queue, it = q.add("t1", { text }).item; if (error) { q.begin("t1", it.qid); q.fail("t1", it.qid, error); } return it; };
@@ -168,6 +169,99 @@ test("/btw while a message is on its way goes out too, and its answer does not e
   const b = await setup(); b.send("/btw q"); assert.equal(kindOf(b.send("next")), "behind");
 });
 
+// ---- sent again after a failure: the Engine knows a message by its id (test/parity/retry.test.js)
+const LOST = { ok: false, error: "the server did not answer", timeout: true };
+test("a message that failed keeps its id when it is sent again unchanged, however often; a changed one is a new message", async () => {
+  const s = await setup(), A = PIC("A"), go = async (text, x, r) => { s.send(text, x); const m = s.waiting[0].m; await s.answer(r); return m.mid; };
+  const first = await go("hello", { images: [A], files: ["F1"] }, LOST);
+  assert.equal(await go("hello", { images: [A], files: ["F1"] }, LOST), first, "unchanged"); assert.equal(await go("hello", { images: [A], files: ["F1"] }, FAILED), first, "a third time");
+  for (const [text, x] of [["hello there", { images: [A], files: ["F1"] }], ["hello", { images: [], files: ["F1"] }], ["hello", { images: [PIC("B")], files: ["F1"] }], ["hello", { images: [A], files: [] }]]) {
+    const b = await setup(); b.send("hello", { images: [A], files: ["F1"] }); const was = b.waiting[0].m.mid; await b.answer(LOST); b.send(text, x); assert.notEqual(b.waiting[0].m.mid, was, text + JSON.stringify(x));
+  }
+});
+test("the same words after a confirmed send, in another chat, on another Server, after another message or in an emptied box are a new message", async () => {
+  const s = await setup(); s.send("continue"); const one = s.waiting[0].m.mid; await s.answer(LOST);
+  s.send("continue", { chat: { id: "t2" } }); assert.notEqual(s.waiting[0].m.mid, one, "another chat"); await s.answer(ACK);
+  s.use = s.other; s.send("continue"); assert.notEqual(s.waiting[0].m.mid, one, "another Server"); await s.answer(ACK); s.use = s.box;
+  s.send("continue"); assert.equal(s.waiting[0].m.mid, one); await s.answer(ACK);
+  s.send("continue"); const two = s.waiting[0].m.mid; assert.notEqual(two, one, "sent again on purpose"); await s.answer(LOST);
+  s.send("something else"); await s.answer(ACK); s.send("continue"); const three = s.waiting[0].m.mid; assert.notEqual(three, two, "after another message"); await s.answer(LOST);
+  s.edited("t1", "contin"); s.edited("t2", ""); s.send("continue"); assert.equal(s.waiting[0].m.mid, three, "typed back"); await s.answer(LOST);
+  s.edited("t1", " "); s.send("continue"); assert.notEqual(s.waiting[0].m.mid, three, "written anew");
+});
+test("a failed message sent again while Claude works, or that the server hands back, waits in the queue with its id", async () => {
+  const s = await setup(); s.send("hello"); const mid = s.waiting[0].m.mid; await s.answer(LOST);
+  s.send("hello", { chat: { status: "running" } }); assert.equal(s.box.queue.list("t1")[0].mid, mid, "its turn may be the one that runs");
+  s.box.queue.clear("t1"); s.send("hello"); assert.notEqual(s.waiting[0].m.mid, mid, "taken out of the queue and written again");
+  await s.answer(LOST); s.send("hello"); const m2 = s.waiting[0].m.mid; await s.answer(BUSY); assert.equal(s.box.queue.list("t1")[0].mid, m2);
+});
+
+// ---- what was queued does not go right behind a message sent from the box
+test("after Stop, a new message goes and what was queued waits until Claude was seen working, or the settle time", async () => {
+  const go = async () => { const s = await setup(); QUEUE.paused(s); s.send("new"); s.now += 4000; await s.answer(ACK); s.pump = (status) => { s.eng.set({ terms: [{ id: "t1", status, createdAt: 1 }] }); s.box.pump(); return s.waiting.map((w) => w.m.text); }; return s; };
+  const a = await go(); assert.deepEqual(a.pump("idle"), [], "still reads idle: not yet"); a.now += 2900; assert.deepEqual(a.pump("idle"), []); a.now += 200; assert.deepEqual(a.pump("idle"), ["earlier"], "Claude was never seen working");
+  const b = await go(); assert.deepEqual(b.pump("running"), []); assert.deepEqual(b.pump("idle"), ["earlier"], "the turn is over");
+});
+test("what was added behind a message waits in the same way; a turn seen while the message was on its way counts", async () => {
+  const s = await setup(); s.send("first"); s.send("second"); await s.answer(ACK); s.box.pump(); assert.deepEqual(s.waiting, []); s.now += 3100; s.box.pump(); assert.equal(s.waiting[0].m.text, "second");
+  const b = await setup(); b.send("first"); b.send("second"); b.eng.set({ terms: [{ id: "t1", status: "running", createdAt: 1 }] }); b.box.pump(); b.eng.set({ terms: [{ id: "t1", status: "idle", createdAt: 1 }] }); await b.answer(ACK); b.box.pump(); assert.equal(b.waiting[0].m.text, "second");
+});
+
+// ---- plan feedback goes once
+test("Enter twice on plan feedback answers once; other words meanwhile stay in the box; after the answer the next plan can be answered", async () => {
+  const PLAN = { chat: { status: "needs_you", feedback: 3 } };
+  for (const r of [ACK, FAILED]) {
+    const s = await setup(), x = s.send("use tabs", PLAN); assert.equal(kindOf(s.send("use tabs ", PLAN)), "repeat"); assert.equal(kindOf(s.send("use tabs", { chat: { status: "running" } })), "repeat", "the card has gone, the text is still in the box");
+    const o = s.send("use tabs, please", PLAN).out[0]; assert.deepEqual([o.kind, o.why, o.gone], ["refused", "Your answer is still on its way. Wait a moment.", undefined]);
+    assert.equal(s.waiting.length, 1, "one answer"); assert.equal(kindOf(s.send("use tabs", { chat: { ...PLAN.chat, id: "t2" } })), "asked", "another chat's plan"); assert.deepEqual(s.queued(), []);
+    await s.answer(r); assert.equal(x.out[0].kind, r === ACK ? "answered" : "failed"); assert.equal(kindOf(s.send("use tabs", PLAN)), "asked");
+  }
+});
+
+// ---- two views of one chat share its Engine's outbox
+test("a message sent from another view of the chat is on its way here too: this one goes behind it, all of it, also with the same words", async () => {
+  const { createSendMessage } = await imp("lib/sendMessage.js"), A = PIC("A");
+  for (const text of ["first", "first and more", "other"]) {
+    const s = await setup(), out = []; s.send("first", { images: [A], files: ["F1"] });
+    const there = createSendMessage({ session: s.eng.session, outbox: () => s.use }), chat = { id: "t1", status: "idle", who: "Claude", tool: "claude", readOnly: "", feedback: null };
+    there({ text, images: [A], files: ["F1"] }, chat, (o) => out.push(o));
+    assert.equal(s.waiting.length, 1, "nothing goes beside it"); assert.deepEqual([out[0].kind, out[0].gone, out[0].box], ["behind", { text, images: [A], files: ["F1"] }, ""]); assert.deepEqual(s.queued(), [text]);
+    there({ text: "t2's", images: [] }, { ...chat, id: "t2" }, () => {}); assert.equal(s.waiting.length, 2, "another chat's");
+  }
+  const s = await setup(), there = createSendMessage({ session: s.eng.session, outbox: () => s.use }), out = [], plan = { id: "t1", status: "needs_you", who: "Claude", tool: "claude", readOnly: "", feedback: 3 };
+  s.send("use tabs", { chat: plan }); there({ text: "use spaces" }, plan, (o) => out.push(o.kind)); assert.deepEqual([out, s.waiting.length], [["refused"], 1], "and a plan's feedback");
+});
+
+// ---- which outbox, which queue, which message of it
+const armed = (s) => { const n = { box: 0, other: 0 }; for (const k of ["box", "other"]) { const arm = s[k].arm; s[k].arm = () => { n[k]++; arm(); }; } return n; };
+test("a message whose answer comes once another Server's chat is on screen: its failure holds what was queued on its own Server, and only that; a taken or queued one starts its own outbox", async () => {
+  const s = await setup(); s.send("first"); s.send("second"); s.other.queue.add("t1", { text: "there" }); s.use = s.other; await s.answer(FAILED);
+  assert.deepEqual([s.box.queue.list("t1")[0].error, s.other.queue.list("t1")[0].error], [FIRST_FAILED, ""]);
+  for (const [r, paused] of [[ACK, true], [BUSY, false]]) { const b = await setup(); if (paused) QUEUE.paused(b); b.send("new"); const n = armed(b); b.use = b.other; await b.answer(r); assert.deepEqual(n, { box: 1, other: 0 }); }
+  const q = await setup(), n = armed(q); q.send("x", { chat: { status: "running" } }); assert.deepEqual(n, { box: 1, other: 0 });
+});
+test("an ordinary send waits as long as any call does (lib/engineSession.js: 15 s)", async () => {
+  const s = await setup(), call = s.eng.session.call; let args = []; s.eng.session.call = (...a) => { args = a; return call(...a); }; s.send("hello"); assert.equal(args[1], undefined);
+});
+test("after Stop, a message that has to be queued because the chat works does not end the pause", async () => {
+  const s = await setup(); QUEUE.paused(s); assert.equal(kindOf(s.send("new", { chat: { status: "running" } })), "queued"); assert.deepEqual([s.box.queue.isPaused("t1"), s.queued()], [true, ["earlier", "new"]]);
+});
+test("a failure marks the first queued message, and only a first one that is marked lets a new message past; another chat's queue does not count", async () => {
+  const s = await setup(); s.send("first"); s.send("second"); s.send("third"); s.box.queue.add("t2", { text: "elsewhere" }); await s.answer(FAILED);
+  assert.deepEqual(s.box.queue.list("t1").map((i) => i.error), [FIRST_FAILED, ""]); assert.equal(s.box.queue.list("t2")[0].error, "");
+  const b = await setup(); b.add("one"); b.add("two", FIRST_FAILED); assert.equal(kindOf(b.send("new")), "queued", "the first waits for its turn, not for the person");
+  for (const make of [() => {}, (q) => q.pause("t2"), (q) => { const it = q.list("t2")[0]; q.begin("t2", it.qid); q.fail("t2", it.qid, FIRST_FAILED); }]) {
+    const c = await setup(); c.box.queue.add("t2", { text: "elsewhere" }); make(c.box.queue); const was = [c.box.queue.isPaused("t2"), c.box.queue.list("t2")[0].error];
+    assert.equal(kindOf(c.send("hello")), "asked"); await c.answer(ACK); assert.deepEqual([c.box.queue.isPaused("t2"), c.box.queue.list("t2")[0].error], was);
+  }
+});
+test("Enter again with only a new picture, or only a new file, is no repeat: that goes behind", async () => {
+  const A = PIC("A"), B = PIC("B");
+  for (const [images, files, more] of [[[A, B], ["F1"], { text: "", images: [B], files: [] }], [[A], ["F1", "F2"], { text: "", images: [], files: ["F2"] }]]) {
+    const s = await setup(); s.send("first", { images: [A], files: ["F1"] }); const o = s.send("first", { images, files }).out[0]; assert.deepEqual([o.kind, o.gone], ["behind", more]);
+  }
+});
+
 // ---- the order, and another chat or Server by the time the answer comes
 test("what needs no server is shown before the call returns; a send is on its way before the server is asked", async () => {
   const s = await setup(); s.send("x", { chat: { status: "running" } }); assert.deepEqual(s.log, ["queued"]);
@@ -193,7 +287,7 @@ test("the chat view: what it says about the chat, and what it does with each out
   show(); ro = "Read only here."; await enter("hello"); assert.deepEqual([flash(), ta.value, s.waiting.length], [["Read only here.", true], "hello", 0]); ro = "";
   // a paused queue: once the new message is taken the pause is off the screen too
   s.add("earlier"); s.box.queue.pause("t1"); show(); assert.match(queue(), /Paused because you stopped Claude/); await enter("new"); await s.answer(ACK); assert.doesNotMatch(queue(), /Paused/); assert.equal(ta.value, "");
-  assert.equal(s.waiting[0].m.text, "earlier", "and what waited goes"); await s.answer(ACK);
+  assert.equal(s.waiting.length, 0, "what waited does not go right behind it"); s.now += 5000; show(); assert.equal(s.waiting[0].m.text, "earlier", "it goes after that"); await s.answer(ACK);
   // a message handed back after another chat was opened: this chat's box is left alone, and that chat's draft has let it go
   await enter("for t1"); show("t2"); ta.value = "for t1"; await s.answer(BUSY); assert.equal(ta.value, "for t1", "t2's own text"); show("t1"); assert.equal(ta.value, ""); assert.deepEqual(s.queued(), ["for t1"]); s.box.queue.clear("t1");
   // queued while Claude works: the queue box shows it at once, and it is no error
@@ -205,4 +299,71 @@ test("the chat view: what it says about the chat, and what it does with each out
   const back = () => view.el.querySelectorAll("button").find((b) => b.textContent === "Back to the choices"), change = view.el.querySelectorAll("button").find((b) => b.getAttribute("title") === "Tell Claude what to change"); assert.ok(change, "the plan's feedback line"); change.click(); assert.ok(back());
   await enter("use tabs"); assert.equal(s.waiting[0].m.note, "use tabs"); await s.answer(FAILED); assert.deepEqual([flash(), ta.value, !!back()], [["no", true], "use tabs", true], "not taken: all as it was");
   await enter("use tabs"); assert.equal(ta.value, "use tabs", "in the box until it is taken"); await s.answer(ACK); assert.deepEqual([ta.value, !!back()], ["", false]);
+});
+
+/** The chat view with chats t1 and t2 (o: the fields of each), its files uploaded at once. press(label): the button with that title or text. */
+async function chatView(t, o = {}) {
+  const dom = require("./helpers/mini-dom.js"), restore = dom.install(), had = Object.getOwnPropertyDescriptor(globalThis, "window"), realTimeout = globalThis.setTimeout, realInterval = globalThis.setInterval;
+  globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
+  for (const [k, real] of [["setTimeout", realTimeout], ["setInterval", realInterval]]) globalThis[k] = (f, ms, ...a) => { const x = real(f, ms, ...a); if (ms > 100) x.unref(); return x; };
+  t.after(() => { globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval; restore(); if (had) Object.defineProperty(globalThis, "window", had); else delete globalThis.window; });
+  const s = await setup(), { createTermView } = await imp("ui/termView.js"), { composerFiles } = await imp("ui/composer.js"), tick = () => new Promise((f) => setImmediate(f)); let cur = "t1", n = 0;
+  const one = (id, x) => ({ id, name: id, title: "", status: "idle", needs: null, cwd: "/home/demo/app", project: "", account: "", createdAt: 1, lastActiveAt: 1, ...x }); s.list = [one("t1", o.t1), one("t2", o.t2)]; s.eng.set({ terms: () => s.list });
+  const { deadNet } = require("./helpers/fake-session.js"), net = { ...deadNet(), getCsrf: () => "c", upload: (_u, f) => ({ done: Promise.resolve({ status: 200, json: { ok: true, file: { id: "F" + ++n, name: f.name, size: 5 } } }), abort() {} }) };
+  s.view = createTermView({ session: s.eng.session, getState: () => ({ route: { id: cur } }), compact: true, outbox: () => s.box, net }); document.body.append(s.view.el); s.ta = s.view.el.querySelector("textarea");
+  s.show = (id = cur) => { cur = id; s.view.update({ route: { id } }); }; s.flash = () => { const f = s.view.el.querySelector(".tflash"); return f.hidden ? "" : f.textContent; };
+  s.enter = async (text) => { s.ta.value = text; s.ta.dispatchEvent(dom.makeEvent("input")); dom.key(s.ta, "Enter"); await tick(); };
+  s.file = async (name) => { await composerFiles.get(s.view.el.querySelector(".composer"))([{ name, type: "text/plain", size: 5 }]); await tick(); await tick(); }; s.chips = () => s.view.el.querySelectorAll(".fchip-n").map((x) => x.textContent);
+  s.press = (label) => { const b = s.view.el.querySelectorAll("button").find((x) => x.textContent === label || x.getAttribute("title") === label); if (b) b.click(); return !!b; };
+  s.has = (label) => s.view.el.querySelectorAll("button").some((x) => x.textContent === label);
+  s.show(); return s;
+}
+const plan = (at) => ({ status: "needs_you", needs: { kind: "plan", at, plan: "# Do it", options: [{ n: 1, label: "Yes, and manually approve edits" }, { n: 2, label: "Tell Claude what to change" }] } }), CHANGE = "Tell Claude what to change", BACK = "Back to the choices";
+
+test("the chat view: a /command is judged by the chat's own tool, and the sentences name that tool", async (t) => {
+  const A = await imp("lib/accounts.js"); A.setAccounts([{ id: "work", kind: "claude", default: true }, { id: "cdx", kind: "codex" }]); t.after(() => A.setAccounts([]));
+  const s = await chatView(t, { t1: { account: "work" }, t2: { account: "cdx" } });
+  await s.enter("/status"); assert.match(s.flash(), /needs an argument/, "Claude Code's"); assert.equal(s.waiting.length, 0);
+  s.show("t2"); await s.enter("/status"); assert.equal(s.waiting.length, 1, "Codex's own goes"); await s.answer(ACK);
+  s.list = [s.list[0], { ...s.list[1], status: "running" }]; s.show(); await s.enter("later"); assert.equal(s.flash(), "Queued. It is sent when Codex finishes, while this window is open.");
+});
+test("the chat view: feedback goes only to the plan it was opened on; an answer for one chat leaves another chat's feedback open", async (t) => {
+  const s = await chatView(t, { t1: plan(7), t2: plan(9) }); assert.ok(s.press(CHANGE));
+  s.list = [{ ...s.list[0], ...plan(8) }, s.list[1]]; await s.enter("use tabs"); assert.equal(s.waiting.length, 0, "another plan has come: not its answer"); assert.match(s.flash(), /waiting for your answer above/);
+  s.show(); assert.ok(s.press(CHANGE)); await s.enter("use tabs"); assert.equal(s.waiting[0].m.n, 2);
+  s.show("t2"); assert.ok(s.press(CHANGE)); assert.ok(s.has(BACK)); await s.answer(ACK); s.show(); assert.ok(s.has(BACK), "t2's feedback is still open");
+});
+test("the chat view: a sent file leaves the box of its chat, also when the answer comes while another page is on screen; another chat's file stays", async (t) => {
+  const s = await chatView(t); await s.file("a.txt"); await s.enter("look"); assert.deepEqual(s.waiting[0].m.files, ["F1"]);
+  s.view.hide(); await s.answer(ACK); s.show(); assert.deepEqual([s.chips(), s.ta.value], [[], ""]);
+  await s.file("b.txt"); await s.enter("again"); s.show("t2"); await s.file("c.txt"); await s.answer(ACK); assert.deepEqual(s.chips(), ["c.txt"]); s.show("t1"); assert.deepEqual([s.chips(), s.ta.value], [[], ""]);
+});
+test("the chat view: a permission card the transcript has gone past does not refuse a message", async (t) => {
+  const s = await chatView(t, { t1: { status: "needs_you", needs: { kind: "permission", at: 5, message: "Claude needs your permission", question: "Go on?", options: [{ n: 1, label: "Yes", choice: "allow_once" }] } } });
+  await s.enter("hello"); assert.equal(s.waiting.length, 0, "the card is up");
+  s.eng.emit({ type: "v2_term_snapshot", id: "t1", items: [{ type: "turn_end", id: "e1", at: 9 }], truncatedBefore: 0 }); await s.enter("hello"); assert.equal(s.waiting.length, 1); assert.equal(s.waiting[0].m.text, "hello");
+});
+
+test("the id of a failed message: kept over a refusal, behind another view's message and for a picture alone; gone once the chat was stopped (from any view, also while it was on its way) or closed", async () => {
+  const { createSendMessage } = await imp("lib/sendMessage.js"), { MAX_QUEUED } = await imp("lib/termQueue.js"), RUN = { chat: { status: "running" } };
+  const failed = async (text = "hello", o = {}) => { const s = await setup(); s.send(text, o); const mid = s.waiting[0].m.mid; await s.answer(FAILED); return { s, mid }; };
+  const view = (s) => createSendMessage({ session: s.eng.session, outbox: () => s.use }), CHAT = { id: "t1", status: "idle", who: "Claude", tool: "claude", readOnly: "", feedback: null };
+  { const { s, mid } = await failed(); for (let i = 0; i < MAX_QUEUED; i++) s.add("m" + i); assert.equal(kindOf(s.send("hello", RUN)), "refused"); assert.equal(kindOf(s.send("hello", { chat: { status: "needs_you" } })), "refused"); s.box.queue.clear("t1"); s.send("hello"); assert.equal(s.waiting[0].m.mid, mid, "after a refusal"); }
+  { const { s, mid } = await failed(); view(s)({ text: "from there" }, CHAT, () => {}); assert.equal(kindOf(s.send("hello")), "behind"); assert.equal(s.box.queue.list("t1")[0].mid, mid, "behind another view's"); s.box.queue.clear("t1"); await s.answer(ACK); s.send("hello"); assert.notEqual(s.waiting[0].m.mid, mid, "written once more after that"); }
+  { const { s, mid } = await failed("", { images: [PIC("A")] }); s.edited("t1", ""); s.send("", { images: [PIC("A")] }); assert.equal(s.waiting[0].m.mid, mid, "a picture alone: the box has no text to empty"); }
+  { const { s, mid } = await failed(); s.stopped("t2"); s.forget("t2"); s.send("hello"); assert.equal(s.waiting[0].m.mid, mid, "another chat's Stop"); }
+  { const { s, mid } = await failed(); s.stopped("t1"); s.send("hello"); assert.notEqual(s.waiting[0].m.mid, mid, "stopped"); const second = s.waiting[0].m.mid; await s.answer(FAILED); s.send("hello"); assert.equal(s.waiting[0].m.mid, second, "and its next try is one message again"); }
+  { const { s, mid } = await failed(); view(s).stopped("t1"); s.send("hello"); assert.notEqual(s.waiting[0].m.mid, mid, "stopped from another view"); }
+  { const s = await setup(); s.send("hello"); const { mid } = s.waiting[0].m; s.stopped("t1"); await s.answer(FAILED); s.send("hello"); assert.notEqual(s.waiting[0].m.mid, mid, "stopped while it was on its way"); }
+  { const { s, mid } = await failed(); s.forget("t1"); s.send("hello"); assert.notEqual(s.waiting[0].m.mid, mid, "closed"); }
+  { const s = await setup(), bad = s.add("lost", "the server did not answer"), ok = s.add("waits"), was = [bad.mid, ok.mid]; s.box.queue.pause("t1"); const now = s.box.queue.list("t1").map((i) => i.mid); assert.notEqual(now[0], was[0], "a queued one that failed, then Stop: Retry is a new message"); assert.equal(now[1], was[1]); }
+});
+test("each view of a chat is told when a message changed its queue, and no other chat's", async () => {
+  const s = await setup(), told = []; s.box.watch((id, e) => { told.push([id, e.type]); }); s.send("first"); assert.deepEqual(told, []); s.send("second"); assert.deepEqual(told, [["t1", "changed"]]); await s.answer(FAILED); assert.deepEqual(told, [["t1", "changed"], ["t1", "changed"]]);
+});
+
+test("the chat view, an older Linked Server's permission card: a note with Deny while the queue is full denies nothing and stays in the box; a denial that fails takes the note back out", async (t) => {
+  const s = await chatView(t, { t1: { status: "needs_you", needs: { kind: "permission", at: 5, message: "Claude needs your permission", question: "Go on?", options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "No", choice: "deny" }] } } });
+  for (let i = 0; i < 10; i++) s.add("m" + i); s.show(); await s.enter("not that file"); assert.equal(s.waiting.length, 0, "no denial"); assert.match(s.flash(), /The queue is full/); assert.equal(s.ta.value, "not that file"); assert.equal(s.queued().length, 10);
+  s.box.queue.clear("t1"); s.show(); await s.enter("not that file"); assert.equal(s.waiting[0].m.type, "v2_term_answer"); assert.deepEqual(s.queued(), ["not that file"]); await s.answer(FAILED); assert.deepEqual([s.queued(), s.ta.value], [[], "not that file"]);
 });
