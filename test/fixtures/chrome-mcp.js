@@ -41,6 +41,7 @@ process.stdin.on("data", (d) => {
       const content = [{ type: "text", text: mode === "shape" ? JSON.stringify({ devices: 3 }) : JSON.stringify(list) }];
       calls++;
       if (mode === "not-connected" || (mode === "late" && calls === 1)) { send({ jsonrpc: "2.0", id: m.id, result: NOT_CONNECTED }); continue; }
+      if (mode === "auth") { send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "Authentication error occurred. Please reconnect the extension." }] } }); continue; }
       if (mode === "empty-sentence") { send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "No browsers are connected. Open Chrome with the Claude extension." }] } }); continue; }
       send({ jsonrpc: "2.0", id: m.id, result: mode === "error" ? { isError: true, content: [{ type: "text", text: "not available" }] } : { content } });
     }

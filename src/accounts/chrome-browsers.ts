@@ -14,7 +14,7 @@ import { findClaude } from "../terminals/agents/claude.ts";
 import { killTree as platformKill } from "../platform/index.ts";
 import type { Env } from "../platform/types.ts";
 
-export type ChromeState = "ok" | "none" | "unreachable" | "signed_out" | "skipped" | "timeout" | "unsupported" | "not_installed";
+export type ChromeState = "ok" | "none" | "unreachable" | "auth" | "signed_out" | "skipped" | "timeout" | "unsupported" | "not_installed";
 export interface ChromeBrowser { name: string; os: string; local: boolean | null; connectedAt: string }
 export interface ChromeRow { id: string; state: ChromeState; browsers: ChromeBrowser[] }
 interface Account { id: string; kind: string; signedIn?: boolean | null; route?: unknown }
@@ -41,8 +41,9 @@ const TOOL = "list_connected_browsers";
 // ms is per account: a cold start of claude.exe on Windows has taken 14 s, later ones under 1 s
 export const LIMITS: Limits = { ms: 25000, bytes: 256 * 1024, browsers: 20, atOnce: 4, exitMs: 2000, drainMs: 500, retries: 3, retryMs: 1000 };
 // What claude's Chrome server says instead of a list when it cannot get to Chrome (Claude Code 2.1.358). It may still be connecting right after its start, even with a
-// browser connected, so the same call is made again a few times, within the account's time limit.
-const UNREACHABLE = /^(Browser extension is not connected\b|Authentication error occurred\b)/i;
+// browser connected, so the same call is made again a few times, within the account's time limit. An authentication error does not mend itself: it ends the check at once.
+const UNREACHABLE = /^Browser extension is not connected\b/i;
+const AUTH = /^Authentication error occurred\b/i;
 
 /** Under WSL claude says Linux while Chrome on the same computer says Windows. */
 export const isWsl = (env: Env = process.env, release: string = os.release(), platform: string = process.platform): boolean =>
@@ -153,6 +154,7 @@ export function createChromeBrowsers(o: Options) {
           send({ method: "notifications/initialized" });
           return call();
         }
+        if (textsOf(m.result).some((t) => AUTH.test(t.trim()))) return void end(failed("auth"), true);
         if (textsOf(m.result).some((t) => UNREACHABLE.test(t.trim()))) {
           if (retried >= limits.retries) return void end(failed("unreachable"), true);
           retried++; step++;

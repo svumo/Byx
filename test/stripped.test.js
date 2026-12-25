@@ -133,8 +133,16 @@ test(".github/workflows holds exactly the CI, release and CodeQL workflows: noth
   }
 });
 
+// The one other start of claude without a terminal: the Chrome check, which sends no prompt. It stays in one module, and only the files named here ask it anything.
+const CHROME_CALLERS = ["v2/account-store.js"];
+test("claude's Chrome server is started by one module only, and only named files call its check", () => {
+  const engine = SOURCES.filter((f) => /^(server|v2|src|scripts)\//.test(f) && /\.(m?js|ts)$/.test(f));
+  assert.deepEqual(engine.filter((f) => /--claude-in-chrome-mcp/.test(read(f).replace(/^\s*\/\/.*$/gm, ""))), ["src/accounts/chrome-browsers.ts"]);
+  assert.deepEqual(engine.filter((f) => /\b(chromeBrowsers|CHROME_BROWSERS|browsers)\??\.check\(/.test(read(f).replace(/^\s*\/\/.*$/gm, ""))).sort(), CHROME_CALLERS);
+});
+
 // Workflows run claude headless on an API key the person added, and only when they press a button. These keep it that way.
-test("only v2/flows/claude-step.js starts claude headless, and nothing in v2/flows can start a run by itself or use a plan login", () => {
+test("only v2/flows/claude-step.js starts claude headless with a prompt, and nothing in v2/flows can start a run by itself or use a plan login", () => {
   const engine = SOURCES.filter((f) => /^(server|v2|src)\//.test(f) && /\.(m?js|ts)$/.test(f));
   assert.deepEqual(engine.filter((f) => f !== "v2/flows/claude-step.js" && /--output-format|--input-format|--permission-prompt-tool|claude-agent-sdk/.test(read(f).replace(/\/\/[^\n]*/g, ""))), []);
   const flows = engine.filter((f) => f.startsWith("v2/flows/"));
