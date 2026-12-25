@@ -651,3 +651,30 @@ test("isLeft: the end or a part of Byx's text counts only with the tail flag (a 
   assert.equal(isLeft(part, l, true), false, "a part counts only while Byx clears it"); assert.equal(isLeft(part, { ...l, cut: true }, true), true); assert.equal(isLeft(part, { ...l, cut: true }, false), false);
   assert.equal(isLeft(flat("the key •••••••• and then"), { ...l, cut: true }, true), true); assert.equal(isLeft(flat(typed), l, false), true, "the whole text is Byx's own either way");
 });
+
+test("a key during the paste holds the message back; the retry does not clear the scrolled box: what the person typed may be in the rows out of view", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 4000 }), got = sentTexts(S); await ready(S);
+  S.h.onPaste = () => { S.h.screen = SCROLLED; };
+  S.m.write(S.term.id, "\x1b[D", { person: true });
+  assert.equal(await send(S, LONG), "busy"); await sleep(1200);      // (well past the moment the message was held back)
+  assert.equal(await send(S, LONG), "busy", "the retry waits too"); assert.ok(!S.h.written.includes("\x15"), "the box is not cleared"); assert.deepEqual(got, []); assert.equal(enters(S.h), 0);
+});
+
+test("Stop puts the prompt back into a scrolled box and the person presses a key there: the next message does not clear it", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S);
+  assert.equal(await send(S, LONG), "ok"); await sleep(80); assert.deepEqual(got, [LONG]);
+  S.m.interrupt(S.term.id, { person: true, settleMs: 50 }); await sleep(120);
+  S.h.box = LONG; S.h.screen = SCROLLED; S.h.draw(); await sleep(80);      // Esc put the stopped prompt back; it is taller than the box
+  S.m.write(S.term.id, "\x1b[D", { person: true }); await sleep(60);      // the person is in it
+  const n = S.h.written.filter((w) => w === "\x15").length;
+  assert.equal(await send(S, "and now something else"), "busy"); assert.equal(S.h.written.filter((w) => w === "\x15").length, n, "the box is not cleared"); assert.equal(got.length, 1);
+});
+
+test("Stop puts the prompt back into a scrolled box and no key is pressed: it is Byx's own, cleared, and the next message goes", async (t) => {
+  const S = setup(t), got = sentTexts(S); await ready(S);
+  assert.equal(await send(S, LONG), "ok"); await sleep(80);
+  S.m.interrupt(S.term.id, { person: true, settleMs: 50 }); await sleep(120);
+  const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15" && S.h.screen != null) { S.h.written.push(d); S.h.box = ""; S.h.screen = null; S.h.draw(); } else write(d); };
+  S.h.box = LONG; S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
+  assert.equal(await send(S, "and now something else"), "ok", S.logs.join("\n")); assert.deepEqual(got, [LONG, "and now something else"]);
+});
