@@ -11,7 +11,7 @@
 //     .inputEmpty      Claude Code's input box is on the screen with nothing typed in it
 //     .promptRows / .promptText / .promptLines     the dialog's own words above its answers (rows, one squashed text, the card's lines)
 //     .mode            the permission mode the footer shows, or null (v2/screen-mode.js)
-//     .input           the input box and its Input target: { target, cursor, tasks, box } or null (v2/screen-target.js)
+//     .input           the input box and its Input target: { target, cursor, tasks, box, scrolled } or null (v2/screen-target.js)
 //     .target          .input.target, or null
 //     .placeholder     the agent an empty input box names as its placeholder ("Message @Explore…"), or null
 //     .boxRows(typed)  the rows of the input box without its frame; typed: the same screen without its dim words (v2/screen.js typedLines)

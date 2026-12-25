@@ -3,7 +3,7 @@
 // test/v2-redesign-chat.test.js check the same parts in the mini DOM; this one checks what only a browser can: the layout really fits.
 //   under 600 px: the strip of open chats, the Open chats sheet, and one header row (title, Stop, Chat | Terminal as icons, the ... menu with zoom, Open another chat and details);
 //   600-899 px: the header keeps zoom and the details button, and Chat | Terminal is the strip under it, words only;
-//   a desktop: no strip under the status bar (.app::before is for iPhone and iPad only).
+//   a desktop: no strip under the status bar (.ios-top is for iPhone and iPad only).
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -123,12 +123,12 @@ test("600 to 899 px (768): the header keeps zoom and the details button, Chat | 
   } finally { await p.close(); }
 });
 
-test("a desktop (1280): no strip under the status bar (.app::before is iPhone and iPad only) and the desktop header", { skip: SKIP, timeout: 120000 }, async () => {
+test("a desktop (1280): no strip under the status bar (.ios-top is iPhone and iPad only) and the desktop header", { skip: SKIP, timeout: 120000 }, async () => {
   const p = await page("#/sessions/t6", 1280, {}, 800);
   try {
     await p.waitFor("!!document.querySelector('.tchat .chat-head.chd')");
     assert.equal(await p.ev("CSS.supports('-webkit-touch-callout: none')"), false, "a desktop Chrome has no -webkit-touch-callout");
-    assert.equal(await p.ev("getComputedStyle(document.querySelector('.app'), '::before').content"), "none", "no strip drawn");
+    assert.equal(await p.ev("getComputedStyle(document.querySelector('.ios-top')).display"), "none", "no strip drawn");
     assert.equal(await p.ev("getComputedStyle(document.querySelector('.app')).paddingTop"), "0px", "no safe-area inset on a desktop");
     const hd = await p.ev(HEAD);
     assert.ok(!hd.phone && hd.strip, "the desktop header with the strip under it"); assert.equal(hd.segSvg, 0, "words only");

@@ -34,6 +34,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - New chat no longer offers Edits allowed when the server does not list that mode. Such a chat started in Asks first.
 - The Quick window's New chat fits its box on narrow windows, and Start stays in view when the form says something.
 - New chat's account chip follows a change of your accounts at once, so it always shows the account Start uses.
+- A long message sent to a chat in a narrow terminal, such as one as wide as a phone, is sent. Claude Code scrolls its input box for a text taller than the box, and Byx then did not find the box: it pressed no Enter, and the first message of a new chat could reach Claude twice.
+- A message you send yourself with Enter in the Terminal tab, while Byx is still waiting for it to show there, is not typed a second time.
+- iPhone and iPad: tapping a text field no longer zooms the page and leaves it slid under the notch. Fields are 16 px there.
+- iPhone, iOS 26: the chat tabs and the top bar no longer look faded and soft under the status bar. Safari drew its own blurred edge over them.
+- The notices above a chat take at most 45% of its height and scroll. A long first message that is still waiting shows three lines and scrolls.
 
 ## [2.8.1] - 2026-12-24
 
