@@ -227,6 +227,14 @@ test("a card without rows has nothing to fold: no chevron, never folded", async 
   const card = log.el.querySelector(".tact"), top = card.querySelector(".tact-top");
   assert.equal(card.getAttribute("data-state"), "done"); assert.equal(card.querySelectorAll("details.tact-row").length, 0);
   assert.ok(top.classList.contains("tact-top--none")); assert.ok(!card.classList.contains("tact--shut")); assert.ok(top.querySelector(".tact-chev"));
+  for (const a of ["role", "tabindex", "aria-expanded"]) assert.equal(top.hasAttribute(a), false, "not a button: no " + a);
+  top.click(); dom.key(top, "Enter"); assert.ok(!card.classList.contains("tact--shut"), "a tap or a key does nothing");
+  log.sync([{ ...entry(use("1", "Poll", {}), use("2", "ToolSearch", {}), use("3", "Read", { file_path: "/w/a.js" })), side: 2 }], null, { live: false });
+  assert.equal(top.getAttribute("role"), "button", "rows arrived: a button again"); assert.equal(top.getAttribute("tabindex"), "0"); assert.equal(top.getAttribute("aria-expanded"), "false"); assert.ok(!top.classList.contains("tact-top--none"));
+  top.click(); assert.equal(top.getAttribute("aria-expanded"), "true");
+  log.sync([{ ...entry(use("1", "Poll", {}), use("2", "ToolSearch", {})), side: 2 }], null, { live: false });
+  for (const a of ["role", "tabindex", "aria-expanded"]) assert.equal(top.hasAttribute(a), false, "the rows went: no " + a);
+  assert.equal(card.querySelector(".tact-sub").getAttribute("aria-live"), "off", "the line a fold writes is not read out");
 });
 
 test("a card the person opened never folds by itself: not when it is drawn again, not when its work ends, not when more work comes and ends", async (t) => {
@@ -244,4 +252,41 @@ test("a card the person opened never folds by itself: not when it is drawn again
   D.log.sync([entry(a, ran)], null); assert.ok(dc().classList.contains("tact--shut")); dc().querySelector(".tact-top").click();
   D.log.sync([entry(a, ran, run)], null, { live: true }); D.log.sync([entry(a, ran, ran)], null, { live: false });
   assert.ok(!dc().classList.contains("tact--shut"), "a finished card the person opened stays open through working and done");
+});
+
+test("a card the person opened a row in is being read: it does not fold when its work ends; a row that opened by itself for a failure does not count", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const a = use("1", "Read", { file_path: "/w/a.js" }), run = running("2", "Bash", { command: "npm test" }), ran = use("2", "Bash", { command: "npm test" });
+  const { log, row } = await setup(t), card = () => log.el.querySelector(".tact");
+  log.sync([entry(a, run)], null, { live: true });
+  row("run").querySelector("summary").click(); toggle(row("run"), true);
+  log.sync([entry(a, ran)], null, { live: false });
+  assert.equal(card().getAttribute("data-state"), "done"); assert.ok(!card().classList.contains("tact--shut"), "the person reads a row: the card stays open"); assert.equal(row("run").open, true);
+
+  const F = await setup(t), bad = use("2", "Bash", { command: "npm test" }, { status: "error", result: { text: "boom", isError: true } }), fc = () => F.log.el.querySelector(".tact");
+  F.log.sync([entry(a, run)], null, { live: true }); F.log.sync([entry(a, bad)], null, { live: true });
+  assert.equal(F.row("run").open, true, "the failure opened its row by itself");
+  F.log.sync([entry(a, ran)], null, { live: false });      // (the same card, now without a failure)
+  assert.equal(fc().getAttribute("data-state"), "done"); assert.ok(fc().classList.contains("tact--shut"), "no choice of the person's: it folds");
+});
+
+test("a card that folds by itself above what the person reads does not move the view: the height that went is taken off the scroll; at the bottom, or below the view, nothing is added", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const a = use("1", "Read", { file_path: "/w/a.js" }), run = running("2", "Bash", { command: "npm test" }), ran = use("2", "Bash", { command: "npm test" });
+  const later = { kind: "text", key: "x1", text: "more" };
+  const go = async (cardTop, far) => {
+    const { log } = await setup(t), el = log.el;
+    log.sync([entry(a, run), later], null, { live: true });
+    const card = el.querySelector(".tact");
+    Object.defineProperty(card, "offsetHeight", { get: () => (card.classList.contains("tact--shut") ? 44 : 220) });
+    card.getBoundingClientRect = () => ({ top: cardTop }); el.getBoundingClientRect = () => ({ top: 100 });
+    Object.defineProperty(el, "scrollHeight", { get: () => 3000 }); Object.defineProperty(el, "clientHeight", { get: () => 600 });
+    el.scrollTop = far ? 1000 : 2400; el.dispatchEvent(dom.makeEvent("scroll"));      // far: the person scrolled up; else at the bottom
+    log.sync([entry(a, ran), later], null, { live: false });
+    assert.ok(card.classList.contains("tact--shut"));
+    return el.scrollTop;
+  };
+  assert.equal(await go(-400, true), 1000 - 176, "the card is above the view: the view keeps its place");
+  assert.equal(await go(300, true), 1000, "the card is in or below the view: the scroll is left alone");
+  assert.equal(await go(-400, false), 3000, "at the bottom the log follows the end as before");
 });
