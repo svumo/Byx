@@ -48,7 +48,7 @@ test("targetOfRows: a dialog, no box, nothing: null", () => {
 test("a scrolled input box: the upper rule says how many rows are above, the ❯ row is one of them, and the box is still main's", () => {
   const rows = rowsOf("input-box-scrolled-47.txt"), s = readScreen(rows);
   assert.deepEqual(state(rows), { target: "main", cursor: null, tasks: false });
-  assert.match(s.box, /^ {2}the old pages[\s\S]*sound right to you$/);
+  assert.match(s.box, /^ {2}the old pages[\s\S]*sound right to you$/); assert.equal(s.scrolled, true); assert.equal(readScreen(rowsOf("agent-focus-main.txt")).scrolled, false);
   assert.equal(readScreen(["─── ↑ 8 more " + "─".repeat(34), "  the end of a long text", "─".repeat(47)]).target, "main");
   assert.equal(readScreen(["  ─── ↑ 8 more " + "─".repeat(34), "  typed words that look like the rule", "─".repeat(47)]), null, "an indented row is typed text, not the rule");
   assert.equal(readScreen(["─── a label " + "─".repeat(34), "  no marker under a plain label", "─".repeat(47)]), null);

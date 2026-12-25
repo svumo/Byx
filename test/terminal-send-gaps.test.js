@@ -573,27 +573,46 @@ test("a scrolled input box (↑ 8 more, no ❯ row in view) is read: the end of 
 
 test("the person presses Enter on the paste in the Terminal tab while Byx still looks for it: it went, Byx presses nothing and does not type it again; after Stop the same id is typed again", async (t) => {
   const S = setup(t, {}, { pasteWaitMs: 3000 }); await ready(S);
-  S.h.onPaste = () => { S.h.screen = "a screen Byx cannot read a box on"; setTimeout(() => { S.h.box = ""; S.ev({ hook_event_name: "UserPromptSubmit", prompt: LONG }); }, 150); };
+  S.h.onPaste = () => { S.h.screen = "a screen Byx cannot read a box on"; setTimeout(() => S.m.write(S.term.id, "\r", { person: true }), 150); };      // (the fake sends what its box holds and says UserPromptSubmit)
   await S.m.submit(S.term.id, LONG, { mid: "first" });
-  assert.equal(enters(S.h), 0); assert.equal(pastes(S.h), 1, "pasted once");
+  assert.equal(enters(S.h), 1, "the person's Enter, none of Byx's"); assert.equal(pastes(S.h), 1, "pasted once");
   assert.match(S.logs.join("\n"), /the paste was sent from the Terminal tab/);
   assert.equal(S.m.known(S.term.id, "first"), true, "the id is known: it went in");
   S.h.onPaste = null; S.h.screen = null; S.h.draw(); await sleep(60);
   await S.m.submit(S.term.id, LONG, { mid: "first" }); assert.equal(pastes(S.h), 1, "tried again under its id: not typed");
   S.m.interrupt(S.term.id, { person: true, settleMs: 50 }); await sleep(120);
-  await S.m.submit(S.term.id, LONG, { mid: "first" }); assert.equal(pastes(S.h), 2, "after Stop the id is forgotten: typed again"); assert.equal(enters(S.h), 1);
+  await S.m.submit(S.term.id, LONG, { mid: "first" }); assert.equal(pastes(S.h), 2, "after Stop the id is forgotten: typed again"); assert.equal(enters(S.h), 2);
 });
 
-test("the same words sent twice on purpose both go: an earlier prompt with these words, or one read while the paste is still in the box, does not end the wait", async (t) => {
-  const TEXT = "please run the tests and tell me what failed";
+test("a prompt with the paste's words and no key of the person's since the paste is not taken for their Enter: the message is handed back, not reported as sent", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 600 }); await ready(S);
+  S.h.onPaste = () => { S.h.screen = "a screen Byx cannot read a box on"; setTimeout(() => S.ev({ hook_event_name: "UserPromptSubmit", prompt: LONG }), 100); };
+  await assert.rejects(S.m.submit(S.term.id, LONG, { mid: "first" }), (e) => e.code === "busy");
+  assert.doesNotMatch(S.logs.join("\n"), /sent from the Terminal tab/);
+});
+
+test("the same words sent twice on purpose both go: an earlier prompt with these words does not end the wait, whenever its event is read", async (t) => {
+  const TEXT = "please run the tests and tell me what failed", say = (S, at) => S.ev({ hook_event_name: "UserPromptSubmit", prompt: TEXT, ...(at ? { t: at } : {}) });
   for (const [name, late] of [
-    ["the first one's event is read late", (S) => S.ev({ hook_event_name: "UserPromptSubmit", prompt: TEXT, t: Date.now() - 4000 })],
-    ["a prompt with these words comes while the paste is in the box", (S) => setTimeout(() => S.ev({ hook_event_name: "UserPromptSubmit", prompt: TEXT }), 20)],
+    ["the first one's event is read late, with its own earlier time", (S) => { S.h.onPaste = () => say(S, Date.now() - 4000); }],
+    ["a prompt with these words comes while the paste is in the box", (S) => { S.h.onPaste = () => setTimeout(() => say(S), 20); }],
+    ["the first one's event comes late, after the second paste was written and before it is drawn", (S) => { const iv = setInterval(() => { if (pastes(S.h) === 2) { clearInterval(iv); say(S); } }, 5); }],
   ]) {
     const S = setup(t, { pasteMs: 250 }), got = sentTexts(S); await ready(S);
     await S.m.submit(S.term.id, TEXT, { mid: "a" }); await sleep(60); S.ev({ hook_event_name: "Stop" }); await sleep(120); assert.deepEqual(got, [TEXT], name);
-    S.h.onPaste = () => late(S);
+    late(S);
     await S.m.submit(S.term.id, TEXT, { mid: "b" });
     assert.equal(enters(S.h), 2, name + ": Enter for each"); assert.deepEqual(got, [TEXT, TEXT], name); assert.doesNotMatch(S.logs.join("\n"), /sent from the Terminal tab/, name);
   }
+});
+
+test("the end of Byx's text in the box is Byx's own only when the box is scrolled: in a plain box it is what the person made of it, and it is never wiped", async (t) => {
+  const end = TAIL.slice(-2).join(" ");
+  const P = setup(t), gotP = sentTexts(P); await ready(P); await held(P, LONG); P.h.box = end; closeDialog(P.h); await sleep(80); const n = P.h.written.length;
+  assert.equal(await send(P, LONG), "busy"); assert.equal(P.h.box, end); assert.equal(P.h.written.length, n, "nothing typed, nothing cleared"); assert.deepEqual(gotP, []);
+
+  const S = setup(t), got = sentTexts(S); await ready(S); await held(S, LONG); closeDialog(S.h);
+  const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15" && S.h.screen != null) { S.h.written.push(d); S.h.box = ""; S.h.screen = null; S.h.draw(); } else write(d); };      // (the fake clears nothing while a screen is set)
+  S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
+  assert.equal(await send(S, LONG), "ok", S.logs.join("\n")); assert.ok(S.h.written.includes("\x15"), "the scrolled box held Byx's own text: cleared"); assert.deepEqual(got, [LONG]);
 });

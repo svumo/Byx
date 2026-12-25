@@ -6,6 +6,7 @@
 //     cursor  the agent-list row the "❯" cursor is on ("main" | "<agent name>"), or null: the list does not have the keyboard
 //     tasks   the footer's tasks item has the keyboard ("enter to view tasks"), the step between the input line and the list
 //     box     the text of the input box as shown
+//     scrolled  the text is taller than the box: its upper rule says "↑ 8 more", and the box shows the end of the text, not its start
 //   targetOfRows(rows) -> readScreen(rows).target | null
 // Only the input box (the rows between the two lowest ──── rules, the first starting with ❯, or scrolled under a "↑ 8 more" rule) and what is under it count, so Claude's own text never passes for a
 // target. Screens of Claude Code 2.1.333: test/fixtures/v2-term/screens/agent-focus-*.txt. Pure; test/v2-screentarget.test.js.
@@ -31,7 +32,8 @@ function findBox(rows) {
   }
   if (a < 0 || b - a < 2) return null;
   const inner = rows.slice(a + 1, b).map((r) => String(r || "").replace(/^\s*[│┃]/, "").replace(/[│┃]\s*$/, ""));
-  return MORE.test(String(rows[a] || "")) || /^\s*[❯>!]/.test(inner[0] || "") ? { inner, end: b } : null;      // ("!": a shell command, Claude Code draws it in place of the ❯)
+  const scrolled = MORE.test(String(rows[a] || ""));
+  return scrolled || /^\s*[❯>!]/.test(inner[0] || "") ? { inner, end: b, scrolled } : null;      // ("!": a shell command, Claude Code draws it in place of the ❯)
 }
 // The rows of the input box without its frame. typed: the same screen without its dim words (v2/screen.js typedLines); the box's rows are then taken from that one, without the marker.
 function boxRows(rows, typed) {
@@ -69,6 +71,7 @@ function readScreen(rows) {
     cursor: at ? at.name : null,
     tasks: below.some((r) => TASKS.test(r)),
     box: found.inner.join("\n"),
+    scrolled: found.scrolled,
   };
 }
 function targetOfRows(rows) { const s = readScreen(rows); return s ? s.target : null; }

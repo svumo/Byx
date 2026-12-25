@@ -32,6 +32,7 @@ export function inputBox(rows: readonly string[] | null | undefined): string | n
 }
 const rowsOf = (t: Term): readonly string[] | null => { try { return t.screen ? t.screen.lines() : null; } catch { return null; } };
 const readOf = (t: Term) => READING.readingOf(rowsOf(t));      // the reading of the terminal's screen now (null: no emulator)
+const scrolledOf = (t: Term): boolean => { const r = readOf(t); return !!(r && r.input && r.input.scrolled); };      // the input box shows the end of a text taller than itself
 
 // Claude Code's input line can be aimed at a background agent ("❯ Message @Explore…"), and then a pasted message goes to that agent, not to the main conversation.
 // The way back, as a person does it (captured on Claude Code 2.1.333): Down (the footer, "enter to view tasks"), Down (the agent list, cursor on "main"), Enter.
@@ -75,8 +76,9 @@ function exactly(box: string | null, typed: string): boolean {
 const shownAs = (typed: string): string => plain(MASK.active() ? MASK.maskTerminal(typed) : typed);      // a loaded credential's value is not on the screen
 type Left = NonNullable<Term["left"]>;
 // (shown: what the box looked like with it; cut: Byx has begun to clear it, so the start of it is Byx's too)
-// (a text taller than the box scrolls: the box then shows its end, or while it is being cleared a part of it)
-const isLeft = (box: string | null, l: Left): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === l.shown || (same(box).length >= 12 && l.text.endsWith(same(box))) || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || (l.shown || "").startsWith(box) || (same(box).length >= 12 && l.text.includes(same(box))))));
+// (scrolled: the text is taller than the box, whose upper rule says "↑ 8 more". Only then does the box show the end of the text, or while it is being cleared a part of it.
+//  In a box that is not scrolled, the end of Byx's text alone is what the person made of it: theirs, never wiped.)
+const isLeft = (box: string | null, l: Left, scrolled = false): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === l.shown || (scrolled && same(box).length >= 12 && l.text.endsWith(same(box))) || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || (l.shown || "").startsWith(box) || (scrolled && same(box).length >= 12 && l.text.includes(same(box))))));
 // The same, for text that has just been typed into an empty box: a long one may be shown cut (its start or its end), but never as more than itself.
 function onlyTyped(box: string | null, typed: string): boolean {
   const flat = same(typed), b = same(box || "");
@@ -168,8 +170,8 @@ export function createInput(d: InputDeps) {
       t.unseenAt = 0;
       if (box) {
         // A paste given up on that came after all: Byx's own text, whatever has gone since. It is cleared like text that Esc put back.
-        if (!l && t.late && isLeft(box, t.late)) { t.left = { ...t.late, seen: true, restored: true }; t.late = null; return ""; }
-        if (!l || !isLeft(box, l)) { if (l) l.emptyAt = 0; return DRAFT; }
+        if (!l && t.late && isLeft(box, t.late, scrolledOf(t))) { t.left = { ...t.late, seen: true, restored: true }; t.late = null; return ""; }
+        if (!l || !isLeft(box, l, scrolledOf(t))) { if (l) l.emptyAt = 0; return DRAFT; }
         l.seen = true; l.prompted = false; l.emptyAt = 0; return "";      // Byx's own: cleared before anything is typed (clearToType)
       }
     } else if (l && !l.prompted && lineHolds(rows, l)) { l.seen = true; l.emptyAt = 0; return WAITING; }
@@ -211,7 +213,7 @@ export function createInput(d: InputDeps) {
       const box = boxOf(t);
       if (box === "") { t.left = null; return false; }
       if (asks(t)) throw busy(QUESTION);
-      if (box === null || !isLeft(box, l)) throw busy(box === null ? UNSEEN : DRAFT);
+      if (box === null || !isLeft(box, l, scrolledOf(t))) throw busy(box === null ? UNSEEN : DRAFT);
       const was = rowsOf(t); if (!l.cut) l.shown = box; l.cut = true; t.p.write("\x15");
       for (let k = 0; k < 10 && t.p && rowsOf(t) === was; k++) await sleep(30);
       if (rowsOf(t) === was && i > 5) break;
@@ -270,9 +272,10 @@ export function createInput(d: InputDeps) {
     const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0, asked = 0, was = "", wasAt = 0;
     // The box was empty before the paste. While the person has pressed no key in the Terminal tab since (or just before: it may not have been drawn yet), what is in it now is what Claude Code made of the paste, whatever it looks like.
     const own = () => ((t.lastInputAt || 0) < started - KEY_LAG_MS ? was : "");
-    // The person pressed Enter on the paste in the Terminal tab while Byx was still looking for it: it went, and must not be typed again. Only a prompt that went in
-    // after this paste was written counts (an earlier message with the same words does not), and only while the box does not hold the paste: then it is still to be sent.
-    const before = t.lastTyped, sentByHand = (): boolean => { const l = t.lastTyped; return !!l && l !== before && (l.at || 0) >= started && isPrompt(l.typed, clean) && !(reads && onlyTyped(boxOf(t), clean)); };
+    // The person pressed Enter on the paste in the Terminal tab while Byx was still looking for it: it went, and must not be typed again. That takes all of: a key of the
+    // person's in the Terminal tab since this paste was written, a prompt with these words that went in after it was written (by the event's own time: an earlier message
+    // with the same words, or its event read late, does not count), and a box that does not hold the paste (then it is still to be sent).
+    const before = t.lastTyped, sentByHand = (): boolean => { const l = t.lastTyped; return !!l && l !== before && (t.lastInputAt || 0) >= started && (l.at || 0) >= started && isPrompt(l.typed, clean) && !(reads && onlyTyped(boxOf(t), clean)); };
     while (t.p && Date.now() < end) {
       await sleep(50);
       d.pollEvents(t); if (sentByHand()) { log("terminal " + t.id + ": the paste was sent from the Terminal tab"); return true; }
