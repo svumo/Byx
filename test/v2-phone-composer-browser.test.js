@@ -109,6 +109,18 @@ for (const [w, h, mobile] of [[390, 844, true], [1280, 800, false]]) test("a mes
   }
   await ev("location.hash = '#/sessions/t4'"); await sleep(700); assert.equal(await ev(NOTE), null, "its chat is open"); assert.equal(await ev("__box().value"), "hello");
 }));
+// How often the page works out where the notice goes (it asks for the message boxes each time), and how often it writes the place.
+const COUNT = "(() => { const all = document.querySelectorAll.bind(document); window.__asked = window.__wrote = 0; document.querySelectorAll = (q) => { if (q === '.dock') __asked++; return all(q); }; new MutationObserver((l) => { __wrote += l.length; }).observe(document.querySelector('.mtoasts'), { attributes: true, attributeFilter: ['style'] }); })()";
+for (const [w, h, mobile] of [[390, 844, true], [1280, 800, false]]) test("a notice that is up costs nothing while nothing moves, and follows the message box when it does (" + w + " px)", { skip: SKIP, timeout: 60000 }, () => page("t4", w, h, mobile, async (ev) => {
+  await ev(HOLD); await ev(COUNT); await ev("__type('hello')"); await ev("__enter()"); await sleep(200); await ev("location.hash = '#/settings'"); await sleep(700); await ev("__fail()"); await sleep(300); assert.ok(await ev("!!document.querySelector('.mtoast--note')"));
+  await ev("location.hash = '#/sessions/t1'"); await sleep(1500);
+  const gap = async (at) => { if (!mobile) return; const n = await ev(NOTE); assert.ok(n && n.dock - n.bottom >= 0 && n.dock - n.bottom <= 12 && n.top >= 0, at + ": just over the box: " + JSON.stringify(n)); };
+  const calm = async (at) => { await ev("__asked = __wrote = 0"); await sleep(1000); assert.deepEqual(await ev("[__asked, __wrote]"), [0, 0], at + ": nothing in a second"); };
+  await gap("opened from a page with no box"); await calm("at rest");
+  await ev("__type(Array(6).fill('a line of text').join('\\n'))"); await sleep(300); assert.ok(await ev("__asked > 0"), "the box grew: worked out again"); await gap("the box grew"); await calm("after it grew");
+  if (mobile) { await ev(keyboard(300)); await sleep(300); await gap("keyboard up"); await calm("keyboard up"); await ev(keyboard(0)); await sleep(300); await gap("keyboard gone"); }
+  await ev("location.hash = '#/sessions/t6'"); await sleep(700); await gap("another chat"); await calm("another chat");
+}));
 test("Esc stops the turn like the Stop button: a failed message sent again unchanged after it is a new one", { skip: SKIP, timeout: 60000 }, () => page("t6", 1280, 800, false, async (ev) => {
   await ev(HOLD); await ev("__type('/btw what is this?')"); await ev("__enter()"); await sleep(200); await ev("__fail()"); await sleep(200); await ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))"); await sleep(800); await ev("__enter()"); await sleep(200);
   const sent = await ev("__sent.map((m) => [m.type, m.mid])"); assert.deepEqual(sent.map((x) => x[0]), ["v2_term_send", "v2_term_interrupt", "v2_term_send"]); assert.notEqual(sent[2][1], sent[0][1]);

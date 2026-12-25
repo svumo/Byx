@@ -12,11 +12,18 @@ export function createMachineToasts({ open, beside }) {
   /** @type {{ id: string, node: HTMLElement, note?: boolean, chat?: string, here?: boolean }[]} */ let shown = [];
   // On a phone the cards are over the message box of the chat on screen, not on it: its place changes with the text in it, the cards over it and the on-screen keyboard.
   const PHONE = 899, GAP = 8, HEAD = 60;
-  const docks = () => (el.isConnected ? [...document.querySelectorAll(".dock")] : []), sizes = typeof ResizeObserver === "function" ? new ResizeObserver(() => place()) : null;
+  const sizes = typeof ResizeObserver === "function" ? new ResizeObserver(() => place()) : null;
+  /** @type {Set<Element>} */ const watched = new Set();
+  let bottom = "";
   function place() {
-    if (sizes) { sizes.disconnect(); if (shown.length) for (const d of docks()) sizes.observe(d); }
-    const dock = shown.length ? docks().find((d) => d.offsetHeight > 0) : null;
-    el.style.bottom = dock && window.innerWidth <= PHONE ? Math.max(GAP, Math.min(window.innerHeight - dock.getBoundingClientRect().top + GAP, window.innerHeight - el.offsetHeight - HEAD)) + "px" : "";
+    const docks = shown.length && el.isConnected ? [...document.querySelectorAll(".dock")] : [];
+    if (sizes) {      // each box is observed once: a new observation always reports, so starting over here would call place() again on every frame
+      for (const d of watched) if (!docks.includes(d)) { sizes.unobserve(d); watched.delete(d); }
+      for (const d of docks) if (!watched.has(d)) { watched.add(d); sizes.observe(d); }
+    }
+    const dock = docks.find((d) => d.offsetHeight > 0);
+    const to = dock && window.innerWidth <= PHONE ? Math.max(GAP, Math.min(window.innerHeight - dock.getBoundingClientRect().top + GAP, window.innerHeight - el.offsetHeight - HEAD)) + "px" : "";
+    if (to !== bottom) el.style.bottom = bottom = to;
   }
   const keepMax = (note) => { const mine = shown.filter((t) => !!t.note === note); for (const old of mine.slice(note ? MAX_NOTES : MAX)) drop(old.id); };
   const drop = (id) => { const t = shown.find((x) => x.id === id); if (t) { t.node.remove(); shown = shown.filter((x) => x !== t); } };
