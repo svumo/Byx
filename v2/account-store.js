@@ -174,4 +174,17 @@ function loginRoutes({ accountStore, sharedSetup = null }) {
   };
 }
 
-module.exports = { createAccountStore, markInstalled, KINDS, KIND_NAME, accountRoutes, loginRoutes };
+// POST /api/v2/logins/chrome-browsers   { ok, accounts: [{ id, state, browsers }] }: Find Chrome browsers (src/accounts/chrome-browsers.ts). It starts programs, so it needs the write
+// check. The body is ignored. The audit line has no browser names.
+function chromeBrowserRoutes({ chromeBrowsers, record = () => {} }) {
+  return (api) => {
+    api.post("/api/v2/logins/chrome-browsers", async (c) => {
+      const accounts = await chromeBrowsers.check();
+      const asked = accounts.filter((a) => !["skipped", "signed_out", "not_installed"].includes(a.state)).length;
+      try { record({ kind: "account", what: "Asked " + asked + " Claude account" + (asked === 1 ? "" : "s") + " which Chrome browsers are connected", who: c.login, res: "ok" }); } catch { /* the audit tap must never break an answer */ }
+      return c.send(200, { ok: true, accounts });
+    });
+  };
+}
+
+module.exports = { createAccountStore, markInstalled, KINDS, KIND_NAME, accountRoutes, loginRoutes, chromeBrowserRoutes };

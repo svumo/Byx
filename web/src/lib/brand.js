@@ -7,6 +7,9 @@
 // Colours live in sidebar.css (.brand-mark, .brand-tile), not here, so a test can keep raw colours out of the scripts.
 import { h, svgEl } from "./dom.js";
 
+/** The name, for words a data module builds; whoever shows them puts them through byxText. */
+export const NAME = "Byx";
+
 const RING = "M43.57 48.11A19 19 0 1 1 43.57 15.89", CHEVRON = "M31 22L49 32L31 42";
 const svg = (cls, size, inner, box = "0 0 64 64") => svgEl(cls, size, box, inner);
 

@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Settings → Accounts: **Find Chrome browsers** lists the Chrome browsers connected to each signed-in Claude account. Only on a press; no prompt is sent. See [docs/accounts.md](docs/accounts.md#find-chrome-browsers).
+
 ### Fixed
 - The Quick window's New chat never starts a chat somewhere you did not pick. When the Linked Server you picked is unlinked while the form is open, Start says so and starts nothing. It started the chat on this computer.
 - New chat keeps the same rule: when the Linked Server you picked under Where, or came from, is no longer linked, it says so and Start is refused until you pick where the chat runs. It went back to this computer.
