@@ -11,12 +11,12 @@ const { createChromeOpen, createShellChrome } = require("../src/accounts/chrome-
 const STAND_IN = path.join(__dirname, "fixtures", "chrome-mcp.js");
 const AT = Date.UTC(2026, 0, 2), browser = (name, at = AT) => ({ deviceId: "id-" + name, name, osPlatform: "Windows", connectedAt: at });
 
-function world(t, { before = {}, after, extension = true, answer = { ok: true, code: "" } } = {}) {
+function world(t, { before = {}, after, extension = true, answer = { ok: true, code: "" }, during, limits = {} } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "byx-chromeo-")), claude = path.join(home, ".claude"), data = path.join(home, "data");
   fs.mkdirSync(claude); fs.mkdirSync(data);
   const stand = (o) => fs.writeFileSync(path.join(claude, "stand-in.json"), JSON.stringify(o));
   stand(before);
-  const rows = [{ id: "default", kind: "claude", signedIn: true, sameAs: [] }];
+  const rows = [{ id: "default", kind: "claude", signedIn: true, who: "you@example.com", sameAs: [] }];
   const base = chromeData(path.join(home, "User Data"), { "Profile 1": { name: "Work", extension } });
   const profiles = createChromeProfiles({ userDataDir: () => base, file: path.join(data, "chrome-matches.json"), accounts: () => rows });
   profiles.save("default", "Profile 1");
@@ -26,13 +26,17 @@ function world(t, { before = {}, after, extension = true, answer = { ok: true, c
     spawn: (program, args, opts) => { const c = cp.spawn(process.execPath, [program, ...args], opts); children.push(c); return c; } });
   const asked = [];
   const app = { open: async (folder, target) => { asked.push({ folder, target }); if (after) stand(after); return answer; } };
-  const open = createChromeOpen({ profiles, browsers, app, waitMs: 600, pollMs: 20 });
+  // during: runs while the first browser read is out, as a person changing things then would
+  let reads = 0, api;
+  const watched = { check: async (id) => { const r = await browsers.check(id); if (!reads++ && during) during(api); return r; } };
+  const open = createChromeOpen({ profiles, browsers: watched, app, waitMs: 600, pollMs: 20, ...limits });
+  api = { rows, profiles, base, home };
   t.after(async () => {
     open.stop(); browsers.stop();
     await Promise.all(children.map((c) => (c.exitCode !== null || c.signalCode !== null ? null : new Promise((r) => c.once("exit", r)))));
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
-  return { open, asked, profiles, base };
+  return { open, asked, profiles, base, reads: () => reads };
 }
 
 test("Open Chrome asks the app once and says connected only for a new or newer browser", async (t) => {
@@ -40,9 +44,55 @@ test("Open Chrome asks the app once and says connected only for a new or newer b
   assert.equal(await run({ before: { browsers: [] }, after: { browsers: [browser("a")] } }), "connected");
   assert.equal(await run({ before: { browsers: [browser("a")] } }), "already");
   assert.equal(await run({ before: { browsers: [browser("a")] }, after: { browsers: [browser("a", AT + 1000)] } }), "connected");
-  assert.equal(await run({ before: { mode: "shape" }, after: { browsers: [browser("a")] } }), "already", "a failed first read never claims a connection");
+  assert.equal(await run({ before: { mode: "shape" }, after: { browsers: [browser("a")] } }), "unchecked", "a failed first read never claims a connection");
   assert.equal(await run({ before: { browsers: [] } }), "not_yet");
   assert.equal(await run({ before: { mode: "auth" } }), "signin");
+});
+
+test("what changed during the first read stops the opening", async (t) => {
+  const moved = (o) => {
+    const outside = path.join(o.home, "outside");
+    fs.mkdirSync(outside); fs.rmSync(path.join(o.base, "Profile 1"), { recursive: true });
+    fs.symlinkSync(outside, path.join(o.base, "Profile 1"), process.platform === "win32" ? "junction" : "dir");
+  };
+  const cases = [
+    ["no_match", (o) => o.profiles.forget("default")],
+    ["changed", (o) => { fs.mkdirSync(path.join(o.base, "Profile 2")); const f = path.join(o.base, "Local State"), j = JSON.parse(fs.readFileSync(f, "utf8"));
+      j.profile.info_cache["Profile 2"] = { name: "Other" }; fs.writeFileSync(f, JSON.stringify(j)); assert.equal(o.profiles.save("default", "Profile 2").ok, true); }],
+    ["changed", (o) => o.rows.splice(0)],
+    ["changed", (o) => { o.rows[0].who = "other@example.com"; }],
+    ["shared", (o) => { o.rows.push({ id: "work", kind: "claude", sameAs: [] }); o.profiles.save("work", "Profile 1"); fs.writeFileSync(path.join(o.home, "data", "chrome-matches.json"),
+      JSON.stringify({ matches: { default: { folder: "Profile 1", name: "Work" }, work: { folder: "Profile 1", name: "Work" } } })); }],
+    ["profile_gone", moved],
+  ];
+  for (const [code, during] of cases) {
+    const w = world(t, { before: { browsers: [] }, during });
+    assert.deepEqual([(await w.open.open("default", "open")).code, w.asked.length], [code, 0], code + " " + during);
+  }
+});
+
+test("Chrome not reached at first: only a connection made after the press counts, and never one on another computer", async (t) => {
+  const run = async (after) => (await world(t, { before: { mode: "not-connected" }, after }).open.open("default", "open")).code;
+  assert.equal(await run({ browsers: [browser("old")] }), "unchecked");
+  assert.equal(await run({ browsers: [browser("new", Date.now() + 60000)] }), "connected");
+  assert.equal(await run({ browsers: [{ ...browser("far", Date.now() + 60000), onThisComputer: false }] }), "unchecked");
+  const w = world(t, { before: { browsers: [] }, after: { browsers: [{ ...browser("far"), onThisComputer: false }] } });
+  assert.equal((await w.open.open("default", "open")).code, "not_yet");
+});
+
+test("a browser already listed before the press ends the wait early", async (t) => {
+  const w = world(t, { before: { browsers: [browser("a")] }, limits: { waitMs: 60000, alreadyMs: 200 } });
+  const at = Date.now();
+  assert.equal((await w.open.open("default", "open")).code, "already");
+  assert.ok(Date.now() - at < 30000);
+});
+
+test("two chats on one account: the one that ended is told so, the other still gets its opening", async (t) => {
+  const w = world(t, { before: { browsers: [] }, after: { browsers: [browser("a")] } });
+  const [a, b] = await Promise.all([w.open.open("default", "open", () => false), w.open.open("default", "open", () => true)]);
+  assert.deepEqual([a.code, b.code, w.asked.length], ["changed", "connected", 1]);
+  const gone = world(t, { before: { browsers: [] } });
+  assert.deepEqual([(await gone.open.open("default", "open", () => false)).code, gone.asked.length], ["changed", 0]);
 });
 
 test("two callers at once share one run", async (t) => {
@@ -91,6 +141,19 @@ test("the route: extra fields and unknown accounts are refused; audit lines name
   assert.equal((await r.post({ op: "open", id: "work" })).code, "opened");
   assert.deepEqual(r.calls, ["save work Default", "open work open"]);
   assert.deepEqual(r.audit, ["Saved a Chrome profile for the account work", "Asked to open Chrome for the account work"]);
+});
+
+test("the route: a profile that cannot be written says not_saved", async () => {
+  const { createRoutes } = require("../server/http-kit");
+  const { chromeProfileRoutes } = require("../v2/account-store");
+  const full = () => { throw new Error("disk full"); };
+  let answer, body;
+  const table = createRoutes({ send: (_res, status, o) => { answer = { status, ...o }; }, read: async () => body, writeAllowed: () => true });
+  chromeProfileRoutes({ chromeSetup: { offered: true, profiles: { save: full, forget: full }, open: {} }, accountStore: { list: () => [{ id: "work", kind: "claude" }] } })(table);
+  for (body of [{ op: "save", id: "work", folder: "Default" }, { op: "forget", id: "work" }]) {
+    await table.handle({ method: "POST", headers: {} }, {}, new URL("http://x/api/v2/logins/chrome-profile"));
+    assert.deepEqual([answer.status, answer.code], [500, "not_saved"]);
+  }
 });
 
 test("only the app's own socket is heard", () => {

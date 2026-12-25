@@ -38,15 +38,20 @@ export interface OpenOptions {
   browsers: { check(id: string): Promise<ChromeRow[]> };
   app: { open(folder: string, target: Target): Promise<AppAnswer> } | null;
   waitMs?: number;
+  /** the wait when a browser was already listed before the press */
+  alreadyMs?: number;
   pollMs?: number;
 }
+
+// One caller of a shared run. refused: its own check failed when the app was about to be asked.
+interface Caller { before?: () => boolean; refused: boolean }
 
 // The browsers a row lists; "none" and "not reached" count as an empty list, any other failure as not known.
 const listed = (r: ChromeRow | null): ChromeBrowser[] | null => (!r ? null : r.state === "ok" ? r.browsers : r.state === "none" || r.state === "unreachable" ? [] : null);
 
 export function createChromeOpen(o: OpenOptions) {
-  const waitMs = o.waitMs ?? 30000, pollMs = o.pollMs ?? 2000;
-  const running = new Map<string, Promise<OpenCode>>();
+  const waitMs = o.waitMs ?? 30000, pollMs = o.pollMs ?? 2000, alreadyMs = Math.min(waitMs, o.alreadyMs ?? 10000);
+  const running = new Map<string, { code: Promise<OpenCode>; callers: Caller[] }>();
   const wakes = new Set<() => void>();
   let stopped = false;
   const sleep = (ms: number) => new Promise<void>((res) => { const wake = () => { clearTimeout(t); wakes.delete(wake); res(); }; const t = setTimeout(wake, ms); wakes.add(wake); });
@@ -54,51 +59,71 @@ export function createChromeOpen(o: OpenOptions) {
   // a read can take 25 s by itself: it is not waited for past the deadline
   const within = (p: Promise<ChromeRow | null>, ms: number) => Promise.race([p, sleep(Math.max(0, ms)).then(() => null)]);
 
-  async function run(id: string, target: Target, before?: () => boolean): Promise<OpenCode> {
-    const match = o.profiles.match(id); if (!match) return "no_match";
-    const found = o.profiles.list(); if (found.code !== "ok") return found.code;
-    const profile = found.profiles.find((p) => p.folder === match.folder); if (!profile) return "profile_gone";
-    if (o.profiles.takenBy(id, profile.folder)) return "shared";
+  // The account, its match, the profile's folder and the sharing rule as they are now. key changes when what would be opened, or whose, does.
+  function look(id: string) {
+    const match = o.profiles.match(id); if (!match) return { code: "no_match" as const };
+    const found = o.profiles.list(); if (found.code !== "ok") return { code: found.code };
+    const profile = found.profiles.find((p) => p.folder === match.folder); if (!profile) return { code: "profile_gone" as const };
+    if (o.profiles.takenBy(id, profile.folder)) return { code: "shared" as const };
+    return { code: null, profile, key: JSON.stringify([profile.folder, o.profiles.account(id)]) };
+  }
+
+  async function run(id: string, target: Target, callers: Caller[], release: () => void): Promise<OpenCode> {
+    const pressed = Date.now();
+    const was = look(id); if (was.code !== null) return was.code;
     if (!o.app) return "no_app";
-    const watch = target === "open" && profile.extension;
+    const watch = target === "open" && was.profile.extension;
     const first = watch ? await read(id) : null;
     if (stopped) return "stopped";
-    if (before && !before()) return "changed";
-    const answer = await o.app.open(profile.folder, target);
-    if (!answer.ok) return answer.code === "expired" ? "no_answer" : answer.code === "no_chrome" || answer.code === "no_app" || answer.code === "no_answer" ? answer.code : "failed";
+    // everything is read again: the first read can take 25 s. Nothing is awaited between here and the request to the app.
+    const now = look(id); if (now.code !== null) return now.code;
+    if (now.key !== was.key) return "changed";
+    for (const c of callers) c.refused = !!c.before && !c.before();
+    if (callers.every((c) => c.refused)) { release(); return "changed"; }
+    const profile = now.profile, answer = await o.app.open(profile.folder, target);
+    if (!answer.ok) return answer.code === "expired" ? "no_answer" : answer.code === "no_chrome" || answer.code === "no_app" || answer.code === "no_answer" || answer.code === "profile_gone" ? answer.code : "failed";
     if (target !== "open") return "opened";
     if (!profile.extension) return "no_extension";
     if (first && (first.state === "signed_out" || first.state === "skipped" || first.state === "not_installed")) return "unchecked";
     if (first?.state === "auth") return "signin";
     const base = listed(first), seen = new Map((base || []).map((b) => [b.key, b.connectedAt]));
-    let last: ChromeBrowser[] = base || [];
-    for (const end = Date.now() + waitMs; !stopped;) {
+    // Chrome not reached at first says nothing about what was connected: only a connection made after the press counts then. One on another computer never does.
+    const fresh = (b: ChromeBrowser) => b.local !== false &&
+      (first?.state === "unreachable" ? Date.parse(b.connectedAt) > pressed : !seen.has(b.key) || b.connectedAt > seen.get(b.key)!);
+    let last: ChromeBrowser[] = [];
+    for (const end = Date.now() + (base?.length ? alreadyMs : waitMs); !stopped;) {
       const row = await within(read(id), end - Date.now());
       if (row?.state === "auth") return "signin";
-      const now = listed(row);
-      if (now) {
-        last = now;
-        if (base && now.some((b) => !seen.has(b.key) || b.connectedAt > seen.get(b.key)!)) return "connected";
+      const list = listed(row);
+      if (list) {
+        last = list;
+        if (base && list.some(fresh)) return "connected";
       }
       if (Date.now() >= end) break;
       await sleep(pollMs);
     }
-    return stopped ? "stopped" : last.length ? "already" : "not_yet";
+    if (stopped) return "stopped";
+    if (base?.length) return "already";
+    return last.length && (!base || first?.state === "unreachable") ? "unchecked" : "not_yet";
   }
 
   return {
-    /** Callers for one account and target share one run. before: asked just ahead of the request to the app; false ends the run with "changed". */
+    /** Callers for one account and target share one run. before: asked just ahead of the request to the app; a caller it says false to gets "changed", and the app is
+     *  asked only while some caller is left. */
     async open(id: string, target: Target, before?: () => boolean): Promise<{ code: OpenCode }> {
-      const key = target + " " + id;
+      const key = target + " " + id, caller: Caller = { before, refused: false };
       let mine = running.get(key);
-      if (!mine) {
+      if (mine) mine.callers.push(caller);
+      else {
         stopped = false;
-        const started: Promise<OpenCode> = run(id, target, before).catch((): OpenCode => "failed").finally(() => { if (running.get(key) === started) running.delete(key); });
-        running.set(key, (mine = started));
+        const callers = [caller];
+        const release = () => { if (running.get(key)?.callers === callers) running.delete(key); };
+        // started a tick later, so the run is in the table before it can take itself out
+        const code = Promise.resolve().then(() => run(id, target, callers, release)).catch((): OpenCode => "failed").finally(release);
+        running.set(key, (mine = { code, callers }));
       }
-      const code = await mine;
-      // a run another caller's check ended says nothing about this one
-      return code === "changed" && !before ? this.open(id, target) : { code };
+      const code = await mine.code;
+      return { code: caller.refused ? "changed" : code };
     },
     stop(): void { stopped = true; for (const w of [...wakes]) w(); },
   };

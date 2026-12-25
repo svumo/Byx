@@ -205,12 +205,13 @@ function chromeProfileRoutes({ chromeSetup, accountStore, record = () => {} }) {
       const { profiles, open } = chromeSetup;
       if (m.op === "list") { const r = profiles.list(); return c.send(200, { ok: true, ...r }); }
       if (m.op === "save") {
-        const r = profiles.save(account.id, m.folder);
+        let r;
+        try { r = profiles.save(account.id, m.folder); } catch { return c.send(500, { ok: false, code: "not_saved" }); }
         if (!r.ok) return c.send(400, r);
         note("Saved a Chrome profile for the account");
         return c.send(200, { ok: true, name: r.match.name });
       }
-      if (m.op === "forget") { profiles.forget(account.id); note("Removed the Chrome profile of the account"); return c.send(200, { ok: true }); }
+      if (m.op === "forget") { try { profiles.forget(account.id); } catch { return c.send(500, { ok: false, code: "not_saved" }); } note("Removed the Chrome profile of the account"); return c.send(200, { ok: true }); }
       const target = m.target === undefined ? "open" : m.target;
       if (!["open", "extension", "signin"].includes(target)) return c.send(400, { ok: false, code: "bad", error: "bad request" });
       note("Asked to open Chrome for the account");

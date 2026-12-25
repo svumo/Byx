@@ -2,7 +2,7 @@
 //! on Windows everything the engine starts is closed with it (engine/job.rs). The request names a profile folder and one of three fixed targets; the program,
 //! both web addresses and the arguments are decided here, and nothing goes through a shell.
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -65,12 +65,30 @@ pub enum Os {
 
 const OS: Os = if cfg!(windows) { Os::Windows } else if cfg!(target_os = "macos") { Os::Mac } else { Os::Linux };
 
+/// The folder an environment variable names, with `tail` under it.
+fn under(var: &impl Fn(&str) -> Option<OsString>, name: &str, tail: &[&str]) -> Option<PathBuf> {
+    var(name).filter(|v| !v.is_empty()).map(|v| tail.iter().fold(PathBuf::from(v), |p, t| p.join(t)))
+}
+
+/// Google Chrome's user data folder, the same one the engine reads (src/platform chromeUserDataDir).
+pub fn user_data_dir(os: Os, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    match os {
+        Os::Windows => under(&var, "LOCALAPPDATA", &["Google", "Chrome", "User Data"]),
+        Os::Mac => under(&var, "HOME", &["Library", "Application Support", "Google", "Chrome"]),
+        Os::Linux => under(&var, "XDG_CONFIG_HOME", &["google-chrome"]).or_else(|| under(&var, "HOME", &[".config", "google-chrome"])),
+    }
+}
+
+/// A real folder directly inside `base`: there, and not a link or junction (symlink_metadata does not follow one, so it is no folder).
+pub fn real_profile(base: &Path, folder: &str) -> bool {
+    std::fs::symlink_metadata(base.join(folder)).is_ok_and(|m| m.is_dir())
+}
+
 /// Where Google Chrome can be, most likely first. `var` reads the environment.
 pub fn install_places(os: Os, var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
-    let under = |name: &str, tail: &[&str]| var(name).filter(|v| !v.is_empty()).map(|v| tail.iter().fold(PathBuf::from(v), |p, t| p.join(t)));
     match os {
-        Os::Windows => ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(|n| under(n, &["Google", "Chrome", "Application", "chrome.exe"])).collect(),
-        Os::Mac => std::iter::once(PathBuf::from("/Applications/Google Chrome.app")).chain(under("HOME", &["Applications", "Google Chrome.app"])).collect(),
+        Os::Windows => ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(|n| under(&var, n, &["Google", "Chrome", "Application", "chrome.exe"])).collect(),
+        Os::Mac => std::iter::once(PathBuf::from("/Applications/Google Chrome.app")).chain(under(&var, "HOME", &["Applications", "Google Chrome.app"])).collect(),
         Os::Linux => {
             let dirs: Vec<PathBuf> = var("PATH").map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect()).unwrap_or_default();
             let mut out: Vec<PathBuf> = ["google-chrome-stable", "google-chrome"].iter().flat_map(|n| dirs.iter().map(move |d| d.join(n))).collect();
@@ -81,7 +99,7 @@ pub fn install_places(os: Os, var: impl Fn(&str) -> Option<OsString>) -> Vec<Pat
 }
 
 /// The program and its arguments: the profile, and at most one fixed address.
-pub fn command_line(os: Os, chrome: &std::path::Path, folder: &str, target: Target) -> (PathBuf, Vec<OsString>) {
+pub fn command_line(os: Os, chrome: &Path, folder: &str, target: Target) -> (PathBuf, Vec<OsString>) {
     let mut args = vec![OsString::from(format!("--profile-directory={folder}"))];
     match target {
         Target::Open => {}
@@ -96,9 +114,15 @@ pub fn command_line(os: Os, chrome: &std::path::Path, folder: &str, target: Targ
     (chrome.to_path_buf(), args)
 }
 
+/// What to start, or why not. The profile folder is looked at here, right before the start: Chrome would make a missing one, and follow a link out of its folder.
+fn prepare(os: Os, var: impl Fn(&str) -> Option<OsString>, folder: &str, target: Target) -> Result<(PathBuf, Vec<OsString>), &'static str> {
+    let chrome = install_places(os, &var).into_iter().find(|p| p.exists()).ok_or("no_chrome")?;
+    if !user_data_dir(os, &var).is_some_and(|base| real_profile(&base, folder)) { return Err("profile_gone"); }
+    Ok(command_line(os, &chrome, folder, target))
+}
+
 fn start(folder: &str, target: Target) -> Result<(), &'static str> {
-    let chrome = install_places(OS, |n| std::env::var_os(n)).into_iter().find(|p| p.exists()).ok_or("no_chrome")?;
-    let (program, args) = command_line(OS, &chrome, folder, target);
+    let (program, args) = prepare(OS, |n| std::env::var_os(n), folder, target)?;
     let mut c = Command::new(program);
     c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(unix)]
@@ -156,6 +180,29 @@ mod tests {
         let mut started = false;
         let reply = answer_at(&at(Some(1001)), 1000, |_, _| { started = true; Ok(()) }).unwrap();
         assert!(started && reply.contains("\"ok\":true"), "{reply}");
+    }
+
+    #[test]
+    fn a_missing_or_linked_profile_folder_starts_nothing() {
+        let root = std::env::temp_dir().join(format!("byx-chrome-rs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let var = |_: &str| Some(root.clone().into_os_string());
+        let exe = install_places(Os::Windows, var)[0].clone();
+        let base = user_data_dir(Os::Windows, var).unwrap();
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        std::fs::create_dir_all(base.join("Default")).unwrap();
+        std::fs::create_dir_all(root.join("outside")).unwrap();
+        std::fs::write(base.join("File"), "").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("outside"), base.join("Linked")).unwrap();
+        #[cfg(windows)]
+        assert!(Command::new("cmd").args(["/c", "mklink", "/J"]).arg(base.join("Linked")).arg(root.join("outside")).status().unwrap().success());
+        assert!(prepare(Os::Windows, var, "Default", Target::Open).is_ok());
+        for folder in ["Profile 9", "File", "Linked"] {
+            assert_eq!(prepare(Os::Windows, var, folder, Target::Open).unwrap_err(), "profile_gone", "{folder}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -19,7 +19,7 @@ export interface ChromeProfile { folder: string; name: string; email: string; ex
 export type ProfilesCode = "ok" | "unsupported" | "no_chrome" | "unreadable";
 export interface Profiles { code: ProfilesCode; profiles: ChromeProfile[] }
 export interface Match { folder: string; name: string }
-export interface MatchAccount { id: string; label?: string; sameAs?: { id: string }[] }
+export interface MatchAccount { id: string; label?: string; sameAs?: { id: string }[]; kind?: string; folder?: string; who?: string; org?: string; signedIn?: boolean | null; route?: unknown; ownAccess?: boolean }
 export interface ProfilesOptions {
   /** Google Chrome's user data folder, null where not known (platform chromeUserDataDir) */
   userDataDir: () => string | null;
@@ -86,8 +86,14 @@ export function createChromeProfiles(o: ProfilesOptions) {
     return rows.find((r) => r.id !== id && all[r.id]?.folder === folder && !same.has(r.id)) || null;
   }
 
+  /** What the account is right now, to notice it being removed, moved or signed in as someone else. */
+  const account = (id: string): string => {
+    const r = o.accounts().find((x) => x.id === id);
+    return JSON.stringify(r ? [r.kind, r.folder, r.who, r.org, r.signedIn, !!r.route, !!r.ownAccess] : null);
+  };
+
   return {
-    list, match, takenBy,
+    list, match, takenBy, account,
     /** Saves only a folder from a list read just now. */
     save(id: string, folder: unknown): { ok: true; match: Match } | { ok: false; code: ProfilesCode | "profile_gone" | "shared"; by?: string } {
       const found = list();

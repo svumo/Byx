@@ -113,9 +113,16 @@ fn serve(mut ws: WebSocket<TcpStream>, on_notice: &impl Fn(Notice), token: impl 
         .map_err(|e| format!("sync token thread: {e}"))?;
     let mut due = 0usize;
     loop {
-        while let Ok(reply) = replies.try_recv() {
-            due = due.saturating_sub(1);
-            send(&mut ws, reply).map_err(|e| format!("sync token answer: {e}"))?;
+        loop {
+            match replies.try_recv() {
+                Ok(reply) => {
+                    due = due.saturating_sub(1);
+                    send(&mut ws, reply).map_err(|e| format!("sync token answer: {e}"))?;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                // the token thread is gone: nothing would ever count `due` down again. End the session; start() makes a new one.
+                Err(mpsc::TryRecvError::Disconnected) => return Err("the sync token thread ended".into()),
+            }
         }
         ws.get_ref().set_nonblocking(due > 0).map_err(|e| e.to_string())?;
         match ws.read() {
@@ -143,6 +150,22 @@ fn serve(mut ws: WebSocket<TcpStream>, on_notice: &impl Fn(Notice), token: impl 
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn a_token_thread_that_dies_ends_the_session() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (ended, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            let stream = TcpStream::connect(addr).unwrap();
+            let (ws, _) = tungstenite::client::client(format!("ws://{addr}/ws"), stream).unwrap();
+            let _ = ended.send(serve(ws, &|_: Notice| {}, |_: &SyncNeed| -> String { panic!("token thread dies") }));
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let mut engine = tungstenite::accept(stream).unwrap();
+        engine.send(Message::text(r#"{"type":"desktop_sync_token_need","rid":"st1","origin":"https://byx.example.ts.net"}"#)).unwrap();
+        assert!(result.recv_timeout(Duration::from_secs(10)).expect("the session did not end").is_err());
+    }
 
     #[test]
     fn a_slow_token_request_does_not_delay_the_chrome_answer() {
