@@ -45,6 +45,14 @@ test("targetOfRows: a dialog, no box, nothing: null", () => {
   assert.equal(targetOfRows([rule, "  Do you want to proceed?", "  ❯ 1. Yes", rule]), null, "a box that does not start with ❯ is not the input line");
 });
 
+test("a scrolled input box: the upper rule says how many rows are above, the ❯ row is one of them, and the box is still main's", () => {
+  const rows = rowsOf("input-box-scrolled-47.txt"), s = readScreen(rows);
+  assert.deepEqual(state(rows), { target: "main", cursor: null, tasks: false });
+  assert.match(s.box, /^ {2}the old pages[\s\S]*sound right to you$/);
+  assert.equal(readScreen(["─── ↑ 8 more " + "─".repeat(34), "  the end of a long text", "─".repeat(47)]).target, "main");
+  assert.equal(readScreen(["  ─── ↑ 8 more " + "─".repeat(34), "  typed words that look like the rule", "─".repeat(47)]), null, "an indented row is typed text, not the rule");
+  assert.equal(readScreen(["─── a label " + "─".repeat(34), "  no marker under a plain label", "─".repeat(47)]), null);
+});
 test("inputBox reads the agent placeholder as an empty box, and the box under a labelled rule", async () => {
   const { inputBox } = await import("../src/terminals/input.ts");
   assert.equal(inputBox(rowsOf("agent-focus-explore.txt")), "");

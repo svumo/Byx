@@ -540,3 +540,47 @@ test("a message is known by its id until the turn is cut off: after a turn that 
   const S = setup(t); S.h.draw(); S.ev({ hook_event_name: "SessionStart" }); await sleep(200);
   const going = S.m.submit(S.term.id, TEXT, { mid: "m1" }); await sleep(60); S.m.interrupt(S.term.id, { settleMs: 50 }); await going.catch(() => {}); await sleep(200); await S.m.submit(S.term.id, TEXT, { mid: "m1" }); assert.equal(types(S.h), 2, "stopped while it was being typed");
 });
+
+// A long message in a phone-wide terminal: Claude Code's input box scrolls, its upper rule says "↑ 8 more" and the row with the ❯ is above the view (a 2.1.x screen, 47 columns).
+const SCROLLED = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", "input-box-scrolled-47.txt"), "utf8").split(/\r?\n/).join("\r\n").trimEnd();
+const TAIL = ["the old pages, and a short list of the ones", "that can go. Keep the names of the folders", "as they are and tell me before you remove", "anything. Does that sound right to you"];
+const LONG = "Please go through the docs folder of this project. " + "Some pages are out of date and a reader cannot tell which ones. ".repeat(5) + "Write down what each page is for, mark " + TAIL.join(" ");
+const pastes = (h) => h.written.filter((w) => w.startsWith("\x1b[200~")).length;
+
+test("a scrolled input box (↑ 8 more, no ❯ row in view) is read: the end of the paste shows, so Enter is pressed", async (t) => {
+  const { inputBox } = await import("../src/terminals/input.ts");
+  assert.equal(inputBox(SCROLLED.split("\r\n")), TAIL.join("").replace(/\s+/g, ""));
+  const S = setup(t); await ready(S);
+  S.h.onPaste = () => { S.h.screen = SCROLLED; };
+  S.h.onSubmit = (p) => { S.h.screen = null; S.h.draw(); S.ev({ hook_event_name: "UserPromptSubmit", prompt: p }); };
+  await S.m.submit(S.term.id, LONG);
+  assert.equal(enters(S.h), 1, "Enter once: " + S.logs.join("\n")); assert.equal(S.h.box, ""); assert.equal(pastes(S.h), 1);
+  assert.match(S.logs.join("\n"), /paste on screen after \d+ ms, pressing Enter/);
+});
+
+test("the person presses Enter on the paste in the Terminal tab while Byx still looks for it: it went, Byx presses nothing and does not type it again; after Stop the same id is typed again", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 3000 }); await ready(S);
+  S.h.onPaste = () => { S.h.screen = "a screen Byx cannot read a box on"; setTimeout(() => { S.h.box = ""; S.ev({ hook_event_name: "UserPromptSubmit", prompt: LONG }); }, 150); };
+  await S.m.submit(S.term.id, LONG, { mid: "first" });
+  assert.equal(enters(S.h), 0); assert.equal(pastes(S.h), 1, "pasted once");
+  assert.match(S.logs.join("\n"), /the paste was sent from the Terminal tab/);
+  assert.equal(S.m.known(S.term.id, "first"), true, "the id is known: it went in");
+  S.h.onPaste = null; S.h.screen = null; S.h.draw(); await sleep(60);
+  await S.m.submit(S.term.id, LONG, { mid: "first" }); assert.equal(pastes(S.h), 1, "tried again under its id: not typed");
+  S.m.interrupt(S.term.id, { person: true, settleMs: 50 }); await sleep(120);
+  await S.m.submit(S.term.id, LONG, { mid: "first" }); assert.equal(pastes(S.h), 2, "after Stop the id is forgotten: typed again"); assert.equal(enters(S.h), 1);
+});
+
+test("the same words sent twice on purpose both go: an earlier prompt with these words, or one read while the paste is still in the box, does not end the wait", async (t) => {
+  const TEXT = "please run the tests and tell me what failed";
+  for (const [name, late] of [
+    ["the first one's event is read late", (S) => S.ev({ hook_event_name: "UserPromptSubmit", prompt: TEXT, t: Date.now() - 4000 })],
+    ["a prompt with these words comes while the paste is in the box", (S) => setTimeout(() => S.ev({ hook_event_name: "UserPromptSubmit", prompt: TEXT }), 20)],
+  ]) {
+    const S = setup(t, { pasteMs: 250 }), got = sentTexts(S); await ready(S);
+    await S.m.submit(S.term.id, TEXT, { mid: "a" }); await sleep(60); S.ev({ hook_event_name: "Stop" }); await sleep(120); assert.deepEqual(got, [TEXT], name);
+    S.h.onPaste = () => late(S);
+    await S.m.submit(S.term.id, TEXT, { mid: "b" });
+    assert.equal(enters(S.h), 2, name + ": Enter for each"); assert.deepEqual(got, [TEXT, TEXT], name); assert.doesNotMatch(S.logs.join("\n"), /sent from the Terminal tab/, name);
+  }
+});

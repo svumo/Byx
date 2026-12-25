@@ -75,7 +75,8 @@ function exactly(box: string | null, typed: string): boolean {
 const shownAs = (typed: string): string => plain(MASK.active() ? MASK.maskTerminal(typed) : typed);      // a loaded credential's value is not on the screen
 type Left = NonNullable<Term["left"]>;
 // (shown: what the box looked like with it; cut: Byx has begun to clear it, so the start of it is Byx's too)
-const isLeft = (box: string | null, l: Left): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === l.shown || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || (l.shown || "").startsWith(box))));
+// (a text taller than the box scrolls: the box then shows its end, or while it is being cleared a part of it)
+const isLeft = (box: string | null, l: Left): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === l.shown || (same(box).length >= 12 && l.text.endsWith(same(box))) || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || (l.shown || "").startsWith(box) || (same(box).length >= 12 && l.text.includes(same(box))))));
 // The same, for text that has just been typed into an empty box: a long one may be shown cut (its start or its end), but never as more than itself.
 function onlyTyped(box: string | null, typed: string): boolean {
   const flat = same(typed), b = same(box || "");
@@ -92,12 +93,12 @@ function settle(t: Term, sure: boolean): void {
   const l = t.left; t.left = null; if (!l || l.restored || l.mid === null) return;
   t.settled = [...(t.settled || []).filter((x) => Date.now() - x.at < SETTLED_KEEP_MS), { mid: l.mid || "", text: l.text, sure, at: Date.now() }];
 }
-/** A prompt went in (status.ts, for every one of them). Was it the text Byx had left in the input box? Then the queued copy must not go again (clearToType).
+/** A prompt went in (status.ts, for every one of them; at: when, by the event's own clock). Was it the text Byx had left in the input box? Then the queued copy must not go again (clearToType).
  *  Codex says that a turn began first and its text in the next record: until then the left text may be the one that went. */
-export function promptTaken(t: Term, prompt: unknown): void {
+export function promptTaken(t: Term, prompt: unknown, at: unknown = 0): void {
   const l = t.left, text = unwrapPasted(String(prompt || "")).replace(/^\s*<pasted_content id="[^"]*">\n/, ""), p = same(text);
   if (!p) { if (l) l.seen = true; return; }
-  t.lastTyped = { typed: text, text: p, raw: shownAs(text), head: nows(text).slice(0, 12) };
+  t.lastTyped = { typed: text, text: p, raw: shownAs(text), head: nows(text).slice(0, 12), at: Number(at) || Date.now() };
   if (t.firstNote && t.firstNote.text && isPrompt(text, t.firstNote.text)) t.firstNote = null;      // (it went in after all)
   if (!l) return;
   if (!l.restored && isPrompt(text, l.typed)) settle(t, true);      // (the person may have written more around it: it still went)
@@ -268,8 +269,12 @@ export function createInput(d: InputDeps) {
     const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0, asked = 0, was = "", wasAt = 0;
     // The box was empty before the paste. While the person has pressed no key in the Terminal tab since (or just before: it may not have been drawn yet), what is in it now is what Claude Code made of the paste, whatever it looks like.
     const own = () => ((t.lastInputAt || 0) < started - KEY_LAG_MS ? was : "");
+    // The person pressed Enter on the paste in the Terminal tab while Byx was still looking for it: it went, and must not be typed again. Only a prompt that went in
+    // after this paste was written counts (an earlier message with the same words does not), and only while the box does not hold the paste: then it is still to be sent.
+    const before = t.lastTyped, sentByHand = (): boolean => { const l = t.lastTyped; return !!l && l !== before && (l.at || 0) >= started && isPrompt(l.typed, clean) && !(reads && onlyTyped(boxOf(t), clean)); };
     while (t.p && Date.now() < end) {
       await sleep(50);
+      d.pollEvents(t); if (sentByHand()) { log("terminal " + t.id + ": the paste was sent from the Terminal tab"); return true; }
       asked = asks(t, clean) ? asked + 1 : 0; if (asked >= 2) holdBack(t, clean, mid, !!shownAt, QUESTION, own());      // the box is gone behind a dialog: the paste will not show
       const fresh = nows(t.buf.slice(-Math.min((t.outTotal || 0) - mark + 400, t.buf.length))), box = reads ? boxOf(t) : null;
       const onMain = !guarded || (readOf(t) || { target: null }).target === "main", shown = (t.outTotal || 0) > mark && (reads

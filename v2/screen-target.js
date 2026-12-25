@@ -7,11 +7,14 @@
 //     tasks   the footer's tasks item has the keyboard ("enter to view tasks"), the step between the input line and the list
 //     box     the text of the input box as shown
 //   targetOfRows(rows) -> readScreen(rows).target | null
-// Only the input box (the rows between the two lowest ──── rules, the first starting with ❯) and what is under it count, so Claude's own text never passes for a
+// Only the input box (the rows between the two lowest ──── rules, the first starting with ❯, or scrolled under a "↑ 8 more" rule) and what is under it count, so Claude's own text never passes for a
 // target. Screens of Claude Code 2.1.333: test/fixtures/v2-term/screens/agent-focus-*.txt. Pure; test/v2-screentarget.test.js.
 const RULE = /^\s*[╭╰]?[─━]{10,}[╮╯]?\s*$/;
 // the box's upper rule may carry a label: the viewed agent's task ("──── Look through the app ─") or "─── History 1/1 ────"
 const LABELLED = /^[─━]{2,} [^─━].*? [─━]+\s*$/;      // (from the first column: a line typed in the box is indented)
+// A text taller than the box scrolls in it: the upper rule then says how many rows are above ("─── ↑ 8 more ────"), and the row with the ❯ is one of them
+// (a long message in a phone-wide terminal). Screen: test/fixtures/v2-term/screens/input-box-scrolled-47.txt.
+const MORE = /^[─━]{2,} ↑ \d+ more [─━]+\s*$/;
 // The placeholder of an empty box that targets an agent: "Message @Explore…" (the three dots may be one character or three). Typed text that looks alike is not a placeholder: it follows text.
 const PLACEHOLDER = /^\s*Message\s+@([^\s…]+?)\s*(?:…|\.{3})?\s*$/;
 // a row of the agent list: "❯ ◯ main", "  ● Explore  <what it is doing>   12s · …" (● is the one the input line talks to)
@@ -28,7 +31,7 @@ function findBox(rows) {
   }
   if (a < 0 || b - a < 2) return null;
   const inner = rows.slice(a + 1, b).map((r) => String(r || "").replace(/^\s*[│┃]/, "").replace(/[│┃]\s*$/, ""));
-  return /^\s*[❯>!]/.test(inner[0] || "") ? { inner, end: b } : null;      // ("!": a shell command, Claude Code draws it in place of the ❯)
+  return MORE.test(String(rows[a] || "")) || /^\s*[❯>!]/.test(inner[0] || "") ? { inner, end: b } : null;      // ("!": a shell command, Claude Code draws it in place of the ❯)
 }
 // The rows of the input box without its frame. typed: the same screen without its dim words (v2/screen.js typedLines); the box's rows are then taken from that one, without the marker.
 function boxRows(rows, typed) {

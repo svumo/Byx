@@ -15,6 +15,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Pressing Enter twice on your feedback to a plan sends it once.
 - A new chat that gets the number of a closed one no longer opens with the closed chat's unsent text.
 - A chat shown in two places (full size and in a split) knows about a message still on its way from the other place, and puts yours behind it.
+- A long message sent to a chat in a narrow terminal, such as one as wide as a phone, is sent. Claude Code scrolls its input box for a text taller than the box, and Byx then did not find the box: it pressed no Enter, and the first message of a new chat could reach Claude twice.
+- A message you send yourself with Enter in the Terminal tab, while Byx is still waiting for it to show there, is not typed a second time.
+- iPhone and iPad: tapping a text field no longer zooms the page and leaves it slid under the notch. Fields are 16 px there.
+- The notices above a chat take at most 45% of its height and scroll. A long first message that is still waiting shows three lines and scrolls.
 
 ## [2.8.1] - 2026-12-24
 
