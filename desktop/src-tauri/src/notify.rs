@@ -83,6 +83,7 @@ fn session(c: &Conn, on_notice: &impl Fn(Notice), linked: &Linked) -> Result<(),
             Ok(m @ Message::Text(_)) => {
                 let text = m.to_text().unwrap_or("");
                 if let Some(n) = policy::notice(text) { on_notice(n); }
+                else if let Some(reply) = crate::chrome::answer(text) { ws.send(Message::text(reply)).map_err(|e| format!("chrome answer: {e}"))?; }
                 else if let Some(need) = policy::sync_need(text) {
                     // asked here, on this thread: a notification that comes meanwhile waits for it (two Server requests at most, each with linked.rs's timeout)
                     let r = linked.sync_token(&need.origin, need.fresh)

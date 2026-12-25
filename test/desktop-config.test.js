@@ -13,6 +13,17 @@ const pkg = JSON.parse(fs.readFileSync(path.join(desktop, "package.json"), "utf8
 const rust = (f) => fs.readFileSync(path.join(tauri, "src", f), "utf8");
 const cspOf = (csp) => Object.fromEntries(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
 
+test("the test build has its own identifier and no update address; the shipped one is unchanged", () => {
+  const t = JSON.parse(fs.readFileSync(path.join(tauri, "tauri.test.conf.json"), "utf8"));
+  assert.equal(conf.identifier, "io.github.svumo.byx");
+  assert.equal(t.identifier, "io.github.svumo.byx.test");
+  assert.equal(t.productName, "Byx Desktop Test");
+  assert.deepEqual(t.plugins.updater.endpoints, []);
+  assert.match(rust("policy.rs"), /pub const SHIPPED_IDENTIFIER: &str = "io\.github\.svumo\.byx";/);
+  assert.match(rust("policy.rs"), /pub const DATA_DIR_NAME: &str = "Byx Desktop";/);
+  assert.match(rust("linked.rs"), /pub const KEYCHAIN_SERVICE: &str = "io\.github\.svumo\.byx\.device";/);
+});
+
 test("the window loads the bundled Web console, never a dev server or a remote page", () => {
   const dist = path.resolve(tauri, conf.build.frontendDist);
   assert.equal(dist, path.join(__dirname, "..", "public"));
@@ -178,8 +189,10 @@ test("the B3 stand-in hook is gone: the engine's own ts-hook.js is the one hook"
 
 test("the data folder is Byx Desktop's own, never a Server's %LOCALAPPDATA%\\byx", () => {
   assert.match(rust("policy.rs"), /pub const DATA_DIR_NAME: &str = "Byx Desktop";/);
-  assert.match(rust("engine.rs"), /local_data_dir\(\)\?\.join\(policy::DATA_DIR_NAME\)/);
-  assert.match(rust("engine.rs"), /join\("byx-desktop"\)/);
+  assert.match(rust("engine.rs"), /let name = policy::data_dir_name\(&app\.config\(\)\.identifier\);/);
+  assert.match(rust("engine.rs"), /local_data_dir\(\)\?\.join\(name\)/);
+  assert.match(rust("policy.rs"), /"Byx Desktop Test"/);
+  assert.match(rust("policy.rs"), /if shipped \{ "byx-desktop" \} else \{ "byx-desktop-test" \}/);
 });
 
 test("the .deb names a real Maintainer, not the 'github' Tauri takes from the identifier", () => {

@@ -41,12 +41,11 @@ impl Layout {
         let node = res.join("node").join(if cfg!(windows) { "node.exe" } else { "node" });
         // %LOCALAPPDATA%\Byx Desktop, ~/Library/Application Support/Byx Desktop, ~/.local/share/byx-desktop (spec 4.3, renamed so it never meets a
         // Server's %LOCALAPPDATA%\byx: Windows names are case-blind); never a Server install's data folder
+        let name = policy::data_dir_name(&app.config().identifier);
         #[cfg(windows)]
-        let root = app.path().local_data_dir()?.join(policy::DATA_DIR_NAME);
-        #[cfg(target_os = "macos")]
-        let root = app.path().data_dir()?.join(policy::DATA_DIR_NAME);
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let root = app.path().data_dir()?.join("byx-desktop");
+        let root = app.path().local_data_dir()?.join(name);
+        #[cfg(not(windows))]
+        let root = app.path().data_dir()?.join(name);
         Ok(Layout { node, engine: res.join("engine"), root: dunce::simplified(&root).to_path_buf() })
     }
 

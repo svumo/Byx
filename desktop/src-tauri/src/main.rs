@@ -7,6 +7,7 @@
 // and it may call only the commands in policy::COMMANDS: open_external (a checked https link in the system browser), pick_folder (the OS's folder dialog)
 // and Settings' start at login and Quit, and the three update commands (update_status, install_update, set_update_check: no argument can name a version or an address).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod chrome;
 mod device;
 mod engine;
 mod linked;
@@ -475,7 +476,8 @@ fn main() {
             check_command_list();
             let layout = engine::Layout::new(app.handle())?;
             // the Linked Servers' list sits beside the engine's data folder, not in it: the engine never reads it
-            let links = Arc::new(linked::Linked::open(layout.root().to_path_buf()));
+            let service = policy::keychain_service(&app.config().identifier);
+            let links = Arc::new(linked::Linked::open(layout.root().to_path_buf(), service));
             app.manage(Arc::clone(&links));
             // the update switch is saved beside it (update-check.json): the shell reads it before any window exists
             app.manage(Arc::new(update::UpdateState::open(layout.root().to_path_buf())));

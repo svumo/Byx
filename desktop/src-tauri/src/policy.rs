@@ -10,6 +10,23 @@ use std::time::Duration;
 #[cfg(any(test, windows, target_os = "macos"))]
 pub const DATA_DIR_NAME: &str = "Byx Desktop";
 
+/// The identifier of a shipped build (tauri.conf.json). Any other is a test build (tauri.test.conf.json): its data and keychain entries are its own.
+pub const SHIPPED_IDENTIFIER: &str = "io.github.svumo.byx";
+
+/// The data folder's name for this build.
+pub fn data_dir_name(identifier: &str) -> &'static str {
+    let shipped = identifier == SHIPPED_IDENTIFIER;
+    #[cfg(any(windows, target_os = "macos"))]
+    return if shipped { DATA_DIR_NAME } else { "Byx Desktop Test" };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    return if shipped { "byx-desktop" } else { "byx-desktop-test" };
+}
+
+/// The keychain service this build keeps its device keys under.
+pub fn keychain_service(identifier: &str) -> String {
+    if identifier == SHIPPED_IDENTIFIER { crate::linked::KEYCHAIN_SERVICE.to_string() } else { format!("{identifier}.device") }
+}
+
 /// The navigation lock: the window may only show the bundled console (Tauri's own origin), never a remote or engine page.
 pub fn is_app_url(scheme: &str, host: Option<&str>) -> bool {
     matches!((scheme, host), ("tauri", Some("localhost")) | ("http", Some("tauri.localhost")) | ("https", Some("tauri.localhost")))
@@ -616,6 +633,10 @@ mod tests {
     #[test]
     fn data_folder_is_not_a_servers() {
         assert_eq!(DATA_DIR_NAME, "Byx Desktop");
+        assert_eq!(data_dir_name(SHIPPED_IDENTIFIER), if cfg!(any(windows, target_os = "macos")) { "Byx Desktop" } else { "byx-desktop" });
+        assert_ne!(data_dir_name("io.github.svumo.byx.test"), data_dir_name(SHIPPED_IDENTIFIER));
+        assert_eq!(keychain_service(SHIPPED_IDENTIFIER), "io.github.svumo.byx.device");
+        assert_eq!(keychain_service("io.github.svumo.byx.test"), "io.github.svumo.byx.test.device");
         assert_ne!(DATA_DIR_NAME.to_ascii_lowercase(), "byx");
     }
 
