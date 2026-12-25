@@ -1,6 +1,7 @@
 /* App shell: the grid layout, resize handles, page frame, title bar and narrow-window layout. Moved unchanged from app.css and screens.css (R3). */
 /* Layout: sidebar | main | optional 340px panel. Below 900px the sidebar becomes a drawer and the panel is hidden. */
 *, *::before, *::after { box-sizing: border-box; }
+.ios-top { display: none; }      /* the strip under an iPhone's status bar, drawn only there (below) */
 html, body { margin: 0; height: 100%; background: var(--bg0); color: var(--tx); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
 body { overflow: hidden; }
 a { color: var(--accl); }
@@ -23,11 +24,17 @@ button, input, textarea { font-family: inherit; }
 .app { position: relative; display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); height: 100dvh; box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); }      /* viewport-fit=cover: nothing sits under an iPhone's notch or status bar */
 @supports (-webkit-touch-callout: none) {
   /* iPhone and iPad only (desktop browsers and the Desktop app have no strip): the strip under the status bar, one solid colour, the same as the theme-color and the bars below it.
-     Never 0 px tall: iPhone Safari tints its status bar from a fixed bar touching the top edge, and with none it blurs the page under it (the haze). In Safari the inset is 0, so 2 px; it overlays the top bars' own --bg1. */
-  .app::before { content: ""; position: fixed; inset: 0 0 auto 0; height: max(env(safe-area-inset-top, 0px), 2px); background: var(--bg1); z-index: 40; pointer-events: none; }
+     A real element (index.html .ios-top) that can be hit: Safari 26 picks its status bar colour by hit-testing a point just inside the top edge and taking the fixed element there. A
+     pseudo-element, or one with pointer-events: none, is not found, and Safari then draws its own blurred, dimmed edge over the top bars (the chat tabs looked faded and soft).
+     Never under 6 px tall: in Safari the inset is 0 and the point that is tested is 4 px in. */
+  .ios-top { display: block; position: fixed; inset: 0 0 auto 0; height: max(env(safe-area-inset-top, 0px), 6px); background: var(--bg1); z-index: 40; }
   /* iOS zooms the page into any field whose text is under 16 px, and leaves it zoomed and slid: the top bars then sit under the notch and the app's size stops following the keyboard
      (lib/viewportHeight.js keeps its last values while the page is zoomed). So no field is under 16 px there. */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select { font-size: 16px !important; }
+  /* iOS 26 paints the status bar area itself, from the page's background, with a soft edge that runs some 15 px into the page: on --bg0 that edge lay over the top bars (--bg1) and
+     greyed the chat tabs. The page behind the app is the top bars' colour, so the edge has nothing to show; the app keeps its own fill. */
+  html, body { background: var(--bg1); }
+  .app { background: var(--bg0); }
 }
 /* The panel can be dragged very wide (a browser or a file preview wants room), but the chat keeps at least 380px: the width that is drawn is the saved one, held back on a small window. */
 .app { --panel-eff: max(280px, min(var(--panel-w), calc(100vw - var(--sidebar-w) - 380px))); }
