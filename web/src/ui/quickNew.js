@@ -113,7 +113,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const folderOpts = () => [...folderRows(), ...(folderGone() ? [{ value: folder, label: baseName(folder), hint: "Gone", disabled: true }] : [])];
     const folderRows = () => { const m = remoteM(); return where !== LOCAL_ID ? [{ value: "", label: "Home", hint: "its home folder" }, ...((m && m.projects) || []).map((n) => ({ value: n, label: n }))] : [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))]; };
     const wPick = wopts.length > 1 ? picker({ label: "Where", value: where, options: wopts.map((o) => ({ value: o.id, label: o.name, hint: o.hint, disabled: !o.ok })),
-      onChange: (v) => { where = v; folder = ""; fPick.setOptions(folderOpts()); fPick.setValue(""); repicked(); watch(); } }) : null;
+      onChange: (v) => { where = v; folder = ""; repicked(); watch(); } }) : null;
     const repicked = () => { if (!chat.busy()) say("", ""); applyWhere(); };      // what the line said was about the pick before
     const sigNow = () => picksSig(picksNow()) + "|" + goneNow();
     let noted = false /* the line says why the pickers are off, or what is gone */, lastSig = sigNow(), unwatch = () => {};
