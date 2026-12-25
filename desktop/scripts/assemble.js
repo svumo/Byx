@@ -16,7 +16,7 @@ const nodeDir = path.join(desktop, "node");
 
 // The engine's runtime files: the two top-level shims the shell starts (server.js, ts-hook.js) and these folders/files. Not the Web console's source, tests, docs or tooling.
 const KEEP_DIRS = ["server/", "src/", "v2/", "public/", "vendor/"];
-const KEEP_FILES = new Set(["package.json", "package-lock.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "scripts/browser-mcp.js"]);
+const KEEP_FILES = new Set(["package.json", "package-lock.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "scripts/browser-mcp.js", "scripts/browser-mcp-chrome.js"]);
 const keep = (f) => KEEP_FILES.has(f) || KEEP_DIRS.some((d) => f.startsWith(d)) || (!f.includes("/") && f.endsWith(".js"));
 
 /** The bundled runtime is the node running this script, so it must be Node 24: any other major is refused, by name. */

@@ -5,6 +5,7 @@
 // Environment (set by Byx): BYX_BROWSER_FILE (an owner-only file with Byx's address and this chat's key, read again at every call, so a chat that tmux keeps alive across a restart
 // of Byx follows its new port and key) and BYX_BROWSER_TERM. Older chats have BYX_BROWSER_URL and BYX_BROWSER_KEY instead. No other dependency than Node.
 const http = require("http"), fs = require("fs");
+const CHROME = require("./browser-mcp-chrome.js");
 
 /** Where Byx is and this chat's key: { url, key }, from BYX_BROWSER_FILE when set, else the environment. Never logs the key. */
 function target(env = process.env) {
@@ -49,6 +50,7 @@ function formatSnapshot(r) {
 }
 
 function content(tool, r) {
+  if (tool === CHROME.TOOL.name) return [{ type: "text", text: String(r.message || "done") }];
   if (tool === "snapshot") return [{ type: "text", text: formatSnapshot(r) }];
   if (tool === "screenshot") return [{ type: "image", data: r.image, mimeType: r.mime || "image/jpeg" }, { type: "text", text: "Page: " + (r.title || "") + "  " + (r.url || "") }];
   const bits = []; for (const [k, v] of Object.entries(r || {})) bits.push(k + ": " + (typeof v === "object" ? JSON.stringify(v) : v));
@@ -71,17 +73,18 @@ function post(tool, args, env = process.env) {
 }
 
 /** Answers one JSON-RPC message; returns the reply object, or null for a notification. `call(tool, args)` does the HTTP work (injected for tests). */
-async function handle(m, call = post) {
+async function handle(m, call = post, env = process.env) {
+  const tools = CHROME.enabled(env) ? [...TOOLS, CHROME.TOOL] : TOOLS;
   if (!m || typeof m !== "object" || m.jsonrpc !== "2.0") return null;
   const reply = (result) => ({ jsonrpc: "2.0", id: m.id, result }), error = (code, message) => ({ jsonrpc: "2.0", id: m.id, error: { code, message } });
   if (m.id === undefined) return null;                                      // notifications get no reply
   switch (m.method) {
     case "initialize": return reply({ protocolVersion: (m.params && m.params.protocolVersion) || "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "byx-browser", version: "1.0.0" }, instructions: "A browser the person can watch in byx. Start with navigate, then snapshot." });
     case "ping": return reply({});
-    case "tools/list": return reply({ tools: TOOLS });
+    case "tools/list": return reply({ tools });
     case "tools/call": {
       const p = m.params || {}, tool = String(p.name || "");
-      if (!TOOLS.some((t) => t.name === tool)) return error(-32602, "unknown tool " + tool.slice(0, 40));
+      if (!tools.some((t) => t.name === tool)) return error(-32602, "unknown tool " + tool.slice(0, 40));
       const r = await call(tool, p.arguments || {});
       if (!r || !r.ok) return reply({ isError: true, content: [{ type: "text", text: (r && r.error) || "the browser did not answer" }] });
       return reply({ content: content(tool, r.result || {}) });

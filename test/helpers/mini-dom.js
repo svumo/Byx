@@ -60,10 +60,13 @@ class Elem {
   contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
   get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
   set textContent(v) { for (const c of this.childNodes) { this._blurIn(c); c.parentNode = null; } this.childNodes = []; if (v !== "" && v != null) this._add(new Text(v)); }
-  addEventListener(t, f) { (this._ls[t] = this._ls[t] || []).push(f); }
+  addEventListener(t, f, o) { const m = o === true || (o && o.capture) ? (this._cl = this._cl || {}) : this._ls; (m[t] = m[t] || []).push(f); }
   removeEventListener(t, f) { this._ls[t] = (this._ls[t] || []).filter((x) => x !== f); }
   dispatchEvent(e) {
+    if (!e.stopPropagation) e = makeEvent(e.type, e);      // a plain { type, ... } gets an event's methods, as in a browser
     e.target = e.target || this;
+    const chain = []; for (let n = this; n; n = n.parentNode) chain.unshift(n);      // capture listeners first, from the top down
+    for (const n of chain) { if (e._stop) break; e.currentTarget = n; for (const f of ((n._cl || {})[e.type] || []).slice()) f(e); }
     for (let n = this; n && !e._stop; n = n.parentNode) { e.currentTarget = n; for (const f of (n._ls[e.type] || []).slice()) f(e); }
     if (!e._stop && this.ownerDocument) { for (const f of (this.ownerDocument._ls[e.type] || []).slice()) f(e); }
     return !e.defaultPrevented;

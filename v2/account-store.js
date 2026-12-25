@@ -6,6 +6,7 @@
 // installed: false when the account's tool is not found on this machine (tools(): the same lookup a chat start makes, src/terminals/agents/*.ts find). The page then shows
 // that tool as "Not installed" with its install command and Check again, never Sign in (which could only fail with "executable not found"); a fresh computer with
 // the gh CLI but no Copilot CLI used to list Copilot and Codex as accounts to sign in to (owner, macOS VM, 2026-11-30). New chat leaves them out (markInstalled).
+//   POST /api/v2/logins/chrome-profile   { op: "list" | "save" | "forget" | "open", id, folder?, target? }   Set up Chrome (src/accounts/chrome-profiles.ts, chrome-open.ts)
 //   POST /api/v2/logins   { op: "add", kind, label, dir? } | { op: "adopt", kind, folder, label } | { op: "rename", id, label } | { op: "remove", id }   (needPost: CSRF + write allowed; audited)
 // found: the tool folders already in the home folder (~/.claude-<name>, ~/.codex-<name>, ~/.copilot-<name>, src/accounts/detect.ts) that no account uses yet; "adopt" adds one of
 // them as it is (only a folder from that list: the body cannot name any other). A new account gets a new folder named after it the same way (~/.claude-<name>), so the tools
@@ -150,9 +151,11 @@ const accountRoutes = ({ accounts, accountStore = null }) => (api) => {
   api.get("/api/v2/accounts", { readOnly: "same" }, (c) => { let tools = {}; try { tools = accountStore ? accountStore.tools() : {}; } catch { tools = {}; } return c.send(200, { ok: true, accounts: markInstalled(accounts.publicList(), tools) }); });
 };
 /** GET, POST /api/v2/logins: the logins of Claude Code, Copilot and Codex. The folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential. */
-function loginRoutes({ accountStore, sharedSetup = null }) {
+function loginRoutes({ accountStore, sharedSetup = null, chromeSetup = null }) {
+  // the saved Chrome name per row, from Byx's own file only: nothing of Chrome's is read here
+  const rows = () => accountStore.list().map((a) => { const m = chromeSetup && chromeSetup.offered ? chromeSetup.profiles.match(a.id) : null; return m ? { ...a, chromeProfile: m.name } : a; });
   return (api) => {
-    api.get("/api/v2/logins", { readOnly: "same" }, (c) => c.send(200, { ok: true, accounts: accountStore.list(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools(), os: ENGINE_OS }));
+    api.get("/api/v2/logins", { readOnly: "same" }, (c) => c.send(200, { ok: true, accounts: rows(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools(), os: ENGINE_OS, chromeSetup: !!(chromeSetup && chromeSetup.offered) }));
     // What a new account starts with: shared setup on or off, how many items were linked into this account's folder, and what could not be (sentences, no paths).
     const startOf = (account, who) => {
       if (!sharedSetup) return {};
@@ -164,10 +167,10 @@ function loginRoutes({ accountStore, sharedSetup = null }) {
     api.post("/api/v2/logins", async (c) => {
       const m = await c.body(8192) || {}, who = c.login;
       try {
-        if (m.op === "add") { const account = accountStore.add(m, who); return c.send(200, { ok: true, account, ...startOf(account, who), accounts: accountStore.list() }); }
-        if (m.op === "adopt") { const account = accountStore.adopt(m, who); return c.send(200, { ok: true, account, ...startOf(account, who), accounts: accountStore.list(), found: accountStore.found() }); }
-        if (m.op === "rename") { const account = accountStore.rename(m.id, m.label, who); return c.send(200, { ok: true, account, accounts: accountStore.list() }); }
-        if (m.op === "remove") return c.send(200, { ok: true, ...accountStore.remove(m.id, who), accounts: accountStore.list() });
+        if (m.op === "add") { const account = accountStore.add(m, who); return c.send(200, { ok: true, account, ...startOf(account, who), accounts: rows() }); }
+        if (m.op === "adopt") { const account = accountStore.adopt(m, who); return c.send(200, { ok: true, account, ...startOf(account, who), accounts: rows(), found: accountStore.found() }); }
+        if (m.op === "rename") { const account = accountStore.rename(m.id, m.label, who); return c.send(200, { ok: true, account, accounts: rows() }); }
+        if (m.op === "remove") return c.send(200, { ok: true, ...accountStore.remove(m.id, who), accounts: rows() });
         return c.send(400, { ok: false, error: "bad op: must be add, adopt, rename or remove" });
       } catch (e) { return c.send(e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not change the accounts" }); }
     });
@@ -187,4 +190,34 @@ function chromeBrowserRoutes({ chromeBrowsers, record = () => {} }) {
   };
 }
 
-module.exports = { createAccountStore, markInstalled, KINDS, KIND_NAME, accountRoutes, loginRoutes, chromeBrowserRoutes };
+// POST /api/v2/logins/chrome-profile. Byx Desktop only: anywhere else 403 before anything of Chrome's is read (the page's postJson repeats a request after a 403, so
+// every 403 comes before anything is done). Extra fields are refused; audit lines name the Byx account id only.
+const CHROME_FIELDS = { list: [], save: ["folder"], forget: [], open: ["target"] };
+function chromeProfileRoutes({ chromeSetup, accountStore, record = () => {} }) {
+  return (api) => {
+    api.post("/api/v2/logins/chrome-profile", async (c) => {
+      if (!chromeSetup.offered) return c.send(403, { ok: false, code: "desktop_only", error: "Chrome setup is part of Byx Desktop." });
+      const m = await c.body(2048) || {}, fields = Object.hasOwn(CHROME_FIELDS, m.op) ? CHROME_FIELDS[m.op] : null;
+      if (!fields || Object.keys(m).some((k) => k !== "op" && k !== "id" && !fields.includes(k))) return c.send(400, { ok: false, code: "bad", error: "bad request" });
+      const account = accountStore.list().find((a) => a.id === m.id && a.kind === "claude" && !a.route && !a.ownAccess);
+      if (!account) return c.send(400, { ok: false, code: "bad", error: "no such Claude account" });
+      const note = (what) => { try { record({ kind: "account", what: what + " " + account.id, who: c.login, res: "ok" }); } catch { /* the audit tap must never break an answer */ } };
+      const { profiles, open } = chromeSetup;
+      if (m.op === "list") { const r = profiles.list(); return c.send(200, { ok: true, ...r }); }
+      if (m.op === "save") {
+        let r;
+        try { r = profiles.save(account.id, m.folder); } catch { return c.send(500, { ok: false, code: "not_saved" }); }
+        if (!r.ok) return c.send(400, r);
+        note("Saved a Chrome profile for the account");
+        return c.send(200, { ok: true, name: r.match.name });
+      }
+      if (m.op === "forget") { try { profiles.forget(account.id); } catch { return c.send(500, { ok: false, code: "not_saved" }); } note("Removed the Chrome profile of the account"); return c.send(200, { ok: true }); }
+      const target = m.target === undefined ? "open" : m.target;
+      if (!["open", "extension", "signin"].includes(target)) return c.send(400, { ok: false, code: "bad", error: "bad request" });
+      note("Asked to open Chrome for the account");
+      return c.send(200, { ok: true, ...(await open.open(account.id, target)) });
+    });
+  };
+}
+
+module.exports = { createAccountStore, markInstalled, KINDS, KIND_NAME, accountRoutes, loginRoutes, chromeBrowserRoutes, chromeProfileRoutes };

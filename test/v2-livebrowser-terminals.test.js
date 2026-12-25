@@ -64,6 +64,20 @@ test("the pre-approval joins a terminal's own allow list instead of replacing it
   fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true });
 });
 
+test("open_my_chrome: the ask rule and the tool flag come together or not at all, and it is never pre-approved", () => {
+  const NAME = "mcp__byx-browser__open_my_chrome";
+  for (const offered of [true, false]) {
+    const dir = tmp(), cwd = tmp(), pty = fakePty(), m = rig(dir, pty, { chromeOffered: () => offered });
+    m.create({ cwd, name: "x", permissionMode: "default", allowedTools: [NAME] });
+    const h = pty.spawned[0], a = h.args, settings = JSON.parse(a[a.indexOf("--settings") + 1]);
+    assert.deepEqual(settings.permissions, offered ? { ask: [NAME] } : undefined);
+    assert.equal(h.opts.env.BYX_BROWSER_CHROME, offered ? "1" : undefined);
+    assert.equal(a[a.indexOf("--allowedTools") + 1].includes(NAME), false);
+    assert.equal(a[a.indexOf("--append-system-prompt") + 1].includes("open_my_chrome"), offered);
+    fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test("without the option nothing changes: no MCP flag, no environment", () => {
   const dir = tmp(), cwd = tmp(), pty = fakePty(), m = createTerminals({ pty, claudeBin: "C:\\fake\\claude.exe", dataDir: dir, hookScript: "C:\\x\\h.js", nodeBin: "C:\\node\\node.exe", env: { PATH: "x", USERPROFILE: dir } });
   m.create({ cwd, name: "p", permissionMode: "default" }); const h = pty.spawned[0];

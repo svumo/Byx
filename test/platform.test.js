@@ -122,6 +122,13 @@ test("hostname is the OS's name for this machine (macOS without its .local)", ()
   assert.ok(PLAT.hostname().length > 0);
 });
 
+test("a Chrome data folder moved by the environment is not known on Linux", () => {
+  const { makeLinux } = require("../src/platform/linux.ts"), at = makeLinux().chromeUserDataDir;
+  assert.equal(at({ HOME: "/home/x" }), path.join("/home/x", ".config", "google-chrome"));
+  assert.equal(at({ HOME: "/home/x", CHROME_USER_DATA_DIR: "/elsewhere" }), null);
+  assert.equal(at({ HOME: "/home/x", CHROME_CONFIG_HOME: "/elsewhere" }), null);
+});
+
 test("tools: tailscale and ssh by their override, else the platform's default; Chrome candidates are absolute", () => {
   assert.equal(PLAT.tailscaleBin({ TAILSCALE_BIN: "ts" }), "ts"); assert.equal(PLAT.sshBin({ BYX_SSH_BIN: "s" }), "s");
   assert.equal(PLAT.forPlatform("win32").tailscaleBin({}), "C:\\Program Files\\Tailscale\\tailscale.exe");
