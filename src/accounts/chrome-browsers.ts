@@ -5,8 +5,10 @@
 // A helper claude started can outlive it: on Linux and macOS what is left of its process group is killed when claude exits. On Windows there is no group to signal once
 // claude has gone, so such a helper can stay; the check still ends.
 //   createChromeBrowsers({ accounts, dirOf, cwd, ... }) -> { check(), stop() }
+//   check(id?) -> the same for that one account; its browsers then carry `key`, a hash of claude's device id, to tell them apart (never sent to a page)
 //   check() -> [{ id, state, browsers: [{ name, os, local, connectedAt }] }] for each Claude account, state one of ChromeState
 import cp from "node:child_process";
+import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { cleanEnv } from "../terminals/env.ts";
@@ -15,7 +17,7 @@ import { killTree as platformKill } from "../platform/index.ts";
 import type { Env } from "../platform/types.ts";
 
 export type ChromeState = "ok" | "none" | "unreachable" | "auth" | "signed_out" | "skipped" | "timeout" | "unsupported" | "not_installed";
-export interface ChromeBrowser { name: string; os: string; local: boolean | null; connectedAt: string }
+export interface ChromeBrowser { name: string; os: string; local: boolean | null; connectedAt: string; key?: string }
 export interface ChromeRow { id: string; state: ChromeState; browsers: ChromeBrowser[] }
 interface Account { id: string; kind: string; signedIn?: boolean | null; route?: unknown }
 interface Limits { ms: number; bytes: number; browsers: number; atOnce: number; exitMs: number; drainMs: number; retries: number; retryMs: number }
@@ -84,12 +86,13 @@ function listOf(result: any): unknown[] | null {
   return texts.some((t) => /^No (Chrome )?browsers (are )?connected\b/i.test(t.trim())) ? [] : null;
 }
 // Copied field by field, so nothing else in claude's answer (the device id, "in use") can pass.
-function browserOf(b: any, wsl: boolean): ChromeBrowser | null {
+function browserOf(b: any, wsl: boolean, keyed: boolean): ChromeBrowser | null {
   if (!b || typeof b !== "object" || (typeof b.name !== "string" && typeof b.deviceId !== "string")) return null;
   // onThisComputer is claude's own answer about this computer (2.1.358 does not send it); isLocal only compares the operating system, so it can rule this computer out but not in,
   // and under WSL not even out
   const local = typeof b.onThisComputer === "boolean" ? b.onThisComputer : b.isLocal === false && !wsl ? false : null;
-  return { name: clean(b.name, 80), os: clean(b.osPlatform ?? b.os, 40), local, connectedAt: isoTime(b.connectedAt) };
+  const key = keyed ? { key: crypto.createHash("sha256").update(String(b.deviceId ?? b.name)).digest("hex").slice(0, 16) } : {};
+  return { name: clean(b.name, 80), os: clean(b.osPlatform ?? b.os, 40), local, connectedAt: isoTime(b.connectedAt), ...key };
 }
 
 export function createChromeBrowsers(o: Options) {
@@ -101,7 +104,8 @@ export function createChromeBrowsers(o: Options) {
   const killGroup = (child: cp.ChildProcess): void => { if (process.platform !== "win32" && child.pid) try { process.kill(-child.pid, "SIGKILL"); } catch { /* nothing left in it */ } };
   const procs = new Set<cp.ChildProcess>();      // every claude that has not exited yet
   const live = new Set<(state: ChromeState) => void>();      // one stopper per claude that runs
-  let running: { list: string; rows: Promise<ChromeRow[]> } | null = null, stopped = false;
+  const running = new Map<string, Promise<ChromeRow[]>>();
+  let stopped = false;
 
   function start(bin: string, childEnv: Record<string, string>): cp.ChildProcess | null {
     const opts: cp.SpawnOptions = { cwd: o.cwd, env: childEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" };
@@ -115,7 +119,7 @@ export function createChromeBrowsers(o: Options) {
   }
 
   // One claude, one question. Never rejects.
-  function ask(bin: string, dir: string | null): Promise<{ state: ChromeState; browsers: ChromeBrowser[] }> {
+  function ask(bin: string, dir: string | null, keyed: boolean): Promise<{ state: ChromeState; browsers: ChromeBrowser[] }> {
     return new Promise((resolve) => {
       const failed = (state: ChromeState) => ({ state, browsers: [] as ChromeBrowser[] });
       const childEnv = cleanEnv(env); if (dir) childEnv.CLAUDE_CONFIG_DIR = dir;
@@ -161,7 +165,7 @@ export function createChromeBrowsers(o: Options) {
           return void setTimeout(() => { if (!done) call(); }, limits.retryMs);
         }
         const list = listOf(m.result); if (!list) return stopper("unsupported");
-        const browsers = list.slice(0, limits.browsers).map((b) => browserOf(b, wsl));
+        const browsers = list.slice(0, limits.browsers).map((b) => browserOf(b, wsl, keyed));
         if (browsers.some((b) => !b)) return stopper("unsupported");
         end({ state: browsers.length ? "ok" : "none", browsers: browsers as ChromeBrowser[] }, true);
       };
@@ -185,7 +189,7 @@ export function createChromeBrowsers(o: Options) {
     });
   }
 
-  async function one(a: Account, bin: () => string | null): Promise<ChromeRow> {
+  async function one(a: Account, bin: () => string | null, keyed: boolean): Promise<ChromeRow> {
     const none = (state: ChromeState): ChromeRow => ({ id: a.id, state, browsers: [] });
     try {
       const dir = o.dirOf(a.id) || null;
@@ -193,33 +197,34 @@ export function createChromeBrowsers(o: Options) {
       if (a.signedIn !== true) return none("signed_out");
       const program = bin(); if (!program) return none("not_installed");
       if (stopped) return none("unsupported");
-      const r = await ask(program, dir);
+      const r = await ask(program, dir, keyed);
       log("chrome browsers: " + a.id + " " + r.state);
       return { id: a.id, ...r };
     } catch { return none("unsupported"); }
   }
 
-  async function run(rows: Account[]): Promise<ChromeRow[]> {
+  async function run(rows: Account[], keyed: boolean): Promise<ChromeRow[]> {
     const out: ChromeRow[] = new Array(rows.length);
     let found: string | null | undefined, next = 0;
     const bin = () => (found === undefined ? (found = find(env)) : found);
     await Promise.all(Array.from({ length: Math.min(limits.atOnce, rows.length) }, async () => {
-      while (next < rows.length) { const n = next++; out[n] = await one(rows[n]!, bin); }
+      while (next < rows.length) { const n = next++; out[n] = await one(rows[n]!, bin, keyed); }
     }));
     return out;
   }
 
   return {
     // Callers share a running check only while it asks the same accounts, so one that comes after an account was added or signed in gets an answer for it.
-    async check(): Promise<ChromeRow[]> {
-      const rows = o.accounts().filter((a) => a.kind === "claude");
-      const list = JSON.stringify(rows.map((a) => [a.id, a.signedIn === true, !!a.route, o.dirOf(a.id) || ""]));
-      if (running?.list !== list) {
+    async check(id?: string): Promise<ChromeRow[]> {
+      const rows = o.accounts().filter((a) => a.kind === "claude" && (id === undefined || a.id === id));
+      const list = JSON.stringify([id !== undefined, rows.map((a) => [a.id, a.signedIn === true, !!a.route, o.dirOf(a.id) || ""])]);
+      let mine = running.get(list);
+      if (!mine) {
         stopped = false;
-        const mine = { list, rows: run(rows).finally(() => { if (running === mine) running = null; }) };
-        running = mine;
+        const started: Promise<ChromeRow[]> = run(rows, id !== undefined).finally(() => { if (running.get(list) === started) running.delete(list); });
+        running.set(list, (mine = started));
       }
-      return running.rows;
+      return mine;
     },
     // Also at process exit, where nothing asynchronous runs any more: the groups are killed here and now (there is nothing for claude to save).
     stop(): void {

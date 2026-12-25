@@ -134,7 +134,7 @@ test(".github/workflows holds exactly the CI, release and CodeQL workflows: noth
 });
 
 // The one other start of claude without a terminal: the Chrome check, which sends no prompt. It stays in one module, and only the files named here ask it anything.
-const CHROME_CALLERS = ["v2/account-store.js"];
+const CHROME_CALLERS = ["src/accounts/chrome-open.ts", "v2/account-store.js"];
 test("claude's Chrome server is started by one module only, and only named files call its check", () => {
   const engine = SOURCES.filter((f) => /^(server|v2|src|scripts)\//.test(f) && /\.(m?js|ts)$/.test(f));
   assert.deepEqual(engine.filter((f) => /--claude-in-chrome-mcp/.test(read(f).replace(/^\s*\/\/.*$/gm, ""))), ["src/accounts/chrome-browsers.ts"]);

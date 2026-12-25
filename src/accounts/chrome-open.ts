@@ -1,0 +1,105 @@
+// Open Chrome (Settings > Accounts, on a press): asks the Byx Desktop app to open the account's matched profile, then reads that account's browser list until about
+// 30 seconds after, to say whether it connected. Only the reads repeat, never the open. The engine never starts this Chrome itself: on Windows its job object would
+// close Chrome together with Byx.
+import type { ChromeBrowser, ChromeRow } from "./chrome-browsers.ts";
+import type { ChromeProfiles } from "./chrome-profiles.ts";
+
+export type Target = "open" | "extension" | "signin";
+export interface AppAnswer { ok: boolean; code: string }
+export type OpenCode = "connected" | "already" | "not_yet" | "signin" | "no_extension" | "unchecked" | "opened"
+  | "no_match" | "profile_gone" | "shared" | "unsupported" | "no_chrome" | "unreadable" | "no_app" | "no_answer" | "failed" | "changed" | "stopped";
+
+/** The app's private /ws socket: { type: "desktop_chrome_open", rid, folder, target } out, { type: "desktop_chrome_opened", rid, ok, code } back. */
+export function createShellChrome({ send, timeoutMs = 10000 }: { send: (m: object) => boolean; timeoutMs?: number }) {
+  const waits = new Map<string, (a: AppAnswer) => void>();
+  let n = 0;
+  return {
+    open(folder: string, target: Target): Promise<AppAnswer> {
+      const rid = "ch" + (++n) + "-" + Date.now().toString(36);
+      return new Promise((resolve) => {
+        const done = (a: AppAnswer) => { clearTimeout(timer); waits.delete(rid); resolve(a); };
+        const timer = setTimeout(() => done({ ok: false, code: "no_answer" }), timeoutMs);
+        waits.set(rid, done);
+        if (!send({ type: "desktop_chrome_open", rid, folder, target })) done({ ok: false, code: "no_app" });
+      });
+    },
+    /** A message from the app's socket (server.js hands over no other): true when it was this answer. */
+    onMessage(m: any): boolean {
+      if (!m || m.type !== "desktop_chrome_opened" || typeof m.rid !== "string") return false;
+      waits.get(m.rid)?.({ ok: m.ok === true, code: typeof m.code === "string" ? m.code.slice(0, 40) : "" });
+      return true;
+    },
+  };
+}
+
+export interface OpenOptions {
+  profiles: ChromeProfiles;
+  browsers: { check(id: string): Promise<ChromeRow[]> };
+  app: { open(folder: string, target: Target): Promise<AppAnswer> } | null;
+  waitMs?: number;
+  pollMs?: number;
+}
+
+// The browsers a row lists; "none" and "not reached" count as an empty list, any other failure as not known.
+const listed = (r: ChromeRow | null): ChromeBrowser[] | null => (!r ? null : r.state === "ok" ? r.browsers : r.state === "none" || r.state === "unreachable" ? [] : null);
+
+export function createChromeOpen(o: OpenOptions) {
+  const waitMs = o.waitMs ?? 30000, pollMs = o.pollMs ?? 2000;
+  const running = new Map<string, Promise<OpenCode>>();
+  const wakes = new Set<() => void>();
+  let stopped = false;
+  const sleep = (ms: number) => new Promise<void>((res) => { const wake = () => { clearTimeout(t); wakes.delete(wake); res(); }; const t = setTimeout(wake, ms); wakes.add(wake); });
+  const read = async (id: string): Promise<ChromeRow | null> => { try { return (await o.browsers.check(id))[0] || null; } catch { return null; } };
+  // a read can take 25 s by itself: it is not waited for past the deadline
+  const within = (p: Promise<ChromeRow | null>, ms: number) => Promise.race([p, sleep(Math.max(0, ms)).then(() => null)]);
+
+  async function run(id: string, target: Target, before?: () => boolean): Promise<OpenCode> {
+    const match = o.profiles.match(id); if (!match) return "no_match";
+    const found = o.profiles.list(); if (found.code !== "ok") return found.code;
+    const profile = found.profiles.find((p) => p.folder === match.folder); if (!profile) return "profile_gone";
+    if (o.profiles.takenBy(id, profile.folder)) return "shared";
+    if (!o.app) return "no_app";
+    const watch = target === "open" && profile.extension;
+    const first = watch ? await read(id) : null;
+    if (stopped) return "stopped";
+    if (before && !before()) return "changed";
+    const answer = await o.app.open(profile.folder, target);
+    if (!answer.ok) return answer.code === "no_chrome" || answer.code === "no_app" || answer.code === "no_answer" ? answer.code : "failed";
+    if (target !== "open") return "opened";
+    if (!profile.extension) return "no_extension";
+    if (first && (first.state === "signed_out" || first.state === "skipped" || first.state === "not_installed")) return "unchecked";
+    if (first?.state === "auth") return "signin";
+    const base = listed(first), seen = new Map((base || []).map((b) => [b.key, b.connectedAt]));
+    let last: ChromeBrowser[] = base || [];
+    for (const end = Date.now() + waitMs; !stopped;) {
+      const row = await within(read(id), end - Date.now());
+      if (row?.state === "auth") return "signin";
+      const now = listed(row);
+      if (now) {
+        last = now;
+        if (base && now.some((b) => !seen.has(b.key) || b.connectedAt > seen.get(b.key)!)) return "connected";
+      }
+      if (Date.now() >= end) break;
+      await sleep(pollMs);
+    }
+    return stopped ? "stopped" : last.length ? "already" : "not_yet";
+  }
+
+  return {
+    /** Callers for one account and target share one run. before: asked just ahead of the request to the app; false ends the run with "changed". */
+    async open(id: string, target: Target, before?: () => boolean): Promise<{ code: OpenCode }> {
+      const key = target + " " + id;
+      let mine = running.get(key);
+      if (!mine) {
+        stopped = false;
+        const started: Promise<OpenCode> = run(id, target, before).catch((): OpenCode => "failed").finally(() => { if (running.get(key) === started) running.delete(key); });
+        running.set(key, (mine = started));
+      }
+      const code = await mine;
+      // a run another caller's check ended says nothing about this one
+      return code === "changed" && !before ? this.open(id, target) : { code };
+    },
+    stop(): void { stopped = true; for (const w of [...wakes]) w(); },
+  };
+}
+export type ChromeOpen = ReturnType<typeof createChromeOpen>;

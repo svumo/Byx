@@ -167,10 +167,15 @@ built.terms = TERMS;
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table.
 const ACCOUNT_STORE = require("../v2/account-store").createAccountStore({ home: HOME, env: process.env, busy: (id) => TERMS.list().some((t) => t.account === id && t.live),
   tools: () => Object.fromEntries([["claude", "default"], ["copilot", "copilot"], ["codex", "codex"]].map(([k, a]) => { const r = TERMS.available(a); return [k, r.ok ? { found: true } : { found: false, error: String(r.error || "") }]; })),
-  audit, log: LOG.scoped("accounts") });
+  audit, log: LOG.scoped("accounts"), onChange: () => { try { CHROME_PROFILES.prune(); } catch {} } });      // a removed account's Chrome match goes with it
 // Settings > Accounts > Find Chrome browsers (src/accounts/chrome-browsers.ts): on a press only, one short claude per signed-in Claude account, started in the data folder.
 const CHROME_BROWSERS = require("../src/accounts/chrome-browsers.ts").createChromeBrowsers({ accounts: () => ACCOUNT_STORE.list(), env: process.env, cwd: DATA,
   dirOf: (id) => ACC.terminalDir(id, HOME, process.env), ownKey: (dir) => require("../src/accounts/detect.ts").ownKey(dir, { home: HOME }), log: LOG.scoped("accounts") });
+// Settings > Accounts > Set up Chrome and Open Chrome (src/accounts/chrome-profiles.ts, chrome-open.ts): Byx Desktop only. The app starts Chrome, asked over its own socket.
+const CHROME_APP = DESKTOP ? require("../src/accounts/chrome-open.ts").createShellChrome({ send: (m) => bcastTo(shellClients, m) > 0 }) : null;
+const CHROME_PROFILES = require("../src/accounts/chrome-profiles.ts").createChromeProfiles({ userDataDir: () => PLAT.chromeUserDataDir(process.env), file: path.join(DATA, "chrome-matches.json"),
+  accounts: () => ACCOUNT_STORE.list(), wsl: require("../src/accounts/chrome-browsers.ts").isWsl(process.env) });
+const CHROME_SETUP = { offered: DESKTOP, profiles: CHROME_PROFILES, open: require("../src/accounts/chrome-open.ts").createChromeOpen({ profiles: CHROME_PROFILES, browsers: CHROME_BROWSERS, app: CHROME_APP }) };
 // Settings > Accounts > Share my setup (v2/shared-setup.js): one set of instructions, skills and MCP servers for every account; links for named items, launch flags for MCP. Writes data/shared-setup.json.
 const SHARED = require("../v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
   dir: () => process.env.BYX_SHARED || require("../v2/setup-adopt").chosenStore(DATA) || OWN.shared, mcpFile: () => MCP_FILE, memoryDir: require("../v2/claude-memory").memoryDirOf(HOME), audit, log: LOG.scoped("shared-setup") });
@@ -297,6 +302,7 @@ const V2 = require("../v2").createV2({
   sharedSetup: SHARED,
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
   chromeBrowsers: CHROME_BROWSERS,                                                       // Settings > Accounts: Find Chrome browsers (/api/v2/logins/chrome-browsers)
+  chromeSetup: CHROME_SETUP,                                                             // Settings > Accounts: Set up and Open Chrome (/api/v2/logins/chrome-profile)
   clis: require("../src/desktop/clis.ts").createCliCheck(),              // which CLIs are on PATH (/api/v2/clis): Byx Desktop's first run, and New chat's "CLIs on this Server" list
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
@@ -512,6 +518,7 @@ wss.on("connection", (ws, req) => {
   ws.on("message", async (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (SHELL_TOKENS && m && m.type === "desktop_sync_token") { if (shellClients.has(ws)) SHELL_TOKENS.onMessage(m); return; }      // a Sync token from the shell (sync-desktop.js), only from the shell's own socket
+    if (CHROME_APP && m && m.type === "desktop_chrome_opened") { if (shellClients.has(ws)) CHROME_APP.onMessage(m); return; }      // the app's answer to an Open Chrome, only from its own socket
     if (m && m.type === "hello") { if (clientTooOld(m.level)) { reply({ type: "hello", ok: false, error: "this client's protocol level is too old for this Server: update it", ...HELLO }); ws.close(4426, "client too old"); } return; }
     if (!GATE.wsAllowed(req, m, "ws")) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, error: "forbidden: reload the page and try again" });   // SG-3: no valid token, nothing happens
     { const no = GATE.deviceWs(req, m, "ws"); if (no) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, code: no.code, error: no.error }); }      // a paired device's scope (gate.js): Read only changes nothing; Full control is audited with its name
