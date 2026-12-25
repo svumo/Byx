@@ -169,12 +169,15 @@ test("a setting that cannot be read stops the run and says so", (t) => {
   assert.equal(fs.existsSync(s.env.SAMPLE_NOTE), false, "no test ran");
 });
 
-test("the limits: 30 minutes (90 on Windows), half the machine up to 8 GB, off in CI unless set, 0 or off switches one off", () => {
+test("the limits: 30 minutes (90 on Windows), half the machine up to 8 GB (on macOS all of it), off in CI unless set, 0 or off switches one off", () => {
   const { limits } = require("../scripts/tests/guard"), GB = 2 ** 30;
   assert.deepEqual(limits({}, "linux", 32 * GB), { timeMs: 30 * 60000, memBytes: 8 * GB, heapMB: 0 });
-  assert.deepEqual(limits({}, "darwin", 8 * GB), { timeMs: 30 * 60000, memBytes: 4 * GB, heapMB: 0 });
+  assert.deepEqual(limits({}, "linux", 8 * GB), { timeMs: 30 * 60000, memBytes: 4 * GB, heapMB: 0 });
+  // macOS has only added-up resident sizes: a healthy run was measured at 3.0 GB on 8 GB, too near half of it
+  assert.deepEqual(limits({}, "darwin", 8 * GB), { timeMs: 30 * 60000, memBytes: 8 * GB, heapMB: 0 });
+  assert.deepEqual(limits({}, "darwin", 32 * GB), { timeMs: 30 * 60000, memBytes: 32 * GB, heapMB: 0 });
   assert.deepEqual(limits({}, "win32", 32 * GB), { timeMs: 90 * 60000, memBytes: 0, heapMB: 2048 });
-  for (const os_ of ["linux", "win32"]) assert.deepEqual(limits({ CI: "true" }, os_, 32 * GB), { timeMs: 0, memBytes: 0, heapMB: 0 });
+  for (const os_ of ["linux", "darwin", "win32"]) assert.deepEqual(limits({ CI: "true" }, os_, 32 * GB), { timeMs: 0, memBytes: 0, heapMB: 0 });
   assert.deepEqual(limits({ CI: "true", BYX_TEST_RUN_MINUTES: "5", BYX_TEST_MEMORY_MAX: "6G" }, "linux", 32 * GB), { timeMs: 300000, memBytes: 6 * GB, heapMB: 0 });
   assert.deepEqual(limits({ BYX_TEST_RUN_MINUTES: "off", BYX_TEST_MEMORY_MAX: "0" }, "linux", 32 * GB), { timeMs: 0, memBytes: 0, heapMB: 0 });
   assert.throws(() => limits({ BYX_TEST_RUN_MINUTES: "half an hour" }, "linux", GB), /BYX_TEST_RUN_MINUTES/);

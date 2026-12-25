@@ -2,7 +2,8 @@
 // The runaway guard of scripts/run-tests.js: a time limit for the whole run and, on Linux and macOS, a memory cap for node --test and
 // everything below it. Windows has no process-tree reading here: it gets a heap limit per Node process through NODE_OPTIONS instead.
 //   BYX_TEST_RUN_MINUTES   the time limit (default 30, on Windows 90); 0 or off switches it off
-//   BYX_TEST_MEMORY_MAX    a size such as 6G (default half the machine's memory, at most 8G; on Windows the heap limit per process, 2G)
+//   BYX_TEST_MEMORY_MAX    a size such as 6G (default on Linux half the machine's memory, at most 8G; on macOS the machine's memory;
+//                          on Windows the heap limit per process, 2G)
 // With CI set, a limit is on only when its setting is given.
 const fs = require("fs"), os = require("os"), cp = require("child_process");
 
@@ -29,7 +30,9 @@ function limits(env, platform = process.platform, totalmem = os.totalmem()) {
   const ci = !!env.CI && !/^(0|false)$/i.test(env.CI), win = platform === "win32";
   const t = given("BYX_TEST_RUN_MINUTES"), m = given("BYX_TEST_MEMORY_MAX");
   const mins = t ? minutes(t) : ci ? 0 : win ? 90 : 30;
-  const mem = m ? size(m) : ci ? 0 : win ? 2 * GB : Math.min(Math.floor(totalmem / 2), 8 * GB);
+  // macOS adds up resident sizes with nothing to confirm them (shared pages are counted once per process), and a whole run measured there
+  // peaked at 3.0 GB on a 4-core machine with 8 GB, which is over 70% of half its memory: so the cap is the machine's memory
+  const mem = m ? size(m) : ci ? 0 : win ? 2 * GB : platform === "darwin" ? totalmem : Math.min(Math.floor(totalmem / 2), 8 * GB);
   return { timeMs: Math.round(mins * 60000), memBytes: win ? 0 : mem, heapMB: win ? Math.floor(mem / MB) : 0 };
 }
 
@@ -38,6 +41,17 @@ function nodeOptions(existing, heapMB) {
   const old = existing || "";
   if (!heapMB || HEAP_FLAG.test(old)) return old;
   return (old ? old + " " : "") + "--max-old-space-size=" + heapMB;
+}
+
+const PS = ["/bin/ps", ["-A", "-ww", "-o", "pid=,ppid=,rss=,lstart=,command="]];
+const psOptions = () => ({ encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 64 * MB });
+function parsePs(out) {
+  const table = new Map();
+  for (const line of out.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line);
+    if (m) table.set(Number(m[1]), { ppid: Number(m[2]), start: m[4], rss: Number(m[3]) * 1024, command: m[5] });
+  }
+  return table;
 }
 
 /** pid -> { ppid, start, rss (bytes), command? } of every process we can see */
@@ -53,13 +67,18 @@ function readTable(platform = process.platform) {
       } catch { /* gone */ }
     }
   } else if (platform === "darwin") {
-    const out = cp.execFileSync("/bin/ps", ["-A", "-ww", "-o", "pid=,ppid=,rss=,lstart=,command="], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 64 * MB });
-    for (const line of out.split("\n")) {
-      const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line);
-      if (m) table.set(Number(m[1]), { ppid: Number(m[2]), start: m[4], rss: Number(m[3]) * 1024, command: m[5] });
-    }
+    return parsePs(cp.execFileSync(...PS, psOptions()));
   }
   return table;
+}
+
+/**
+ * The same for the once-a-second look, without holding the runner up: on macOS the table comes from ps, which can take seconds on a slow
+ * or busy machine, and a runner that waits for it cannot answer a signal.
+ */
+function readTableLater(platform = process.platform) {
+  if (platform !== "darwin") return Promise.resolve().then(() => readTable(platform));
+  return new Promise((resolve, reject) => cp.execFile(...PS, psOptions(), (e, out) => (e ? reject(e) : resolve(parsePs(out)))));
 }
 
 /**
@@ -114,7 +133,7 @@ function watch(child, limit, onHit, platform = process.platform) {
   if (!child.pid || (!limit.timeMs && !limit.memBytes)) return () => {};
   const tree = platform === "linux" || platform === "darwin", update = tracker(child.pid), started = Date.now();
   let timer = null, poll = null, done = false;
-  const stop = () => { done = true; clearTimeout(timer); clearInterval(poll); };
+  const stop = () => { done = true; clearTimeout(timer); clearTimeout(poll); };
   const look = () => { try { return update(readTable(platform)); } catch { return []; } };
   const hit = (kind, what, procs) => {
     if (done) return;
@@ -131,17 +150,22 @@ function watch(child, limit, onHit, platform = process.platform) {
     hit("time", "it passed the time limit of " + limit.timeMs / 60000 + " minutes (ran " + Math.round((Date.now() - started) / 1000) + " s). Change it with BYX_TEST_RUN_MINUTES (0 or off for none).", tree ? look() : []);
   }, Math.min(limit.timeMs, 2 ** 31 - 1));
   if (tree) {
-    const sample = () => {
-      const procs = look();
-      if (!limit.memBytes) return;
-      let used = procs.reduce((sum, p) => sum + p.rss, 0);
-      if (used > limit.memBytes && platform === "linux") used = procs.reduce((sum, p) => sum + pss(p), 0);
-      if (used > limit.memBytes) hit("memory", "it used " + mb(used) + ", over the memory cap of " + mb(limit.memBytes) + ". Change it with BYX_TEST_MEMORY_MAX (0 or off for none).", procs);
+    // one look a second, the next one only after this one has ended
+    const sample = async () => {
+      let table = null;
+      try { table = await readTableLater(platform); } catch { /* no reading this time */ }
+      if (done) return;
+      const procs = table ? update(table) : [];
+      if (limit.memBytes) {
+        let used = procs.reduce((sum, p) => sum + p.rss, 0);
+        if (used > limit.memBytes && platform === "linux") used = procs.reduce((sum, p) => sum + pss(p), 0);
+        if (used > limit.memBytes) hit("memory", "it used " + mb(used) + ", over the memory cap of " + mb(limit.memBytes) + ". Change it with BYX_TEST_MEMORY_MAX (0 or off for none).", procs);
+      }
+      if (!done) poll = setTimeout(sample, 1000);
     };
     sample();
-    if (!done) poll = setInterval(sample, 1000);
   }
   return stop;
 }
 
-module.exports = { limits, nodeOptions, readTable, tracker, watch, EXIT };
+module.exports = { limits, nodeOptions, readTable, readTableLater, tracker, watch, EXIT };

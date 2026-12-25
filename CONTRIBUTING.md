@@ -42,7 +42,7 @@ npm --prefix web run dev  Vite dev server on port 5173
 
 `npm test` runs `node --test` inside one temp folder per run, which `scripts/run-tests.js` removes at the end (a killed run's folder is removed by the next one). A file run directly with `node --test` gets no such clean-up.
 
-The runner also stops a run that passes its time limit (`BYX_TEST_RUN_MINUTES`, 30, on Windows 90) or, on Linux and macOS, its memory cap (`BYX_TEST_MEMORY_MAX`, half the machine's memory up to 8 GB; on Windows a heap limit of 2 GB per Node process). `0` or `off` switches one off; in CI both are off unless set. To add a slow test, list its file in `test/slow-tests.json` with a short reason: `test:fast` fails on a test over 3 s (9 s on Windows). More in [docs/agents/tests.md](docs/agents/tests.md).
+The runner also stops a run that passes its time limit (`BYX_TEST_RUN_MINUTES`, 30, on Windows 90) or, on Linux and macOS, its memory cap (`BYX_TEST_MEMORY_MAX`, half the machine's memory up to 8 GB, on macOS all of it; on Windows a heap limit of 2 GB per Node process). `0` or `off` switches one off; in CI both are off unless set. To add a slow test, list its file in `test/slow-tests.json` with a short reason: `test:fast` fails on a test over 3 s (9 s on Windows). More in [docs/agents/tests.md](docs/agents/tests.md).
 
 The console is a Vite app in `web/`. The server (plain Node, no framework) serves the built `public/v2` at `/`, behind the same gates as everything else. If you change `web/`, rebuild and commit `public/v2`.
 

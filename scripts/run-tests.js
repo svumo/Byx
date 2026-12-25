@@ -56,7 +56,6 @@ if (limit.heapMB) env.NODE_OPTIONS = guard.nodeOptions(env.NODE_OPTIONS, limit.h
 const child = cp.spawn(process.execPath, ["--test", ...process.argv.slice(2)], { stdio: "inherit", env });
 
 let stopped = null, killTimer = null, over = null;      // over: the exit code of a run the guard stopped
-const unwatch = guard.watch(child, limit, (code, message) => { over = code; console.error(message); });
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
   process.on(signal, () => {
     if (stopped) return;
@@ -77,3 +76,5 @@ function finish(code) {
 child.once("error", (e) => { console.error("run-tests: could not start node --test: " + e.message); finish(1); });
 child.once("exit", (code, signal) => finish(signal ? 128 + os.constants.signals[signal] : code));
 if (child.pid) { try { fs.writeFileSync(path.join(runDir, CHILD_PID), String(child.pid)); } catch (e) { console.error("run-tests: " + e.message); } }
+// last, so nothing the guard does can delay the signal handlers or the child's pid file
+const unwatch = guard.watch(child, limit, (code, message) => { over = code; console.error(message); });

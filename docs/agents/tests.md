@@ -33,6 +33,10 @@ its temp folder and names the largest process.
 | Setting | Default |
 |---|---|
 | `BYX_TEST_RUN_MINUTES` | 30; 90 on Windows |
-| `BYX_TEST_MEMORY_MAX` | a size such as `6G`. Half the machine's memory, at most 8 GB, for the whole run; on Windows 2 GB of heap per Node process |
+| `BYX_TEST_MEMORY_MAX` | a size such as `6G`. For the whole run: on Linux half the machine's memory, at most 8 GB; on macOS the machine's memory. On Windows 2 GB of heap per Node process |
 
-`0` or `off` switches a limit off. With `CI` set, both are off unless given. See [platform differences](../platform-differences.md).
+`0` or `off` switches a limit off. With `CI` set, both are off unless given.
+
+The macOS cap is higher because macOS gives only resident sizes, which count shared pages once per process, and nothing to confirm them with. A
+whole run measured there peaked at 3.0 GB on a 4-core machine with 8 GB. That machine is slow and took just under 30 minutes for `npm test`: on
+one like it, set `BYX_TEST_RUN_MINUTES` higher. See [platform differences](../platform-differences.md).
