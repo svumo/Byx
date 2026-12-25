@@ -9,6 +9,7 @@ import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
 import { signInWait, deferWhile, TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, notSignedIn, sameAsText, routeText, adoptBody, startsWithText, newFolderHint, splitAccounts, installCommand, notInstalledText, CHROME_URL, CHROME_BUTTON, CHROME_HINT, CHROME_FAILED, CHROME_CHANGED, canFindChrome, chromeLines, CHROME_PROFILE_URL, CHROME_DESKTOP_ONLY, chromeResultText, chromeFailText, CHROME_NOT_SAVED, CHROME_NOT_FORGOTTEN, suggestProfile, chromeProfileText, chromeSignInText, takesChrome } from "../lib/loginsData.js";
+import { isReduced, readOnlyLine, moreFoundLine } from "../lib/readOnlyView.js";
 
 const URL_ = "/api/v2/logins";
 
@@ -279,9 +280,15 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   function draw() {
     clear(el);
     el.append(h("h3", null, "Accounts"),
-      h("p", { class: "d" }, ...byxText("Each account is one login of Claude Code, GitHub Copilot or OpenAI Codex, kept in a folder of its own. A chat stays on the account it started on, and Byx never switches it to another. Byx never sees, stores or sends your login: to tell the accounts apart it shows the email each folder is signed in to, read on this machine from the tool's own settings file and kept nowhere.")));
+      h("p", { class: "d" }, ...byxText("Each account is one login of Claude Code, GitHub Copilot or OpenAI Codex, kept in a folder of its own. A chat stays on the account it started on, and Byx never switches it to another. Byx never sees, stores or sends your login" + (isReduced(data) ? "." : ": to tell the accounts apart it shows the email each folder is signed in to, read on this machine from the tool's own settings file and kept nowhere."))));
     if (!data) { el.append(h("p", { class: "d" }, "Loading…")); return; }
     rowTexts.clear(); setupBoxes.clear();
+    if (isReduced(data)) {      // names only, and nothing to press: the Server refuses every change from here
+      const said = (a) => identityText(a) || (a.installed === false ? "Not installed" : ""), tool = (a) => (routeText(a) || { tool: toolName(a.kind) }).tool;
+      el.append(h("p", { class: "d" }, readOnlyLine("login folders and emails are")), card(data.accounts.map((a) => item(acct(a.label, a.color), [tool(a), said(a), sameAsText(a) ? "Same login as another account here" : ""].filter(Boolean).join(" · "))), { list: true }));
+      const more = moreFoundLine(data.counts && data.counts.found); if (more) el.append(h("p", { class: "d" }, more));
+      return;
+    }
     if (data.failed) el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the accounts from the server."));
     const split = splitAccounts(data.accounts, data.tools), kinds = new Set(data.accounts.map((a) => a.kind));
     const notAdded = TOOLS.filter((t) => t.kind !== "claude" && !kinds.has(t.kind) && !split.missing.includes(t.kind));

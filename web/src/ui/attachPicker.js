@@ -8,6 +8,7 @@ import { icon } from "../lib/icons.js";
 import { projectOf, sessionProject, baseName } from "../lib/group.js";
 import { termRows } from "../lib/termData.js";
 import { TYPE_LABEL, resolveView, find, tickOf, chatAliases, scopeOf, chatKey, extraKinds } from "../lib/ticks.js";
+import { readOnlyLine } from "../lib/readOnlyView.js";
 import { loadSkills, loadAttach, setAttach, loadMemoryHubs } from "../lib/data.js";
 import { gateCtx } from "../lib/features.js";
 
@@ -39,6 +40,7 @@ export function openAttachPicker({ ws, getState, session, onApplied, tab: startT
   const lists = { skill: null, memory: null, project: (st0.projects || []).map((p) => ({ id: p.name, name: p.name, description: p.path })),
     ...Object.fromEntries(added.map((k) => [k.type, k.list(st0)])) };
   const emptyText = { skill: "No skills found on this machine.", memory: "No memory notes yet.", project: "No projects found", ...Object.fromEntries(added.map((k) => [k.type, k.empty])) };
+  let notListed = "";                                          // the Memory row's line on a Read only device, which is not sent the folders
   const pending = new Map();                                   // "type\0id" -> mode ("on" or null = remove)
   const keyOf = (t, i) => t + "\0" + i;
 
@@ -86,6 +88,7 @@ export function openAttachPicker({ ws, getState, session, onApplied, tab: startT
     clear(list);
     for (const t of types) {
       const items = lists[t], isOpen = open === t, pid = "att-" + t;
+      if (t === "memory" && notListed) { list.append(h("div", { class: "li att-type att-shut" }, h("div", { class: "li-t" }, h("b", null, TYPE_LABEL[t]), h("small", { class: "att-why" }, notListed)))); continue; }      // nothing to open
       list.append(h("button", { type: "button", class: "li att-type" + (isOpen ? " open" : ""), "aria-expanded": String(isOpen), "aria-controls": pid,
         onClick: () => { open = isOpen ? null : t; q = ""; search.value = ""; drawRows(); } },
         h("div", { class: "li-t" }, h("b", null, TYPE_LABEL[t]), h("small", null, typeSummary(items, isOn(t)))),
@@ -130,7 +133,8 @@ export function openAttachPicker({ ws, getState, session, onApplied, tab: startT
     const [sk, at, mem] = await Promise.all([loadSkills(), loadAttach(), loadMemoryHubs()]);
     if (at) data = at;
     lists.skill = (sk || []).map((s) => ({ id: s.id, name: s.name || s.id, description: s.description || "" }));
-    lists.memory = (mem || []).map((x) => ({ id: x.id, name: x.title || x.id, description: x.notes ? x.notes + " note" + (x.notes === 1 ? "" : "s") : "" }));
+    if (mem && mem.reduced) { notListed = readOnlyLine("the memory folders are"); }
+    lists.memory = ((mem && mem.hubs) || []).map((x) => ({ id: x.id, name: x.title || x.id, description: x.notes ? x.notes + " note" + (x.notes === 1 ? "" : "s") : "" }));
     draw();
   })();
   return { close: m.close };

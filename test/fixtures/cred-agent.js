@@ -5,6 +5,7 @@
 // can prove the value arrived without the value ever being written) and, once the test writes "cred-go" next to it, prints the value itself to the terminal (so a test can
 // see Byx mask it in the stream).
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
+if (process.argv[2] === "--version") { console.log("2.0.0 (Claude Code)"); process.exit(0); }      // else the server's question would leave this one running
 const a = process.argv.slice(2), at = (k) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : null; };
 const m = /([^"\\]+\.events\.jsonl)/.exec(at("--settings") || ""), events = m ? m[1] : null, sid = at("--session-id") || at("--resume") || "";
 const ev = (name, x = {}) => { if (events) try { fs.appendFileSync(events, JSON.stringify({ t: Date.now(), hook_event_name: name, session_id: sid, ...x }) + "\n"); } catch { /* gone */ } };

@@ -3,16 +3,17 @@
 //   GET /api/v2/skills, GET/POST /api/v2/attachments, GET /api/terminals (+ POST actions), GET /api/servers (+ POST check),
 //   GET /api/v2/mcp (read-only), GET /api/library and GET /api/library/item.
 import { getJson, postJson } from "./socket.js";
+import { isReduced } from "./readOnlyView.js";
 
 export const loadSkills = async () => { const j = await getJson("/api/v2/skills"); return j && j.ok ? j.skills || [] : null; };
 export const loadAttach = async () => { const j = await getJson("/api/v2/attachments"); return j && j.ok ? j.data || {} : null; };
 export const setAttach = (scope, type, id, mode) => postJson("/api/v2/attachments", { scope, type, id, mode });
 export const loadTerminals = async () => { const j = await getJson("/api/terminals"); return j && j.ok ? j : null; };
-export const loadMemoryHubs = async () => { const j = await getJson("/api/v2/claude-memory"); return j && j.ok ? j.hubs || [] : null; };      // the Attach sheet's Memory row (one per memory folder)
+export const loadMemoryHubs = async () => { const j = await getJson("/api/v2/claude-memory"); return j && j.ok ? { hubs: j.hubs || [], reduced: isReduced(j) } : null; };      // the Attach sheet's Memory row (one per memory folder); reduced: a Read only device gets no list
 export const loadPrompts = async () => { const j = await getJson("/api/v2/prompts"); return j && j.ok ? j.prompts || [] : null; };
 export const savePrompt = (id, title, body) => postJson("/api/v2/prompts", id ? { op: "update", id, title, body } : { op: "create", title, body });
 export const deletePrompt = (id) => postJson("/api/v2/prompts", { op: "delete", id });
-export const loadMcp = async () => { const j = await getJson("/api/v2/mcp"); return j && j.ok ? { servers: j.servers || [], file: typeof j.file === "string" ? j.file : "" } : null; };      // file: where the server reads the list (BYX_MCP, or the profile's own default)
+export const loadMcp = async () => { const j = await getJson("/api/v2/mcp"); return j && j.ok ? { servers: j.servers || [], file: typeof j.file === "string" ? j.file : "", hidden: isReduced(j) && j.counts ? j.counts.servers || 0 : 0 } : null; };      // hidden: how many a Read only device is not shown; file: where the server reads the list (BYX_MCP, or the profile's own default)
 export const loadLibrary = async () => { const j = await getJson("/api/library"); return j && j.ok ? j : null; };
 export const loadLibraryItem = async (type, id) => getJson("/api/library/item?type=" + encodeURIComponent(type) + "&id=" + encodeURIComponent(id));
 export const terminalAction = (action, id) => postJson("/api/terminals/" + action, { id });

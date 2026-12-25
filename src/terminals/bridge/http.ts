@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { IMAGE_TYPES } from "./images.ts";
 import { imagesDirOf } from "../imagesDir.ts";
+import READ_ONLY from "../../../server/read-only.js";
 import { MAX_FILE_BYTES, CHAT_RE, sizeWords } from "./files.ts";
 
 type Any = any;      // the route table and its request context are http-kit's, which is JavaScript
@@ -14,7 +15,8 @@ export function createHttp(d: { dataDir: string; files: Files; hasChat?: (id: st
   const { dataDir } = d;
   const routes = (table: Any) => {
     const api = table.with({ onError: (c: Any, e: unknown, otherwise: () => unknown) => (e instanceof d.BridgeError ? c.send(HTTP[(e as Any).code] || 500, { ok: false, error: e.message, code: (e as Any).code }) : otherwise()) });
-    api.get("/api/v2/term", { readOnly: "same" }, async (c: Any) => c.send(200, { ok: true, terminals: d.summaries(), accounts: d.accountRows(), modes: d.modeList(), ...(d.capacity && d.capacity() ? { capacity: d.capacity() } : {}) }));
+    const chats = (c: Any, row: (r: Any) => unknown = (r) => r) => c.send(200, { ok: true, terminals: d.summaries().map((r) => row(r)), accounts: d.accountRows(), modes: d.modeList(), ...(d.capacity && d.capacity() ? { capacity: d.capacity() } : {}) });
+    api.get("/api/v2/term", { readOnly: (c: Any) => chats(c, READ_ONLY.row) }, (c: Any) => chats(c));      // a Read only device: the same, without which credential was not loaded (server/read-only.js)
     // A chat image the person attached: only a name saveImages could have made (the id, a time, six hex digits, an image extension), read from the one term-images folder.
     api.get(/^\/api\/v2\/term-images\/([A-Za-z0-9]+-\d+-[0-9a-f]{6}\.(png|jpg|webp|gif))$/, { readOnly: "same" }, (c: Any) => {
       const { res, match: m } = c, f = path.join(imagesDirOf(dataDir), m[1]), type = Object.keys(IMAGE_TYPES).find((k) => IMAGE_TYPES[k] === m[2]);
@@ -22,10 +24,8 @@ export function createHttp(d: { dataDir: string; files: Files; hasChat?: (id: st
       res.statusCode = 200; res.setHeader("Content-Type", type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox"); res.setHeader("Cache-Control", "private, max-age=3600");
       return res.end(buf);
     });
-    api.get(/^\/api\/v2\/term\/(t\d{1,8})\/transcript$/, { readOnly: "same" }, (c: Any) => {
-      const r = d.snapshot(c.match[1], parseInt(c.url.searchParams.get("limit"), 10) || 300);
-      return c.send(200, { ok: true, ...r });
-    });
+    const transcript = (c: Any, view: (r: Any) => Any = (r) => r) => c.send(200, { ok: true, ...view(d.snapshot(c.match[1], parseInt(c.url.searchParams.get("limit"), 10) || 300)) });
+    api.get(/^\/api\/v2\/term\/(t\d{1,8})\/transcript$/, { readOnly: (c: Any) => transcript(c, READ_ONLY.message) }, (c: Any) => transcript(c));
     // The chip's ✕ on a file that was uploaded but not sent: the upload is deleted (only an id of the shape bridge/files.ts makes, inside its own folder).
     api.post("/api/v2/term-files/remove", async (c: Any) => {
       const b = await c.body(4096), ok = d.files.remove(b && b.id);

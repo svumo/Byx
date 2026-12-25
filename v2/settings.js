@@ -141,9 +141,21 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
 /** The terminal chats in a login's Archived list ("t:<id>" keys; earlier chats' "p:" keys stay out): what a linked Byx Desktop leaves out of its mirror of Chats. @param {any} settings */
 const archivedTerms = (settings) => ((settings && settings.sidebar && Array.isArray(settings.sidebar.archived)) ? settings.sidebar.archived : []).filter((k) => typeof k === "string" && /^t:t\d{1,8}$/.test(k));
 
-/** GET, POST /api/v2/settings: the login's own. bcastLogin(login, message): to that login's open sockets. */
-const settingsRoutes = ({ settings, bcastLogin }) => (api) => {
-  api.get("/api/v2/settings", { readOnly: "same" }, (c) => c.send(200, { ok: true, settings: settings.get(c.login) }));
+// What the lists of the sidebar hold, for a Read only device: a project's folder (alone, or before "=" and a colour), a skill, or neither (ids, ssh names and the names the person typed).
+// A list that is in none of them is left out for such a device (a test asks for every one of SIDEBAR_KEYS).
+const SIDEBAR_HOLDS = { folders: ["collapsed", "order", "projectColors"], skills: ["archivedSkills"], ids: ["archived", "serverOrder", "serverFolders", "serverIn", "machineOrder", "machineTree", "fleetTree", "names", "spaces"] };
+/** A login's settings as a Read only device gets them. folder(key): whether that project's key is one it may be told of; skill(id) the same. */
+function reducedSettings({ accent, theme, density, notify, sidebar, panelTabs, tabs, updatedAt }, { folder, skill }) {
+  const all = { accent, theme, density, notify, panelTabs, tabs, updatedAt }, out = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+  if (!sidebar) return out;
+  const keep = (k, v) => (SIDEBAR_HOLDS.folders.includes(k) ? v.filter((x) => folder(k === "projectColors" ? x.slice(0, x.lastIndexOf("=")) : x)) : SIDEBAR_HOLDS.skills.includes(k) ? v.filter(skill) : v);
+  const known = [...Object.values(SIDEBAR_HOLDS).flat(), ...Object.keys(SIDEBAR_WIDTHS), ...SIDEBAR_FLAGS, "sectionOrder"];
+  return { ...out, sidebar: Object.fromEntries(Object.entries(sidebar).filter(([k]) => known.includes(k)).map(([k, v]) => [k, keep(k, v)])) };
+}
+
+/** GET, POST /api/v2/settings: the login's own. bcastLogin(login, message): to that login's open sockets. readOnly(settings): as a Read only device gets them. */
+const settingsRoutes = ({ settings, bcastLogin, readOnly }) => (api) => {
+  api.get("/api/v2/settings", { readOnly: (c) => c.send(200, { ok: true, settings: readOnly(settings.get(c.login)) }) }, (c) => c.send(200, { ok: true, settings: settings.get(c.login) }));
   api.post("/api/v2/settings", async (c) => {
     const patch = await c.body(65536), r = settings.set(c.login, patch);
     // the archived chats changed: that login's other sockets are told at once (a Byx Desktop linked here mirrors this console's Chats, web/src/lib/linkedServers.js)
@@ -153,4 +165,4 @@ const settingsRoutes = ({ settings, bcastLogin }) => (api) => {
   });
 };
 
-module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, PANEL_TAB_IDS, validate, loginKey, archivedTerms, createSettings, settingsRoutes };
+module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, PANEL_TAB_IDS, validate, loginKey, archivedTerms, createSettings, settingsRoutes, reducedSettings, SIDEBAR_KEYS, SIDEBAR_HOLDS };

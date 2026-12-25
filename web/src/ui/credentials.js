@@ -8,6 +8,7 @@ import { button, armedButton, card, kv, sheet, picker } from "../components.js";
 import { byxText } from "../lib/brand.js";
 import { MANAGERS, managerLabel, refProblem, statusWords, NAME_RE } from "../lib/credentialsView.js";
 import { getJson, postJson } from "../lib/socket.js";
+import { readOnlyLine } from "../lib/readOnlyView.js";
 
 export const loadCredentials = async () => { const j = await getJson("/api/v2/credentials"); return j && j.ok ? j : null; };
 export const loadCredentialStatus = async (fresh) => { const j = await getJson("/api/v2/credentials/status" + (fresh ? "?fresh=1" : "")); return j && j.ok ? j.status || {} : null; };
@@ -20,6 +21,7 @@ export const transcriptNote = () => byxText("Byx hides every value it loaded whe
 /**
  * The right-hand card for one credential. cur: a row from lib/credentialsView.js. ctx: { status, arms, onEdit(entry), onRemoved(answer), say(text, ok) }.
  * A Linked Server's row (kind "rcred") is read-only: no Edit, no Delete, and for a Read only device only its name and manager.
+ * ctx.readOnly: this device is Read only on this Server. It is sent names and managers, so the card says no more and offers nothing to press.
  * ctx.bare: the Library's detail already shows the name and kind above it, so the facts come without a heading or a card around them.
  */
 export function credentialCard(cur, ctx) {
@@ -29,11 +31,12 @@ export function credentialCard(cur, ctx) {
   if (e.ref) facts.push(["Reference", h("span", { class: "mono" }, e.ref)]);
   if (e.read) facts.push(["Read with", h("span", { class: "mono" }, e.read)]);
   if (e.envVar) facts.push(["Variable", h("span", { class: "mono" }, e.envVar)]);
-  if (!remote || e.ref) facts.push(["Load into the chat's environment", e.load ? "On: read at each start and resume, for that chat's process only" : "Off"]);
+  if (!ctx.readOnly && (!remote || e.ref)) facts.push(["Load into the chat's environment", e.load ? "On: read at each start and resume, for that chat's process only" : "Off"]);
   if (e.note) facts.push(["Note", e.note]);
   if (!remote) { const s = statusWords(ctx.status && ctx.status[e.manager]); if (e.manager !== "other") facts.push(["Status", h("span", { class: "cred-st " + s.cls }, s.text)]); }
   const kids = ctx.bare ? [kv(facts)] : [headRow, kv(facts)];
   if (remote) kids.push(h("p", { class: "lnote" }, cur.access === "read" ? "This device is Read only on " + cur.machine + ": it sees the names, not the references, and cannot change them." : "Chats on " + cur.machine + " use " + cur.machine + "'s own list. Change it in that Server's own console; this computer's list is never sent there."));
+  else if (ctx.readOnly) kids.push(h("p", { class: "lnote" }, readOnlyLine("the reference and the settings are")));
   else {
     kids.push(h("p", { class: "lnote" }, ...byxText("Chats it applies to get a short note with its name, its reference and the read command, never the value." + (e.load ? " With loading on, Byx reads the value with " + managerLabel(e.manager) + " on this machine when such a chat starts or resumes and puts it only into that chat's environment." : ""))));
     kids.push(h("p", { class: "lnote" }, ...transcriptNote()));

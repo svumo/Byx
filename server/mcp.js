@@ -364,7 +364,12 @@ function projectServers(cwd) {
   return { root: root || start, servers: out };
 }
 
-/** GET /api/v2/mcp: the servers in file() with their transport, the environment variable names each needs and which of them this server lacks. Never a value. */
-const mcpRoutes = (file) => (api) => { api.get("/api/v2/mcp", { readOnly: "same" }, (c) => { const f = file(), all = readServers(f); return c.send(200, { ok: true, file: f, servers: Object.entries(all).map(([name, def]) => describe(name, def, process.env)) }); }); };
+/** GET /api/v2/mcp: the servers in file() with their transport, the environment variable names each needs and which of them this server lacks. Never a value.
+ *  A Read only device gets how many there are: no file, names, commands, addresses or variables. The empty list is for a console that does not know this answer. */
+const mcpRoutes = (file) => (api) => {
+  const rows = (f) => Object.entries(readServers(f)).map(([name, def]) => describe(name, def, process.env));
+  const readOnly = (c) => c.send(200, { ok: true, device: true, access: "read", servers: [], counts: { servers: Object.keys(readServers(file())).length } });
+  api.get("/api/v2/mcp", { readOnly }, (c) => { const f = file(); return c.send(200, { ok: true, file: f, servers: rows(f) }); });
+};
 
 module.exports = { NAME, claudeName, readServers, envRefs, toClaude, describe, forTerminal, redactServer, portable, adoptable, secretPlace, projectServers, harmlessWord, argvShown, argvOf, argvUnclear, safeHint, flagRefs, shownServer, unclearWords, commandWords: words, mcpRoutes };

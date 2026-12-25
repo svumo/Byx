@@ -1,54 +1,14 @@
 "use strict";
 // Every route under /api/v2/, read from the one table v2/index.js makes with everything wired in: each GET says what a Read only paired device gets, that agrees with what the
-// gate refuses, and it is what is answered. A new route belongs in ROUTES below; a GET that says nothing stops the start (server/http-kit.js createRoutes, test/http-methods.test.js).
+// gate refuses, and it is what is answered. A new route belongs in ROUTES (helpers/v2-table.js); a GET that says nothing stops the start (server/http-kit.js createRoutes, test/http-methods.test.js).
 const test = require("node:test"), assert = require("node:assert/strict");
-const fs = require("fs"), os = require("os"), path = require("path");
-const { Readable } = require("node:stream");
-const { createV2 } = require("../v2");
+const fs = require("fs"), os = require("os"), path = require("path"), { Readable } = require("node:stream");
 const { DEVICE_NEVER } = require("../server/gate");
-const { createCredentialStore } = require("../server/credentials");
-const { createSetupMcp } = require("../v2/setup-mcp");
+const { ROUTES, rig, fits, says } = require("./helpers/v2-table");
 
-// [method, a path of that route, what a Read only device gets], in the table's order. "same": the same answer as everyone. "refused": nothing (the gate). "view": an answer of its own.
-// Before you write "same" for a new GET: it goes, whole, to a device the person allowed only to look.
-const ROUTES = [
-  ["GET", "/api/v2/security", "refused"], ["GET", "/api/v2/security/link-requests", "refused"], ["POST", "/api/v2/security/devices/approve-options"],
-  ["POST", "/api/v2/security/devices/approve"], ["POST", "/api/v2/security/devices/deny"], ["POST", "/api/v2/security/devices/revoke"], ["POST", "/api/v2/security/lock"],
-  ["POST", "/api/v2/security/panic"], ["GET", "/api/v2/claude-memory", "same"], ["GET", "/api/v2/claude-memory/notes", "same"], ["GET", "/api/v2/claude-memory/note", "same"],
-  ["GET", "/api/v2/claude-memory/history", "same"], ["GET", "/api/v2/claude-memory/search", "same"], ["POST", "/api/v2/claude-memory/note"], ["POST", "/api/v2/claude-memory/create"],
-  ["GET", "/api/v2/synced", "refused"], ["POST", "/api/v2/synced/accept"], ["GET", "/api/v2/synced/record", "refused"], ["GET", "/api/v2/synced/image", "refused"],
-  ["POST", "/api/v2/synced/delete"], ["POST", "/api/v2/synced/delete-device"], ["POST", "/api/v2/synced/continue"], ["GET", "/api/v2/sync-out", "same"], ["POST", "/api/v2/sync-out"],
-  ["GET", "/api/v2/bypass", "same"], ["POST", "/api/v2/bypass"], ["GET", "/api/v2/flows", "same"], ["GET", "/api/v2/flows/run", "same"], ["POST", "/api/v2/flows"],
-  ["GET", "/api/v2/term/t1/file", "same"], ["GET", "/api/v2/push/key", "same"], ["GET", "/api/v2/push/status", "same"], ["POST", "/api/v2/push/subscribe"],
-  ["POST", "/api/v2/push/unsubscribe"], ["POST", "/api/v2/push/test"], ["GET", "/api/v2/term", "same"], ["GET", "/api/v2/term-images/t1-1700000000000-0a1b2c.png", "same"],
-  ["GET", "/api/v2/term/t1/transcript", "same"], ["POST", "/api/v2/term-files/remove"], ["POST", "/api/v2/term-files"], ["GET", "/api/v2/skills", "same"], ["GET", "/api/v2/setup", "view"],
-  ["POST", "/api/v2/setup", "view"], ["GET", "/api/v2/server-usage", "same"], ["GET", "/api/v2/accounts", "same"], ["GET", "/api/v2/attachments", "same"], ["POST", "/api/v2/attachments"],
-  ["GET", "/api/v2/credentials", "view"], ["GET", "/api/v2/credentials/status", "same"], ["POST", "/api/v2/credentials"], ["GET", "/api/v2/mcp", "same"], ["GET", "/api/v2/setup/mcp", "view"],
-  ["POST", "/api/v2/setup/mcp"], ["GET", "/api/v2/custom-providers", "same"], ["POST", "/api/v2/custom-providers"], ["GET", "/api/v2/clis", "same"], ["GET", "/api/v2/logins", "same"],
-  ["POST", "/api/v2/logins"], ["POST", "/api/v2/logins/chrome-profile"], ["POST", "/api/v2/logins/chrome-browsers"], ["GET", "/api/v2/shared", "same"], ["POST", "/api/v2/shared"], ["GET", "/api/v2/setup/adopt", "view"], ["GET", "/api/v2/setup/item", "view"],
-  ["POST", "/api/v2/setup/adopt"], ["GET", "/api/v2/earlier-chats", "same"], ["GET", "/api/v2/earlier-chats/a%20b", "same"], ["GET", "/api/v2/changelog", "same"],
-  ["GET", "/api/v2/setup/memory", "view"], ["POST", "/api/v2/setup/memory", "view"], ["GET", "/api/v2/settings", "same"], ["POST", "/api/v2/settings"], ["GET", "/api/v2/prompts", "same"],
-  ["POST", "/api/v2/prompts"],
-];
-
-function rig(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2r-")), dataDir = path.join(dir, "data");
-  const v2 = createV2({ dataDir, home: dir, projScan: () => [], bcast() {}, sendJson: (res, code, o) => { res.code = code; res.body = o; },
-    writeAllowed: (req, type) => req.headers["x-byx"] === "1" && (!type || type.test(req.headers["content-type"] || "")), deviceScope: (req) => req.headers["x-device"] || "",
-    terminals: { list: () => [], get: () => null, subscribe: () => () => {} }, termAccounts: () => ["default"],
-    credentials: createCredentialStore({ file: path.join(dir, "credentials.json") }), setupMcp: createSetupMcp({ home: dir, dataDir, mcpFile: () => path.join(dir, "mcp.json") }),
-    customProviders: { presets: () => [], list: () => [] }, clis: { status: async () => ({ clis: [] }) }, accountStore: { list: () => [], tools: () => ({}) }, chromeBrowsers: { check: async () => [], stop() {} }, chromeSetup: { offered: false, open: { stop() {} } },
-    sharedSetup: { dir: () => "", view: () => ({}), state: () => ({}) }, synced: { list: () => [] }, syncOut: { out: {}, recordOf: () => null }, pushSender: () => {} });
-  t.after(() => { v2.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
-  const call = async (method, p, { headers = { "x-byx": "1" }, body = "" } = {}) => { const res = { statusCode: 200, setHeader() {}, end(b) { if (this.code === undefined) { this.code = this.statusCode; this.body = b; } } }; await v2.handleApi(Object.assign(Readable.from(body ? [Buffer.from(body)] : []), { method, headers }), res, new URL(p, "http://x")); return res; };
-  return { dir, v2, call };
-}
-const fits = (r, p) => (r.pattern instanceof RegExp ? r.pattern.test(p) : r.pattern === p);
-const says = (r) => (typeof r.readOnly === "function" ? "view" : r.readOnly);
-
-test("every route is in the list above, in the table's order, and every GET says what a Read only device gets", (t) => {
+test("every route is in the list of helpers/v2-table.js, in the table's order, and every GET says what a Read only device gets", (t) => {
   const all = rig(t).v2.routes();
-  for (const r of all) if (r.method === "GET") assert.ok(["same", "refused", "view"].includes(says(r)), "GET " + r.pattern + " says nothing about a Read only device");
+  for (const r of all) if (r.method === "GET") assert.ok(["same", "refused", "view", "less"].includes(says(r)), "GET " + r.pattern + " says nothing about a Read only device");
   assert.deepEqual(all.map((r, i) => [r.method, ROUTES[i] && fits(r, ROUTES[i][1]) ? ROUTES[i][1] : String(r.pattern), says(r)].filter(Boolean)), ROUTES);
 });
 
@@ -68,7 +28,8 @@ test("a view of its own is what a Read only device is sent, and it names nothing
   for (const p of own) {
     const read = await r.call("GET", p, { headers: { "x-device": "read" } }), text = JSON.stringify(read.body);
     assert.equal(read.code, 200, p); assert.equal(read.body.access, "read", p); assert.equal(read.body.device, true, p);
-    assert.ok(!text.includes(JSON.stringify(r.dir).slice(1, -1)), "no folder of this machine in " + p); assert.ok(!("servers" in read.body || "items" in read.body || "history" in read.body || "inventory" in read.body), "no list in " + p);
+    assert.ok(!text.includes(JSON.stringify(r.dir).slice(1, -1)), "no folder of this machine in " + p); 
+    for (const k of ["servers", "items", "history", "inventory", "hubs", "notes", "hits", "found", "text"]) assert.ok(Object.values(read.body[k] || {}).every((x) => typeof x === "boolean"), "no " + k + " in " + p);      // an empty list (for an older console) and on/off switches are fine
     for (const headers of [{}, { "x-device": "full" }]) assert.notEqual(((await r.call("GET", p, { headers })).body || {}).access, "read", p);
   }
 });

@@ -1,5 +1,5 @@
 "use strict";
-const test = require("node:test"), assert = require("node:assert/strict");
+const test = require("node:test"), assert = require("node:assert/strict"), http = require("http");
 const { onlyMethod, needPost, createRoutes, answerError, answerShort } = require("../server/http-kit");
 
 const rec = () => { const r = { code: 0, body: null }; return { r, send: (res, code, body) => { r.code = code; r.body = body; } }; };
@@ -68,6 +68,27 @@ test("router: a handler that throws goes to onError; with no onError it is throw
   const r = await call(api, "GET", "/boom"); assert.equal(r.handled, true); assert.deepEqual(seen, ["kaboom"]); assert.equal(r.res.code, 500);
   const bare = createRoutes({ send: () => {} }); bare.get("/boom", { readOnly: "same" }, () => { throw new Error("raw"); });
   await assert.rejects(() => call(bare, "GET", "/boom"), /raw/);
+});
+
+test("routes: a mapping that throws itself is answered 500 and says nothing of the error; the real one is logged", async (t) => {
+  const logged = []; t.mock.method(console, "error", (m) => logged.push(String(m)));
+  const { api } = router({ onError: (c, e) => c.send(409, "current" in e ? e.current : e.message) });      // "in" on a thrown string throws
+  api.get("/text", { readOnly: "same" }, () => { throw "just text"; }); api.get("/sent", { readOnly: "same" }, (c) => { c.res.headersSent = true; c.res.end = () => { c.res.ended = true; }; throw "just text"; });
+  const r = await call(api, "GET", "/text"); assert.equal(r.handled, true); assert.deepEqual([r.res.code, r.res.body], [500, { ok: false, error: "internal error" }]); assert.match(logged[0], /just text/);
+  const late = await call(api, "GET", "/sent"); assert.equal(late.res.ended, true, "an answer already on its way is ended"); assert.notEqual(late.res.code, 500);
+});
+
+test("routes: a mapping that fails later, or that answers with a status that is no error's, is answered 500 too", { timeout: 300000 }, async (t) => {
+  const logged = []; t.mock.method(console, "error", (m) => logged.push(String(m)));
+  const api = createRoutes({ onError: async (c, e) => { await null; if (e.late) throw new Error("late"); return c.send(e.status, { ok: false, error: e.message }); } });      // the real sendJson, on a real server
+  const cases = { "/late": { late: true }, "/s100": { status: 100 }, "/s103": { status: 103 }, "/s204": { status: 204 }, "/s200": { status: 200 }, "/s399": { status: 399 }, "/s600": { status: 600 }, "/s1": { status: 1 }, "/snan": { status: "x" }, "/snone": {}, "/s400": { status: 400 }, "/s599": { status: 599 } };
+  for (const [p, more] of Object.entries(cases)) api.get(p, { readOnly: "same" }, () => { throw Object.assign(new Error("said " + p), more); });
+  let thrown = null; const server = http.createServer((req, res) => { api.handle(req, res, new URL("http://x" + req.url)).catch((e) => { thrown = e; res.destroy(); }); }); await new Promise((r) => server.listen(0, "127.0.0.1", r)); t.after(() => { server.closeAllConnections(); server.close(); });
+  for (const p of Object.keys(cases)) {
+    const r = await fetch("http://127.0.0.1:" + server.address().port + p, { signal: AbortSignal.timeout(60000) }).catch((e) => assert.fail(p + " was not answered: " + e.message)), kept = p === "/s400" || p === "/s599";
+    assert.deepEqual([r.status, (await r.json()).error], kept ? [cases[p].status, "said " + p] : [500, "internal error"], p);
+  }
+  assert.equal(thrown, null); assert.ok(logged.some((m) => m.includes("said /s100")), "the real error is logged");
 });
 
 test("routes: the first matching method decides even when two patterns have the path, and 405 names every method once", async () => {

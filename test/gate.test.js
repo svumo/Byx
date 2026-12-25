@@ -429,6 +429,30 @@ test("pairing: a machine BYX_DEVICES leaves out gets the device's token routes o
   assert.deepEqual(r.gate.checkUpgrade(r.req({ url: "/ws?ticket=" + late, headers: { origin: "tauri://localhost" } })), { type: "deny", status: 403 }, "a ticket fetched with a token that has run out opens nothing");
 });
 
+test("pairing: on a device's open socket a wrong CSRF token of the right length is refused, a refused Read only change is audited, and nothing goes through once its 30 days are up", (t) => {
+  const { createPairing, RECONFIRM_MS, TOKEN_MS } = require("../server/devices"), { newDevice } = require("./helpers/device-client");
+  for (const scope of ["full", "read"]) {
+    const pdir = tmp(t); let P = null;
+    const r = rig(t, { totp: true, paired: (clock) => (P = createPairing({ file: path.join(pdir, "devices.json"), now: () => clock.now, log: () => {} })) });
+    const s = P.start({ name: "Tablet", os: "linux", publicKey: newDevice().publicKey }, { login: "me@example.com", device: "laptop" }), id = P.approve(s.requestId, "me@example.com", { scope }).device.id, pairedAt = r.clock.now;
+    r.clock.now = pairedAt + RECONFIRM_MS - 60000;      // a minute before the 30 days are up, so the token outlives them
+    const tk = P.issue(id), sock = r.req({ url: "/ws?ticket=" + P.issueTicket(id, tk.expiresAt).ticket, headers: { origin: "tauri://localhost" } }), u = r.gate.checkUpgrade(sock); assert.equal(u.type, "allow", JSON.stringify(u));
+    const csrf = r.gate.csrfToken(sock), wrong = (csrf[0] === "A" ? "B" : "A") + csrf.slice(1), change = { type: "v2_term_send", id: "t1", text: "x" }, refusals = () => r.events.filter((e) => /csrf/.test(JSON.stringify(e))).length;
+    assert.ok(csrf.length > 20); assert.equal(r.gate.wsAllowed(sock, { ...change, csrf }, "ws"), true);
+    for (const [m, kind] of [[change, "ws"], [{ type: "in", data: "x" }, "term-ws"]]) for (const bad of [wrong, csrf.slice(1), "", undefined]) { const n = refusals(); assert.equal(r.gate.wsAllowed(sock, { ...m, csrf: bad }, kind), false, kind + " " + bad); assert.equal(refusals(), n + 1, "audited"); }
+
+    // the change itself: by a Read only device it is refused and in the audit log, with the device's name
+    const refused = () => r.events.filter((e) => e.type === "device" && e.action === "refused" && e.why === "read_only"), no = [[change, "ws"], [{ type: "in", data: "x" }, "term-ws"], [{ type: "resize", cols: 80, rows: 24 }, "term-ws"]].map(([m, kind]) => r.gate.deviceWs(sock, m, kind));
+    if (scope === "full") { assert.deepEqual(no, [null, null, null]); assert.deepEqual(refused(), []); }
+    else { assert.deepEqual(no.map((x) => x && x.code), ["read_only", "read_only", "read_only"]); assert.deepEqual(refused().map((e) => [e.name, e.res]), [["Tablet", "blocked"], ["Tablet", "blocked"], ["Tablet", "blocked"]]); }
+    assert.equal(r.gate.deviceWs(sock, { type: "v2_term_list" }, "ws"), null); assert.equal(refused().length, scope === "read" ? 3 : 0, "a read is neither refused nor audited");
+
+    r.clock.now = pairedAt + RECONFIRM_MS; assert.ok(tk.expiresAt > r.clock.now && TOKEN_MS > 60000, "its token has not run out");
+    assert.equal(r.gate.wsAllowed(sock, { type: "v2_term_list" }, "ws"), false, "30 days: not even a read, until it is confirmed again"); assert.equal(r.gate.wsAllowed(sock, { ...change, csrf }, "ws"), false);
+    assert.deepEqual(P.confirmed(id), { ok: true }); assert.equal(r.gate.wsAllowed(sock, { type: "v2_term_list" }, "ws"), true);
+  }
+});
+
 test("pairing: the ticket upgrade asks the same locked and https checks as a device's HTTP requests", async (t) => {
   const { createPairing } = require("../server/devices"), { newDevice } = require("./helpers/device-client");
   const pdir = tmp(t); let P = null;

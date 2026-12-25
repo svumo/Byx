@@ -131,6 +131,11 @@ test("challenge-response: a good signature gets a 15-minute token; a bad, replay
   const c3 = r.p.challenge(deviceId, ME); assert.equal(r.p.prove({ deviceId, challenge: c3.challenge, signature: dev.sign("reconfirm", deviceId, c3.challenge), purpose: "token" }, ME).code, "bad_proof");
   // expired
   const c4 = r.p.challenge(deviceId, ME); r.clock.now += CHALLENGE_MS; assert.equal(r.p.prove({ deviceId, challenge: c4.challenge, signature: dev.sign("token", deviceId, c4.challenge) }, ME).code, "bad_proof");
+  // asked for another device: both ids are paired from this machine, and the signature is the right one for the id it is used with
+  const two = pair(r, { name: "Second" }), c7 = r.p.challenge(two.deviceId, ME);
+  assert.equal(r.p.prove({ deviceId, challenge: c7.challenge, signature: dev.sign("token", deviceId, c7.challenge) }, ME).code, "bad_proof", "a challenge is for the device id it was asked with");
+  assert.equal(r.p.prove({ deviceId: two.deviceId, challenge: c7.challenge, signature: two.dev.sign("token", two.deviceId, c7.challenge) }, ME).code, "bad_proof", "and is spent");
+  assert.equal(tokenFor(r, two.dev, two.deviceId).ok, true, "the other device itself is fine");
   // another tailnet machine (a copied key, or a relay)
   const OTHER = { login: "me@example.com", device: "desk" };
   const c5 = r.p.challenge(deviceId, OTHER); assert.equal(r.p.prove({ deviceId, challenge: c5.challenge, signature: dev.sign("token", deviceId, c5.challenge) }, OTHER).code, "wrong_machine");

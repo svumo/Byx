@@ -11,7 +11,7 @@
 // browser profiles, the home folder's ssh / cloud / token stores), and a home folder or drive root is never browsed. Nothing in this file writes, renames or deletes.
 // Contents are never logged, never rendered as markup (text is returned as text, an SVG is text, a picture is judged by its bytes) and never cached.
 const fs = require("fs"), path = require("path"), os = require("os");
-const { isInside } = require("../server/paths");
+const { isInside, norm } = require("../server/paths");
 const { sniff } = require("../server/images");
 
 const MAX_TEXT = 512 * 1024, MAX_IMAGE = 5 * 1024 * 1024, MAX_ENTRIES = 1000, MAX_BROAD = 300, SCAN = 5000, SNIFF = 8192;
@@ -68,21 +68,47 @@ function denied(segs) {
 // is still refused.
 const real = (p) => { const r = path.resolve(String(p)); try { return fs.realpathSync.native(r); } catch { const up = path.dirname(r); return up === r ? r : path.join(real(up), path.basename(r)); } };      // a path that does not exist yet is the real path of its nearest folder plus the rest
 const below = (p, dir) => isInside(p, dir, { allowEqual: false });
-const isProtected = (p, protect) => {
-  const at = real(p);
-  return (protect || []).some((q) => {
-    if (!q) return false;
-    if (typeof q === "string") return isInside(at, real(q));
-    return !!q.dir && isInside(at, real(q.dir)) && !(q.except || []).some((e) => e && below(at, real(e)));
-  });
+/**
+ * The repositories a path is in: every .git at or above it, not only the nearest (git passes over one that is not a repository, and a look that stopped there would miss the real one).
+ * -> [{ top: the folder that holds .git, common: the git folder its worktrees share }]. A .git file ("gitdir: <path>": a worktree, a submodule, --separate-git-dir) is followed, and so is a
+ * commondir file. This is what `git rev-parse --git-common-dir` says, without starting git for each file of a list. seen: a Map that keeps the answers of one request.
+ */
+const small = (f) => { try { const st = fs.statSync(f, { throwIfNoEntry: false }); return st && st.isFile() && st.size < 4096 ? fs.readFileSync(f, "utf8").trim() : ""; } catch { return ""; } };
+function repoAt(d, seen) {      // the one whose .git is in this very folder, or null
+  if (seen.has(d)) return seen.get(d);
+  const g = path.join(d, ".git"); let st = null, dir = ""; try { st = fs.statSync(g, { throwIfNoEntry: false }); } catch { /* not to be looked at */ }
+  if (st && st.isDirectory()) dir = real(g); else if (st) { const m = /^gitdir:\s*(.+)$/m.exec(small(g)); if (m) dir = real(path.resolve(d, m[1].trim())); }
+  const to = dir && small(path.join(dir, "commondir")), r = dir ? { top: d, common: to ? real(path.resolve(dir, to)) : dir } : null; seen.set(d, r); return r;
+}
+function reposOf(p, seen) {
+  for (let d = p, out = []; ; d = path.dirname(d)) { const r = repoAt(d, seen); if (r) out.push(r); if (path.dirname(d) === d) return out; }
+}
+const samePath = (a, b) => norm(a) === norm(b);
+/** Where the folder of a { dir, repos } entry (privateDirs) is found again in the repositories a real path is in: [folder]. The whole work tree when its git folder is kept inside that folder. */
+const copiesOf = (at, q) => reposOf(at, q.seen).flatMap(({ top, common }) => [...(isInside(common, q.dir) ? [top] : []), ...q.repos.filter((r) => samePath(r.common, common)).map((r) => path.join(top, r.rel))]);
+/**
+ * The check for many paths. The protected folders' real paths are worked out here, once, and which of them matter in a folder (they hold it or are below it, as found again in the
+ * repositories it is in) once for that folder: a list of 1,000 files costs one look-up, and each file only a look for a .git of its own.
+ * -> (at: a real path) => whether it is in one of them
+ */
+const protectedAt = (protect) => {
+  const plain = (dir) => ({ dir, except: [] }), list = (protect || []).filter(Boolean), kept = list.filter((q) => q.repos), near = new Map(), copies = (p) => kept.flatMap((q) => copiesOf(p, q)).map(plain);
+  const rs = list.flatMap((q) => (q.repos ? [q.dir, ...q.repos.map((r) => r.common)].map(plain) : typeof q === "string" ? [plain(real(q))] : q.dir ? [{ dir: real(q.dir), except: (q.except || []).filter(Boolean).map(real) }] : []));
+  const around = (dir) => { let l = near.get(dir); if (!l) near.set(dir, l = [...rs, ...copies(dir)].filter((r) => isInside(r.dir, dir) || isInside(dir, r.dir))); return l; };
+  // a folder with a .git of its own: is that a protected folder's repository, or kept in one (what is above it, around() has looked at)
+  const whole = new Set(kept.flatMap((q) => [q.dir, ...q.repos.filter((r) => !r.rel).map((r) => r.common)]).map(norm));
+  const ownRepo = (at) => { const own = repoAt(at, kept[0].seen); return !!own && (whole.has(norm(own.common)) || (own.common !== path.join(at, ".git") && kept.some((q) => isInside(own.common, q.dir)))); };      // a plain .git right here is in no other protected folder than one this folder is in
+  const holds = (at) => (r) => isInside(at, r.dir) && !r.except.some((e) => below(at, e));
+  return (at) => around(path.dirname(at)).some(holds(at)) || (kept.length > 0 && ownRepo(at));
 };
+const isProtected = (p, protect) => protectedAt(protect)(real(p));
 
 /**
  * isProtected for many paths inside one real folder (the Files tab's changed-file list): the protected folders' real paths are worked out once, and each path is
  * compared as it is, with no realpath per path. Only for paths git lists under a real root: git does not walk into a linked folder, so their folders are real.
  */
-const protectedCheck = (protect) => {
-  const rs = (protect || []).map((q) => (!q ? null : typeof q === "string" ? { dir: real(q), except: [] } : q.dir ? { dir: real(q.dir), except: (q.except || []).filter(Boolean).map(real) } : null)).filter(Boolean);
+const protectedCheck = (protect, root) => {      // root: that real folder (its repository may hold a copy of a { repos } folder; git lists no path inside another repository)
+  const rs = (protect || []).flatMap((q) => (!q ? [] : typeof q === "string" ? [{ dir: real(q), except: [] }] : q.repos ? [q.dir, ...copiesOf(root, q)].map((dir) => ({ dir, except: [] })) : q.dir ? [{ dir: real(q.dir), except: (q.except || []).filter(Boolean).map(real) }] : []));
   return (abs) => rs.some((r) => isInside(abs, r.dir) && !r.except.some((e) => below(abs, e)));
 };
 
@@ -100,6 +126,17 @@ function protectedDirs({ desktop = false, dataDir = "", worktreeRoot = "", terms
   const list = [dataDir, termsDir, env.BYX_TERMINALS_DIR, chromeBase, env.BYX_TOTP, env.BYX_TOTP && env.BYX_TOTP + ".pending", env.BYX_PASSKEYS, ...homes].filter(Boolean);
   return list.map((q) => (hole && isInside(dataReal, real(q)) ? { dir: q, except: [wt] } : q));
 }
+
+// What a Read only paired device is not shown on top of that list, by the same rule: the places the rest of the console only gives it a count of (v2/index.js names them). Each may lie
+// below a chat's folder, hold it, or be it. Another work tree of the repository a place is in holds the same files, so the same part of it counts too, and so does the git folder itself.
+// -> [{ dir, repos: [{ common, rel: the place inside that repository }], seen }]: real paths, worked out once. Make a new list for each request.
+const privateDirs = (dirs) => {
+  const seen = new Map();
+  return [...new Set(dirs.filter(Boolean).map(real))].map((dir) => ({ dir, seen, repos: reposOf(dir, seen).map(({ top, common }) => ({ common, rel: path.relative(top, dir) })) }));
+};
+/** Whether a diff names, as the target of a link, a protected place (git keeps a link as its target's path, mode 120000; the link may be gone, so there is nothing on the disk to look at). */
+const linksInto = (text, from, inProtected) => text.split(/^(?=diff --git )/m).filter((s) => /^(?:(?:deleted file|new file|old|new) mode|index \S+) 120000$/m.test(s))
+  .some((s) => s.slice(Math.max(0, s.search(/^@@ /m))).split("\n").some((l) => /^[-+]/.test(l) && inProtected(real(path.resolve(from, l.slice(1))))));
 
 /** A folder that must never be browsed: not absolute, a drive or filesystem root, the home folder or a parent of it, one level below home, or a dot-folder / AppData in home. */
 function tooBroad(root) {
@@ -122,12 +159,12 @@ function resolve(root, rel, { listOnly = false, protect = [] } = {}) {
   let rootReal; try { rootReal = fs.realpathSync.native(root); } catch { throw err("not_found"); }
   const broad = tooBroad(rootReal) && !excepted(rootReal, protect);      // a folder a protected one makes an exception for (the desktop profile's worktrees under app data) is a chat's own
   if (broad && !listOnly) throw err("too_broad");
-  if (isProtected(rootReal, protect)) throw err("denied");                   // the terminal's folder is inside a protected one
+  const inProtected = protectedAt(protect); if (inProtected(rootReal)) throw err("denied");                   // the terminal's folder is inside a protected one
   let rt; try { rt = fs.realpathSync.native(path.join(rootReal, ...segs)); } catch { throw err("not_found"); }
   if (!isInside(rt, rootReal)) throw err("denied");                          // a link or junction that leads out
   const relReal = path.relative(rootReal, rt).split(path.sep).filter(Boolean);
   if (denied(relReal)) throw err("denied");                                  // a harmless name that is really a secret
-  if (isProtected(rt, protect)) throw err("denied");                         // a link into a protected folder (Byx's data, a browser profile)
+  if (inProtected(rt)) throw err("denied");                         // a link into a protected folder (Byx's data, a browser profile)
   if (broad && (hiddenWide(segs) || hiddenWide(relReal))) throw err("denied");
   return { real: rootReal, rt, segs, broad };
 }
@@ -137,12 +174,12 @@ function browse(root, rel, protect = []) {
   let st; try { st = fs.statSync(rt); } catch { throw err("not_found"); }
   if (!st.isDirectory()) throw err("not_dir");
   const cap = broad ? MAX_BROAD : MAX_ENTRIES;
-  const names = fs.readdirSync(rt), entries = [];
+  const names = fs.readdirSync(rt), entries = [], inProtected = protectedAt(protect);      // worked out once for this list
   for (const name of names.slice(0, SCAN)) {
     if (denied([name])) continue;                                          // hidden, not just refused
     if (broad && hiddenWide([name])) continue;                              // a broad folder (home, a drive): no dot-folders, no AppData
     let rp, s; try { rp = fs.realpathSync.native(path.join(rt, name)); s = fs.statSync(rp); } catch { continue; }       // a dangling link
-    if (!isInside(rp, real) || isProtected(rp, protect) || denied(path.relative(real, rp).split(path.sep).filter(Boolean)) || (broad && hiddenWide(path.relative(real, rp).split(path.sep).filter(Boolean)))) continue;       // leads out, or is a secret under another name
+    if (!isInside(rp, real) || inProtected(rp) || denied(path.relative(real, rp).split(path.sep).filter(Boolean)) || (broad && hiddenWide(path.relative(real, rp).split(path.sep).filter(Boolean)))) continue;       // leads out, or is a secret under another name
     const type = s.isDirectory() ? "dir" : s.isFile() ? "file" : null; if (!type) continue;
     entries.push({ name, type, size: type === "file" ? s.size : 0, mtime: Math.round(s.mtimeMs) });
   }
@@ -181,11 +218,10 @@ function readImage(root, rel, protect = []) {
 
 const ROUTE = /^\/api\/v2\/term\/(t\d{1,8})\/(files|file|changes|diff)$/;
 const changes = require("./file-changes");
-function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined }) {
-  const protectNow = () => (typeof protect === "function" ? protect() : protect);
+function createFiles({ rootOf, protect = [], hidden: hiddenDirs = () => [], log = () => {}, gitRun = undefined }) {      // hidden: () => privateDirs(...), for a Read only device
   const refuse = (c, code) => { log("files: refused " + code + " (" + c.match[2] + " in " + c.match[1] + ")"); c.res.setHeader("Cache-Control", "no-store"); return c.send(STATUS[code] || 500, { ok: false, error: MESSAGE[code] || "failed", code }); };
-  async function show(c) {
-    const { res, url, match: m } = c, fail = (code) => refuse(c, code);
+  async function show(c, more = []) {
+    const { res, url, match: m } = c, fail = (code) => refuse(c, code), protectNow = () => [...(typeof protect === "function" ? protect() : protect), ...more];
     const rel = url.searchParams.get("path") || "";
     try {
       const root = rootOf(m[1]); if (!root) return fail("no_such_terminal");
@@ -193,8 +229,8 @@ function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined 
       if (m[2] === "files") return c.send(200, { ok: true, ...browse(root, rel, protectNow()) });
       if (m[2] === "changes" || m[2] === "diff") {      // the chat's changes against HEAD (v2/file-changes.js): a project folder only, as for reading a file
         const protect = protectNow(), { real: rootReal } = resolve(root, "", { protect });
-        const inProtected = protect.length ? protectedCheck(protect) : null;      // worked out once for this request
-        const hidden = (p) => !!inProtected && inProtected(path.join(rootReal, ...p.split("/")));      // a protected folder inside the chat's folder: left out, as in the explorer
+        const inProtected = protect.length ? protectedCheck(protect, rootReal) : null; let inFolder = null;      // each worked out once for this request, the second when git lists a folder (a repository of its own)
+        const hidden = (p) => !!inProtected && (inProtected(path.join(rootReal, ...p.split("/"))) || (p.endsWith("/") && (inFolder = inFolder || protectedAt(protect))(real(path.join(rootReal, p)))));      // a protected folder inside the chat's folder: left out, as in the explorer
         if (m[2] === "changes") {
           const list = await changes.listChanges(rootReal, { denied, hidden, run: gitRun });
           return c.send(200, { ok: true, ...list, files: list.files.map(({ untracked, ...f }) => f) });
@@ -206,6 +242,7 @@ function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined 
         if (hidden(entry.path)) throw err("denied");
         if (fs.existsSync(path.join(rootReal, ...segs))) resolve(root, entry.path, { protect });      // a file on the disk (new or changed): the same link and secret checks as the explorer
         const d = await changes.fileDiff(rootReal, entry, { head: found.head, run: gitRun, pre: found.pre });
+        if (more.length && linksInto(d.text, path.dirname(path.join(rootReal, ...segs)), protectedAt(protect))) throw err("denied");
         return c.send(200, { ok: true, path: entry.path, status: entry.status, ...d });
       }
       if (url.searchParams.get("raw") === "1") {
@@ -221,7 +258,7 @@ function createFiles({ rootOf, protect = [], log = () => {}, gitRun = undefined 
     }
   }
   // Before the terminal bridge's own /api/v2/term/ routes in createV2's list; no path is in both.
-  const routes = (table) => { table.get(ROUTE, { readOnly: "same", wrongMethod: (c) => refuse(c, "method_not_allowed") }, show); };
+  const routes = (table) => { table.get(ROUTE, { readOnly: (c) => show(c, hiddenDirs()), wrongMethod: (c) => refuse(c, "method_not_allowed") }, (c) => show(c)); };
   return { routes };
 }
 
@@ -235,4 +272,4 @@ const isHomeFolder = (p, home = os.homedir()) => {
   return a === b || (a.toLowerCase() === b.toLowerCase() && sameFile(a, b));
 };
 
-module.exports = { createFiles, real, isHomeFolder, cleanRel, denied, isProtected, protectedDirs, tooBroad, browse, readFile, readImage, MAX_TEXT, MAX_IMAGE, MAX_ENTRIES };
+module.exports = { createFiles, real, isHomeFolder, cleanRel, denied, isProtected, protectedAt, protectedDirs, privateDirs, tooBroad, browse, readFile, readImage, MAX_TEXT, MAX_IMAGE, MAX_ENTRIES };

@@ -73,3 +73,11 @@ test("sidebar layout: widths are whole numbers inside the allowed range and the 
     assert.equal(ok(bad).ok, false, JSON.stringify(bad));
   assert.deepEqual(ok({ hidden: false, order: ["a"] }).value, { sidebar: { hidden: false, order: ["a"] } }, "mixes with the list settings");
 });
+
+test("what a Read only device gets: every list of the sidebar is said to hold folders, skills or neither, and one that is not is left out", () => {
+  assert.deepEqual(Object.values(S.SIDEBAR_HOLDS).flat().sort(), [...S.SIDEBAR_KEYS].sort());
+  const sidebar = Object.fromEntries(S.SIDEBAR_KEYS.map((k) => [k, k === "projectColors" ? ["/w/a=#112233", "/w/b=#112233"] : ["/w/a", "/w/b"]])), only = (x) => x === "/w/a";
+  const r = S.reducedSettings({ ...S.DEFAULTS, tabs: { mux: "{}" }, later: "/w/b", sidebar: { ...sidebar, width: 300, hidden: true, sectionOrder: ["recent"], later: ["/w/b"] } }, { folder: only, skill: only });
+  assert.deepEqual(Object.keys(r).sort(), ["accent", "density", "sidebar", "tabs", "theme"]); assert.deepEqual([r.sidebar.order, r.sidebar.collapsed, r.sidebar.projectColors, r.sidebar.archivedSkills], [["/w/a"], ["/w/a"], ["/w/a=#112233"], ["/w/a"]]);
+  assert.deepEqual([r.sidebar.names, r.sidebar.width, r.sidebar.hidden, r.sidebar.sectionOrder, "later" in r.sidebar], [["/w/a", "/w/b"], 300, true, ["recent"], false]); assert.deepEqual(S.reducedSettings({ ...S.DEFAULTS }, {}), { ...S.DEFAULTS });
+});

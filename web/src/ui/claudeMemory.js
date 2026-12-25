@@ -18,6 +18,7 @@ import { typeLabel, filterNotes, noteCountText, sizeText, isDirty, slugFile, new
 
 import { credentialLinks, secretHints, prefillFrom } from "../lib/credentialsView.js";
 import { byxText } from "../lib/brand.js";
+import { isReduced, readOnlyLine } from "../lib/readOnlyView.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { projectForHub } from "../lib/projColor.js";
 import { projectColourMenu } from "./projColourMenu.js";
@@ -36,9 +37,17 @@ const wide = () => { try { return typeof matchMedia === "function" && matchMedia
 export function createClaudeMemory({ extra = null, layout = null, setLayout = null } = {}) {
   let hubs = null, available = true, hub = null, notes = null, note = null, q = "", hits = null, err = "", info = "", busy = false, adding = false,
     newForm = { name: "", description: "", type: "reference" }, hist = null, histOpen = false, viewing = null, confirmDel = false, loading = false, warned = false,
-    stale = false, conflict = null, comparing = false, tab = "notes", gate = null, focusNext = "", folder = "", creating = false;
+    stale = false, conflict = null, comparing = false, tab = "notes", gate = null, focusNext = "", folder = "", creating = false, reduced = null;      // reduced: the last answer when this device is Read only (counts, no notes)
   const ago = (ms) => relTime(ms);
   const url = (p, params) => "/api/v2/claude-memory" + p + (params ? "?" + new URLSearchParams(params) : "");
+
+  // Every read goes through here: an answer without the notes (a Read only device) puts the page in that state, and the next whole answer takes it out again.
+  async function get(path) {
+    const r = await getJson(path);
+    if (isReduced(r)) { reduced = r; draw(); return null; }
+    if (r && r.ok) reduced = null;
+    return r;
+  }
 
   const search = h("input", { class: "field mm-q", type: "search", name: "memory-search", placeholder: "Search notes", "aria-label": "Search all notes", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   search.addEventListener("input", () => runSearch(search.value));
@@ -53,7 +62,7 @@ export function createClaudeMemory({ extra = null, layout = null, setLayout = nu
   // ---- loading
   async function loadHubs() {
     if (loading) return; loading = true;
-    const r = await getJson(url(""));
+    const r = await get(url(""));
     loading = false;
     if (r && r.ok) { hubs = r.hubs || []; available = r.available !== false; folder = typeof r.folder === "string" ? r.folder : ""; err = ""; } else err = hubs ? "Could not refresh. Showing what was loaded." : "Could not load memory from the server.";
     if (hubs && !hub && hubs.length) { await openHub(orderHubs(hubs)[0]); return; }
@@ -66,20 +75,20 @@ export function createClaudeMemory({ extra = null, layout = null, setLayout = nu
     if (auto && !note && wide() && notes && notes.length) { const first = notes.find((n) => !n.index) || notes[0]; await openNote(first.file); }
   }
   async function loadNotes() {
-    const r = await getJson(url("/notes", { hub: hub.id }));
+    const r = await get(url("/notes", { hub: hub.id }));
     if (r && r.ok) { notes = r.notes || []; } else err = "Could not load the notes.";
     draw();
   }
   async function loadHistory() {
     if (!note || note.isNew) return;
-    const r = await getJson(url("/history", { hub: hub.id, file: note.file }));
+    const r = await get(url("/history", { hub: hub.id, file: note.file }));
     hist = r && r.ok ? r.history || [] : null;
     draw();
   }
   async function openNote(file, { isNew = false, text = "", focus = false } = {}) {
     err = ""; info = ""; hist = null; histOpen = false; viewing = null; confirmDel = false; conflict = null; comparing = false; warned = false;
     if (isNew) { note = { file, text, orig: "", hash: null, isNew: true }; adding = false; focusNext = "editor"; draw(); return; }
-    const r = await getJson(url("/note", { hub: hub.id, file }));
+    const r = await get(url("/note", { hub: hub.id, file }));
     if (r && r.ok) note = { file, text: r.text, orig: r.text, hash: r.hash, isNew: false, updatedAt: r.updatedAt }; else err = "Could not open that note.";
     if (focus) focusNext = "editor";
     draw(); loadHistory();
@@ -117,13 +126,13 @@ export function createClaudeMemory({ extra = null, layout = null, setLayout = nu
   // The conflict: who saved it last and what it says now, so the person can compare before they decide. Their own text stays in the editor.
   async function loadConflict() {
     if (!conflict) return;
-    const [hr, nr] = await Promise.all([getJson(url("/history", { hub: hub.id, file: note.file })), conflict.gone ? null : getJson(url("/note", { hub: hub.id, file: note.file }))]);
+    const [hr, nr] = await Promise.all([get(url("/history", { hub: hub.id, file: note.file })), conflict.gone ? null : get(url("/note", { hub: hub.id, file: note.file }))]);
     if (!conflict) return;
     if (hr && hr.ok && hr.history && hr.history[0]) conflict.latest = hr.history[0];
     if (nr && nr.ok) conflict.theirs = { text: nr.text, hash: nr.hash };
     draw();
   }
-  async function loadHubsQuiet() { const r = await getJson(url("")); if (r && r.ok) { hubs = r.hubs || hubs; draw(); } }
+  async function loadHubsQuiet() { const r = await get(url("")); if (r && r.ok) { hubs = r.hubs || hubs; draw(); } }
   async function remove() {
     if (busy || !note) return; busy = true; err = ""; draw();
     const r = await postJson(url("/note"), { op: "delete", hub: hub.id, file: note.file, base: note.hash });
@@ -134,7 +143,7 @@ export function createClaudeMemory({ extra = null, layout = null, setLayout = nu
   }
   async function viewVersion(commit) {
     if (viewing && viewing.commit === commit) { viewing = null; draw(); return; }
-    const r = await getJson(url("/note", { hub: hub.id, file: note.file, commit }));
+    const r = await get(url("/note", { hub: hub.id, file: note.file, commit }));
     if (r && r.ok) viewing = { commit, text: r.text }; else err = "Could not load that version.";
     draw();
   }
@@ -148,7 +157,7 @@ export function createClaudeMemory({ extra = null, layout = null, setLayout = nu
   async function runSearch(text) {
     q = text;
     if (q.trim().length < 2) { hits = null; draw(); return; }
-    const r = await getJson(url("/search", { q }));
+    const r = await get(url("/search", { q }));
     if (q === text) { hits = r && r.ok ? r.hits || [] : null; draw(); }
   }
 
@@ -342,6 +351,11 @@ export function createClaudeMemory({ extra = null, layout = null, setLayout = nu
       action: h("button", { class: "btn pri", type: "button", disabled: creating || null, onClick: createStore }, creating ? "Creating…" : "Create the memory store") });
   }
 
+  function readOnlyBody() {
+    const n = reduced.counts || {};
+    return empty({ title: "Memory", text: (reduced.available === false ? "There is no memory store yet. " : noteCountText(n.notes || 0) + " in " + (n.hubs === 1 ? "1 folder" : (n.hubs || 0) + " folders") + ". ") + readOnlyLine("the notes are") });
+  }
+
   function draw() {
     if (tab === "extra" && !extraOn()) tab = "notes";
     // A redraw replaces every element, so whatever had focus (the editor, a note's row) would be lost when a late answer redraws (History loading after
@@ -354,10 +368,11 @@ export function createClaudeMemory({ extra = null, layout = null, setLayout = nu
     }
     const tabs = extraOn() ? h("div", { class: "mm-tabs" }, segmented({ options: [{ value: "notes", label: "Notes" }, { value: "extra", label: extraName() }], value: tab, tabs: true, label: "Memory", onChange: (v) => { tab = v; draw(); } })) : null;
     refresh.disabled = busy;
-    clear(headSlot); put(headSlot, topbar({ title: "Memory", sub: SUB }, tabs, tab === "notes" ? search : null, refresh));
+    clear(headSlot); put(headSlot, topbar({ title: "Memory", sub: SUB }, tabs, tab === "notes" && !reduced ? search : null, refresh));
     clear(body);
     const status = [err ? h("div", { class: "lib-msg", role: "alert" }, err) : null, info ? h("div", { class: "lib-msg ok", role: "status" }, info) : null].filter(Boolean);
     if (tab === "extra") { put(body, extraBody()); return; }
+    if (reduced) { put(body, readOnlyBody()); return; }
     if (!hubs) { put(body, ...status, h("p", { class: "mm-empty" }, err ? "" : "Loading…")); return; }
     if (!available) { put(body, ...status, setupBody()); return; }
     if (!hubs.length) { put(body, ...status, empty({ title: "No memory yet", text: "Notes appear here once a chat saves one, one folder per project." })); return; }

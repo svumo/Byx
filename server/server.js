@@ -52,7 +52,10 @@ const clients = new Set();
 // The desktop profile: the shell's own sockets (desktop/src-tauri/src/notify.rs, gate fromShell), the ones that turn a v2_notify into a native notification. The webview ignores v2_notify.
 const shellClients = new Set();
 const MASK = require("./credential-mask");      // Library > Credentials: a value Byx loaded for a chat leaves this process as "[credential <name>]" (credential-mask.js)
-const bcastTo = (set, o) => { const s = MASK.mask(JSON.stringify(o)); let n = 0; for (const c of set) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
+const READ_ONLY = require("./read-only");      // what a Read only paired device is sent of chat rows and socket messages
+const { wire } = require("../src/lib/wire.ts");      // a message that goes to several sockets is stringified once (src/lib/wire.ts)
+const wireFor = (req, o) => wire(GATE.deviceScope(req) === "read" ? READ_ONLY.message(o) : o);      // the scope as it is now: a change of it holds for an open socket too
+const bcastTo = (set, o) => { const s = MASK.mask(JSON.stringify(o)); let r = null, n = 0; for (const c of set) if (c.readyState === 1) { c.send(c.byxReadOnly && c.byxReadOnly() ? (r = r || MASK.mask(JSON.stringify(READ_ONLY.message(o)))) : s); n++; } return n; };      // -> how many sockets it reached
 const bcast = (o) => bcastTo(clients, o);
 const bcastLogin = (login, o) => bcastTo([...clients].filter((c) => c.byxLogin === String(login || "").toLowerCase()), o);      // only that login's sockets (a paired device's are its owner's): v2_sidebar_archived
 const ACC = require("./accounts");                       // the accounts a terminal can be started on (accounts.js): BYX_ACCOUNTS, data/accounts.json, or one default account on ~/.claude
@@ -177,7 +180,7 @@ const CHROME_BROWSERS = require("../src/accounts/chrome-browsers.ts").createChro
 const CHROME_APP = DESKTOP ? require("../src/accounts/chrome-open.ts").createShellChrome({ send: (m) => bcastTo(shellClients, m) > 0 }) : null;
 const CHROME_PROFILES = require("../src/accounts/chrome-profiles.ts").createChromeProfiles({ userDataDir: () => PLAT.chromeUserDataDir(process.env), file: path.join(DATA, "chrome-matches.json"),
   accounts: () => ACCOUNT_STORE.list(), wsl: require("../src/accounts/chrome-browsers.ts").isWsl(process.env) });
-const CHROME_SETUP = { offered: DESKTOP, profiles: CHROME_PROFILES, open: require("../src/accounts/chrome-open.ts").createChromeOpen({ profiles: CHROME_PROFILES, browsers: CHROME_BROWSERS, app: CHROME_APP }) };
+const CHROME_SETUP = { offered: DESKTOP, dir: () => PLAT.chromeUserDataDir(process.env), profiles: CHROME_PROFILES, open: require("../src/accounts/chrome-open.ts").createChromeOpen({ profiles: CHROME_PROFILES, browsers: CHROME_BROWSERS, app: CHROME_APP }) };
 // open_my_chrome: a chat asks for its own account's Chrome (v2/chrome-tool.js). Byx Desktop, a Claude login and a saved match only.
 built.chromeOffered = (account) => DESKTOP && ACCOUNT_STORE.list().some((a) => a.id === account && a.kind === "claude" && !a.route && !a.ownAccess) && !!CHROME_PROFILES.match(account);
 const CHROME_CHAT = require("../v2/chrome-tool").createChromeTool({ offered: built.chromeOffered, terms: TERMS, open: CHROME_SETUP.open, record: audit, chatOf: (req) => LIVEBROWSER.chatOf(req) });
@@ -211,11 +214,11 @@ function stopChats() {
   return n;
 }
 if (DESKTOP) STARTUP.stopOnStdinEnd(process.stdin, (why, quit) => { log("stdin " + why + (quit ? ": the app quit, stopping" : " without a quit: the app went, stopping")); const n = quit ? stopChats() : 0; if (n) log("quit: stopped " + n + " chat" + (n === 1 ? "" : "s")); setTimeout(() => process.exit(0), n ? 250 : 0); });
-function handleTerminalsApi(req, res, url) {
+function handleTerminalsApi(req, res, url, row = (r) => r, shown = () => true) {
   const p = url.pathname;
   if (p === "/api/terminals" && req.method === "GET") {
     const av = TERMS.available();
-    return sendJson(res, 200, { ok: true, available: av.ok, reason: av.ok ? null : av.error, terminals: TERMS.list(), outside: TERMS.outside(), orphans: TERMS.orphans(), capacity: TERMS.capacity(), projects: projScan().map((x) => x.name), accounts: ACC.chatIds(), account: ACC.defaultId(), modes: TERMS.modes() });
+    return sendJson(res, 200, { ok: true, available: av.ok, reason: av.ok ? null : av.error, terminals: TERMS.list().map((r) => row(r)), outside: TERMS.outside(), orphans: TERMS.orphans(), capacity: TERMS.capacity(), projects: projScan().filter((x) => shown(x.path)).map((x) => x.name), accounts: ACC.chatIds(), account: ACC.defaultId(), modes: TERMS.modes() });
   }
   if (!needPost(req, res, writeAllowed)) return;
   readBody(req, { limit: 120000 }).then(async (m) => {
@@ -321,7 +324,7 @@ const V2 = require("../v2").createV2({
   // only the shell shows it: with no shell socket open (it is reconnecting) it was not delivered, so push.js does not hold back its repeat
   pushSender: PROFILE === "desktop" ? (_sub, payload) => { if (!bcastTo(shellClients, { type: "v2_notify", ...JSON.parse(payload) })) throw Object.assign(new Error("the app's notification connection is not open"), { code: "no_window" }); } : null,
   sysStats: SYS,                                                                         // Settings > Server usage (/api/v2/server-usage, v2_server_usage_sub)
-  mcpFile: MCP_FILE, worktreeRoot: WT_ROOT,
+  mcpFile: MCP_FILE, worktreeRoot: WT_ROOT, libraryDir: LIBRARY.root,
   credentials: CREDS, setupMcp: SETUP_MCP, deviceScope: (req) => GATE.deviceScope(req),                        // Library > Credentials (/api/v2/credentials): this machine's list, references only; a Read only device sees the names                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
   log: LOG.scoped("v2"),
 });
@@ -338,17 +341,22 @@ const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("C
 // The protocol hello (src/protocol.ts): this engine's protocol level, the oldest client level it serves, the Byx version and its features. The same on /ws (its first message).
 // name (a Server only): its own name, the host name's first label, so a linked Byx Desktop labels it as the Server calls itself (lib/linkedServers.js helloName). An extra field, so no new level.
 const HELLO = { ...PROTOCOL_HELLO({ version: require("../package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] }), ...(PAIRED && String(PLAT.hostname() || "").split(".")[0] ? { name: String(PLAT.hostname()).split(".")[0].slice(0, 60) } : {}) };
+// For a Read only device: which folders it may be told of, as they are now. The project lists leave out the others (a login folder or the memory store can be a repository in a project folder).
+const shownNow = () => { const hidden = V2.privateCheck(); return (dir) => !hidden(dir); };
+const sendProjects = (res, shown = () => true) => sendList(res, 200, { ok: true, root: [projectsRoot()].find(shown) || "", roots: FOLDERS.roots().filter(shown), projects: projScan().filter((p) => shown(p.path)) });
+const sendFolders = (res, shown = () => true) => { const { roots, picked, extras, hidden } = FOLDERS.view(); sendJson(res, 200, { ok: true, roots: roots.filter((r) => shown(r.path)), picked: picked.filter(shown), extras: extras.filter(shown), hidden: hidden.filter(shown), projects: projScan().filter((p) => shown(p.path)) }); };
+const sendDiscovered = (res, { shown = () => true } = {}) => {      // shown: a Read only device is not told of a protected folder a chat ran in (the memory store, a login folder)
+  const { candidates, notAdded, notAddedPaths, limitReached, refused, historySources } = discover({ homes: [HOME] });
+  lastFound = candidates;
+  sendList(res, 200, { ok: true, candidates: candidates.filter((c) => shown(c.path)), notAdded, notAddedPaths: notAddedPaths.filter(shown), limitReached, refused: refused.filter((r) => shown(r.path)), lookedIn: [...FOLDERS.roots().filter(shown), ...historySources], mac: PLAT.name === "darwin" });
+};
 const ROUTES = createRouter([
   { path: "/ver", readOnly: "same", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
   { path: "/api/hello", readOnly: "same", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
   { prefix: "/api/v2/", readOnly: "by-route", handler: (req, res, url) => V2.handleApi(req, res, url) },                 // after the identity and step-up gates above
-  { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", readOnly: "same", handler: (req, res) => sendList(res, 200, { ok: true, root: projectsRoot(), roots: FOLDERS.roots(), projects: projScan() }) },
+  { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", readOnly: (req, res) => sendProjects(res, shownNow()), handler: (req, res) => sendProjects(res) },
   // What is on this computer, listed or not (discover.js, chat history included): asked for by the first run, Settings and "Look again", never on its own.
-  { path: "/api/projects/discover", methods: ["GET"], wrongMethod: "empty", readOnly: "same", handler: (req, res) => {
-    const { candidates, notAdded, notAddedPaths, limitReached, refused, historySources } = discover({ homes: [HOME] });
-    lastFound = candidates;
-    sendList(res, 200, { ok: true, candidates, notAdded, notAddedPaths, limitReached, refused, lookedIn: [...FOLDERS.roots(), ...historySources], mac: PLAT.name === "darwin" });
-  } },
+  { path: "/api/projects/discover", methods: ["GET"], wrongMethod: "empty", readOnly: (req, res) => sendDiscovered(res, { shown: shownNow() }), handler: (req, res) => sendDiscovered(res) },
   { path: "/api/projects/new", write: true, handler: (req, res) => {      // "+" on Projects in the sidebar: a new folder under the projects root, git-initialised
     readBody(req, { limit: 2000 }).then((m) => {
       const r = createProject(projectsRoot(), m && m.name);
@@ -359,7 +367,7 @@ const ROUTES = createRouter([
   // Settings › Project folders: GET the folders and added projects; POST { op, path } with op add-root, remove-root, add-extra (New chat's "Add as a project" too:
   // a project outside every folder), remove-extra or turn-on-git, or { op: "add-many", paths, hide } from the discover list. The folder check (exists, a folder,
   // not the disk's root, not ~/Library) is discover.js checkFolder.
-  { path: "/api/projects/folders", methods: ["GET"], wrongMethod: "next", readOnly: "same", handler: (req, res) => sendJson(res, 200, { ok: true, ...FOLDERS.view(), projects: projScan() }) },
+  { path: "/api/projects/folders", methods: ["GET"], wrongMethod: "next", readOnly: (req, res) => sendFolders(res, shownNow()), handler: (req, res) => sendFolders(res) },
   { path: "/api/projects/folders", write: true, handler: (req, res) => {
     readBody(req, { limit: 400000 }).then((m) => {      // add-many carries a list of paths
       const op = m && m.op, p = m && m.path;
@@ -373,9 +381,9 @@ const ROUTES = createRouter([
       sendJson(res, r.ok ? 200 : 400, r.ok ? { ...r, ...FOLDERS.view(), projects, ...(picked !== undefined ? { project: picked } : {}) } : r);
     }, (e) => replyError(res, e));
   } },
-  { path: "/api/library", methods: ["GET"], wrongMethod: "empty", readOnly: "same", handler: (req, res) => { const out = libScan(); sendList(res, out.ok === false ? 404 : 200, out); } },
-  { path: "/api/library/item", methods: ["GET"], wrongMethod: "empty", readOnly: "same", handler: (req, res, url) => { const out = LIBRARY.read(url.searchParams.get("type"), url.searchParams.get("id")); sendList(res, out.ok === false ? 404 : 200, out); } },
-  { prefix: "/api/terminals", readOnly: "same", handler: handleTerminalsApi },                                        // GET /api/terminals, the rest POST (handleTerminalsApi above)
+  { path: "/api/library", methods: ["GET"], wrongMethod: "empty", readOnly: (req, res) => sendList(res, 200, LIBRARY.reduced(libScan())), handler: (req, res) => { const out = libScan(); sendList(res, out.ok === false ? 404 : 200, out); } },
+  { path: "/api/library/item", methods: ["GET"], wrongMethod: "empty", readOnly: (req, res) => sendList(res, 200, LIBRARY.reduced(libScan())), handler: (req, res, url) => { const out = LIBRARY.read(url.searchParams.get("type"), url.searchParams.get("id")); sendList(res, out.ok === false ? 404 : 200, out); } },
+  { prefix: "/api/terminals", readOnly: (req, res, url) => handleTerminalsApi(req, res, url, READ_ONLY.row, shownNow()), handler: (req, res, url) => handleTerminalsApi(req, res, url) },                                        // GET /api/terminals, the rest POST (handleTerminalsApi above)
   // Byx Desktop's shell asks this before Quit (desktop/src-tauri/src/main.rs): how many chats would stop. Desktop only; on a Server the path falls through to a 404.
   ...(DESKTOP ? [{ path: "/api/local/running", methods: ["GET"], readOnly: "same", handler: (req, res) => sendJson(res, 200, { ok: true, running: runningChats() }) }] : []),
   { path: "/api/servers", methods: ["GET"], wrongMethod: "next", readOnly: "same", handler: (req, res) => sendJson(res, 200, { ok: true, servers: SERVERS.list() }) },
@@ -399,7 +407,7 @@ const ROUTES = createRouter([
   // same gates, CSP and headers.
   { match: /^\/v2\/?$/, readOnly: "same", handler: (req, res, url) => { res.statusCode = 308; res.setHeader("Location", "/" + url.search); res.setHeader("Cache-Control", "no-store"); res.end(); } },
   { prefix: "/", readOnly: "same", handler: serveStatic },                                                            // the console page and the files under public/; anything else is a 404
-], { send: sendJson, needPost: (req, res) => needPost(req, res, writeAllowed) });
+], { send: sendJson, needPost: (req, res) => needPost(req, res, writeAllowed), deviceScope: (req) => GATE.deviceScope(req) });
 const NOT_BUILT = "<!doctype html><meta charset=\"utf-8\"><title>Byx: not built</title><body style=\"font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem\"><h1>The console is not built</h1><p>This deploy has no <code>public/v2</code> build. Run <code>npm run web:build</code> and reload.</p></body>";
 // The console page and the static files. With no build (a deploy that skipped the build step) / answers 503 and says how to fix it.
 function serveStatic(req, res, url) {
@@ -464,7 +472,6 @@ const server = http.createServer((req, res) => {
 
 // The messages of both sockets, typed (src/protocol.ts): each one is checked for its type and basic shape before it is handed on. The frame caps stay written out here (the release gate reads them); protocol.ts names the same numbers.
 const PROTOCOL = require("../src/protocol.ts");
-const { wire } = require("../src/lib/wire.ts");      // a message that goes to several sockets is stringified once (src/lib/wire.ts)
 const wss = new WebSocketServer({ noServer: true, maxPayload: 12 << 20 });
 server.on("upgrade", (req, socket, head) => {
   const gate = GATE.checkUpgrade(req);                       // the same gate as HTTP (gate.js): /ws and /term-ws need identity + second factor + same-origin
@@ -494,7 +501,7 @@ if (PAIRED) PAIRED.onRevoke((d) => {
 tws.on("connection", (ws, req) => {
   holdDeviceSocket(ws, req);
   const id = String(new URL(req.url, "http://x").searchParams.get("id") || "");
-  const send = (o) => { if (ws.readyState !== 1) return; if (ws.bufferedAmount > 8 << 20) return ws.terminate(); ws.send(wire(o)); };
+  const send = (o) => { if (ws.readyState !== 1) return; if (ws.bufferedAmount > 8 << 20) return ws.terminate(); ws.send(wireFor(req, o)); };
   const off = /^t\d{1,8}$/.test(id) ? TERMS.attach(id, send) : null;
   if (!off) { ws.close(4404, "no such terminal"); return; }
   send({ type: "csrf", token: GATE.csrfToken(req) });          // the page puts this in every "in" message
@@ -511,7 +518,7 @@ tws.on("connection", (ws, req) => {
 
 wss.on("connection", (ws, req) => {
   const login = String((req && req.headers["tailscale-user-login"]) || "").toLowerCase();
-  ws.byxLogin = login;
+  ws.byxLogin = login; ws.byxReadOnly = () => GATE.deviceScope(req) === "read";      // for what goes to every socket (bcastTo)
   clients.add(ws);
   if (DESKTOP && GATE.fromShell(req)) { shellClients.add(ws); ws.on("close", () => shellClients.delete(ws)); if (SYNC_OUT) SYNC_OUT.kick("shell"); }      // the shell is there again: Sync can get its tokens
   holdDeviceSocket(ws, req);
@@ -519,7 +526,7 @@ wss.on("connection", (ws, req) => {
   ws.send(JSON.stringify({ type: "ver", v: VERSION }));      // the page reloads when this differs from the one it first saw (a deploy, which restarts the server)
   ws.send(JSON.stringify({ type: "csrf", token: GATE.csrfToken(req) }));      // the page puts this in every message that changes anything (SG-3)
   ws.on("close", () => clients.delete(ws));
-  const reply = (o) => ws.readyState === 1 && ws.send(wire(o));
+  const reply = (o) => ws.readyState === 1 && ws.send(wireFor(req, o));
   ws.on("message", async (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (SHELL_TOKENS && m && m.type === "desktop_sync_token") { if (shellClients.has(ws)) SHELL_TOKENS.onMessage(m); return; }      // a Sync token from the shell (sync-desktop.js), only from the shell's own socket

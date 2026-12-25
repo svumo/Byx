@@ -2,10 +2,11 @@
 // servers. Files are linked (never over something an account already has), MCP servers are passed when a chat starts, no login is ever opened. Server: v2/shared-setup.js.
 // Everything the server sends goes in as text.
 import { h, clear } from "../lib/dom.js";
-import { button, switchEl, card } from "../components.js";
+import { button, switchEl, card, item } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { ITEMS, stateWord, summaryLine, resultLine, mcpTools, importable, itemName, memoryWords, mergeable, mergeLine, memoryOffLine } from "../lib/sharedData.js";
 import { toolName } from "../lib/loginsData.js";
+import { isReduced, readOnlyLine } from "../lib/readOnlyView.js";
 
 const URL_ = "/api/v2/shared";
 
@@ -78,6 +79,12 @@ export function createSharedSetup() {
     el.append(h("h3", null, "Share my setup between accounts"));
     if (!v) { el.append(h("p", { class: "d" }, "Loading…")); return; }
     if (v.failed) { el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the shared setup from the server.")); return; }
+    if (isReduced(v)) {      // what is on, and counts: no switch, the Server refuses every change from here
+      const n = v.counts || {};
+      el.append(h("p", { class: "d" }, (v.enabled ? "On for " + n.accounts + (n.accounts === 1 ? " account. " : " accounts. ") : "Off. ") + readOnlyLine("the shared folder, the instructions and the servers are")),
+        ...(v.enabled ? [card(ITEMS.map((i) => { const c = i.key === "mcp" ? n.servers : n[i.key]; return item(i.label, v.items[i.key] && typeof c === "number" ? c + " shared" : "", h("b", null, v.items[i.key] ? "On" : "Off")); }), { list: true })] : []));
+      return;
+    }
     if (!v.enabled) el.append(pitch());
     else el.append(h("p", { class: "d" }, "Every account, whichever tool it is, starts with the same instructions, skills and MCP servers. It never touches a login, never replaces a file an account already has, and turning it off removes only the links it made."));
     el.append(h("p", { class: "d" }, "Chat history is not shared: to bring a conversation across, use Carry on in a new chat."));

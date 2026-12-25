@@ -2,7 +2,7 @@
 // Settings > Accounts: the logins of the tools Byx runs (Claude Code, GitHub Copilot, OpenAI Codex). An account is a name for the folder one tool keeps its login in
 // (accounts.js). This is the only place the web console can add one: it writes data/accounts.json, the same file accounts.js reads at start-up, and rebuilds the table.
 //   GET  /api/v2/logins   { ok, accounts: [{ id, kind, label, color, source, folder, removable, signedIn, who, org, sameAs, route, ownAccess, installed }], found: [{ kind, folder, label, signedIn, who, sameAs, route, ownAccess }],
-//                           tools: { claude, copilot, codex: { found, error? } }, os: "win" | "unix" }
+//                           tools: { claude, copilot, codex: { found, error? } }, os: "win" | "unix" }      (a Read only device: names and signed in or not, no folder and no identity)
 // installed: false when the account's tool is not found on this machine (tools(): the same lookup a chat start makes, src/terminals/agents/*.ts find). The page then shows
 // that tool as "Not installed" with its install command and Check again, never Sign in (which could only fail with "executable not found"); a fresh computer with
 // the gh CLI but no Copilot CLI used to list Copilot and Codex as accounts to sign in to (owner, macOS VM, 2026-11-30). New chat leaves them out (markInstalled).
@@ -25,12 +25,13 @@ const fs = require("fs"), path = require("path");
 const { pathKey } = require("../src/platform/index.ts");
 const ACC = require("../server/accounts");
 const { writeSecretFile } = require("../server/secure-file");
+const { answerFixed, ownWords } = require("../server/http-kit");
 const DETECT = require("../src/accounts/detect.ts");
 const { ENGINE_OS } = require("../src/desktop/clis.ts");
 
 const KINDS = ["claude", "copilot", "codex"];
 const KIND_NAME = { claude: "Claude", copilot: "GitHub Copilot", codex: "OpenAI Codex" };
-const MAX_FILE_ACCOUNTS = 12;
+const MAX_FILE_ACCOUNTS = 12, MAX_REMOVED = 200;
 const bad = (m, code = "bad") => Object.assign(new Error(m), { code });
 const label40 = (v) => String(typeof v === "string" ? v : "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
 const slug = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -38,7 +39,12 @@ const same = (a, b) => pathKey(String(a)) === pathKey(String(b));
 
 function createAccountStore({ file = ACC.defaultFile(), accounts = ACC, home, env = process.env, busy = () => false, tools = () => ({}), audit = () => {}, onChange = () => {}, log = () => {} } = {}) {
   const readFile = () => { try { return accounts.parseFile(fs.readFileSync(file, "utf8")); } catch { return []; } };
-  const writeFile = (rows) => writeSecretFile(file, JSON.stringify({ accounts: rows.map((r) => ({ id: r.id, label: r.label, kind: r.kind, configDir: r.dir })) }, null, 1) + "\n");
+  /** The folders of accounts that were removed here: the logins in them were left alone, so a Read only device is still not shown them (v2/index.js hiddenDirs). Kept in the same file ("removed"): the last MAX_REMOVED that are still there. */
+  const removed = () => { try { const j = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")); return Array.isArray(j.removed) ? j.removed.filter((d) => typeof d === "string" && path.isAbsolute(d)) : []; } catch { return []; } };
+  const writeFile = (rows, gone = "") => {
+    const left = [...new Set([...removed(), ...(gone ? [gone] : [])])].filter((d) => fs.existsSync(d) && !rows.some((r) => r.dir && same(path.resolve(r.dir), path.resolve(d)))).slice(-MAX_REMOVED);
+    writeSecretFile(file, JSON.stringify({ accounts: rows.map((r) => ({ id: r.id, label: r.label, kind: r.kind, configDir: r.dir })), ...(left.length ? { removed: left } : {}) }, null, 1) + "\n");
+  };
   const fileIds = () => new Set(readFile().map((r) => r.id));
   const folderOf = (id) => { const d = accounts.terminalDir(id, home, env); return d || (accounts.kindOf(id) === "claude" ? path.join(home, ".claude") : ""); };
 
@@ -125,11 +131,11 @@ function createAccountStore({ file = ACC.defaultFile(), accounts = ACC, home, en
   function remove(id, who) {
     const { rows, r } = mine(id);
     if (busy(r.id)) throw bad("a chat is running on this account: stop it first", "busy");
-    writeFile(rows.filter((x) => x !== r)); accounts.configure(); onChange();
+    writeFile(rows.filter((x) => x !== r), r.dir); accounts.configure(); onChange();
     audit({ kind: "account", what: "Removed the account " + r.label + " (" + r.id + "). Its folder and the login in it were left alone", who, res: "ok" });
     return { id: r.id };
   }
-  return { list, found, add, adopt, rename, remove, tools, kinds: () => KINDS.slice() };
+  return { list, found, removed, add, adopt, rename, remove, tools, kinds: () => KINDS.slice() };
 }
 
 /**
@@ -146,16 +152,29 @@ function markInstalled(rows, tools = {}) {
 /**
  * GET /api/v2/accounts: the account table (accounts.js) for the web client: id, kind, label, colour and which one is the default. No folders.
  * installed: false on a Copilot or Codex account whose CLI is not on this machine (markInstalled), so New chat leaves it out. accountStore: null when this engine has none.
+ * A Read only device gets the same table without who each one is signed in as: only that it is signed in.
  */
-const accountRoutes = ({ accounts, accountStore = null }) => (api) => {
-  api.get("/api/v2/accounts", { readOnly: "same" }, (c) => { let tools = {}; try { tools = accountStore ? accountStore.tools() : {}; } catch { tools = {}; } return c.send(200, { ok: true, accounts: markInstalled(accounts.publicList(), tools) }); });
+// A Read only device: which provider a routed folder uses, by name; an endpoint without a name of its own is known by its address, which is left out.
+const routeName = (r) => ({ ...r, provider: /^Custom endpoint /.test(r.provider) ? "Custom endpoint" : r.provider });
+const accountRoutes = ({ accounts, accountStore = null }) => (top) => {
+  const api = top.with({ onError: answerFixed("could not read the accounts") });
+  const table = () => { let tools = {}; try { tools = accountStore ? accountStore.tools() : {}; } catch { tools = {}; } return markInstalled(accounts.publicList(), tools); };
+  const readOnly = (c) => c.send(200, { ok: true, device: true, access: "read", accounts: table().map(({ who, ...a }) => ({ ...a, ...(who ? { signedIn: true } : {}), ...(a.route ? { route: routeName(a.route) } : {}) })) });
+  api.get("/api/v2/accounts", { readOnly }, (c) => c.send(200, { ok: true, accounts: table() }));
 };
 /** GET, POST /api/v2/logins: the logins of Claude Code, Copilot and Codex. The folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential. */
 function loginRoutes({ accountStore, sharedSetup = null, chromeSetup = null }) {
   // the saved Chrome name per row, from Byx's own file only: nothing of Chrome's is read here
   const rows = () => accountStore.list().map((a) => { const m = chromeSetup && chromeSetup.offered ? chromeSetup.profiles.match(a.id) : null; return m ? { ...a, chromeProfile: m.name } : a; });
-  return (api) => {
-    api.get("/api/v2/logins", { readOnly: "same" }, (c) => c.send(200, { ok: true, accounts: rows(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools(), os: ENGINE_OS, chromeSetup: !!(chromeSetup && chromeSetup.offered) }));
+  return (top) => {
+    const api = top.with({ onError: answerFixed("could not read the accounts") }), CODES = ["bad", "fixed", "missing", "busy"];      // the codes of this file's own refusals (bad above)
+    // A Read only device: each account's name, tool and whether it is signed in; no folder, no email or organisation, no Chrome profile, and the folders found as a count. That another account holds the same login is said
+    // (the sign-in banner needs it), not which one; and the provider of a routed folder by name.
+    const readOnly = (c) => c.send(200, { ok: true, device: true, access: "read",
+      accounts: accountStore.list().map((a) => ({ id: a.id, kind: a.kind, label: a.label, color: a.color, default: a.default, installed: a.installed, signedIn: a.signedIn, ...(a.ownAccess ? { ownAccess: true } : {}),
+        sameAs: a.sameAs && a.sameAs.length ? [{ id: "", label: "another account here" }] : [], ...(a.route ? { route: { provider: routeName(a.route).provider, models: a.route.models, keySet: a.route.keySet } } : {}) })),
+      tools: Object.fromEntries(Object.entries(accountStore.tools()).map(([k, v]) => [k, { found: !!(v && v.found) }])), os: ENGINE_OS, counts: { found: accountStore.found ? accountStore.found().length : 0 } });
+    api.get("/api/v2/logins", { readOnly }, (c) => c.send(200, { ok: true, accounts: rows(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools(), os: ENGINE_OS, chromeSetup: !!(chromeSetup && chromeSetup.offered) }));
     // What a new account starts with: shared setup on or off, how many items were linked into this account's folder, and what could not be (sentences, no paths).
     const startOf = (account, who) => {
       if (!sharedSetup) return {};
@@ -172,7 +191,7 @@ function loginRoutes({ accountStore, sharedSetup = null, chromeSetup = null }) {
         if (m.op === "rename") { const account = accountStore.rename(m.id, m.label, who); return c.send(200, { ok: true, account, accounts: rows() }); }
         if (m.op === "remove") return c.send(200, { ok: true, ...accountStore.remove(m.id, who), accounts: rows() });
         return c.send(400, { ok: false, error: "bad op: must be add, adopt, rename or remove" });
-      } catch (e) { return c.send(e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not change the accounts" }); }
+      } catch (e) { return c.send(e && e.code === "missing" ? 404 : 400, { ok: false, error: ownWords(e, CODES, "could not change the accounts") }); }
     });
   };
 }
@@ -180,7 +199,8 @@ function loginRoutes({ accountStore, sharedSetup = null, chromeSetup = null }) {
 // POST /api/v2/logins/chrome-browsers   { ok, accounts: [{ id, state, browsers }] }: Find Chrome browsers (src/accounts/chrome-browsers.ts). It starts programs, so it needs the write
 // check. The body is ignored. The audit line has no browser names.
 function chromeBrowserRoutes({ chromeBrowsers, record = () => {} }) {
-  return (api) => {
+  return (top) => {
+    const api = top.with({ onError: answerFixed("could not read the accounts") });
     api.post("/api/v2/logins/chrome-browsers", async (c) => {
       const accounts = await chromeBrowsers.check();
       const asked = accounts.filter((a) => !["skipped", "signed_out", "not_installed"].includes(a.state)).length;
@@ -194,7 +214,8 @@ function chromeBrowserRoutes({ chromeBrowsers, record = () => {} }) {
 // every 403 comes before anything is done). Extra fields are refused; audit lines name the Byx account id only.
 const CHROME_FIELDS = { list: [], save: ["folder"], forget: [], open: ["target"] };
 function chromeProfileRoutes({ chromeSetup, accountStore, record = () => {} }) {
-  return (api) => {
+  return (top) => {
+    const api = top.with({ onError: answerFixed("could not read the accounts") });
     api.post("/api/v2/logins/chrome-profile", async (c) => {
       if (!chromeSetup.offered) return c.send(403, { ok: false, code: "desktop_only", error: "Chrome setup is part of Byx Desktop." });
       const m = await c.body(2048) || {}, fields = Object.hasOwn(CHROME_FIELDS, m.op) ? CHROME_FIELDS[m.op] : null;

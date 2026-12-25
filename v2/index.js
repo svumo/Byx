@@ -13,13 +13,13 @@ const { isInside } = require("../server/paths");
 const { isDesktop } = require("../src/profile.ts");             // the desktop profile keeps its own things under the data folder (src/platform/dirs.ts)
 const PLAT_DIRS = () => require("../src/platform/index.ts").defaultDirs(process.env);
 const { skillRoutes } = require("./skills");
-const { createSettings, settingsRoutes } = require("./settings");
+const { createSettings, settingsRoutes, reducedSettings } = require("./settings");
 const { createPrompts } = require("./prompts");
 const { createPush } = require("./push");
 const { createBridge } = require("./terminal-bridge");
 const LISTS = require("./model-lists");                                 // each account's model list: read when a client asks, never on a timer
 const { imagesDirOf, moveStrayImages } = require("../src/terminals/imagesDir.ts");
-const { createFiles, protectedDirs } = require("./files");
+const { createFiles, protectedDirs, privateDirs, protectedAt, real: realPath } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
 const { createClaudeMemory, memoryDirOf } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder)
@@ -36,7 +36,7 @@ const { createServerUsage } = require("./server-usage");                    // S
 const { mcpRoutes } = require("../server/mcp");                            // Library > MCP: the servers listed in one JSON file (read-only)
 const CRED = require("../server/credentials");                         // Library > Credentials: references into a password manager, never values (credentials.js)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, chromeBrowsers = null, chromeSetup = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, chromeBrowsers = null, chromeSetup = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, libraryDir = "", sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below
   const bcast = bcastRaw;
@@ -87,7 +87,21 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   // SG-9: whole folders the explorer never opens, however they are reached (a link, a junction, a terminal started in or above them): see protectedDirs in v2/files.js. The one hole is
   // the chats' own worktrees, which sit in the data folder on the desktop profile only (src/platform/dirs.ts); a Server keeps the whole data folder protected, as before.
   const protectDirs = () => protectedDirs({ desktop: isDesktop(process.env), dataDir, worktreeRoot, termsDir, chromeBase: require("../server/chrome-profile").baseDir(), env: process.env, home });
-  const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, protect: protectDirs, log });
+  const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, protect: protectDirs, hidden: () => hiddenDirs(), log });
+  // What a Read only paired device is not shown either, however it is reached: the memory store, the shared folder, every login folder (listed or only found), the MCP file, the library
+  // (with the credentials list in it) and Google Chrome's profiles. A project's own files, its .mcp.json too, stay as they are.
+  const privateCheck = () => { const hidden = protectedAt(hiddenDirs()); return (p) => hidden(realPath(p)); };      // made for one answer: (path) => whether a Read only device is not told of it
+  const hiddenProjects = () => { const hidden = privateCheck(); return new Set(projScan().filter((p) => hidden(p.path)).map((p) => p.name)); };      // the names of projects that are such a place
+  const skillList = skillRoutes({ home, projects: projScan, hiddenProjects });
+  // A login's settings for such a device. The sidebar names a project by its folder in lower case with "/" (web/src/lib/group.js norm), so its keys are looked up among the folders of the
+  // projects and chats that are here: one of a hidden folder, or of none that is known, is left out.
+  const readOnlySettings = (s) => {
+    const hidden = privateCheck(), key = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(), projects = projScan(), gone = projects.filter((p) => hidden(p.path)), no = new Set(), yes = new Set(["~"]);
+    for (const dir of new Set([...projects.map((p) => p.path), ...allChats().map((c) => c.cwd)].filter(Boolean))) (hidden(dir) ? no : yes).add(key(dir));
+    const names = new Set(gone.map((p) => p.name)), shown = skillList.shown(names);
+    return reducedSettings(s, { folder: (k) => (k.startsWith("project:") ? !names.has(k.slice(8)) : yes.has(key(k)) && !no.has(key(k))), skill: (id) => shown.has(id) });
+  };
+  const hiddenDirs = () => privateDirs([memoryDir || memoryDirOf(home), sharedSetup && sharedSetup.dir(), mcpPath(), libraryDir, chromeSetup && chromeSetup.dir && chromeSetup.dir(), ...(accountStore ? [...[...accountStore.list(), ...(accountStore.found ? accountStore.found() : [])].map((a) => a.folder), ...(accountStore.removed ? accountStore.removed() : [])] : [])]);
 
   security = createSecurity({ dataDir, stepUp, panic, pairing, auditOnly: isDesktop(process.env), log, bcast, push });      // bcast, push: a link request's banner and notification      // desktop: the audit log only (no lock, no panic: Quit stops everything)
   const syncOutView = syncOut ? createSyncOutRoutes({ out: syncOut.out, recordOf: syncOut.recordOf }) : null;
@@ -95,7 +109,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
 
   const bypassView = createBypass({ bypass, allowed: () => !!terminals && terminals.allowBypass === true, bridge: () => bridge, bcast });
   const flows = createFlows({ dataDir, accounts: ACC, credentials, allowBypass: () => !!terminals && terminals.allowBypass === true, worktreeRoot: worktreeRoot || path.join(dataDir, "worktrees"),
-    projects: () => projScan().map((p) => ({ name: p.name, path: p.path })), bcast, push, log, record: (e) => { try { security.record(e); } catch { /* the audit tap must never break a change */ } } });
+    projects: () => projScan().map((p) => ({ name: p.name, path: p.path })), privateCheck: () => privateCheck(), bcast, push, log, record: (e) => { try { security.record(e); } catch { /* the audit tap must never break a change */ } } });
 
   // ---- Claude memory (v2/claude-memory.js): browse and edit the memory store. BYX_MEMORY overrides the folder (default ~/byx-memory, outside the app's own folder).
   const claudeMemory = createClaudeMemory({ dir: memoryDir || memoryDirOf(home), log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
@@ -132,11 +146,11 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     files.routes,
     push.routes,
     bridge && bridge.routes,
-    skillRoutes({ home, projects: projScan }),
+    skillList,
     setupScan.routes,
     usage.routes,
     accountRoutes({ accounts: ACC, accountStore }),
-    A.attachmentRoutes({ store, chatOf: sessionFor, projectOf, changed: onAttachmentsChanged }),
+    A.attachmentRoutes({ store, chatOf: sessionFor, projectOf, changed: onAttachmentsChanged, hiddenProjects }),
     credentials && CRED.credentialRoutes({ credentials, attachments: store, record: (e) => security.record(e), changed: () => (bridge ? bridge.credentialsChanged() : 0), attachmentsChanged: onAttachmentsChanged }),
     mcpRoutes(mcpPath),
     setupMcp && setupMcp.routes,
@@ -150,7 +164,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     earlierChatRoutes(earlierHistory),
     changelog.routes,
     setupMemory.routes,
-    settingsRoutes({ settings, bcastLogin }),
+    settingsRoutes({ settings, bcastLogin, readOnly: readOnlySettings }),
     prompts.routes,
   ]) if (add) add(table);
   const handleApi = async (req, res, url) => { if (!(await table.handle(req, res, url))) sendJson(res, 404, { ok: false, error: "not found" }); };
@@ -162,14 +176,14 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     if (liveBrowser && liveBrowser.handleWs(m, { reply, login, ws })) return true;      // the Browser tab: v2_web_*
     if (usage.handleWs(m, { reply, login, ws })) return true;      // Server usage: v2_server_usage_sub
     if (m.type !== "v2_sync") return false;
-    reply({ type: "v2_settings", settings: settings.get(login) });
+    const mine = settings.get(login); reply({ type: "v2_settings", settings: ws && ws.byxReadOnly && ws.byxReadOnly() ? readOnlySettings(mine) : mine });
     const waiting = [];
     if (bridge) waiting.push(...bridge.pendingNotes());
     reply({ type: "attach_pending", pending: waiting });
     return true;
   }
 
-  return { credentialEnv, record: (e) => security.record(e), handleApi, routes: table.list, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); flows.stop(); if (chromeSetup) chromeSetup.open.stop(); if (chromeBrowsers) chromeBrowsers.stop(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
+  return { credentialEnv, privateCheck, record: (e) => security.record(e), handleApi, routes: table.list, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); flows.stop(); if (chromeSetup) chromeSetup.open.stop(); if (chromeBrowsers) chromeBrowsers.stop(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
 }
 
 module.exports = { createV2 };

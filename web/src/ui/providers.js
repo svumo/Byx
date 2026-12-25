@@ -5,6 +5,7 @@ import { h, clear } from "../lib/dom.js";
 import { button, armedButton, picker, card } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, accountIds } from "../lib/accounts.js";
+import { isReduced, readOnlyLine } from "../lib/readOnlyView.js";
 import { formFrom, bodyOf, formIssue, modelOptions } from "../lib/providerForm.js";
 
 const URL_ = "/api/v2/custom-providers";
@@ -64,10 +65,10 @@ export function createProviders({ onChanged = () => {} } = {}) {
 
   // One item row per provider: its name, the endpoint's host, the key state and the main model; Edit and Remove on the right.
   function row(p) {
-    const host = (() => { try { return new URL(p.baseUrl).host; } catch { return p.baseUrl; } })();
+    const reduced = isReduced(data), host = (() => { try { return new URL(p.baseUrl).host; } catch { return p.baseUrl; } })();
     return h("div", { class: "li" },
-      h("div", { class: "li-t" }, h("b", null, p.label), h("small", null, h("span", { class: "mono" }, host), " · " + (p.notUsable ? "not usable: " + p.notUsable : p.hasKey ? "key saved" : "no key") + (p.models && p.models.sonnet ? " · " + p.models.sonnet : ""))),
-      h("div", { class: "lg-acts" }, button("Edit", { onClick: () => { form = formFrom(null, p); note = ""; draw(); } }), armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => remove(p) })));
+      h("div", { class: "li-t" }, h("b", null, p.label), h("small", null, ...(reduced ? [] : [h("span", { class: "mono" }, host), " · "]), (p.notUsable ? "not usable: " + p.notUsable : p.hasKey ? "key saved" : "no key") + (p.models && p.models.sonnet ? " · " + p.models.sonnet : ""))),
+      reduced ? null : h("div", { class: "lg-acts" }, button("Edit", { onClick: () => { form = formFrom(null, p); note = ""; draw(); } }), armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => remove(p) })));
   }
 
   function draw() {
@@ -76,7 +77,9 @@ export function createProviders({ onChanged = () => {} } = {}) {
       h("p", { class: "d" }, "Any service that speaks Claude's own API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter…) becomes an account that runs Claude Code terminals. It then appears in the New chat account list. The key is sent once and never shown again. Services that only speak the OpenAI API (OpenAI, Gemini, Mistral, Groq) do not work directly."));
     if (!data) { el.append(h("p", { class: "d" }, "Loading…")); return; }
     if (data.failed) el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the providers from the server."));
+    if (isReduced(data)) el.append(h("p", { class: "d" }, data.providers.length ? readOnlyLine("the providers' addresses are") : "None added."));      // and nothing to press: the Server refuses every change from here
     if (data.providers.length) el.append(card(data.providers.map(row), { list: true }));
+    if (isReduced(data)) return;
     if (form) el.append(drawForm());
     else {
       el.append(h("div", { class: "prov-btns" }, button("Add a provider", { icon: "plus", variant: "primary", onClick: () => { form = formFrom((data.presets || [])[0]); note = ""; draw(); } })));
