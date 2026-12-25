@@ -70,6 +70,7 @@ export interface Route { provider: string; host: string; models: string[]; keySe
 // The routed folders, read once per settings.json while it does not change (like cached above, its own map: a different file and a different answer).
 const routes = new Map<string, { size: number; mtime: number; v: Route | null }>();
 const access = new Map<string, { size: number; mtime: number; v: boolean }>();      // ownAccessOf, per settings.json
+const envOn = (x: unknown): boolean => x === true || x === 1 || /^(1|true|yes|on)$/i.test(str(x, 10));      // an on/off switch in settings.json env
 const MODEL = /^[\w.:/@\-]{1,100}$/;                                     // the same model names a provider terminal accepts (v2/term-ops.js API_MODEL)
 const isAnthropic = (host: string): boolean => host === "anthropic.com" || host.endsWith(".anthropic.com");
 /** The name to show for an endpoint's host: Z.ai's GLM (z.ai, and bigmodel.cn, its address in mainland China), else "Custom endpoint <host>". */
@@ -127,11 +128,31 @@ export function ownAccessOf(dir: string | null, { home = "" }: { home?: string }
   try {
     if (st.isFile() && st.size <= MAX_JSON) {
       const j = JSON.parse(fs.readFileSync(f, "utf8").replace(/^\uFEFF/, "")), env = j && typeof j === "object" && j.env && typeof j.env === "object" ? j.env : {};
-      const on = (x: unknown) => x === true || x === 1 || /^(1|true|yes|on)$/i.test(str(x, 10));
-      v = !!(j && typeof j === "object") && (!!str(j.apiKeyHelper) || !!str(env.ANTHROPIC_API_KEY) || !!str(env.ANTHROPIC_AUTH_TOKEN) || on(env.CLAUDE_CODE_USE_BEDROCK) || on(env.CLAUDE_CODE_USE_VERTEX));
+      v = !!(j && typeof j === "object") && (!!str(j.apiKeyHelper) || !!str(env.ANTHROPIC_API_KEY) || !!str(env.ANTHROPIC_AUTH_TOKEN) || envOn(env.CLAUDE_CODE_USE_BEDROCK) || envOn(env.CLAUDE_CODE_USE_VERTEX));
     }
   } catch { v = false; }
   access.set(f, { size: st.size, mtime: st.mtimeMs, v }); return v;
+}
+
+/**
+ * Whether a Claude folder has a key or another service of its own, so that Find Chrome browsers (chrome-browsers.ts) does not ask it: apiKeyHelper, a key or token, or
+ * Bedrock, Vertex or Foundry switched on in env of settings.json, or primaryApiKey in .claude.json. Only yes or no: no value is returned, kept or logged. A file that is there but cannot be read or
+ * parsed counts as yes. dir null: the default login.
+ */
+export function ownKey(dir: string | null, { home = "" }: { home?: string } = {}): boolean {
+  const base = dir || (home ? path.join(home, ".claude") : ""); if (!base) return true;
+  const read = (file: string): Record<string, any> | null => {      // {} when there is no file, null when it cannot be read
+    try {
+      if (fs.statSync(file).size > MAX_JSON) return null;
+      const j = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+      return j && typeof j === "object" ? j : null;
+    } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? {} : null; }
+  };
+  const settings = read(path.join(base, "settings.json")), claude = read(claudeFile(dir, home));
+  if (!settings || !claude) return true;
+  const env = settings.env && typeof settings.env === "object" ? settings.env : {};
+  return !!settings.apiKeyHelper || !!claude.primaryApiKey || ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"].some((k) => !!env[k])
+    || ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"].some((k) => envOn(env[k]));
 }
 
 /** The organisation id of a Claude login, for naming its model catalogue file (v2/model-sources.js). Server only: it never goes into an API answer. */
