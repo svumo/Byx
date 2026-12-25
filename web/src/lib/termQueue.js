@@ -6,7 +6,7 @@
 //   - one message at a time, in order; an item is marked `sending` before the request goes out and removed only when the server acknowledged it
 //   - a send that fails keeps the item (with its error) and blocks the ones behind it until the person retries or cancels it: no automatic retry loop
 //   - after a send nothing else goes out until Claude has been seen working (the turn started) or `settleMs` has passed, because the status
-//     still reads "idle" for a moment after a message was accepted
+//     still reads "idle" for a moment after a message was accepted. A message sent straight from the box counts too (direct, landed)
 //   - nothing goes out while the terminal cannot take a message (it is working, waiting for an answer, starting or stopped; idle and failed can), while
 //     the server is otherwise busy with it (`held`), or while paused
 //   - Stop pauses the queue (the person just aborted: nothing queued goes out until they press Send now or Clear); sending a new message while paused
@@ -47,7 +47,7 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
       x.items.splice(i, 1); drop(id); return true;
     },
     clear(id) { const x = Q.get(id); if (!x) return 0; const keep = x.items.filter((it) => it.sending), n = x.items.length - keep.length; x.items = keep; x.paused = false; drop(id); return n; },
-    pause(id) { const x = Q.get(id); if (x && x.items.length) x.paused = true; },     // only a queue with something in it can be paused
+    pause(id) { const x = Q.get(id); if (x && x.items.length) { x.paused = true; x.items.forEach((it) => { if (it.error) it.mid = newMid(); }); } },     // only a queue with something in it can be paused. One that failed may have gone in and was stopped now: Retry sends it as a new message (lib/sendMessage.js stopped)
     /** only: end the pause, but clear just the errors that read like this (the others still wait for the person's Retry). */
     resume(id, only = "") { const x = Q.get(id); if (x) { x.paused = false; x.items.forEach((it) => { if (!only || it.error === only) it.error = ""; }); drop(id); } },
     isPaused: (id) => !!(Q.get(id) && Q.get(id).paused),
@@ -73,6 +73,9 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
       const [it] = x.items.splice(i, 1); x.items.unshift(it); x.paused = false; it.error = ""; return it;
     },
     begin(id, qid) { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it || it.sending) return false; it.sending = true; it.error = ""; S.set(id, { at: now(), saw: false }); return true; },
+    /** A message sent straight from the box goes out (direct), and the server took it (landed): what waits here goes after it as after a queued one. */
+    direct(id) { S.set(id, { at: now(), saw: false }); },
+    landed(id) { const s = S.get(id); if (s) s.at = now(); },
     /** The server acknowledged it: gone for good (it can never be sent again). */
     done(id, qid) { const x = Q.get(id); if (!x) return false; const i = x.items.findIndex((it) => it.qid === qid); if (i < 0) return false; x.items.splice(i, 1); drop(id); return true; },
     /** The server said "busy" (something like a restart is working on the terminal): keep the item, no error, and try again after the settle time. */

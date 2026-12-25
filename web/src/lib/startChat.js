@@ -1,6 +1,6 @@
 // Starting a chat, once for both forms that do it: the New chat page (ui/newChat.js) and the quick start form of the split view's "+" (ui/quickNew.js). A form keeps its
 // layout, its words around the pickers and what it does with a started chat; what can be picked for a place, what is sent and how the wait ends live here.
-//   createStartChat({ ws, bus, getState, rules, account, remoteStart, sessionOf, setLayout, changed })   ->   { picks, settle, start, busy, lost, stop }
+//   createStartChat({ ws, bus, getState, rules, account, remoteStart, sessionOf, setLayout, changed })   ->   { picks, start, busy, lost, stop }
 // A place is where the chat runs: LOCAL_ID (this computer) or a Linked Server's machine id.
 //   picks(where)        what the pickers show for that place now, and pick() to change one (below). null: that Server is not listed
 //   start(where, ask, on)   start it there with those picks. ask: { text, images, files, project, plan, space }. on: what happens, each at most once except where said:
@@ -12,8 +12,8 @@
 //                         crashed(text)   a Linked Server's start threw. Without it nobody is told, and the form keeps waiting
 //   busy()              a start still waits (rules.locks says which starts count)
 //   lost()              the socket went: a start on this computer that waits ends now, with rules.lost. The quick start form does not call it: it waits for the give-up
-//   settle()            read the remembered account against the account table again. The New chat page calls it as it draws, so between two draws it stays on the account it shows
-//   stop()              the form is gone: this computer's answer is not waited for any more. A Linked Server's still is, and still tells started or failed
+//   stop()              the form is closed. A start that waits still ends: a chat that starts goes into its Space, but started() is not called (it is in the sidebar);
+//                         failed() and crashed() still are, so the form can say so elsewhere (startNotice) and keep what was typed
 // One start at a time: the create carries a request id of its own and only the answer with that id counts (createStartTracker). An answer after the give-up opens nothing:
 // the chat is in the sidebar.
 //
@@ -42,7 +42,6 @@ const GIVE_UP_MS = 20500;      // just past the tracker's own 20 s
 export const NEW_CHAT = {
   remembers: true,           // the account and the permission mode picked are kept on this device for the next chat
   holds: false,              // accounts, models, modes and projects are read as they are now
-  keepsClaudeName: false,    // before the account's model list arrives, a saved Claude model the built-in rows lack becomes their first
   locks: "server",           // a waiting start on a Linked Server refuses every other; one on this computer refuses another on this computer only
   checksServer: true,        // a Server that cannot start a chat is refused here (lib/machines.js startRefusal), before anything is sent
   blankName: "",             // the name asked of a Linked Server when there is no message
@@ -54,7 +53,6 @@ export const NEW_CHAT = {
 export const QUICK_START = {
   remembers: false,          // the account starts as the window's, the permission mode as Asks first; both last as long as the form (a picked model is saved, as on the page)
   holds: true,               // the accounts, modes and projects are the ones there were when the form opened, the tool the one the account had when it was picked
-  keepsClaudeName: true,     // before the list arrives a well-formed Claude name is sent as it is: the server checks it
   locks: "all",              // a waiting start refuses every other
   checksServer: false,       // remoteStart itself refuses, after the form said "Starting on…"
   blankName: "New chat",
@@ -63,13 +61,15 @@ export const QUICK_START = {
   lost: "",
 };
 
-// The Claude model names the server accepts (mirrors CLAUDE_MODEL in src/terminals/agents/claude.ts).
-const CLAUDE_MODEL = /^(?:(?:sonnet|opus|haiku|fable|opusplan|default)(?:\[1m\])?|claude-[\w.\-]{1,50}(?:\[1m\])?)$/;
 /** A chat's name from its first message: one line, cut at a word. */
 export function chatName(text) {
   const name = String(text || "").replace(/\s+/g, " ").trim();
   return name.length > 40 ? name.slice(0, 40).replace(/\s\S*$/, "") + "…" : name;
 }
+/** The folder or Space picked for a chat is gone: a form says so and starts nothing until another is picked, never somewhere else instead. */
+export const FOLDER_GONE = "That folder is gone. Pick another.", SPACE_GONE = "That Space is gone. Pick another, or No space.";
+/** The notice (ui/machineToasts.js) for a start that failed after its form was closed or left. kept: where what was typed is now, "" when nothing was. */
+export const startNotice = (reason, kept) => ({ key: "new-chat:" + reason, from: "New chat", title: "A chat did not start", text: (/[.!?…]$/.test(reason) ? reason : reason + ".") + (kept ? " " + kept : "") });
 /** What picks() says in one string: it changes when a picker would look different ("" for null). */
 export const picksSig = (p) => (p ? p.state + ":" + (p.state === "ready" ? p.accounts.map((a) => a.value).join(",") + ":" + p.modes.map((x) => x.value).join(",") + ":" + p.account + "/" + p.model + "/" + p.permission : "") : "");
 
@@ -86,18 +86,16 @@ export function createStartChat({ ws, bus, getState, rules, account: first = "",
   const held = rules.holds ? { st: getState(), accounts: startableAccounts(), kind: modelKind(account), model: "" } : null;
   const kindNow = () => (held ? held.kind : modelKind(account));
   const modesNow = () => (held ? held.st : getState()).termModes;
-  function modelFor(want) {
-    const list = listFor("", account), kind = modelKind(account);
-    return rules.keepsClaudeName && kind === "claude" && !list && CLAUDE_MODEL.test(want) ? want : termModel(kind, want, list);
-  }
-  const savedModel = () => modelFor(picked || loadChoice(ls, account, modelStorageKey(kindNow())));
+  const savedModel = () => termModel(modelKind(account), picked || loadChoice(ls, account, modelStorageKey(kindNow())), listFor("", account));
   if (held) held.model = savedModel();
   const modelNow = () => (held ? held.model : savedModel());
-  const permNow = () => (rules.remembers ? startMode(ls.get(PERM_KEY, "default"), modesNow(), kindNow()) : perm);      // a remembered Auto is not carried to a Copilot, Codex or provider account
-  const modeRows = (cur, modes, kind) => modeItems(cur, modes, kind).filter((m) => m.value !== "plan");      // never plan: the Agent | Plan switch covers it
-  const settle = () => { if (rules.remembers) account = accountOrDefault(pref); };
+  // a remembered mode the account cannot have (Auto for a provider, Edits allowed for a Copilot or Codex account) is not carried to it
+  const permNow = () => { if (!rules.remembers) return perm; const saved = ls.get(PERM_KEY, "default"); return modeRows(saved, modesNow(), kindNow()).some((m) => m.value === saved) ? saved : "default"; };
+  const modeRows = (cur, modes, kind) => modeItems(cur, modes, kind).filter((m) => m.value !== "plan" && startMode(m.value, modes, kind) === m.value);      // never plan: the Agent | Plan switch covers it. Nor a mode a start would turn into Asks first
+  const settle = () => { if (rules.remembers) account = accountOrDefault(pref); };      // the account table can have changed: what the pickers show is what a start uses
 
   function localPicks(st) {
+    settle();
     const kind = kindNow(), model = modelNow(), permission = permNow();
     return {
       state: "ready", account, kind, model, permission, label: modelLabel(kind, model, listFor("", account)),
@@ -143,9 +141,9 @@ export function createStartChat({ ws, bus, getState, rules, account: first = "",
 
   // ---- the start
   const tracker = createStartTracker();
-  let onServer = false, giveUp = 0;      // onServer: a start on a Linked Server waits
+  let onServer = false, giveUp = 0, gone = false;      // onServer: a start on a Linked Server waits. gone: the form is closed (stop)
   const busy = () => onServer || (rules.locks === "all" && !!tracker.pending());
-  const end = () => { clearTimeout(giveUp); onServer = false; };
+  const end = () => { clearTimeout(giveUp); onServer = false; if (gone) deafen(); };
   const fail = (on, text) => { end(); on.failed(text); };
   const sayBusy = (on) => { if (on.busy) on.busy("Still starting your chat, one moment…"); };
   /** Put the chat that has just started (its Space key: its id here, "<Server>/<id>" on a Linked Server) in the Space chosen when it was sent. */
@@ -167,7 +165,6 @@ export function createStartChat({ ws, bus, getState, rules, account: first = "",
     if (b.busy) { sayBusy(on); return; }
     const kind = kindNow(), model = modelNow();
     let out; try { out = newChatMessage({ text, images, files, name: chatName(text), account, kind, list: listFor("", account), project, model, plan, permission: startMode(permNow(), modesNow(), kind), rid: b.rid }); } catch (e) { tracker.abort(); on.refused(e.message); return; }
-    if (rules.keepsClaudeName) out.model = modelFor(model);      // newChatMessage checks it against the built-in rows again
     on.waiting("Starting…");
     giveUp = setTimeout(() => { const w = tracker.expire(); if (w) fail(w.on, rules.noAnswer); }, GIVE_UP_MS);
     if (!ws.send(out)) { tracker.abort(); fail(on, "Not connected to the server. Try again in a moment."); }
@@ -180,7 +177,7 @@ export function createStartChat({ ws, bus, getState, rules, account: first = "",
     onServer = true; on.waiting("Starting on " + m.name + "…");
     remoteStart(m.id, { text, ...(images ? { images } : {}), name: chatName(text) || rules.blankName, project, plan, ...remoteAsk(remoteChoices({ machine: m, sess: sessionOf(m.id) })) }).then((r) => {
       if (!r || !r.ok) { fail(on, (r && r.error) || ""); return; }
-      placeInSpace(chatKey({ id: r.id, loc: { id: m.id } }), space); end(); on.started(r.id);
+      placeInSpace(chatKey({ id: r.id, loc: { id: m.id } }), space); end(); if (!gone) on.started(r.id);
     }, on.crashed ? () => { end(); on.crashed("Could not start the chat on " + m.name + "."); } : undefined);
   }
 
@@ -191,14 +188,15 @@ export function createStartChat({ ws, bus, getState, rules, account: first = "",
       const id = m.terminal && m.terminal.id; if (!id) { fail(w.on, rules.noId); return; }
       clearTimeout(giveUp);
       pendingFirst.park(id, { text: w.text, images: w.images.length, files: w.files.length });      // the chat shows it at once as the person's bubble, "sending…", until the transcript has it
-      placeInSpace(id, w.space); end(); w.on.started(id);
+      placeInSpace(id, w.space); end(); if (!gone) w.on.started(id);
     }),
     bus.on("v2_term_error", (m) => { const w = tracker.failure(m); if (w) fail(w.on, m.error || "Could not start the chat"); }),
-    onLists(() => { if (held) held.model = savedModel(); changed(); }),      // an account's model list arrived or was refreshed
   ];
+  const offLists = onLists(() => { if (held) held.model = savedModel(); changed(); });      // an account's model list arrived or was refreshed
+  const deafen = () => { for (const off of offs) off(); };
   return {
-    picks, settle, start, busy,
+    picks, start, busy,
     lost() { const w = tracker.abort(); if (w) fail(w.on, rules.lost); },
-    stop() { clearTimeout(giveUp); for (const off of offs) off(); },
+    stop() { gone = true; offLists(); if (!onServer && !tracker.pending()) deafen(); },
   };
 }

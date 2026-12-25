@@ -9,7 +9,7 @@ export const isTermId = (id) => /^t\d{1,8}$/.test(String(id || ""));
 
 /**
  * One-off messages for terminals that are not on screen yet (a note for a chat that is opened a moment later).
- * At most `maxIds` terminals and `perId` messages each (the oldest go first); prune() forgets terminals that no longer exist.
+ * At most `maxIds` terminals and `perId` messages each (the oldest go first); prune() forgets terminals that no longer exist (of: only names that start with this, one Server's chats).
  */
 export function createNoteBox({ maxIds = 20, perId = 5 } = {}) {
   const m = new Map();
@@ -19,7 +19,7 @@ export function createNoteBox({ maxIds = 20, perId = 5 } = {}) {
       while (m.size > maxIds) m.delete(m.keys().next().value);
     },
     take(id) { id = String(id); const l = m.get(id) || []; m.delete(id); return l; },
-    prune(live) { const ok = new Set(live); for (const id of [...m.keys()]) if (!ok.has(id)) m.delete(id); },
+    prune(live, of = "") { const ok = new Set(live); for (const id of [...m.keys()]) if (id.startsWith(of) && !ok.has(id)) m.delete(id); },
     size: () => m.size,
   };
 }
@@ -41,7 +41,7 @@ export function createPendingFirst({ now = Date.now, maxIds = 20, ttlMs = 30 * 6
     },
     get(id) { id = String(id); const e = m.get(id); if (!e) return null; if (now() - e.at > ttlMs) { m.delete(id); return null; } return e; },
     clear(id) { m.delete(String(id)); },
-    prune(live) { const ok = new Set(live); for (const id of [...m.keys()]) if (!ok.has(id)) m.delete(id); },
+    prune(live, of = "") { const ok = new Set(live); for (const id of [...m.keys()]) if (id.startsWith(of) && !ok.has(id)) m.delete(id); },
   };
 }
 export const pendingFirst = createPendingFirst();      // shared by the New chat screens (which park) and the chat view (which shows and clears)

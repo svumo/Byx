@@ -64,7 +64,7 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
     onSplit: onSplit ? (a) => onSplit(a, curId) : null,
     outbox: outboxFor ? () => outboxFor(machineOfCur()) : null,
     readOnly: () => readOnlyText(sess),
-    zoomKey: (id) => remoteId(machineOfCur(), id),      // that Server's "t1" is not this computer's
+    chatKey: (id) => remoteId(machineOfCur(), id),      // that Server's "t1" is not this computer's
     accounts: () => (sess ? sess.accounts() : []).filter((a) => a && typeof a.name === "string").map((a) => ({ id: a.name, label: a.name, color: accountColor(a.name), kind: "" })) });
   const viewOf = () => view_ || (view_ = mkView());
 

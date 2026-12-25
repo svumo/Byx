@@ -47,7 +47,7 @@ export function createCarryOn(v) {
 }
 
 /**
- * v: what it uses of the chat view's state and actions (made in termView.js): id, who, summary, doc, changed, narrow, phone, call, carry, zoomTab, zoomLevel, doZoom, queue. tabsBar: the strip under the header that holds the Chat | Terminal tab list on a
+ * v: what it uses of the chat view's state and actions (made in termView.js): id, key, who, summary, doc, changed, narrow, phone, call, stop, carry, zoomTab, zoomLevel, doZoom. tabsBar: the strip under the header that holds the Chat | Terminal tab list on a
  * desktop and from 600 to 899 px (hidden in a split window and under 600 px, which keep the switch in the header row). panelOpen(): whether the details panel shows (the pane toggle is pressed).
  */
 export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, onSplit, compact, panelOpen = () => false }) {
@@ -79,9 +79,8 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     const label = liveStatus(s) === "running" ? runningText(act) : info.label;
     const pill = h("span", { class: "pill pill--" + info.pill, "aria-live": "polite" }, h("span", { class: "dot dot--" + info.dot }), (runText = h("span", null, label)));
     const proj = s.project;
-    const title = chatName(s.id) || s.title || s.name || v.who(s) + " terminal";
-    const stop = () => { if (v.queue.size(v.id())) v.queue.pause(v.id()); v.call({ type: "v2_term_interrupt", id: v.id() }); };   // Stop means stop: queued follow-ups wait for "Send now" (or Clear)
-    const stopBtn = s.status === "running" ? h("button", { class: "btn btn--stop", type: "button", title: "Interrupt: stops " + v.who(s) + "'s current turn (Esc)", "aria-label": "Stop", "aria-keyshortcuts": "Escape", onClick: stop },
+    const title = chatName(v.key()) || s.title || s.name || v.who(s) + " terminal";
+    const stopBtn = s.status === "running" ? h("button", { class: "btn btn--stop", type: "button", title: "Interrupt: stops " + v.who(s) + "'s current turn (Esc)", "aria-label": "Stop", "aria-keyshortcuts": "Escape", onClick: v.stop },
       icon("stop", 14), h("span", { class: "btn-t" }, "Stop"), wide ? h("span", { class: "chd-kbd mono", "aria-hidden": "true" }, "Esc") : null) : null;
     const menuBtn = sidebarToggle();
     if (tabsBar) { clear(tabsBar); tabsBar.hidden = !!compact || phone; }      // the strip under the header: desktop and 600-899 px (spec 6.14); a split window and a phone keep the switch in the row

@@ -85,6 +85,6 @@ test("a Server is asked once per connection, one below level 12 never; a level 1
     const kept = new Map(), storage = { getItem: (k) => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => kept.set(k, v) };
     R.remoteSaveModel(O, "work", "claude-opus-5-5", storage);
     const pick = () => R.remoteChoices({ machine: { name: "S", baseUrl: O, status: "connected" }, sess: sess(12), storage }).model;
-    assert.equal(pick(), "sonnet", "2.3.1's typed list until the Server's own arrives"); L.putList(O, CLAUDE); assert.equal(pick(), "claude-opus-5-5");
+    assert.equal(pick(), "claude-opus-5-5", "the saved choice before the Server's own list arrives"); L.putList(O, { ...CLAUDE, models: [] }); assert.equal(pick(), "sonnet", "then its list decides"); L.putList(O, CLAUDE); assert.equal(pick(), "claude-opus-5-5");
   } finally { L.forgetLists(); }
 });
