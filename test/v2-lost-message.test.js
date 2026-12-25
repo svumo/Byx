@@ -241,5 +241,11 @@ test("a chat closed for good takes what was kept for it along, so another chat t
   { const s = await draft(); born(s, "t2", 2); s.show(); assert.deepEqual(holds(s), ["", 0], "while it was on screen"); }
   { const s = await draft(); const all = s.list; s.list = [all[0]]; s.show(); s.list = all; s.show(); assert.deepEqual(holds(s), ["old words", 1], "on screen it stays until the chat is left"); }
   for (const away of [{ open: false }, { listed: false }]) { const s = await draft(), all = s.list; s.show("t1"); s.eng.set(away); s.list = []; s.show(); s.eng.set({ open: true, listed: true }); s.list = all; s.show("t2"); assert.deepEqual(holds(s), ["old words", 1], JSON.stringify(away)); }
+  { const s = await chat(t); born(s, "t2", 0); s.show("t2"); s.type("old words"); s.show("t1"); born(s, "t2", 5); s.show("t1"); born(s, "t2", 6); s.show("t2"); assert.deepEqual(holds(s), ["", 0], "its creation time came late, then another chat has the id"); }
+  {
+    const s = await chat(t), { createTermView } = await imp("ui/termView.js"), full = createTermView({ session: s.eng.session, getState: () => ({ route: { id: "t2" } }), outbox: () => s.box }), show = (id) => full.update({ route: { id } }), agent = () => full.el.querySelectorAll("[title]").map((x) => x.getAttribute("title")).find((x) => /^Agent: /.test(x));
+    const mode = (permissionMode) => { s.list = s.list.map((x) => (x.id === "t2" ? { ...x, permissionMode } : x)); }; document.body.append(full.el);
+    mode("acceptEdits"); show("t2"); mode("plan"); show("t2"); const was = agent(); assert.ok(was); show("t1"); born(s, "t2", 2); show("t2"); assert.notEqual(agent(), was, "and the mode Agent went back to");
+  }
   { const s = await chat(t, { reply: () => FAIL }); s.show("t2"); s.type("hello"); await s.enter(); await s.ack(); s.show("t1"); born(s, "t2", 2); s.show("t2"); s.type("hello"); await s.enter(); assert.equal(s.sent.length, 2); assert.notEqual(s.sent[1].mid, s.sent[0].mid, "and the id of its failed message"); }
 });

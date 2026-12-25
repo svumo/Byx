@@ -109,7 +109,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   function flashFor(id, kind, text) { id = String(id); if (id === curId && summary()) { flash(kind, text); return; } parked.park(chatKey(id), { kind, text }); }
   function replayParked() {
     const list = parked.take(keyNow());
-    if (tab === "chat" && !el.closest("[hidden]")) for (const n of box().refused.take(curId)) if (n.since === createdAtOf()) list.push({ kind: "err", text: "A message was not sent: " + n.text });      // kept while nobody can see it here
+    if (tab === "chat" && !el.closest("[hidden]")) for (const n of box().refused.take(curId)) if (!n.since || n.since === createdAtOf()) list.push({ kind: "err", text: "A message was not sent: " + n.text });      // kept while nobody can see it here
     if (!list.length) return;
     flash(list.some((f) => f.kind === "err") ? "err" : "", list.map((f) => f.text).join(" "));
   }
