@@ -96,6 +96,13 @@ test("a browser already listed before the press ends the wait early", async (t) 
   assert.ok(Date.now() - at < 30000);
 });
 
+test("a failed first read ends the wait early: connected can no longer be the answer", async (t) => {
+  const w = world(t, { before: { mode: "shape" }, after: { browsers: [browser("a")] }, limits: { waitMs: 60000, alreadyMs: 200 } });
+  const from = Date.now();
+  assert.equal((await w.open.open("default", "open")).code, "unchecked");
+  assert.ok(Date.now() - from < 30000);
+});
+
 test("two chats on one account: the one that ended is told so, the other still gets its opening", async (t) => {
   const w = world(t, { before: { browsers: [] }, after: { browsers: [browser("a")] } });
   const [a, b] = await Promise.all([w.open.open("default", "open", () => false), w.open.open("default", "open", () => true)]);

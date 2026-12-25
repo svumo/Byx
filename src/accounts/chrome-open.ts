@@ -38,7 +38,7 @@ export interface OpenOptions {
   browsers: { check(id: string): Promise<ChromeRow[]> };
   app: { open(folder: string, target: Target): Promise<AppAnswer> } | null;
   waitMs?: number;
-  /** the wait when a browser was already listed before the press */
+  /** the wait when "connected" cannot be told apart or claimed: a browser was already listed before the press, or the first read failed */
   alreadyMs?: number;
   pollMs?: number;
 }
@@ -90,7 +90,7 @@ export function createChromeOpen(o: OpenOptions) {
     const base = first?.state === "ok" || first?.state === "none" ? first.browsers : null, seen = new Map((base || []).map((b) => [b.key, b.connectedAt]));
     const fresh = (b: ChromeBrowser) => b.local !== false && (!seen.has(b.key) || (!!seen.get(b.key) && b.connectedAt > seen.get(b.key)!));
     let last: ChromeBrowser[] = [];
-    for (const end = Date.now() + (base?.length ? alreadyMs : waitMs); !stopped;) {
+    for (const end = Date.now() + (!base || base.length ? alreadyMs : waitMs); !stopped;) {
       const row = await within(read(id), end - Date.now());
       if (row?.state === "auth") return "signin";
       const list = listed(row);
