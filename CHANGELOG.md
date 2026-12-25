@@ -15,6 +15,19 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Pressing Enter twice on your feedback to a plan sends it once.
 - A new chat that gets the number of a closed one no longer opens with the closed chat's unsent text.
 - A chat shown in two places (full size and in a split) knows about a message still on its way from the other place, and puts yours behind it.
+- The Quick window's New chat never starts a chat somewhere you did not pick. When the Linked Server you picked is unlinked while the form is open, Start says so and starts nothing. It started the chat on this computer.
+- New chat keeps the same rule: when the Linked Server you picked under Where, or came from, is no longer linked, it says so and Start is refused until you pick where the chat runs. It went back to this computer.
+- New chat starts on the Claude model you picked, also when you press Start before the account's model list has arrived, here and on a Linked Server. It could start on Sonnet instead.
+- The Quick window's New chat: when the Linked Server you picked drops, Model, Permissions and Account go off and the form says why. They come back with the Server. The form could show this computer's model.
+- Closing the Quick window while a chat starts on a Linked Server no longer opens that chat. It is in the sidebar.
+- A chat that could not start after you closed the Quick window or left New chat says so in the corner, with the reason. Your message is kept, with what you picked. Before, nobody told you and the Quick window's message was gone. When the folder or Space you picked is gone by then, the Quick window says so and Start is refused until you pick another.
+- A chat you put in a Space from the Quick window goes into it, also when you close the window before the chat has started.
+- New chat stays on the Linked Server you picked while a message waits there, also when you open Settings or another page and come back. It went back to this computer without a word, and Start ran there. The folder and the Space you picked stay as well. When one of them is gone by then, New chat says so and Start is refused until you pick another.
+- New chat shows and uses Asks first for a GitHub Copilot or OpenAI Codex account, which has no Edits allowed, when Edits allowed was your last pick.
+- The Quick window's New chat stays in view when you make the window narrow.
+- New chat no longer offers Edits allowed when the server does not list that mode. Such a chat started in Asks first.
+- The Quick window's New chat fits its box on narrow windows, and Start stays in view when the form says something.
+- New chat's account chip follows a change of your accounts at once, so it always shows the account Start uses.
 - A long message sent to a chat in a narrow terminal, such as one as wide as a phone, is sent. Claude Code scrolls its input box for a text taller than the box, and Byx then did not find the box: it pressed no Enter, and the first message of a new chat could reach Claude twice.
 - A message you send yourself with Enter in the Terminal tab, while Byx is still waiting for it to show there, is not typed a second time.
 - iPhone and iPad: tapping a text field no longer zooms the page and leaves it slid under the notch. Fields are 16 px there.

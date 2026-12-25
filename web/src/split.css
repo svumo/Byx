@@ -149,6 +149,7 @@
 .tp-a .btn { padding: 0 7px; font-size: 11.5px; color: var(--tx2); }
 .tp-h { display: grid; grid-template-columns: 32px 1fr 32px; align-items: center; text-align: center; padding: 2px 0 6px; border-bottom: 1px solid var(--line); }
 .tp-h b { font-weight: 600; }
+@media (max-width: 899px) { .tp-h { grid-template-columns: 44px minmax(0, 1fr) 44px; } }      /* as wide as its buttons there (components.css .iconbtn) */
 .tp-h .iconbtn, .tp-back, .tp-x { width: 28px; height: 28px; }
 .tp-back svg { transform: rotate(90deg); }
 .tp-form { display: grid; gap: 10px; padding: 8px 6px 4px; }
