@@ -34,10 +34,13 @@ function discoverSkills({ home, projects = [] }) {
 }
 
 /** GET /api/v2/skills: the skills found, looked for again after 10 seconds. projects: () => [{ name, path }]. */
-function skillRoutes({ home, projects }) {
+function skillRoutes({ home, projects, hiddenProjects = () => new Set() }) {
   let cache = { at: 0, v: [] };
   const skills = () => { if (Date.now() - cache.at > 10000) cache = { at: Date.now(), v: discoverSkills({ home, projects: projects() }) }; return cache.v; };
-  return (api) => { api.get("/api/v2/skills", { readOnly: "same" }, (c) => c.send(200, { ok: true, skills: skills() })); };
+  // A Read only device is told that a skill is in an account's folder, not which: the folder's name is the login's (root stays, empty, for a console that reads it). A project it is not told of (v2/index.js hiddenProjects) is left out, and a skill that is only there.
+  const reduced = (list, gone = hiddenProjects()) => list.map((s) => ({ ...s, sources: [...(s.sources.some((x) => x.kind === "user") ? [{ kind: "user", root: "" }] : []), ...s.sources.filter((x) => x.kind !== "user" && !gone.has(x.root))] })).filter((s) => s.sources.length);
+  const add = (api) => { api.get("/api/v2/skills", { readOnly: (c) => c.send(200, { ok: true, skills: reduced(skills()) }) }, (c) => c.send(200, { ok: true, skills: skills() })); };
+  return Object.assign(add, { shown: (gone) => new Set(reduced(skills(), gone).map((s) => s.id)) });      // the ids a Read only device is told, gone: hiddenProjects()
 }
 
 module.exports = { discoverSkills, parseFrontmatter, skillRoutes };

@@ -11,6 +11,7 @@ const fs = require("fs"), path = require("path"), https = require("https"), http
 const { isPlanToken, PLAN_TOKEN } = require("./flows/plan-token");
 const ACC = require("../server/accounts");
 const { writeSecretFile } = require("../server/secure-file");
+const { answerFixed, ownWords } = require("../server/http-kit");
 const NET = require("../server/netguard");      // SG-10: the same forbidden-address list the live browser uses (SG-7)
 
 const PALETTE = ["#ff9d5c", "#4fd1c5", "#f6c453", "#b794f4", "#68d391", "#63b3ed", "#fc8181", "#f687b3"];
@@ -170,8 +171,11 @@ function createCustomProviders({ file, accounts = ACC, fetchFn = pinnedFetch, lo
 }
 
 /** GET, POST /api/v2/custom-providers over a createCustomProviders() object: the list never has a key in it; every change is audited. */
-const customProviderRoutes = (customProviders) => (api) => {
-  api.get("/api/v2/custom-providers", { readOnly: "same" }, (c) => c.send(200, { ok: true, presets: customProviders.presets(), providers: customProviders.list() }));
+const customProviderRoutes = (customProviders) => (top) => {
+  const api = top.with({ onError: answerFixed("could not read the providers") });
+  // A Read only device: the names, the models and whether a key is saved, not the addresses (empty, for a console that reads them).
+  const readOnly = (c) => c.send(200, { ok: true, device: true, access: "read", presets: customProviders.presets(), providers: customProviders.list().map((p) => ({ ...p, baseUrl: "", modelsUrl: "" })) });
+  api.get("/api/v2/custom-providers", { readOnly }, (c) => c.send(200, { ok: true, presets: customProviders.presets(), providers: customProviders.list() }));
   api.post("/api/v2/custom-providers", async (c) => {
     const m = await c.body(16384) || {}, who = c.login;
     try {
@@ -179,7 +183,7 @@ const customProviderRoutes = (customProviders) => (api) => {
       if (m.op === "remove") return c.send(200, { ok: true, ...customProviders.removeProvider(m.id, who), providers: customProviders.list() });
       if (m.op === "test") return c.send(200, await customProviders.test(m.provider));
       return c.send(400, { ok: false, error: "bad op: must be save, remove or test" });
-    } catch (e) { return c.send(e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not save that provider" }); }
+    } catch (e) { return c.send(e && e.code === "missing" ? 404 : 400, { ok: false, error: ownWords(e, ["bad", "missing"], "could not save that provider") }); }
   });
 };
 

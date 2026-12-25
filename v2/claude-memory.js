@@ -8,6 +8,7 @@
 //   GET  /api/v2/claude-memory/note?hub=&file=[&commit=]   { ok, hub, file, text, hash, updatedAt }   (commit = an older version, read only)
 //   GET  /api/v2/claude-memory/history?hub=&file=    { ok, history: [{ commit, at, who, subject }] }
 //   GET  /api/v2/claude-memory/search?q=             { ok, hits: [{ hub, title, file, name, description }] }   (2+ characters, 40 at most)
+//   A Read only device gets counts from every GET above: { ok, device, access: "read", available, counts: { hubs, notes } }.
 //   POST /api/v2/claude-memory/note                  { op: "save"|"delete"|"restore", hub, file, text?, base?, commit? }
 //   POST /api/v2/claude-memory/create                {}  ->  { ok, created, git, folder }   the Memory page's "Create the memory store" on a host that has none yet
 // Shared setup's "Project memory" (v2/shared-setup.js) links <login folder>/projects/<slug>/memory of every Claude account to the hub <slug> here, and moves an
@@ -497,14 +498,16 @@ function createClaudeMemory({ dir, audit = () => {}, log = () => {}, git = true 
     } });
     const q = (c, k) => c.url.searchParams.get(k) || "";
     const A = "/api/v2/claude-memory";
-    api.get(A, { readOnly: "same" }, async (c) => { const available = store.available(); return c.send(200, { ok: true, available, head: await store.head(), hubs: store.hubs(), ...(available ? {} : { folder: store.root }) }); });
-    api.get(A + "/notes", { readOnly: "same" }, (c) => { const hub = q(c, "hub"); return c.send(200, { ok: true, hub: { id: hub, title: store.titleOf(hub) }, notes: store.notes(hub) }); });
-    api.get(A + "/note", { readOnly: "same" }, async (c) => {
+    // A Read only device: counts, whichever note, version or word it asks for. No text, no names, no folder.
+    const readOnly = (c) => { const hubs = store.hubs(); return c.send(200, { ok: true, device: true, access: "read", available: store.available(), counts: { hubs: hubs.length, notes: hubs.reduce((n, h) => n + h.notes, 0) } }); };
+    api.get(A, { readOnly }, async (c) => { const available = store.available(); return c.send(200, { ok: true, available, head: await store.head(), hubs: store.hubs(), ...(available ? {} : { folder: store.root }) }); });
+    api.get(A + "/notes", { readOnly }, (c) => { const hub = q(c, "hub"); return c.send(200, { ok: true, hub: { id: hub, title: store.titleOf(hub) }, notes: store.notes(hub) }); });
+    api.get(A + "/note", { readOnly }, async (c) => {
       const hub = q(c, "hub"), file = q(c, "file"), commit = q(c, "commit");
       return c.send(200, { ok: true, ...(commit ? await store.at(hub, file, commit) : store.read(hub, file)) });
     });
-    api.get(A + "/history", { readOnly: "same" }, async (c) => c.send(200, { ok: true, history: await store.history(q(c, "hub"), q(c, "file")) }));
-    api.get(A + "/search", { readOnly: "same" }, (c) => c.send(200, { ok: true, hits: store.search(q(c, "q")) }));
+    api.get(A + "/history", { readOnly }, async (c) => c.send(200, { ok: true, history: await store.history(q(c, "hub"), q(c, "file")) }));
+    api.get(A + "/search", { readOnly }, (c) => c.send(200, { ok: true, hits: store.search(q(c, "q")) }));
     api.post(A + "/note", async (c) => {
       const b = await c.body(2 * MAX_NOTE), who = c.login, op = String(b.op || "");
       let r;

@@ -112,10 +112,28 @@ function diffNotes(before, after, { max = 8 } = {}) {
   const changes = [];
   for (const k of after) if (!before.has(k)) changes.push({ op: "attach", ...split(k) });
   for (const k of before) if (!after.has(k)) changes.push({ op: "detach", ...split(k) });
+  return { changes, text: noteText(changes, max) };
+}
+function noteText(changes, max = 8) {
   const parts = changes.slice(0, max).map((c) => (c.op === "attach" ? "attached " : "detached ") + c.type + " " + c.id);
   if (changes.length > max) parts.push("and " + (changes.length - max) + " more");
-  let text = parts.join("; "); if (text) text = text[0].toUpperCase() + text.slice(1);
-  return { changes, text };
+  const text = parts.join("; ");
+  return text ? text[0].toUpperCase() + text.slice(1) : "";
+}
+
+// What a Read only device is sent. A memory folder is named after the folder its notes are about, so its id is left out: the changes of a note say "(not shown)", once per kind of change,
+// and the ticks say "Memory folder 1", 2 and so on, the same folder the same number everywhere, so what applies where still comes out right. A chat kept under its session file is left out
+// whole: that path lies in a login folder.
+function withoutMemory(changes) {
+  if (!Array.isArray(changes) || !changes.some((c) => c.type === "memory")) return changes;
+  const ops = new Set();
+  return changes.filter((c) => c.type !== "memory" || (!ops.has(c.op) && ops.add(c.op))).map((c) => (c.type === "memory" ? { ...c, id: "(not shown)" } : c));
+}
+function reducedData(data, hiddenProjects = new Set()) {
+  const out = {}, folders = new Map();
+  const id = (real) => { if (!folders.has(real)) folders.set(real, "Memory folder " + (folders.size + 1)); return folders.get(real); };
+  for (const [scope, items] of Object.entries(data)) if (!/^chat:.*[\\/]/.test(scope) && !(scope.startsWith("project:") && hiddenProjects.has(scope.slice(8)))) out[scope] = items.map((i) => (i.type === "memory" ? { ...i, id: id(i.id) } : i));
+  return out;
 }
 
 // The message a running agent gets when its set changes (d = a diffNotes result). One wording for an earlier chat and a terminal chat.
@@ -175,14 +193,15 @@ function createStore({ file, log = () => {} }) {
  * GET /api/v2/attachments?project=&chat= (the ticks, and what applies there) and POST (one tick, or a scope's whole list).
  * chatOf(id): that live chat or null; projectOf(chat): its project's name or null; changed(before, after): tells the chats, -> how many were told.
  */
-function attachmentRoutes({ store, chatOf, projectOf, changed }) {
+function attachmentRoutes({ store, chatOf, projectOf, changed, hiddenProjects = () => new Set() }) {
   return (api) => {
-    api.get("/api/v2/attachments", { readOnly: "same" }, (c) => {
+    const answer = (c, data) => {
       const q = c.url.searchParams, project = q.get("project") || null, chat = q.get("chat") || null;
-      const s = chat ? chatOf(chat) : null, data = store.get(), out = { ok: true, data };
+      const s = chat ? chatOf(chat) : null, out = { ok: true, data };
       if (project || chat) out.resolved = resolve(data, { project: project || (s && projectOf(s)) || null, chats: chat ? [chat] : [] });
       return c.send(200, out);
-    });
+    };
+    api.get("/api/v2/attachments", { readOnly: (c) => answer(c, reducedData(store.get(), hiddenProjects())) }, (c) => answer(c, store.get()));
     api.post("/api/v2/attachments", async (c) => {
       const m = await c.body(), scope = m.scope;
       const r = Array.isArray(m.items) ? store.replaceScope(scope, m.items) : store.setItem(scope, m.type, m.id, m.mode === undefined ? null : m.mode);
@@ -191,4 +210,4 @@ function attachmentRoutes({ store, chatOf, projectOf, changed }) {
   };
 }
 
-module.exports = { TYPES, MODES, addType, validScope, validItem, sanitize, resolve, summarize, effectiveSet, diffNotes, noteMessage, preamble, createStore, attachmentRoutes };
+module.exports = { TYPES, MODES, addType, validScope, validItem, sanitize, resolve, summarize, effectiveSet, diffNotes, noteText, withoutMemory, noteMessage, preamble, createStore, attachmentRoutes };

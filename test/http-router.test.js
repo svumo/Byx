@@ -64,6 +64,13 @@ test("router: a path that nothing matches is not taken", () => {
   const { route } = table({ noCatchAll: true }); assert.equal(go(route, "GET", "/nope").took, false);
 });
 
+test("router: a readOnly answer of its own is what a Read only device's GET gets, and nobody else's", () => {
+  const seen = [], h = (name) => () => seen.push(name), scope = { v: "" };
+  const route = createRouter([{ prefix: "/a", readOnly: h("less"), handler: h("whole") }], { send, deviceScope: () => scope.v });
+  for (const [method, v] of [["GET", ""], ["GET", "full"], ["GET", "read"], ["POST", "read"]]) { scope.v = v; go(route, method, "/a/b"); }
+  assert.deepEqual(seen, ["whole", "whole", "less", "whole"]);
+});
+
 test("router: a malformed table stops at startup", () => {
   const h = () => {};
   for (const [bad, why] of [
@@ -72,6 +79,7 @@ test("router: a malformed table stops at startup", () => {
     [{ path: "/a", methods: [], handler: h }, /upper-case/], [{ path: "/a", wrongMethod: "next", handler: h }, /wrongMethod needs methods/], [{ path: "/a", methods: ["GET"], wrongMethod: "skip", handler: h }, /json, empty or next/],
     [{ path: "/a", write: true, methods: ["POST"], handler: h }, /leave methods out/],
     [{ path: "/a", handler: h }, /what a Read only device gets/], [{ path: "/a", methods: ["GET", "POST"], handler: h }, /what a Read only device gets/], [{ prefix: "/a", readOnly: "all", handler: h }, /what a Read only device gets/],
+    [{ path: "/a", readOnly: h, handler: h }, /needs the router's deviceScope/],
     [{ path: "/a", write: true, readOnly: "same", handler: h }, /no other entry does/], [{ path: "/a", methods: ["POST"], readOnly: "same", handler: h }, /no other entry does/],
   ]) assert.throws(() => createRouter([bad], { send, needPost: () => true }), why, JSON.stringify(bad));
   assert.throws(() => createRouter([{ path: "/a", write: true, handler: h }], { send }), /needPost/);
@@ -86,8 +94,9 @@ test("server.js answers HTTP from one route table, in the order the gate needs, 
   const t = /const ROUTES = createRouter\(\[([\s\S]*?)\n\], \{/.exec(code)[1];
   const keys = [...t.matchAll(/^ {2}\{ (path|prefix|match): ("[^"]*"|\/[^,]*\/),/gm)].map((m) => m[2]);
   assert.deepEqual(keys, ['"/ver"', '"/api/hello"', '"/api/v2/"', '"/api/projects"', '"/api/projects/discover"', '"/api/projects/new"', '"/api/projects/folders"', '"/api/projects/folders"', '"/api/library"', '"/api/library/item"', '"/api/terminals"', '"/api/servers"', '"/api/servers/detail"', '"/api/servers/add"', '"/api/servers/check"', "/^\\/v2\\/?$/", '"/"'], "the order of the table");
-  const says = [...t.matchAll(/^ {2}(?:\.\.\.\(DESKTOP \? \[)?\{ (?:path|prefix|match): ("[^"]*"|\/[^,]*\/),([^\n]*?) handler:/gm)].map((m) => [m[1], (/readOnly: "([^"]+)"/.exec(m[2]) || [])[1], /write: true/.test(m[2])]);
+  const says = [...t.matchAll(/^ {2}(?:\.\.\.\(DESKTOP \? \[)?\{ (?:path|prefix|match): ("[^"]*"|\/[^,]*\/),([^\n]*?) handler:/gm)].map((m) => [m[1], (/readOnly: (?:"([^"]+)"|\(req, res)/.exec(m[2]) || []).map((x, i) => (i ? x || "its own" : x))[1], /write: true/.test(m[2])]);
   assert.deepEqual(says.filter((x) => x[1] === "by-route").map((x) => x[0]), ['"/api/v2/"'], "the one prefix whose routes each say it in their own table");
+  assert.deepEqual(says.filter((x) => x[1] === "its own").map((x) => x[0]), ['"/api/projects"', '"/api/projects/discover"', '"/api/projects/folders"', '"/api/library"', '"/api/library/item"', '"/api/terminals"'], "what a Read only device gets an answer of its own for");
   assert.ok(says.length > keys.length && says.every(([, readOnly, write]) => (write ? readOnly === undefined : !!readOnly)), JSON.stringify(says));
   assert.ok(!/(path|prefix):\s*[^"\s]/.test(t), "every path in the table is a string literal (the release gate reads them from the source)");
 });

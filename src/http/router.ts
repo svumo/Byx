@@ -2,7 +2,7 @@
 // server.js keeps all of its own routes in one such table (after the gate, see the request handler there); the v2 modules keep using
 // http-kit.js createRoutes for the one table under /api/v2/. Loaded from CommonJS as require("./src/http/router.ts") (see src/platform/index.ts).
 //
-//   const route = createRouter([ ...entries ], { send, needPost });      send: the caller's sendJson; needPost(req, res): its POST + writeAllowed check
+//   const route = createRouter([ ...entries ], { send, needPost, deviceScope });      send: the caller's sendJson; needPost(req, res): its POST + writeAllowed check; deviceScope(req): "", "full" or "read"
 //   route(req, res, url)     true once an entry took the request, false when none matched (the caller answers)
 //
 // An entry names its path in exactly one way:
@@ -16,8 +16,9 @@
 //       "next"              this entry does not take it: the table goes on with the next entry
 //   write: true           a POST that changes something: needPost(req, res) runs first and answers itself when it says no
 //                         (405 "POST only", then 403 forbidden: http-kit needPost). Cannot be combined with methods.
-//   readOnly: "same" | "by-route"      every entry that can take a GET says what a Read only paired device gets there: the same answer as everyone else, or
-//                         ("by-route") what each route behind the prefix declares in its own table (http-kit.js createRoutes). An entry without it stops the start.
+//   readOnly: "same" | "by-route" | (req, res, url) => ...      every entry that can take a GET says what a Read only paired device gets there: the same answer as everyone else,
+//                         ("by-route") what each route behind the prefix declares in its own table (http-kit.js createRoutes), or an answer of its own, sent for a GET instead of the
+//                         handler's (deviceScope(req) in the options says who asks). An entry without it stops the start.
 //   handler(req, res, url)   called once the checks above pass; what it returns (a promise too) is not awaited, as before the table
 //
 // Every route string in this table must be a literal in the source: the release gate (test/security-release-gate.test.js) reads them
@@ -33,12 +34,13 @@ export interface RouteEntry {
   methods?: string[];
   wrongMethod?: WrongMethod;
   write?: boolean;
-  readOnly?: "same" | "by-route";
+  readOnly?: "same" | "by-route" | Handler;
   handler: Handler;
 }
 export interface RouterOptions {
   send: (res: ServerResponse, status: number, body: unknown) => unknown;
   needPost?: (req: IncomingMessage, res: ServerResponse) => boolean;
+  deviceScope?: (req: IncomingMessage) => string;
 }
 export type Router = ((req: IncomingMessage, res: ServerResponse, url: URL) => boolean) & { entries: readonly Readonly<RouteEntry>[] };
 
@@ -57,7 +59,8 @@ function check(e: RouteEntry, i: number, o: RouterOptions): void {
   if (e.wrongMethod !== undefined && (!WRONG.has(e.wrongMethod) || !e.methods)) throw new Error(at + "wrongMethod needs methods and is json, empty or next");
   if (e.write && (e.methods || e.wrongMethod)) throw new Error(at + "write routes are POST only through needPost; leave methods out");
   if (e.write && !o.needPost) throw new Error(at + "a write route needs the router's needPost");
-  if (e.write || (e.methods && !e.methods.includes("GET")) ? e.readOnly !== undefined : e.readOnly !== "same" && e.readOnly !== "by-route") throw new Error(at + "an entry that takes a GET says what a Read only device gets (readOnly: same or by-route), and no other entry does");
+  if (e.write || (e.methods && !e.methods.includes("GET")) ? e.readOnly !== undefined : e.readOnly !== "same" && e.readOnly !== "by-route" && typeof e.readOnly !== "function") throw new Error(at + "an entry that takes a GET says what a Read only device gets (readOnly: same, by-route or a function), and no other entry does");
+  if (typeof e.readOnly === "function" && !o.deviceScope) throw new Error(at + "a readOnly answer of its own needs the router's deviceScope");
 }
 
 const hits = (e: RouteEntry, p: string): boolean =>
@@ -78,7 +81,8 @@ export function createRouter(entries: RouteEntry[], o: RouterOptions): Router {
         o.send(res, 405, { ok: false, error: e.methods.join(" or ") + " only" });
         return true;
       }
-      e.handler(req, res, url);
+      const own = typeof e.readOnly === "function" && req.method === "GET" && (o.deviceScope as NonNullable<RouterOptions["deviceScope"]>)(req) === "read" ? e.readOnly : e.handler;
+      own(req, res, url);
       return true;
     }
     return false;

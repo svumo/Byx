@@ -84,6 +84,9 @@ function createLibrary(root) {
     return { ok: true, root: R, exists: true, installed: false, counts, items };
   }
 
+  // What a Read only device gets instead of scan() and of read(): how many items there are of each kind, whatever it asks for.
+  const reduced = (out = scan()) => ({ ok: true, device: true, access: "read", exists: out.exists, installed: false, counts: out.counts, items: [] });
+
   // Full text of one item (SKILL.md / command / agent). MCP and plugins have no text; their summary is already in scan().
   function read(type, id) {
     id = String(id || "");
@@ -199,7 +202,7 @@ function createLibrary(root) {
     }
     return { ok: false, error: "unsupported type" };
   }
-  return { scan, read, install, remove, root: R };
+  return { scan, read, reduced, install, remove, root: R };
 }
 
 module.exports = { createLibrary, redactServer, frontmatter, TARGETS };

@@ -15,9 +15,11 @@ const TEMPLATE = require("./template");
 const WORKTREE = require("./worktree");
 
 const bad = (m) => Object.assign(new Error(m), { code: "bad_request" });
+/** Whether a workflow or a run is in a folder that hidden(folder) says a Read only device is not told of. */
+const inside = (x, hidden) => [x.project, x.cwd, x.tree, x.repo].some((dir) => !!dir && hidden(dir));
 const summary = (r) => ({ id: r.id, name: r.name, state: r.state, wait: r.wait ? r.wait.kind : null, at: r.at, steps: r.steps.length, spentUsd: r.spentUsd, spentTokens: r.spentTokens, unpriced: !!r.unpriced, createdAt: r.createdAt, project: r.project });
 
-function createFlows({ dataDir, accounts, credentials = null, lookup, allowBypass, worktreeRoot, env = process.env, projects = () => [], bcast = () => {}, push = null, record = () => {}, log = () => {} }) {
+function createFlows({ dataDir, accounts, credentials = null, lookup, allowBypass, worktreeRoot, env = process.env, projects = () => [], privateCheck = () => () => false, bcast = () => {}, push = null, record = () => {}, log = () => {} }) {
   const dir = path.join(dataDir, "flows");
   const store = createStore({ dir, log });
   const keys = createKeys({ file: path.join(dataDir, "flow-keys.json"), credentials, env, log });
@@ -36,9 +38,9 @@ function createFlows({ dataDir, accounts, credentials = null, lookup, allowBypas
     store.defs.put({ id: newId("d"), createdAt: Date.now(), ...TEMPLATE.example() });
     store.settings.set({ seeded: true });
   }
-  function state() {
+  function state(hidden = () => false) {      // hidden(folder): a Read only device is not told of it, nor of a workflow or a run in it
     const s = store.settings.get();
-    return { ok: true, enabled: s.enabled, prices: s.prices, keys: keys.list(), bypass: !runner.bypassProblem(), accounts: s.enabled ? accountRows() : [], defs: s.enabled ? store.defs.list() : [], runs: store.runs.list().slice(0, 100).map(summary), projects: s.enabled ? projects() : [], credentials: s.enabled && credentials ? credentials.list().map((c) => c.name || c.id).filter(Boolean) : [] };
+    return { ok: true, enabled: s.enabled, prices: s.prices, keys: keys.list(), bypass: !runner.bypassProblem(), accounts: s.enabled ? accountRows() : [], defs: s.enabled ? store.defs.list().filter((d) => !inside(d, hidden)) : [], runs: store.runs.list().filter((r) => !inside(r, hidden)).slice(0, 100).map(summary), projects: s.enabled ? projects().filter((p) => !hidden(p.path)) : [], credentials: s.enabled && credentials ? credentials.list().map((c) => c.name || c.id).filter(Boolean) : [] };
   }
 
   const OPS = {
@@ -104,8 +106,9 @@ function createFlows({ dataDir, accounts, credentials = null, lookup, allowBypas
       if (!known) log("flows: " + String((e && e.message) || e).slice(0, 200));
       c.send(known ? 400 : (e && e.status) || 500, { ok: false, error: known ? e.message : "that did not work" });
     } });
-    api.get("/api/v2/flows", { readOnly: "same" }, (c) => { seed(); c.send(200, state()); });
-    api.get("/api/v2/flows/run", { readOnly: "same" }, (c) => { const run = store.runs.get(c.url.searchParams.get("id") || ""); c.send(run ? 200 : 404, run ? { ok: true, enabled: enabled(), run } : { ok: false, error: "no such run" }); });
+    api.get("/api/v2/flows", { readOnly: (c) => { seed(); c.send(200, state(privateCheck())); } }, (c) => { seed(); c.send(200, state()); });
+    const sendRun = (c, hidden = () => false) => { const row = store.runs.get(c.url.searchParams.get("id") || ""), run = row && !inside(row, hidden) ? row : null; c.send(run ? 200 : 404, run ? { ok: true, enabled: enabled(), run } : { ok: false, error: "no such run" }); };
+    api.get("/api/v2/flows/run", { readOnly: (c) => sendRun(c, privateCheck()) }, (c) => sendRun(c));
     api.post("/api/v2/flows", async (c) => {
       const b = await c.body(200000);
       const op = Object.prototype.hasOwnProperty.call(OPS, b.op) ? OPS[b.op] : null;

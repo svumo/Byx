@@ -94,6 +94,21 @@ test("rename and remove work on the file's accounts only; remove leaves the fold
   assert.match(log.map((e) => e.what).join("\n"), /Removed the account Day job \(work\)\. Its folder and the login in it were left alone/);
 });
 
+test("the folder of a removed account is remembered in the accounts file, over later changes and a restart, until an account uses it again; the list never says it", (t) => {
+  const { store, home, file } = mk(t), dir = path.join(home, "work", "second-login"), saved = () => JSON.parse(fs.readFileSync(file, "utf8")).removed;
+  store.add({ kind: "claude", label: "Second", dir }); assert.deepEqual([store.removed(), saved()], [[], undefined]);
+  store.remove("second"); assert.deepEqual([store.removed(), saved()], [[dir], [dir]]); assert.ok(!JSON.stringify([store.list(), store.found()]).includes("second-login"));
+  store.add({ kind: "claude", label: "Other" }); store.rename("other", "Renamed"); assert.deepEqual(saved(), [dir], "other changes keep it");
+  ACC.configure(); const again = createAccountStore({ file, home, env: {} }); assert.deepEqual(again.removed(), [dir], "after a restart"); assert.equal(ACC.isKnown("second"), false);
+  store.remove("other"); assert.equal(store.removed().length, 2);
+  { const gone = path.join(home, ".claude-other"), many = Array.from({ length: 205 }, (_, i) => { const d = path.join(home, "many", "d" + i); fs.mkdirSync(d, { recursive: true }); return d; }), j = JSON.parse(fs.readFileSync(file, "utf8")); fs.rmSync(gone, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ ...j, removed: [gone, dir] })); store.add({ kind: "claude", label: "Third" }); assert.deepEqual(saved(), [dir], "a folder that is no longer there is forgotten");
+    fs.writeFileSync(file, JSON.stringify({ ...j, removed: [...many, dir] })); store.add({ kind: "claude", label: "Fourth" }); assert.deepEqual([saved().length, saved()[0], saved().at(-1)], [200, many[6], dir], "the last 200 are kept"); }
+  store.add({ kind: "claude", label: "Back", dir }); assert.ok(!store.removed().includes(dir), "an account again: protected as one");
+  fs.writeFileSync(file, JSON.stringify({ accounts: [], removed: ["relative", 3, null, dir] })); assert.deepEqual(store.removed(), [dir]);
+  fs.writeFileSync(file, "[]"); assert.deepEqual(store.removed(), []);
+});
+
 test("accounts set in BYX_ACCOUNTS are listed as such, cannot be changed here, and their names are not reused", (t) => {
   const { store, home } = mk(t, { envAccounts: "env1:Env one:" + path.join(os.tmpdir(), "env-one") });
   const l = store.list().find((x) => x.id === "env1"); assert.equal(l.source, "env"); assert.equal(l.removable, false);

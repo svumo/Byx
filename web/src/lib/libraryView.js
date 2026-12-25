@@ -11,6 +11,7 @@
 import { scopeTags, resolveView, chatAliases, chatKey } from "./ticks.js";
 import { mcpView } from "./mcpView.js";
 import { credentialRows } from "./credentialsView.js";
+import { isReduced } from "./readOnlyView.js";
 
 /** A Claude profile folder as the account name people know it by. */
 export function rootLabel(root) {
@@ -23,7 +24,7 @@ export function rootLabel(root) {
 /** Where a found skill comes from: the profiles and projects that hold it, as words for the right-hand column. */
 export function skillSource(s) {
   const src = (s && s.sources) || [];
-  const users = [...new Set(src.filter((x) => x && x.kind === "user").map((x) => rootLabel(x.root)))];
+  const users = [...new Set(src.filter((x) => x && x.kind === "user").map((x) => rootLabel(x.root) || "account"))];      // no folder name: a Read only device is not told it
   const projects = src.filter((x) => x && x.kind === "project").length;
   if (users.length > 1) return users.length + " accounts";
   const bits = [];
@@ -58,6 +59,7 @@ export const EMPTY = {
 export function librarySections(input) {
   const o = input || {}, attach = o.attach || {}, archived = new Set(o.archived || []);
   const libItems = (o.library && o.library.items) || [];
+  const hidden = (...types) => (isReduced(o.library) && o.library.counts ? types.reduce((n, t) => n + (o.library.counts[t] || 0), 0) : 0);      // a Read only device is only told how many of each the library has
   const found = o.skills || [], foundIds = new Set(found.map((s) => s.id));
   const skillRows = found.map((s) => ({ key: "skill:" + s.id, kind: "skill", type: "skill", id: s.id, name: s.name || s.id, desc: s.description || "", source: skillSource(s),
     scope: scopeTags(attach, "skill", s.id), attachable: true, archived: archived.has(s.id), sources: s.sources || [] }));
@@ -74,12 +76,12 @@ export function librarySections(input) {
     ...libItems.filter((i) => i.type === "command").map((i) => ({ key: "lib:command:" + i.id, kind: "lib", type: "command", id: i.id, name: i.name || i.id, desc: i.description || "", source: provenance(i), scope: LIB_SCOPE, attachable: false })),
   ];
   const out = [
-    { key: "skills", title: "Skills", about: ABOUT.skills, rows: shownSkills, archivedCount: skillRows.filter((r) => r.archived).length },
-    { key: "mcp", title: "MCP servers", about: ABOUT.mcp, rows: mcpRows },
+    { key: "skills", title: "Skills", about: ABOUT.skills, rows: shownSkills, archivedCount: skillRows.filter((r) => r.archived).length, hidden: hidden("skill", "plugin", "marketplace") },
+    { key: "mcp", title: "MCP servers", about: ABOUT.mcp, rows: mcpRows, hidden: (o.mcpHidden || 0) + hidden("mcp") },
     { key: "credentials", title: "Credentials", about: ABOUT.credentials, rows: credentialRows(o.credentials || [], attach) },
     ...(o.remoteCredentials || []).map((r) => ({ key: "credentials@" + r.id, group: "credentials", title: "Credentials on " + r.name, about: r.problem || "Read only here: chats on " + r.name + " use this list.", rows: r.rows || [] })),
-    { key: "agents", title: "Agents", about: ABOUT.agents, rows: agentRows },
-    { key: "prompts", title: "Prompts and instructions", about: ABOUT.prompts, rows: promptRows },
+    { key: "agents", title: "Agents", about: ABOUT.agents, rows: agentRows, hidden: hidden("agent") },
+    { key: "prompts", title: "Prompts and instructions", about: ABOUT.prompts, rows: promptRows, hidden: hidden("command") },
   ];
   // Added kinds (lib/ticks.js; public Byx has none): the caller passes one only when featureOn() allows it, with its own words.
   for (const g of o.gated || []) out.push({ key: g.key, title: g.title, about: g.about || "", empty: g.empty || "", rows: (g.ids || []).map((id) => ({ key: g.key + ":" + id, kind: "gated", type: g.type, id, name: id, desc: "", source: "Server", scope: scopeTags(attach, g.type, id), attachable: true })) });
@@ -114,8 +116,8 @@ export function splitAttached(rows) {
 const TAB_TITLE = { prompts: "Prompts" };
 export function pageTabs(sections) {
   const list = sections || [];
-  const count = (s) => list.filter((x) => x.key === s.key || x.group === s.key).reduce((n, x) => n + x.rows.length, 0);
-  return [{ value: "all", label: "Overview", n: list.reduce((n, s) => n + s.rows.length, 0) }, ...list.filter((s) => !s.group).map((s) => ({ value: s.key, label: TAB_TITLE[s.key] || s.title, n: count(s) }))];
+  const count = (s) => list.filter((x) => x.key === s.key || x.group === s.key).reduce((n, x) => n + x.rows.length + (x.hidden || 0), 0);      // hidden: rows a Read only device is only told the number of
+  return [{ value: "all", label: "Overview", n: list.reduce((n, s) => n + s.rows.length + (s.hidden || 0), 0) }, ...list.filter((s) => !s.group).map((s) => ({ value: s.key, label: TAB_TITLE[s.key] || s.title, n: count(s) }))];
 }
 
 /**
@@ -131,7 +133,7 @@ export function overviewGroups(sections, { cap = 3, q = "" } = {}) {
     const { used, rest } = splitAttached(rows);
     const shown = used.slice(0, cap), hidden = rows.length - shown.length, off = rest.filter((r) => r.attachable).length;
     const t = TAB_TITLE[s.key] || s.title, word = /^[A-Z]{2}/.test(t) ? t : t.toLowerCase();      // "MCP servers" keeps its capitals
-    out.push({ key: s.key, title: TAB_TITLE[s.key] || s.title, about: s.about, n: rows.length, rows: shown,
+    out.push({ key: s.key, title: TAB_TITLE[s.key] || s.title, about: s.about, n: rows.length + (q && String(q).trim() ? 0 : s.hidden || 0), rows: shown,
       more: hidden > 0 ? { n: rows.length, unattached: off, text: "See all " + rows.length + " " + word + (off ? " (" + off + " not attached)" : "") } : null });
   }
   return out;

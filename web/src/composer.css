@@ -73,7 +73,9 @@
 .att-list { padding: 0; overflow: hidden; }
 .att-type { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: var(--tx); text-align: left; cursor: pointer; grid-template-columns: minmax(0, 1fr) auto auto; }
 .att-type:first-child { border-top: 0; }
+.li.att-type .li-t small.att-why { overflow: visible; white-space: normal; }      /* a sentence wraps (newchat.css clips item rows to one line) */
 .att-type:hover { background: var(--bg2); }
+.att-type.att-shut { cursor: default; background: none; }
 .att-type small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx2); }
 .att-n { font-size: 12px; color: var(--tx3); font-variant-numeric: tabular-nums; }
 .att-chev { display: inline-flex; color: var(--tx3); transform: rotate(-90deg); transition: transform var(--dur, .15s); }

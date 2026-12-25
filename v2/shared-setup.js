@@ -27,6 +27,7 @@ const fs = require("fs"), path = require("path");
 const PLAT = require("../src/platform/index.ts");
 const { isDesktop } = require("../src/profile.ts");      // the desktop profile's shared folder sits under its data folder (src/platform/dirs.ts)
 const MCPS = require("../server/mcp");
+const { answerFixed, ownWords } = require("../server/http-kit");
 const MEM = require("./claude-memory");
 const { gitDirsOf } = require("../server/discover");
 
@@ -360,9 +361,15 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
 }
 
 /** GET, POST /api/v2/shared over a createSharedSetup() object. The body never carries a path: the server builds every one from the account table and fixed names. */
-const sharedSetupRoutes = (sharedSetup) => (api) => {
+const sharedSetupRoutes = (sharedSetup) => (top) => {
+  const api = top.with({ onError: answerFixed("could not read the shared setup") });
   const SHARED_CODES = ["bad", "off", "missing", "exists", "failed"];
-  api.get("/api/v2/shared", { readOnly: "same" }, (c) => c.send(200, { ok: true, ...sharedSetup.view() }));
+  // A Read only device: what is on, and counts. No folder, no instructions, no account rows, no server names. The empty lists are for a console that does not know this answer: it draws from them.
+  const readOnly = (c) => {
+    const { enabled, items, sources, accounts, mcp } = sharedSetup.view();
+    return c.send(200, { ok: true, device: true, access: "read", enabled, items, counts: { accounts: accounts.length, skills: sources.skills, commands: sources.commands, agents: sources.agents, servers: mcp.servers.length }, sources: {}, accounts: [], mcp: { file: "", servers: [] } });
+  };
+  api.get("/api/v2/shared", { readOnly }, (c) => c.send(200, { ok: true, ...sharedSetup.view() }));
   api.post("/api/v2/shared", async (c) => {
     const m = await c.body(40000) || {}, who = c.login;
     try {
@@ -372,7 +379,7 @@ const sharedSetupRoutes = (sharedSetup) => (api) => {
       if (m.op === "import") return c.send(200, { ok: true, ...sharedSetup.importInstructions(String(m.account || ""), { overwrite: m.overwrite === true }, who) });
       if (m.op === "merge") return c.send(200, { ok: true, ...(await sharedSetup.merge(String(m.account || ""), who)) });      // Project memory: one account's own notes into the memory store
       return c.send(400, { ok: false, error: "bad op: must be set, recheck, instructions, import or merge" });
-    } catch (e) { return c.send(e && e.code === "exists" ? 409 : e && e.code === "missing" ? 404 : 400, { ok: false, error: e && SHARED_CODES.includes(e.code) ? e.message : "could not change the shared setup", code: e && SHARED_CODES.includes(e.code) ? e.code : undefined }); }      // only shared-setup.js's own refusals are passed on: a file system error's text has paths in it
+    } catch (e) { return c.send(e && e.code === "exists" ? 409 : e && e.code === "missing" ? 404 : 400, { ok: false, error: ownWords(e, SHARED_CODES, "could not change the shared setup"), code: e && SHARED_CODES.includes(e.code) ? e.code : undefined }); }      // only shared-setup.js's own refusals are passed on: a file system error's text has paths in it
   });
 };
 

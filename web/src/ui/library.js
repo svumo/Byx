@@ -20,6 +20,7 @@ import { librarySections, pageTabs, filterRows, EMPTY, inTab, overviewGroups, sp
 import { remoteRows } from "../lib/credentialsView.js";
 import { credentialCard, statusCard, openCredentialSheet, loadCredentials, loadCredentialStatus } from "./credentials.js";
 import { tickBox } from "./attachPicker.js";
+import { isReduced, readOnlyLine } from "../lib/readOnlyView.js";
 import { loadSkills, loadMcp, loadLibrary, loadLibraryItem, setAttach, loadPrompts, savePrompt, deletePrompt } from "../lib/data.js";
 import { dropPromptCache } from "./mention.js";
 import { setArchived, has, RULES } from "../lib/archive.js";
@@ -61,7 +62,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   let tab = OLD_TAB[saved] || saved || "all", q = "", showArchived = false, fam = "all";
   let folds = {};
   try { folds = JSON.parse(ls.get(FOLD_KEY, "{}")) || {}; } catch { folds = {}; }
-  const L = { skill: null, library: null, prompts: [], mcp: [], mcpFile: "", creds: null, credStatus: null, remote: [] };      // skill null = not loaded yet; creds: this machine's credentials; remote: each Linked Server's (Byx Desktop)
+  const L = { skill: null, library: null, prompts: [], mcp: [], mcpFile: "", mcpHidden: 0, creds: null, credsReduced: false, credStatus: null, remote: [] };      // skill null = not loaded yet; creds: this machine's credentials; remote: each Linked Server's (Byx Desktop)
   const text = new Map();                                                          // row key -> loaded text { ok, text, note } (null while loading)
   const shownText = new Set();                                                     // row keys whose text is open (Open SKILL.md)
   let pending = null;                                                              // the unsaved attach data for the picked item: { key, data }
@@ -98,10 +99,10 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
     loading = true;
     const [sk, mcp, lib, pr, cr] = await Promise.all([loadSkills(), loadMcp(), loadLibrary(), loadPrompts(), loadCredentials()]);
     if (pr) L.prompts = pr;
-    L.creds = cr ? cr.entries || [] : L.creds || [];
+    L.creds = cr ? cr.entries || [] : L.creds || []; if (cr) L.credsReduced = isReduced(cr);
     loadCredentialStatus(false).then((s) => { if (s) { L.credStatus = s; render(); } });
     loadRemote();
-    L.skill = sk || []; L.mcp = (mcp && mcp.servers) || []; L.mcpFile = (mcp && mcp.file) || ""; L.library = lib || { items: [], counts: {}, exists: false };
+    L.skill = sk || []; L.mcp = (mcp && mcp.servers) || []; L.mcpFile = (mcp && mcp.file) || ""; L.mcpHidden = (mcp && mcp.hidden) || 0; L.library = lib || { items: [], counts: {}, exists: false };
     loadedAt = Date.now(); loading = false; render();
   }
 
@@ -116,7 +117,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
     L.remote = got; render();
   }
   function credSaved(r, name) { if (r && Array.isArray(r.entries)) L.creds = r.entries; q = ""; search.value = ""; refreshAttach(); if (name) go("cred:" + name); else render(); }
-  const credCtx = () => ({ status: L.credStatus, arms, say, bare: true, onEdit: (e) => openCredentialSheet({ editing: e, onSaved: (r) => credSaved(r, e.name) }),
+  const credCtx = () => ({ status: L.credStatus, arms, say, bare: true, readOnly: L.credsReduced, onEdit: (e) => openCredentialSheet({ editing: e, onSaved: (r) => credSaved(r, e.name) }),
     onRemoved: (r) => { credSaved(r, ""); go(""); say("Deleted. The chats it applied to are told it is gone.", true); } });
   const recheck = () => { L.credStatus = null; render(); loadCredentialStatus(true).then((s) => { L.credStatus = s || {}; render(); }); };
   // The added kinds this Server may show: what is attached of each, and what there is to attach.
@@ -175,8 +176,11 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
     row.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === row) { e.preventDefault(); pick(); } });
     return row;
   }
+  const HIDDEN = { mcp: ["MCP server is", "MCP servers are"], agents: ["agent is", "agents are"], prompts: ["prompt is", "prompts are"] }, inLibrary = ["library item is", "library items are"];
+  const hiddenLine = (s) => s.hidden + " " + (HIDDEN[s.key] || inLibrary)[s.hidden === 1 ? 0 : 1] + " on this Server. " + readOnlyLine(s.hidden === 1 ? "it is" : "they are");      // a Read only device is told how many
   function emptyLine(s) {
     if (q.trim()) return byxText("Nothing matches " + q.trim());
+    if (s.hidden) return [hiddenLine(s)];
     if (s.key === "mcp") return mcpWhere("No MCP servers are listed. The list is read from ", ".");
     if (s.key === "skills" && showArchived) return ["No archived skills."];
     return byxText(s.empty || EMPTY[s.key] || "Nothing here yet.");
@@ -193,6 +197,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
       put(list, groupHead("kind:" + g.key, shut, g.title, g.n, g.about));
       if (shut) continue;
       for (const r of g.rows) put(list, rowEl(r, st, sel));
+      const s = q.trim() ? null : sections.find((x) => x.key === g.key); if (s && s.hidden) put(list, h("p", { class: "lb-empty" }, hiddenLine(s)));
       if (g.more) put(list, fk(h("button", { type: "button", class: "lb-more", onClick: () => switchTab(st, g.key) }, g.more.text), "more:" + g.key));
     }
   }
@@ -203,6 +208,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
       const rows = filterRows(s.rows, q);
       if (s.group) { put(list, staticHead(s.title, rows.length, s.about), ...(rows.length ? rows.map((r) => rowEl(r, st, sel)) : [h("p", { class: "lb-empty" }, ...emptyLine(s))])); continue; }      // a Linked Server's credentials: read only, as they are
       if (!rows.length) { put(list, h("p", { class: "lb-empty" }, ...emptyLine(s))); continue; }
+      if (s.hidden && !searching) put(list, h("p", { class: "lb-empty" }, hiddenLine(s)));
       const { used, rest } = splitAttached(rows);
       const fams = s.key === "skills" && !showArchived ? skillFamilies(rest, st.projects) : { chips: [], of: new Map() };
       if (!fams.chips.some((c) => c.key === fam)) fam = "all";
@@ -333,7 +339,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
     if (cur.kind === "mcp") return [kv([["Kind", cur.raw.transport === "http" ? "HTTP server" : "Command server"], ["Can start", cur.ready ? "Yes" : cur.status]]), mcpEnv(cur.raw),
       h("p", { class: "tk-hint" }, ...mcpWhere("One JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses, read from ", ". Set BYX_MCP to use another file. Nothing here edits it."))];
     const out = [];
-    if (cur.kind === "skill" && cur.sources.length) out.push(kv([["Folders", cur.sources.map((s) => (s.kind === "user" ? "~/" + s.root : s.root + "/.claude") + "/skills/" + cur.id).join(", ")]]));
+    if (cur.kind === "skill" && cur.sources.length) out.push(kv([["Folders", cur.sources.map((s) => (s.kind === "user" && !s.root ? "a login folder (not shown)" : (s.kind === "user" ? "~/" + s.root : s.root + "/.claude") + "/skills/" + cur.id)).join(", ")]]));
     out.push(actions(cur));
     if (cur.kind === "mine" || shownText.has(cur.key)) out.push(textEl(cur));
     return out;
@@ -442,7 +448,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
     const st = last;
     const active = typeof document !== "undefined" ? document.activeElement : null;
     const focusKey = active && el.contains(active) && active.getAttribute ? active.getAttribute("data-fk") : null;
-    sections = librarySections({ skills: L.skill, mcp: L.mcp, library: L.library, prompts: L.prompts, attach: st.attach, archived: archived(), showArchived, gated: gatedKinds(st), credentials: L.creds, remoteCredentials: L.remote });
+    sections = librarySections({ skills: L.skill, mcp: L.mcp, mcpHidden: L.mcpHidden, library: L.library, prompts: L.prompts, attach: st.attach, archived: archived(), showArchived, gated: gatedKinds(st), credentials: L.creds, remoteCredentials: L.remote });
     let routed = routeKey(st);
     if (routed === "map") { if (tab !== "map") { tab = "map"; ls.set(TAB_KEY, tab); } routed = ""; }      // #/library/map: the setup map's own address (the first-run step links to it)
     if (tab !== "map" && !pageTabs(sections).some((o) => o.value === tab)) tab = "all";

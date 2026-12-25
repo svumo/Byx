@@ -39,6 +39,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - iPhone and iPad: tapping a text field no longer zooms the page and leaves it slid under the notch. Fields are 16 px there.
 - iPhone, iOS 26: the chat tabs and the top bar no longer look faded and soft under the status bar. Safari drew its own blurred edge over them.
 - The notices above a chat take at most 45% of its height and scroll. A long first message that is still waiting shows three lines and scrolls.
+- Read only devices get the same short view on every page: names, counts and whether an account is signed in, with one plain line about what is not shown. This covers Accounts, Other providers, Share my setup, the Library, Memory, Attach, the Files tab, the project lists, the sidebar and Workflows. Chats and a project's own files stay as they were.
+- A request whose error could not be put into words is answered with "internal error" instead of being left open.
+- When accounts, other providers or the shared setup cannot be read or changed because of a file problem, Byx says so in plain words without the path of the file. The details are in the log.
 
 ## [2.8.1] - 2026-12-24
 

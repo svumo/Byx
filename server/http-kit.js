@@ -74,7 +74,8 @@ const needPost = (req, res, writeAllowed, send = sendJson) => { if (!onlyMethod(
 // The request context c: { req, res, url, match (the RegExp's exec result, or [path]), send(status, obj), body(limit, as) (readBody above), login (lower case, "" without one),
 //   scope ("" for a caller that is not a paired device, "full" or "read") }
 // A path that exists with another method -> 405 "GET only" / "POST only" / "GET or POST only", or the route's own wrongMethod(c) (the Files tab names its refusal's code). A handler that
-// throws goes to the route's onError (or is thrown on when there is none).
+// throws goes to the route's onError (or is thrown on when there is none). An onError that fails itself, or answers with a status that is not 400-599 (an error can carry any number, and a 1xx answer would leave the client waiting), is a 500
+// "internal error", so the request is always answered; the real error is logged.
 const READ_ONLY = new Set(["same", "refused"]);
 const loginOfHeader = (req) => String(req.headers["tailscale-user-login"] || "").toLowerCase();
 function createRoutes({ send = sendJson, read = readBody, writeAllowed = null, loginOf = loginOfHeader, deviceScope = () => "", onError = null } = {}) {
@@ -106,7 +107,16 @@ function createRoutes({ send = sendJson, read = readBody, writeAllowed = null, l
         try {
           if (r.method === "POST" && !needPost(req, res, (q) => (r.type ? writeAllowed(q, r.type) : writeAllowed(q)), send)) return true;
           await (typeof r.readOnly === "function" && c.scope === "read" ? r.readOnly : r.handler)(c);
-        } catch (e) { if (!r.onError) throw e; r.onError(c, e); }
+        } catch (e) {
+          if (!r.onError) throw e;
+          const send0 = c.send; c.send = (status, o) => { if (Number.isInteger(status) && status >= 400 && status <= 599) return send0(status, o); throw new Error("an error was mapped to status " + status + ": " + ((e && e.stack) || e)); };
+          try { await r.onError(c, e); }
+          catch (e2) {
+            if (e2 === e) throw e;      // handed on, with nothing to hand on to
+            console.error("[http] internal error: " + ((e2 && e2.stack) || e2));
+            if (res.headersSent) { try { res.end(); } catch { /* the connection is gone */ } } else send(res, 500, { ok: false, error: "internal error" });
+          }
+        }
         return true;
       },
     };
@@ -119,6 +129,12 @@ function createRoutes({ send = sendJson, read = readBody, writeAllowed = null, l
 //   answerError       the table's usual one: 413 and 400 for the codes above, 400 for a message that starts "bad " or says "must be", else 500 with the message
 //   answerShort(...)  every refused body is a 400 (an oversize one too), and so is an error with one of these codes; else 500
 const answerError = (c, e) => { const msg = String((e && e.message) || e).slice(0, 200), st = statusOf(e); return c.send(st !== 500 ? st : /^bad |must be/.test(msg) ? 400 : 500, { ok: false, error: msg }); };
+//   answerFixed(text) the refused bodies as answerError does, and for anything else a 500 with this text: for a module that reads the owner's files, whose errors have paths in them
+//   ownWords(e, codes, text)      what a change that failed is told: the error's own message when its code is one of the module's refusals, else this text
+// Both log the real error when they do not say it.
+const logged = (e, text) => { console.error("[http] " + text + ": " + ((e && e.stack) || e)); return text; };
+const answerFixed = (text) => (c, e) => { const st = statusOf(e); return st !== 500 ? answerError(c, e) : c.send(500, { ok: false, error: logged(e, text) }); };
+const ownWords = (e, codes, text) => (e && codes.includes(e.code) ? e.message : logged(e, text));
 const answerShort = (...codes) => (c, e) => c.send((e && codes.includes(e.code)) || /bad json|too large/.test(String(e && e.message)) ? 400 : 500, { ok: false, error: String((e && e.message) || e).slice(0, 160) });
 
 // Answers a failed read (or a coded check such as an image check): 413 for too_large (with Connection: close), 400 for the other known codes.
@@ -131,4 +147,4 @@ function replyError(res, e) {
   return sendJson(res, status, { ok: false, error: known ? String(e.message || e.code).slice(0, 300) : "internal error", ...(known ? { code: e.code } : {}) });
 }
 
-module.exports = { readBody, sendJson, replyError, statusOf, fail, onlyMethod, needPost, createRoutes, answerError, answerShort };
+module.exports = { readBody, sendJson, replyError, statusOf, fail, onlyMethod, needPost, createRoutes, answerError, answerShort, answerFixed, ownWords };
