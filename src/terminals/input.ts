@@ -33,6 +33,7 @@ export function inputBox(rows: readonly string[] | null | undefined): string | n
 const rowsOf = (t: Term): readonly string[] | null => { try { return t.screen ? t.screen.lines() : null; } catch { return null; } };
 const readOf = (t: Term) => READING.readingOf(rowsOf(t));      // the reading of the terminal's screen now (null: no emulator)
 const scrolledOf = (t: Term): boolean => { const r = readOf(t); return !!(r && r.input && r.input.scrolled); };      // the input box shows the end of a text taller than itself
+const tailOf = (t: Term, l: Left): boolean => scrolledOf(t) && (t.lastInputAt || 0) < l.at;      // ... and the person pressed no key since Byx left this text there
 
 // Claude Code's input line can be aimed at a background agent ("❯ Message @Explore…"), and then a pasted message goes to that agent, not to the main conversation.
 // The way back, as a person does it (captured on Claude Code 2.1.333): Down (the footer, "enter to view tasks"), Down (the agent list, cursor on "main"), Enter.
@@ -78,7 +79,9 @@ type Left = NonNullable<Term["left"]>;
 // (shown: what the box looked like with it; cut: Byx has begun to clear it, so the start of it is Byx's too)
 // (scrolled: the text is taller than the box, whose upper rule says "↑ 8 more". Only then does the box show the end of the text, or while it is being cleared a part of it.
 //  In a box that is not scrolled, the end of Byx's text alone is what the person made of it: theirs, never wiped.)
-const isLeft = (box: string | null, l: Left, scrolled = false): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === l.shown || (scrolled && same(box).length >= 12 && l.text.endsWith(same(box))) || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || (l.shown || "").startsWith(box) || (scrolled && same(box).length >= 12 && l.text.includes(same(box))))));
+//  tail: the box is scrolled and the person pressed no key since Byx left the text (tailOf): rows that are out of view cannot be read, so after a key of theirs the
+//  visible end proves nothing. raw: as the screen shows it, a loaded credential's value masked.)
+export const isLeft = (box: string | null, l: Left, tail = false): boolean => !!box && (exactly(box, l.typed) || box === l.raw || box === l.shown || (tail && same(box).length >= 12 && (l.text.endsWith(same(box)) || l.raw.endsWith(box))) || (!!l.cut && (l.text.startsWith(same(box)) || l.raw.startsWith(box) || (l.shown || "").startsWith(box) || (tail && same(box).length >= 12 && (l.text.includes(same(box)) || l.raw.includes(box))))));
 // The same, for text that has just been typed into an empty box: a long one may be shown cut (its start or its end), but never as more than itself.
 function onlyTyped(box: string | null, typed: string): boolean {
   const flat = same(typed), b = same(box || "");
@@ -170,8 +173,8 @@ export function createInput(d: InputDeps) {
       t.unseenAt = 0;
       if (box) {
         // A paste given up on that came after all: Byx's own text, whatever has gone since. It is cleared like text that Esc put back.
-        if (!l && t.late && isLeft(box, t.late, scrolledOf(t))) { t.left = { ...t.late, seen: true, restored: true }; t.late = null; return ""; }
-        if (!l || !isLeft(box, l, scrolledOf(t))) { if (l) l.emptyAt = 0; return DRAFT; }
+        if (!l && t.late && isLeft(box, t.late, tailOf(t, t.late))) { t.left = { ...t.late, seen: true, restored: true }; t.late = null; return ""; }
+        if (!l || !isLeft(box, l, tailOf(t, l))) { if (l) l.emptyAt = 0; return DRAFT; }
         l.seen = true; l.prompted = false; l.emptyAt = 0; return "";      // Byx's own: cleared before anything is typed (clearToType)
       }
     } else if (l && !l.prompted && lineHolds(rows, l)) { l.seen = true; l.emptyAt = 0; return WAITING; }
@@ -213,7 +216,7 @@ export function createInput(d: InputDeps) {
       const box = boxOf(t);
       if (box === "") { t.left = null; return false; }
       if (asks(t)) throw busy(QUESTION);
-      if (box === null || !isLeft(box, l, scrolledOf(t))) throw busy(box === null ? UNSEEN : DRAFT);
+      if (box === null || !isLeft(box, l, tailOf(t, l))) throw busy(box === null ? UNSEEN : DRAFT);
       const was = rowsOf(t); if (!l.cut) l.shown = box; l.cut = true; t.p.write("\x15");
       for (let k = 0; k < 10 && t.p && rowsOf(t) === was; k++) await sleep(30);
       if (rowsOf(t) === was && i > 5) break;
@@ -282,7 +285,7 @@ export function createInput(d: InputDeps) {
       asked = asks(t, clean) ? asked + 1 : 0; if (asked >= 2) holdBack(t, clean, mid, !!shownAt, QUESTION, own());      // the box is gone behind a dialog: the paste will not show
       const fresh = nows(t.buf.slice(-Math.min((t.outTotal || 0) - mark + 400, t.buf.length))), box = reads ? boxOf(t) : null;
       const onMain = !guarded || (readOf(t) || { target: null }).target === "main", shown = (t.outTotal || 0) > mark && (reads
-        ? onlyTyped(box, clean) && onMain
+        ? onlyTyped(box, clean) && onMain && (!scrolledOf(t) || (t.lastInputAt || 0) < started - KEY_LAG_MS)      // (scrolled: what the person typed just before the paste may be in the rows out of view)
         : PASTED.test(fresh) || (head && fresh.includes(head)) || (tail && fresh.includes(tail)));
       if (shown && !shownAt) shownAt = Date.now();
       if (box && box !== was) { was = box; wasAt = Date.now(); }

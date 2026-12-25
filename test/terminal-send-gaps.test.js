@@ -616,3 +616,38 @@ test("the end of Byx's text in the box is Byx's own only when the box is scrolle
   S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
   assert.equal(await send(S, LONG), "ok", S.logs.join("\n")); assert.ok(S.h.written.includes("\x15"), "the scrolled box held Byx's own text: cleared"); assert.deepEqual(got, [LONG]);
 });
+
+test("a scrolled box after a key of the person's: its rows out of view cannot be read, so the text is theirs and is not wiped; what the Terminal tab sends by itself is not a key", async (t) => {
+  const scrolledLeft = async () => {
+    const S = setup(t), got = sentTexts(S); await ready(S); await held(S, LONG); closeDialog(S.h);
+    const write = S.h.p.write; S.h.p.write = (d) => { if (d === "\x15" && S.h.screen != null) { S.h.written.push(d); S.h.box = ""; S.h.screen = null; S.h.draw(); } else write(d); };
+    S.h.screen = SCROLLED; S.h.draw(); await sleep(80);
+    return { S, got };
+  };
+  const A = await scrolledLeft(); A.S.m.write(A.S.term.id, "\x1b[D", { person: true }); await sleep(30);      // an arrow key: the person is in the box
+  assert.equal(await send(A.S, LONG), "busy"); assert.ok(!A.S.h.written.includes("\x15"), "nothing cleared"); assert.deepEqual(A.got, []);
+
+  const B = await scrolledLeft(), was = B.S.m.get(B.S.term.id).lastInputAt || 0;
+  for (const auto of ["\x1b[I", "\x1b[O", "\x1b[12;40R", "\x1b[?1;2c", "\x1b]11;rgb:0000/0000/0000\x07"]) B.S.m.write(B.S.term.id, auto, { person: true });      // focus in and out, a cursor report, a device report, a colour answer
+  assert.equal(B.S.m.get(B.S.term.id).lastInputAt || 0, was, "the view's own replies are not the person's keys");
+  assert.equal(await send(B.S, LONG), "ok", B.S.logs.join("\n")); assert.ok(B.S.h.written.includes("\x15")); assert.deepEqual(B.got, [LONG]);
+});
+
+test("a paste that shows scrolled right after a key of the person's is not sent: what they typed may be in the rows out of view", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 4000 }); await ready(S);
+  S.h.onPaste = () => { S.h.screen = SCROLLED; };
+  S.m.write(S.term.id, "\x1b[D", { person: true });
+  await assert.rejects(S.m.submit(S.term.id, LONG), (e) => e.code === "busy"); assert.equal(enters(S.h), 0);
+});
+
+test("isLeft: the end or a part of Byx's text counts only with the tail flag (a scrolled box, no key since), by its words or as the screen shows it", async () => {
+  const { isLeft } = await import("../src/terminals/input.ts");
+  const flat = (x) => x.replace(/\s+/g, ""), typed = "deploy with the key sk-live-1234567890 and then run the long check of every page", shown = typed.replace("sk-live-1234567890", "••••••••");
+  const l = { mid: "m", typed, text: flat(typed), raw: flat(shown), head: flat(typed).slice(0, 12), seen: true, at: 1 };
+  const end = flat("run the long check of every page"), masked = flat("the key •••••••• and then run the long check of every page"), part = flat("then run the long check");
+  assert.equal(isLeft(end, l, true), true); assert.equal(isLeft(end, l, false), false, "not scrolled, or a key since: the person's");
+  assert.equal(isLeft(masked, l, true), true, "a masked value in the visible end"); assert.equal(isLeft(masked, l, false), false);
+  assert.equal(isLeft(flat("every page"), l, true), false, "under 12 characters proves nothing");
+  assert.equal(isLeft(part, l, true), false, "a part counts only while Byx clears it"); assert.equal(isLeft(part, { ...l, cut: true }, true), true); assert.equal(isLeft(part, { ...l, cut: true }, false), false);
+  assert.equal(isLeft(flat("the key •••••••• and then"), { ...l, cut: true }, true), true); assert.equal(isLeft(flat(typed), l, false), true, "the whole text is Byx's own either way");
+});
