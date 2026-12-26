@@ -132,14 +132,16 @@ function action({ tool, input, raw, asked }, cwd) {
 const PLAIN_YES = /^yes(,\s*proceed)?(\s*\([^)]*\))?$/i;
 // "Yes, and don't ask again for ..." in few words, so the answers fit one line: "Always allow node *". The rule itself is always in it, except a long one that is the very command the
 // card shows ("this exact command"). "X commands in <folder>" is "Always allow X here", only when the card shows that folder. Anything else stays as the terminal words it.
+// A long rule with a * is wider than the command, "similar commands" is no rule to name, and hidden characters can redraw a label: those keep the terminal's words too.
 // The answer goes back in the terminal's own words (raw) either way, and the button's tooltip has them.
 const LONG_RULE = 40;
 function ruleLabel(raw, command, folder) {
+  if (/[\p{Cc}\p{Cf}]/u.test(raw.replace(/\s/g, ""))) return raw;
   const sq = (s) => s.replace(/\s+/g, ""), end = (s) => s.trim().replace(/(.)[\\/]+$/, "$1");
   const rule = /^Yes, and don.t ask again for: ([\s\S]+)$/i.exec(raw);
-  if (rule) return rule[1].length <= LONG_RULE ? "Always allow " + rule[1] : sq(rule[1]) === sq(command) ? "Always allow this exact command" : raw;
+  if (rule) return rule[1].length <= LONG_RULE ? "Always allow " + rule[1] : !rule[1].includes("*") && sq(rule[1]) === sq(command) ? "Always allow this exact command" : raw;
   const inFolder = /^Yes, and don.t ask again for (\S[\s\S]*?) commands in ([\s\S]+)$/i.exec(raw);
-  return inFolder && folder && inFolder[1].length <= LONG_RULE && end(inFolder[2]) === end(folder) ? "Always allow " + inFolder[1] + " here" : raw;
+  return inFolder && folder && !/^(similar|any|all|these|those|this|such|other)$/i.test(inFolder[1]) && inFolder[1].length <= LONG_RULE && end(inFolder[2]) === end(folder) ? "Always allow " + inFolder[1] + " here" : raw;
 }
 
 /** The answers, in the dialog's order, words and numbers: whatever the terminal offers is a button. Colour is only a hint (the first plain yes is primary, a no is red).
