@@ -23,12 +23,15 @@ function loadXterm() {
   return loading;
 }
 
-// xterm measures a character once, when it opens: with the font still loading it measured the fallback, and the rows stayed too tight. Waits for the font, 1.5 s at most.
-function fontReady() {
+// xterm measures a character when it opens: with the font still loading it measured the fallback, and the rows stayed too tight. fontReady waits for the font, 1.5 s at most;
+// fontIn says whether it came. One that comes later makes the open terminal measure again (show below).
+let fontIn = false, fontLoad = null;
+function loadFont() {
   const f = document.fonts;
-  if (!f || typeof f.load !== "function") return;
-  return Promise.race([f.load(BASE_FONT + 'px "JetBrains Mono"').catch(() => {}), new Promise((res) => setTimeout(res, 1500))]);
+  if (!f || typeof f.load !== "function") return Promise.resolve();
+  return (fontLoad ||= f.load(BASE_FONT + 'px "JetBrains Mono"').then(() => { fontIn = true; }, () => { fontLoad = null; }));
 }
+const fontReady = () => Promise.race([loadFont(), new Promise((res) => setTimeout(res, 1500))]);
 
 /** opts.attach(id, images) -> Promise<paths>: the page's way to have the server save pasted pictures (v2_term_attach_image). Without it, paste is text only. */
 /** opts.net: where the terminal's socket goes (lib/net.js: this computer's engine, or a Linked Server for a chat there). opts.readOnly() -> "" or why typing is off here
@@ -153,6 +156,7 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
           }).catch((err) => note("Could not attach the picture: " + String((err && err.message) || err).slice(0, 120), 5000));
         }, true);
         term.attachCustomKeyEventHandler(zoomKeyHandler(keyHandler((d) => send({ type: "in", data: d })), (a) => onZoom(a)));      // Shift/Ctrl/Alt+Enter: a newline (ESC CR), not xterm's plain CR; Ctrl + - 0: zoom, nothing sent
+        if (!fontIn) loadFont().then(() => { if (g !== gen || !term || !fontIn) return; term.options.fontFamily += " "; refit(); });      // xterm measures again only when the option changes: a space does that
         refit(); term.onData((d) => send({ type: "in", data: d })); term.onResize((s) => { sizes++; send({ type: "resize", cols: s.cols, rows: s.rows }); });
         // a size change refits once a frame, and not at all while a layout drag lasts (lib/frame.js): one refit when it ends, so the server and claude redraw once
         const onSize = perFrame(() => layoutDrag.after(() => resync(false))); ro = new ResizeObserver(() => onSize.push()); ro.observe(screen);
