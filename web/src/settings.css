@@ -319,17 +319,25 @@
 
 /* Crosstalk (ui/crosstalk.js): Settings > Crosstalk, the first run's card and My setup's line */
 .ct { min-width: 0; }
-.ct-c { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+.ct--short { display: grid; gap: 8px; }
 .ct-p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--tx2); overflow-wrap: anywhere; }
-.ct-bad { color: var(--tx); font-weight: 600; }
-.ct-acc { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; }
-.ct-h { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
-.ct-state { font-size: 12.5px; color: var(--tx3); }
-.ct-guard { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
-.ct-cmd { display: block; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-m); font-size: 12.5px; }
-.ct-link { align-self: flex-start; }
+.ct .li small { line-height: 1.5; overflow-wrap: anywhere; white-space: normal; overflow: visible; }
+.ct .li small.ct-bad { color: var(--err); }
+.ct .linkbtn { padding: 0 2px; font-size: 12px; }
+.ct-head { padding-block: 14px; }
+.ct-head b { font-weight: 600; font-size: 14px; }
+.ct-more { margin: 6px 0 0; padding-left: 16px; color: var(--tx3); font-size: 12px; line-height: 1.6; }
+.ct-acts { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.ct-acts:empty { display: none; }
+.ct-acc { min-height: 52px; box-sizing: border-box; }
+.ct-guard { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tx3); white-space: nowrap; }
 .smap .ct-mapline { margin: 0; font-size: 12.5px; color: var(--tx3); }
 @media (max-width: 899px) {
-  .ct .btn, .ct .linkbtn { min-height: 44px; }
-  .ct .linkbtn { display: inline-flex; align-items: center; }
+  .ct .btn, .ct .iconbtn, .ct-foot > .linkbtn { min-height: 44px; }
+  .ct .iconbtn { min-width: 44px; }
+  .ct small .linkbtn { display: inline; min-height: 0; padding: 14px 6px; margin: -14px 0; }      /* inside a sentence: a tall press area that does not push the lines apart */
+}
+@media (max-width: 599px) {
+  .ct-head { grid-template-columns: minmax(0, 1fr); }
+  .ct-head .ct-acts { justify-content: flex-start; }
 }
