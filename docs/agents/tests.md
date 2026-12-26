@@ -17,6 +17,12 @@ branch left `origin/main` (or `main`), uncommitted and untracked files included.
 guards always run. It runs everything for `package.json`, a lockfile, `tsconfig*.json`, `scripts/`, test helpers and fixtures, a source file that
 finds no test of its own, or when no main branch is found.
 
+Saying a base name is enough to run a test, but not enough to make it the file's own. A test is a file's own when it is named after it,
+requires or imports it, says its path (`desktop/isolation/index.js`; for the console's source also the path below `web/src`), or says its
+base name while no other file in the repo has that name and the name is not a common one (`index.js`, `main.js`, `README.md` and the like).
+A source file with no test of its own runs everything, whatever says its base name: a new `index.js` does not get by on the tests of some
+other `index.js`.
+
 These rules put safety before speed:
 
 - A change to any code of the server (a code file under `server/`, `v2/` or `src/`) also runs every test that starts the whole server through
@@ -25,8 +31,8 @@ These rules put safety before speed:
 - A change under `web/src` or `public/v2` also runs every test that reads the built console and the checks of the build. A change under
   `web/src` runs every `*-browser.test.js` as well.
 - Tests that walk a whole folder and name no file in it are listed in `SCAN_TABLE` in `scripts/tests/pick.js`: the brand-font and overlay
-  rules for `web/src`, the pull-request-number check for the documents, the checks on the test files themselves, and the command list of the
-  desktop app's Rust code. `test/test-changed.test.js` fails when a test that lists one of those folders is neither in the table nor on its
+  rules for `web/src`, the pull-request-number check for the documents, the checks on the test files themselves, the command list of the
+  desktop app's Rust code, and `test/prestrip.test.js` for every `.ts` file of the engine (`src/**/*.ts`), which it loads one by one. `test/test-changed.test.js` fails when a test that lists one of those folders is neither in the table nor on its
   "not a scanner" list.
 
 What it cannot know: a test that walks some other folder, or reads a file by a path it works out, is left out, and `--list`

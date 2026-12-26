@@ -30,6 +30,8 @@ Skipped with the reason in the test output; they run on Linux and macOS: the tes
 `start.test.js`: Byx installs no service on Windows), the build-under-a-umask test (`prestrip.test.js`: `process.umask()` is always 0 on Windows), and some of the test runner's own tests
 (`run-tests.test.js`, `test-tiers.test.js`): Windows has no SIGINT, SIGTERM, SIGHUP or SIGSTOP to send to one process, so the signal cases, the
 detached-helper case and the two failed-stop cases are skipped, and so is the memory-cap case, since Windows gets a heap limit per process instead.
+Two more of `run-tests.test.js` are skipped there: the run folder that cannot be removed (it needs file permissions that stop a delete) and the
+short-tmp case (tmux sockets, which only Linux and macOS have).
 
 ## The table
 

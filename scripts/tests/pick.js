@@ -41,13 +41,30 @@ const esc = (s) => s.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
 const joined = (text) => text.replace(/(["'`])\s*,\s*["'`]/g, "/");
 const kebab = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/[._]+/g, "-").toLowerCase();
 
+// names that say nothing on their own
+const COMMON = new Set(["index.js", "index.ts", "index.html", "claude.ts", "claude.js", "web.css", "types.ts", "main.js", "README.md"]);
+const said = (text, word) => new RegExp("(^|[^\\w.-])" + esc(word) + "(?![\\w-])").test(text);
+
 /**
- * Does the text of a test name this file? By its base name, as a path segment or a quoted string and not as part of a longer word
- * ("files.js" is not "sidebar-files.js"). A name that many files share (index.js, main.js) is matched too: a test that says it may read
- * this one through a path it works out, so it runs. Running one test too many is the cheaper mistake.
+ * Does the text of a test say this file's base name, as a path part or a quoted string and not as part of a longer word ("files.js" is
+ * not "sidebar-files.js")? Enough to RUN the test, also for a name many files share (index.js, main.js): the test may read this file
+ * through a path it works out, and running one test too many is the cheaper mistake.
  */
-function names(text, file) {
-  return new RegExp("(^|[^\\w.-])" + esc(path.basename(file)) + "(?![\\w-])").test(text);
+const says = (text, file) => said(text, path.basename(file));
+
+/**
+ * Does the text of a test name this very file? Its base name when no other file has it and it is not a common one; otherwise its path
+ * (for the console's source also the path below web/src, as in imp("ui/sidebar.js")). Only this, or an import, makes the test count as
+ * the file's own: a file with no test of its own runs everything, whatever says its base name.
+ */
+function names(text, file, shared) {
+  const base = path.basename(file);
+  if (!shared.has(base) && !COMMON.has(base)) return said(text, base);
+  const ways = [file];
+  const web = /^web\/src\/(.+\/.+)$/.exec(file);
+  if (web) ways.push(web[1]);
+  // a file at the root: not the same name under some folder
+  return ways.some((w) => new RegExp((w.includes("/") ? "(^|[^\\w-])" : "(^|[\"'`( ]|\\.\\./|\\./)") + esc(w) + "(?![\\w-])").test(text));
 }
 
 const SPEC = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s+|\bimport\s+)(["'])(\.{1,2}\/[^"'\n]*)\1/g;
@@ -82,6 +99,10 @@ function pick({ changed, files, tests, views = {} }) {
   const add = (file, why) => { if (!isTest.has(file)) return false; if (!reasons.has(file)) reasons.set(file, new Set()); reasons.get(file).add(why); return true; };
 
   const known = new Set([...files.keys(), ...changed]);
+  const counts = new Map();
+  for (const f of known) counts.set(path.basename(f), (counts.get(path.basename(f)) || 0) + 1);
+  const shared = new Set([...counts].filter(([, n]) => n > 1).map(([b]) => b));
+
   const memo = new Map();
   const deps = (f) => { if (!memo.has(f)) memo.set(f, imports(f, files.get(f) || "", (p) => known.has(p))); return memo.get(f); };
   const reach = new Map();      // test -> everything it reaches; the chain stops at the whole-server helper
@@ -107,8 +128,10 @@ function pick({ changed, files, tests, views = {} }) {
     const count = (hit) => { found = hit || found; };
     for (const t of tests) {
       if (GUARDS.includes(t) || madeUp.has(t)) continue;      // the guards run anyway, and naming a file is not testing it
-      if (names(texts.get(t), file)) count(add(t, "names " + file));
+      if (names(texts.get(t), file, shared)) count(add(t, "names " + file));
       else if (reach.get(t).has(file)) count(add(t, "imports " + file));
+      // run it, but it is not this file's own test: without one of those, everything runs (below)
+      else if (says(texts.get(t), file)) add(t, "says " + path.basename(file) + ", a name other files have too");
     }
     const feature = kebab(path.basename(file).replace(/\.[^.]+$/, ""));
     if (!DOC_OR_IMAGE.test(file) && !BROAD.has(feature)) {
@@ -153,4 +176,4 @@ function pick({ changed, files, tests, views = {} }) {
   return { all: null, picked, left };
 }
 
-module.exports = { pick, names, imports, GUARDS, SCAN_TABLE };
+module.exports = { pick, names, says, imports, GUARDS, SCAN_TABLE };

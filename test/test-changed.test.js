@@ -53,6 +53,28 @@ test("a file's base name picks a test that says it, also when two files share th
   assert.deepEqual(picked(choose(["desktop/conf.json"], files, [...TESTS, "test/conf.test.js", "test/longer.test.js"])), ["test/conf.test.js"]);
 });
 
+test("a test that only says a base name other files have too is run, but is not the file's own test: an untested file with such a name runs everything", () => {
+  const files = { ...REPO, "desktop/one/index.js": "", "desktop/two/index.js": "", "desktop/three/thing.js": "", "desktop/four/thing.js": "",
+    "test/one.test.js": 'read(path.join(root, "desktop/one/index.js"))', "test/reads-it.test.js": 'read(path.join(dir, "thing.js"))' };
+  const tests = [...TESTS, "test/one.test.js", "test/reads-it.test.js"];
+  // its path is in a test: that test is its own
+  const own = choose(["desktop/one/index.js"], files, tests);
+  assert.equal(own.all, null);
+  assert.deepEqual(picked(own), ["test/one.test.js"]);
+  // only its base name is, and that is the other file's test
+  assert.match(String(choose(["desktop/two/index.js"], files, tests).all), /no test found for desktop\/two\/index\.js/);
+  // a name two files share, said by a test that may mean either: everything
+  assert.match(String(choose(["desktop/four/thing.js"], files, tests).all), /no test found for desktop\/four\/thing\.js/);
+  // a new file with a common name, even when it is the only one so far
+  for (const f of ["desktop/new/main.js", "desktop/new/index.js"]) assert.match(String(choose([f], { ...files, "test/main.test.js": 'load("main.js"); load("index.js")' }, [...tests, "test/main.test.js"]).all), /no test found/, f);
+  // the test is still run when something else gives the file a test of its own
+  const withOwn = { ...files, "test/four.test.js": 'require("../desktop/four/thing.js");' };
+  const r = choose(["desktop/four/thing.js"], withOwn, [...tests, "test/four.test.js"]);
+  assert.equal(r.all, null);
+  assert.deepEqual(picked(r), ["test/four.test.js", "test/reads-it.test.js"].sort());
+  assert.match(r.picked.find((p) => p.file === "test/reads-it.test.js").reasons.join(), /says thing\.js, a name other files have too/);
+});
+
 test("a test that reaches the file through another module is picked", () => only(["desktop/deep.js"], "test/mid.test.js"));
 
 test("a test named after the feature is picked, with the view and style tables", () => {
@@ -118,6 +140,14 @@ test("the real tree: a change to server/server.js runs the tests of its routes, 
   has(run(["desktop/src-tauri/tauri.conf.json"]), "test/desktop-config.test.js", "test/release.test.js");
   has(run(["desktop/src-tauri/Cargo.toml"]), "test/desktop-config.test.js");
   has(run(["desktop/src-tauri/build.rs"]), "test/desktop-config.test.js");
+  // the same names in a folder no test names by path: a test that says "index.js" or "build.rs" is not theirs, so everything runs
+  for (const f of ["desktop/isolation/index.js", "desktop/setup/src-tauri/build.rs", "desktop/src-tauri/capabilities/default.json", "web/public/theme-init.js", "desktop/setup/src-tauri/tauri.conf.json",
+    "desktop/newthing/main.js", "v2/newthing/index.js", "server/newthing/index.js", "src/newthing/main.js", "web/src/newthing/index.js"]) assert.match(String(run([f]).all), /no test found for /, f);
+  // the wide name rule only adds: none of these runs fewer tests than it did before the rule (the counts of the strict rule it replaced)
+  for (const [f, least] of [["server/server.js", 86], ["server/project-folders.js", 71], ["v2/index.js", 84], ["v2/files.js", 94], ["src/terminals/claude.ts", 123], ["src/enrol.ts", 73], ["web/src/main.js", 42], ["web/src/ui/sidebar.js", 57], ["web/src/web.css", 84], ["web/index.html", 31]]) {
+    const r = run([f]);
+    assert.ok(r.all || r.picked.length >= least, f + " runs " + r.picked.length + " tests, fewer than " + least);
+  }
   has(run(["web/src/main.js"]), "test/desktop-guard.test.js", "test/desktop-titlebar.test.js", "test/v2-first-run-web.test.js", "test/v2-memory-web.test.js", "test/v2-security-web.test.js");
   has(run(["web/index.html"]), "test/v2-theme.test.js", "test/v2-phone-tabs.test.js");
   has(run(["src/enrol.ts"]), "test/prestrip.test.js");      // it loads every .ts file of the engine
