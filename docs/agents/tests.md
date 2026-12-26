@@ -12,8 +12,8 @@ Run the whole suite only through `npm test`, so any limit the machine sets appli
 ## test:changed
 
 `npm run test:changed -- --list` prints the choice and runs nothing. The rules are in `scripts/tests/pick.js`. Changes are compared with where the
-branch left `origin/main` (or `main`), uncommitted and untracked files included. A test is picked when it changed, names the changed file by its
-path, is named after it, or reaches it through `require` or `import`; a small table covers styles, split views and documents. The four whole-repo
+branch left `origin/main` (or `main`), uncommitted and untracked files included. A test is picked when it changed, says the changed file's base name
+(as a path part or a quoted string, also when several files share that name), is named after it, or reaches it through `require` or `import`; a small table covers styles, split views and documents. The four whole-repo
 guards always run. It runs everything for `package.json`, a lockfile, `tsconfig*.json`, `scripts/`, test helpers and fixtures, a source file that
 finds no test of its own, or when no main branch is found.
 
@@ -64,5 +64,7 @@ its temp folder and names the largest process.
   `node --test` itself only. On Linux and macOS, when the processes cannot be read part-way, it went to `node --test` and to the processes
   already frozen. Either way, processes the run started may still be running.
 - A helper that detaches and whose parent ends within about a second of starting it can be missed.
+- On Windows a detached helper whose parent has already ended is not stopped with the run: `taskkill` follows live parents only. Linux and
+  macOS remember such a helper and stop it.
 
 See [platform differences](../platform-differences.md).

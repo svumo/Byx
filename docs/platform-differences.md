@@ -27,7 +27,9 @@ profile folder costs a failed Windows logon.
 ## What the rest of `npm test` leaves out on Windows
 
 Skipped with the reason in the test output; they run on Linux and macOS: the tests that write or read systemd and launchd service files (`service.test.js`,
-`start.test.js`: Byx installs no service on Windows), and the build-under-a-umask test (`prestrip.test.js`: `process.umask()` is always 0 on Windows).
+`start.test.js`: Byx installs no service on Windows), the build-under-a-umask test (`prestrip.test.js`: `process.umask()` is always 0 on Windows), and some of the test runner's own tests
+(`run-tests.test.js`, `test-tiers.test.js`): Windows has no SIGINT, SIGTERM, SIGHUP or SIGSTOP to send to one process, so the signal cases, the
+detached-helper case and the two failed-stop cases are skipped, and so is the memory-cap case, since Windows gets a heap limit per process instead.
 
 ## The table
 
@@ -113,7 +115,8 @@ The sidebar's right-click menus (New chat and the rest) also open with the conte
 run over its memory cap (Linux confirms with shared pages counted once; macOS adds up resident sizes, so its default cap is three quarters of
 the machine's memory and the time limit is its main protection). Windows has no such reading: each Node process
 gets a heap limit, so Chrome, buffers and many small processes are not capped, a process over the limit is an ordinary test failure with Node's own
-message, and the time limit stops the tree with `taskkill`. The default time limit is 90 minutes on Windows, 60 on macOS and 30 on Linux, and `test:fast` calls a
+message, and the time limit stops the tree with `taskkill`. `taskkill` follows live parents only, so on Windows a detached helper whose parent has
+already ended is not stopped with the run; Linux and macOS remember such a helper and stop it. The default time limit is 90 minutes on Windows, 60 on macOS and 30 on Linux, and `test:fast` calls a
 test slow over 9 s on Windows and 3 s elsewhere.
 
 ## Sound

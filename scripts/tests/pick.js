@@ -5,8 +5,6 @@ const { GUARDS } = require("./suite");
 
 // a change here can touch any test
 const EVERYTHING = [/(^|\/)package\.json$/, /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock)$/, /(^|\/)tsconfig[^/]*\.json$/, /^scripts\//, /^test\/helpers\//, /^test\/fixtures\//];
-// names that say nothing on their own: a test has to name the path
-const COMMON = new Set(["index.js", "index.ts", "index.html", "claude.ts", "claude.js", "web.css", "types.ts", "main.js", "README.md"]);
 // feature names too broad to match a test's file name on
 const BROAD = new Set(["index", "main", "types", "utils", "util", "app", "web", "server", "v2", "readme", "test"]);
 const SERVER_HELPER = "test/helpers/server.js";
@@ -33,6 +31,7 @@ const SCAN_TABLE = [
   [/^(docs\/.+\.md|README\.md)$/, ["test/version-sync.test.js", "test/desktop-features.test.js"]],
   [/^test\/.+\.(js|ts)$/, ["test/test-chrome-dir.test.js", "test/run-tests.test.js", "test/test-tiers.test.js"]],
   [/^test\/parity\/.+\.js$/, ["test/parity/table.test.js"]],
+  [/^src\/.+\.ts$/, ["test/prestrip.test.js"]],      // loads every .ts file of the engine
   [/^desktop\/src-tauri\/src\/.+\.rs$/, ["test/desktop-config.test.js"]],
   [/^desktop\/setup\//, ["test/desktop-setup.test.js"]],
 ];
@@ -42,15 +41,13 @@ const esc = (s) => s.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
 const joined = (text) => text.replace(/(["'`])\s*,\s*["'`]/g, "/");
 const kebab = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/[._]+/g, "-").toLowerCase();
 
-/** does the text of a test name this file? */
-function names(text, file, shared) {
-  const base = path.basename(file);
-  if (!shared.has(base) && !COMMON.has(base)) return new RegExp("(^|[^\\w.-])" + esc(base) + "(?![\\w-])").test(text);
-  const ways = [file];
-  const web = /^web\/src\/(.+\/.+)$/.exec(file);
-  if (web) ways.push(web[1]);      // imp("ui/sidebar.js")
-  // a file at the root: not the same name under some folder
-  return ways.some((w) => new RegExp((w.includes("/") ? "(^|[^\\w-])" : "(^|[\"'`( ]|\\.\\./|\\./)") + esc(w) + "(?![\\w-])").test(text));
+/**
+ * Does the text of a test name this file? By its base name, as a path segment or a quoted string and not as part of a longer word
+ * ("files.js" is not "sidebar-files.js"). A name that many files share (index.js, main.js) is matched too: a test that says it may read
+ * this one through a path it works out, so it runs. Running one test too many is the cheaper mistake.
+ */
+function names(text, file) {
+  return new RegExp("(^|[^\\w.-])" + esc(path.basename(file)) + "(?![\\w-])").test(text);
 }
 
 const SPEC = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s+|\bimport\s+)(["'])(\.{1,2}\/[^"'\n]*)\1/g;
@@ -85,10 +82,6 @@ function pick({ changed, files, tests, views = {} }) {
   const add = (file, why) => { if (!isTest.has(file)) return false; if (!reasons.has(file)) reasons.set(file, new Set()); reasons.get(file).add(why); return true; };
 
   const known = new Set([...files.keys(), ...changed]);
-  const counts = new Map();
-  for (const f of known) counts.set(path.basename(f), (counts.get(path.basename(f)) || 0) + 1);
-  const shared = new Set([...counts].filter(([, n]) => n > 1).map(([b]) => b));
-
   const memo = new Map();
   const deps = (f) => { if (!memo.has(f)) memo.set(f, imports(f, files.get(f) || "", (p) => known.has(p))); return memo.get(f); };
   const reach = new Map();      // test -> everything it reaches; the chain stops at the whole-server helper
@@ -114,7 +107,7 @@ function pick({ changed, files, tests, views = {} }) {
     const count = (hit) => { found = hit || found; };
     for (const t of tests) {
       if (GUARDS.includes(t) || madeUp.has(t)) continue;      // the guards run anyway, and naming a file is not testing it
-      if (names(texts.get(t), file, shared)) count(add(t, "names " + file));
+      if (names(texts.get(t), file)) count(add(t, "names " + file));
       else if (reach.get(t).has(file)) count(add(t, "imports " + file));
     }
     const feature = kebab(path.basename(file).replace(/\.[^.]+$/, ""));
@@ -154,6 +147,7 @@ function pick({ changed, files, tests, views = {} }) {
   const picked = [], left = [];
   for (const file of tests) {
     if (reasons.has(file)) picked.push({ file, reasons: [...reasons.get(file)] });
+    else if (madeUp.has(file)) left.push({ file, reason: "a test of the picker: the paths in it are made up" });
     else left.push({ file, reason: reach.get(file).has(SERVER_HELPER) ? "starts the whole server, and no code of the server changed" : "names nothing that changed and does not import it; not known to read it some other way" });
   }
   return { all: null, picked, left };

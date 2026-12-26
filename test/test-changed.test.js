@@ -45,9 +45,12 @@ test("a changed test runs, with the four guards, and every other test is listed 
 
 test("a test that names the changed file is picked", () => only(["desktop/alpha.js"], "test/alpha-named.test.js"));
 
-test("a file name used twice matches only by its path, also in path.join parts and through imp()", () => {
-  only(["v2/files.js"], "test/reader-v2.test.js", "test/boot.test.js");
-  only(["web/src/ui/files.js"], "test/ui-loader.test.js", ...WEB);
+test("a file's base name picks a test that says it, also when two files share the name, in path.join parts and through imp(); not inside a longer name", () => {
+  // both tests say "files.js": either may read the changed one through a path it works out, so both run
+  only(["v2/files.js"], "test/reader-v2.test.js", "test/ui-loader.test.js", "test/boot.test.js");
+  only(["web/src/ui/files.js"], "test/ui-loader.test.js", "test/reader-v2.test.js", ...WEB);
+  const files = { ...REPO, "desktop/conf.json": "", "test/conf.test.js": 'read(path.join(dir, "conf.json"))', "test/longer.test.js": 'read("my-conf.json"); read("conf.json5"); read("xconf.json")' };
+  assert.deepEqual(picked(choose(["desktop/conf.json"], files, [...TESTS, "test/conf.test.js", "test/longer.test.js"])), ["test/conf.test.js"]);
 });
 
 test("a test that reaches the file through another module is picked", () => only(["desktop/deep.js"], "test/mid.test.js"));
@@ -111,6 +114,18 @@ test("the real tree: a change to server/server.js runs the tests of its routes, 
   // the tests that walk a folder, and a browser test that loads the source in the page
   has(run(["web/src/ui/sidebarMachineGroups.js"]), "test/v2-byx-rule.test.js", "test/v2-redesign-overlays.test.js", "test/web-transport.test.js", "test/v2-view-split.test.js", "test/v2-sidebar-layout-browser.test.js");
   has(run(["desktop/src-tauri/src/main.rs"]), "test/desktop-config.test.js");
+  // names that several files share, read by tests through a path they work out
+  has(run(["desktop/src-tauri/tauri.conf.json"]), "test/desktop-config.test.js", "test/release.test.js");
+  has(run(["desktop/src-tauri/Cargo.toml"]), "test/desktop-config.test.js");
+  has(run(["desktop/src-tauri/build.rs"]), "test/desktop-config.test.js");
+  has(run(["web/src/main.js"]), "test/desktop-guard.test.js", "test/desktop-titlebar.test.js", "test/v2-first-run-web.test.js", "test/v2-memory-web.test.js", "test/v2-security-web.test.js");
+  has(run(["web/index.html"]), "test/v2-theme.test.js", "test/v2-phone-tabs.test.js");
+  has(run(["src/enrol.ts"]), "test/prestrip.test.js");      // it loads every .ts file of the engine
+  // a test left out never says the base name of a changed file, whatever reason it is given
+  for (const changed of ["desktop/src-tauri/tauri.conf.json", "web/src/main.js", "web/index.html", "server/server.js"]) {
+    const base = new RegExp("(^|[^\\w.-])" + path.basename(changed).replace(/\./g, "\\.") + "(?![\\w-])");
+    for (const l of run([changed]).left) if (!/made up/.test(l.reason)) assert.doesNotMatch(fs.readFileSync(path.join(root, l.file), "utf8"), base, l.file + " says " + path.basename(changed) + " and was left out");
+  }
   // the page and the static files of the console are inputs of its build, like its source
   has(run(["web/index.html"]), "test/v2-route.test.js", "test/start.test.js");
   has(run(["docs/SETTINGS.md"]), "test/version-sync.test.js");
