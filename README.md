@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/hero.png" alt="Byx with two windows side by side: a Claude Code chat running tests on the left and a live Codex terminal on the right, each with a second chat in a tab, beside a sidebar of chats from several projects" width="100%">
+  <a href="docs/images/hero.png"><img src="docs/images/hero.png" alt="Byx with two windows side by side: a Claude Code chat running tests on the left and a live Codex terminal on the right, each with a second chat in a tab, beside a sidebar of chats from several projects" width="100%"></a>
 </p>
 
 I had several Claude Code accounts and got tired of juggling them, so I built one place to run them all. Then I moved it onto a server, because long agent runs were slowing down my gaming PC. People wanted it without having to run a server, so it became a desktop app too. It's MIT licensed, and I build it on my own in my spare time.
@@ -69,7 +69,7 @@ To reach your chats from a phone or another computer, [run a server](#run-it-on-
 Put up to four windows side by side, each with its own tabs. Every chat has a **Chat** view, with folded activity, diffs and cards, and a **Terminal** view of the same session. Switch whenever you like, and type in either one.
 
 <p align="center">
-  <img src="docs/images/chat-terminal.png" alt="Two sessions side by side: on the left a chat asking whether it may run npm run build, on the right the live terminal of another chat" width="100%">
+  <a href="docs/images/chat-terminal.png"><img src="docs/images/chat-terminal.png" alt="Two sessions side by side: on the left a chat asking whether it may run npm run build, on the right the live terminal of another chat" width="100%"></a>
 </p>
 
 When an agent needs you, its question appears as a card with buttons. You can also refuse a request and say why.
@@ -78,7 +78,7 @@ When an agent needs you, its question appears as a card with buttons. You can al
 <summary><b>Four windows, Spaces, files and the built-in browser</b></summary>
 <br>
 
-<img src="docs/images/split-four.png" alt="Four windows in one view: two Claude Code chats, a Copilot terminal and a Codex terminal" width="100%">
+<a href="docs/images/split-four.png"><img src="docs/images/split-four.png" alt="Four windows in one view: two Claude Code chats, a Copilot terminal and a Codex terminal" width="100%"></a>
 
 - **Spaces** are your own groups of chats, with colours if you want them.
 - **Files** lets you browse the project and see what changed. It is read-only, and files that hold secrets are blocked.
@@ -93,14 +93,14 @@ When an agent needs you, its question appears as a card with buttons. You can al
 Add your own Claude Code, Copilot and Codex logins, such as work and personal, and pick one when you start a chat. The chat stays on that login. This is not for getting around a plan's limits. You can also point Claude Code at another service that speaks Claude's API, such as DeepSeek or OpenRouter, with your own key.
 
 <p align="center">
-  <img src="docs/images/accounts.png" alt="Settings, Accounts: two Claude Code logins, two GitHub Copilot logins and one OpenAI Codex login" width="100%">
+  <a href="docs/images/accounts.png"><img src="docs/images/accounts.png" alt="Settings, Accounts: two Claude Code logins, two GitHub Copilot logins and one OpenAI Codex login" width="100%"></a>
 </p>
 
 <details>
 <summary><b>Starting a chat, and carrying one on elsewhere</b></summary>
 <br>
 
-<img src="docs/images/new-chat.png" alt="New chat with the account list open: personal, work, two Copilot accounts, Codex and DeepSeek" width="100%">
+<a href="docs/images/new-chat.png"><img src="docs/images/new-chat.png" alt="New chat with the account list open: personal, work, two Copilot accounts, Codex and DeepSeek" width="100%"></a>
 
 Pick the project, account, model and permission mode, then type. To pick up a conversation on another of your accounts, press its account chip: Byx starts a **new** chat there with a short note of the last turns. The old chat stays where it was. Byx never does this by itself, and it does not watch your limits.
 
@@ -113,7 +113,7 @@ On Byx Desktop, each Claude account can also be matched to its own Google Chrome
 A second login normally starts as a blank install. Turn on **Share my setup** and your Claude accounts get the same instructions, skills and MCP servers, while anything they already have is kept. Copilot and Codex get the instructions, the skills and any MCP servers without secrets; that part is not yet tested with signed-in accounts. Your Claude accounts can share project memory too, so what one learns about a project, the others know.
 
 <p align="center">
-  <img src="docs/images/library-setup.png" alt="Library, My setup: the skills found in each account, which ones differ, and an Adopt button for each" width="100%">
+  <a href="docs/images/library-setup.png"><img src="docs/images/library-setup.png" alt="Library, My setup: the skills found in each account, which ones differ, and an Adopt button for each" width="100%"></a>
 </p>
 
 **Library > My setup** scans what your Claude Code and Codex accounts already have and puts it on one map. **Adopt** puts an item in the shared store, and you can undo it.
@@ -151,11 +151,11 @@ The first MCP server you adopt also turns on "Use only Byx's MCP servers". From 
 <summary><b>MCP servers, memory, skills, prompts and credentials</b></summary>
 <br>
 
-<img src="docs/images/library-mcp.png" alt="The MCP servers in the Library, with the details of one: where it applies and whether it can start" width="100%">
+<a href="docs/images/library-mcp.png"><img src="docs/images/library-mcp.png" alt="The MCP servers in the Library, each with its command or address and where it applies" width="100%"></a>
 
 **MCP servers** live in one file. Once you turn on sharing or "Use only Byx's MCP servers", chats get them when they start. The Library shows what each one needs and whether it is ready. More in [docs/mcp.md](docs/mcp.md).
 
-<img src="docs/images/library-memory.png" alt="The Memory page: notes per project, with one open for editing and its earlier versions a click away" width="100%">
+<a href="docs/images/library-memory.png"><img src="docs/images/library-memory.png" alt="The Memory page: the notes of one project, with tabs for the others" width="100%"></a>
 
 **Memory** has its own page, where you can search, edit and restore notes. More in [docs/memory.md](docs/memory.md).
 
@@ -168,7 +168,7 @@ The first MCP server you adopt also turns on "Use only Byx's MCP servers". From 
 Fleet lists every agent and terminal on every machine you add, with the ones that need you first. Group them by state, project or account, then open one or stop it from there.
 
 <p align="center">
-  <img src="docs/images/fleet.png" alt="Fleet: three agents waiting for you and five working, across Claude Code, Copilot and Codex accounts" width="100%">
+  <a href="docs/images/fleet.png"><img src="docs/images/fleet.png" alt="Fleet: three agents waiting for you and five working, across Claude Code, Copilot and Codex accounts" width="100%"></a>
 </p>
 
 It also finds Claude Code sessions you started outside Byx on the same computer. **Take over** closes the original and resumes the conversation in Byx.
@@ -178,7 +178,7 @@ It also finds Claude Code sessions you started outside Byx on the same computer.
 Chain AI steps, checks such as your test suite, and points where you approve. Follow each step's log and estimated cost as it runs. Approve or refuse when it asks, send a failed check back to the AI step, or stop the run.
 
 <p align="center">
-  <img src="docs/images/workflow-run.png" alt="A workflow run waiting for approval of its plan, with two finished steps and the cost so far, about $0.18 of $5.00" width="100%">
+  <a href="docs/images/workflow-run.png"><img src="docs/images/workflow-run.png" alt="A workflow run waiting for approval of its plan, with two finished steps and the cost so far, about $0.18 of $5.00" width="100%"></a>
 </p>
 
 Workflows are off until you turn them on. **You start each run by hand, and it runs on an API key billed per use, never on a plan login.** A run pauses at an estimated $5 unless you set another limit.
@@ -187,7 +187,7 @@ Workflows are off until you turn them on. **You start each run by hand, and it r
 <summary><b>Workflow steps, worktrees and spending limits</b></summary>
 <br>
 
-<img src="docs/images/workflow-builder.png" alt="Editing a workflow: project folder, spending limit, an AI step on an API key and an approval step" width="100%">
+<a href="docs/images/workflow-builder.png"><img src="docs/images/workflow-builder.png" alt="Editing a workflow: project folder, spending limit, an AI step on an API key and an approval step" width="100%"></a>
 
 A workflow has up to 20 steps, run in order. It uses a Claude API key or another provider with a public address, and in a git project with a commit it works in its own worktree by default. Any other folder is changed directly. A worktree is not a sandbox. The cost is an estimate, and work already under way can go slightly over the limit.
 
@@ -198,7 +198,7 @@ A workflow has up to 20 steps, run in order. It uses a Claude API key or another
 Run Byx as a server and the same chats open in your phone's browser over [Tailscale](https://tailscale.com). A notification tells you when an agent is waiting, and you can answer it from wherever you are.
 
 <p align="center">
-  <img src="docs/images/phones.png" alt="Byx on a phone. Left: a chat asking to run a command, with Yes and No buttons. Right: Fleet, with the agents that need you first" width="530">
+  <a href="docs/images/phones.png"><img src="docs/images/phones.png" alt="Byx on a phone. Left: a chat asking to run a command, with Yes and No buttons. Right: Fleet, with the agents that need you first" width="530"></a>
 </p>
 
 Byx Desktop can link to your servers as well. It can show their chats beside your own (a preview you turn on) and send copies of its session records to them.

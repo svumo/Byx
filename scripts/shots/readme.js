@@ -15,7 +15,7 @@ const { withProfile } = require("../../server/chrome-profile");
 const { finish } = require("./finish.js");
 
 const ROOT = path.join(__dirname, "..", "..");
-const SCALE = 2;      // device pixels per CSS pixel (3 is no sharper at the 838 px GitHub shows)
+const SCALE = 2;      // device pixels per CSS pixel (3 is no sharper). GitHub shows a picture 838 px wide, so a page is taken 920 px wide (a split 1100 or more): a wider window only makes the text smaller
 const NOW = 1795600000000;      // the fake data's clock and the page's (a fixed moment, so "2 min ago" is the same on every run)
 const BUNDLED = ["Inter", "JetBrains Mono", "Space Grotesk"];
 // Windows side by side. ids: a chat each, or [chats of its tabs, the first one shown]. tree: how they are laid out, by first chat (web/src/lib/mux.js).
@@ -24,21 +24,22 @@ const row = (k, s) => ({ d: "r", k, s }), column = (k, s) => ({ d: "c", k, s });
 /** A press on the nth visible element that matches and says exactly this text (or, with part, has it in it). */
 const press = (sel, text, { nth = 0, part = false } = {}) => "(() => { const e = [...document.querySelectorAll(" + JSON.stringify(sel) + ")].filter((x) => x.offsetParent !== null && (" + part + " ? x.textContent.includes(" + JSON.stringify(text) + ") : x.textContent.trim() === " + JSON.stringify(text) + "))[" + nth + "]; if (!e) throw new Error('nothing to press'); e.click(); return true; })()";
 const terminal = (nth) => press("button", "Terminal", { nth });      // the Terminal side of the nth window
+const noSidebar = "(() => { const e = [...document.querySelectorAll('button')].find((b) => b.offsetParent !== null && /sidebar/i.test(b.getAttribute('aria-label') || b.title || '')); if (!e) throw new Error('no sidebar button'); e.click(); return true; })()";      // the list of chats away: the windows get the room, and the text stays large at the width GitHub shows
 const type = (sel, text) => "(() => { const e = document.querySelector(" + JSON.stringify(sel) + "); e.value = " + JSON.stringify(text) + "; e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()";
 // Each picture: name (the file in the out folder), size in CSS pixels (drawn at 2 device pixels each), the page, the browser's saved state, what is pressed before the picture,
 // and pages: several pages side by side in one file.
 const SHOTS = [
   { name: "hero", w: 1280, h: 800, route: "#/sessions/t1", store: mux([["t1", "t7"], ["t6", "t9"]]), act: [terminal(1)] },
-  { name: "chat-terminal", w: 1280, h: 800, route: "#/sessions/t2", store: mux(["t2", "t1"]), act: [terminal(1)] },
-  { name: "split-four", w: 1280, h: 860, route: "#/sessions/t1", store: mux(["t1", "t4", "t3", "t6"], row([column(["t1", "t4"], [1, 1]), column(["t3", "t6"], [1, 1])], [1, 1])), act: [terminal(3), terminal(1)] },
-  { name: "fleet", w: 1200, h: 800, route: "#/fleet", store: { "byx.v2.fleet.view": "agents" } },
-  { name: "workflow-builder", w: 1200, h: 1000, route: "#/flows/edit/d2" },
-  { name: "workflow-run", w: 1200, h: 880, route: "#/flows/run/r1" },
-  { name: "library-setup", w: 1200, h: 800, route: "#/library/map", act: [press(".sm-name", "release-notes")] },
-  { name: "library-mcp", w: 1200, h: 446, route: "#/library", act: [press("[role=tab]", "MCP servers", { part: true }), press(".lb-name", "docs-search")] },
-  { name: "library-memory", w: 1200, h: 660, route: "#/memory" },
-  { name: "accounts", w: 1200, h: 700, route: "#/settings/accounts" },
-  { name: "new-chat", w: 1200, h: 800, route: "#/new", store: { "byx.v2.project": "/home/you/projects/tidepool" }, act: [type(".newchat textarea", "Show the wind speed next to the temperature, in the unit the person picked."), press(".newchat button", "personal")] },
+  { name: "chat-terminal", w: 1100, h: 720, route: "#/sessions/t2", store: mux(["t2", "t1"]), act: [terminal(1), noSidebar] },
+  { name: "split-four", w: 1100, h: 860, route: "#/sessions/t1", store: mux(["t1", "t4", "t3", "t6"], row([column(["t1", "t4"], [1, 1]), column(["t3", "t6"], [1, 1])], [1, 1])), act: [terminal(3), terminal(1), noSidebar] },
+  { name: "fleet", w: 920, h: 800, route: "#/fleet", store: { "byx.v2.fleet.view": "agents" } },
+  { name: "workflow-builder", w: 920, h: 1000, route: "#/flows/edit/d2" },
+  { name: "workflow-run", w: 920, h: 880, route: "#/flows/run/r1" },
+  { name: "library-setup", w: 920, h: 800, route: "#/library/map" },
+  { name: "library-mcp", w: 920, h: 446, route: "#/library", act: [press("[role=tab]", "MCP servers", { part: true })] },
+  { name: "library-memory", w: 920, h: 660, route: "#/memory" },
+  { name: "accounts", w: 920, h: 700, route: "#/settings/accounts" },
+  { name: "new-chat", w: 920, h: 800, route: "#/new", store: { "byx.v2.project": "/home/you/projects/tidepool" }, act: [type(".newchat textarea", "Show the wind speed next to the temperature, in the unit the person picked."), press(".newchat button", "personal")] },
   { name: "phones", w: 390, h: 844, touch: true, pages: [{ route: "#/sessions/t2" }, { route: "#/fleet", store: { "byx.v2.fleet.view": "agents" } }] },
 ];
 
