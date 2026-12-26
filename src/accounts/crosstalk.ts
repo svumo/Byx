@@ -1,7 +1,8 @@
 // Settings > Crosstalk: install, update and remove the Crosstalk plugin (github.com/svumo/claude-crosstalk) in each Claude account, with the official `claude plugin`
 // commands, and nothing else. Nothing runs unless a method is called (a press); no prompt is ever sent; a question the CLI would ask is never answered for the person.
+// An install, update or remove is started (start) and runs on; the page reads how it went from view(), so no request has to stay open for minutes.
 // Each command runs without a terminal, in the account's folder, from Byx's data folder, with the environment a terminal gets. The usage guard is in crosstalk-guard.ts.
-//   createCrosstalk({ accounts, dirOf, cwd, ... }) -> { view(), check(), install(id), update(id), remove(id), guard(id, on), stop() }
+//   createCrosstalk({ accounts, dirOf, cwd, ... }) -> { view(), check(), start(op, id), install(id), update(id), remove(id), guard(id, on), stop() }
 import cp from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,7 +14,11 @@ import type { Env } from "../platform/types.ts";
 import { FIRST_SETUP, envStop, firstSetup, guardOf, perAccount, profileOf, readSetup, sharedDir, writeGuard, type Guard } from "./crosstalk-guard.ts";
 
 export type CrosstalkState = "unchecked" | "not_installed" | "installed" | "other_copy" | "signed_out" | "no_claude" | "timeout" | "unsupported" | "unknown";
-export interface CrosstalkRow { id: string; label: string; billed: boolean; state: CrosstalkState; version: string; enabled: boolean; guard: Guard | null }
+export type CrosstalkOp = "install" | "update" | "remove";
+/** The last install, update or remove of an account. already: it was there, nothing was run. kept: an existing guard setting was left as it was. */
+export interface CrosstalkChange { seq: number; op: CrosstalkOp; running: boolean; ok: boolean; error: string; already: boolean; kept: boolean }
+export interface CrosstalkRow { id: string; label: string; billed: boolean; state: CrosstalkState; version: string; enabled: boolean; guard: Guard | null; change: CrosstalkChange | null }
+type Outcome = { ok: boolean; error?: string; already?: boolean; kept?: boolean };
 interface Account { id: string; kind: string; label?: string; signedIn?: boolean | null; route?: unknown; ownAccess?: boolean }
 interface Limits { statusMs: number; changeMs: number; bytes: number; atOnce: number }
 export interface Options {
@@ -68,8 +73,10 @@ export function createCrosstalk(o: Options) {
   const live = new Map<cp.ChildProcess, () => void>();
   const last = new Map<string, Found>();      // the last check, in memory
   const guards = new Map<string, Guard>();
-  // "new": the guard is as Byx starts it (or will); "yours": somebody else's setting, which Byx has not touched; "": a switch was used
-  let setupKind: "new" | "yours" | "" = "", wroteFirst = false, switched = false;
+  const jobs = new Map<string, CrosstalkChange>();
+  let seq = Date.now();      // tells one change from another, also across a restart
+  // "new" only while setup.json is exactly what Byx writes on a first setup: nothing more can be known after a restart
+  let setupKind: "new" | "" = "";
   let checkedAt = 0, changing = false, checking: Promise<void> | null = null, stopped = false;
 
   const accounts = () => o.accounts().filter((a) => a.kind === "claude" || (a.kind === "api" && !!o.dirOf(a.id)));
@@ -123,8 +130,8 @@ export function createCrosstalk(o: Options) {
   const statusOf = async (a: Account, bin: string) => readList(await run(bin, dirOf(a), STATUS, limits.statusMs));
 
   function readGuards(): void {
-    const folder = sharedDir(env, home), read = readSetup(folder), all = accounts();
-    setupKind = switched ? "" : wroteFirst || read.text === FIRST_SETUP || !fs.existsSync(folder) ? "new" : "yours";
+    const read = readSetup(sharedDir(env, home)), all = accounts();
+    setupKind = read.text === FIRST_SETUP ? "new" : "";
     const names = new Map(all.map((a) => [a.id, profileOf(dirOf(a), read.setup, env, home)]));
     guards.clear();
     for (const a of all) {
@@ -136,11 +143,12 @@ export function createCrosstalk(o: Options) {
     }
   }
 
-  const rowOf = (a: Account): CrosstalkRow => ({ id: a.id, label: a.label || a.id, billed: billed(a), ...(last.get(a.id) || found("unchecked")), guard: guards.get(a.id) || null });
+  const rowOf = (a: Account): CrosstalkRow => ({ id: a.id, label: a.label || a.id, billed: billed(a), ...(last.get(a.id) || found("unchecked")), guard: guards.get(a.id) || null, change: jobs.get(a.id) || null });
   const view = () => ({ accounts: accounts().map(rowOf), checkedAt, folder: sharedDir(env, home), setup: setupKind, envStop: envStop(env) });
 
   async function checkAll(): Promise<void> {
     stopped = false;
+    for (const [id, job] of jobs) if (!job.running) jobs.delete(id);      // a new check replaces what was said before
     const rows = accounts(), bin = find(env);
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(limits.atOnce, rows.length) }, async () => {
@@ -159,32 +167,53 @@ export function createCrosstalk(o: Options) {
     return a;
   }
 
-  async function change(op: "install" | "update" | "remove", id: string): Promise<{ id: string; ok: boolean; error?: string }> {
+  async function act(op: CrosstalkOp, a: Account): Promise<Outcome> {
+    const bin = find(env), why = blocked(a, bin);
+    if (why) { last.set(a.id, found(why)); return { ok: false, error: why === "signed_out" ? "Sign in to this account first." : "Claude Code was not found." }; }
+    // what is there now, not at the last check: another copy, or one for a single project, is left alone
+    const before = await statusOf(a, bin!);
+    const wanted = op === "install" ? "not_installed" : "installed";
+    if (before.state !== wanted) {
+      last.set(a.id, before); readGuards();
+      if (op !== "install") return { ok: false, error: "Crosstalk from Byx's source is not installed in this account." };
+      if (before.state === "installed") return { ok: true, already: true };
+      return { ok: false, error: before.state === "other_copy" ? "Another copy of Crosstalk is installed in this account. It was left alone." : "Byx could not read what is in this account, so nothing was installed. Check again." };
+    }
+    const folder = sharedDir(env, home), had = fs.existsSync(folder);
+    const first = op === "install" ? firstSetup(folder) : null;
+    let ran: Ran = { ok: true, timedOut: false, out: "", err: "" };
+    for (const args of COMMANDS[op]) { ran = await run(bin!, dirOf(a), args, limits.changeMs); if (!ran.ok) break; }
+    const after = await statusOf(a, bin!);      // what it says now, whatever the exit code suggested
+    last.set(a.id, after);
+    if (first && !ran.ok && !ran.timedOut && after.state === "not_installed") first.takeBack();
+    readGuards();
+    // a removed user copy can leave one for a single project behind, which the list then shows
+    const done = op === "remove" ? after.state === "not_installed" || after.state === "other_copy" : after.state === "installed";
+    const ok = ran.ok && done;
+    log("crosstalk " + op + ": " + a.id + " " + (ok ? "ok" : "failed, " + after.state));
+    if (ok) return { ok, kept: op !== "remove" && had && readSetup(folder).text !== FIRST_SETUP };
+    return { ok, error: ran.timedOut ? "claude did not finish in time. Check again to see what is there." : clean(ran.err || ran.out, 300) || "The change could not be confirmed. Check again." };
+  }
+
+  async function follow(a: Account, job: CrosstalkChange): Promise<Outcome & { id: string }> {
+    try {
+      const res = await act(job.op, a);
+      Object.assign(job, res);
+      return { id: a.id, ...res };
+    } catch (e) {
+      job.error = "The change could not be confirmed. Check again.";
+      throw e;
+    } finally { job.running = false; changing = false; }
+  }
+
+  // Throws at once for an unknown account or a running change. done: how it went; view() tells the same.
+  function begin(op: CrosstalkOp, id: string) {
     const a = accountOf(id);
     if (changing) throw fail("busy", "Another Crosstalk change is still running. Try again when it has finished.");
     changing = true; stopped = false;
-    try {
-      const bin = find(env), why = blocked(a, bin);
-      if (why) { last.set(id, found(why)); return { id, ok: false, error: why === "signed_out" ? "Sign in to this account first." : "Claude Code was not found." }; }
-      // another copy, or one for a single project, is left alone
-      if (op !== "install") {
-        const before = await statusOf(a, bin!);
-        if (before.state !== "installed") { last.set(id, before); readGuards(); return { id, ok: false, error: "Crosstalk from Byx's source is not installed in this account." }; }
-      }
-      const first = op === "install" ? firstSetup(sharedDir(env, home)) : null;
-      if (first) wroteFirst = true;
-      let ran: Ran = { ok: true, timedOut: false, out: "", err: "" };
-      for (const args of COMMANDS[op]) { ran = await run(bin!, dirOf(a), args, limits.changeMs); if (!ran.ok) break; }
-      const after = await statusOf(a, bin!);      // what it says now, whatever the exit code suggested
-      last.set(id, after);
-      if (first && !ran.ok && !ran.timedOut && after.state === "not_installed") first.takeBack() && (wroteFirst = false);
-      readGuards();
-      const done = op === "remove" ? after.state === "not_installed" : after.state === "installed";
-      const ok = ran.ok && done;
-      log("crosstalk " + op + ": " + id + " " + (ok ? "ok" : "failed, " + after.state));
-      if (ok) return { id, ok };
-      return { id, ok, error: ran.timedOut ? "claude did not finish in time. Check again to see what is there." : clean(ran.err || ran.out, 300) || "The change could not be confirmed. Check again." };
-    } finally { changing = false; }
+    const job: CrosstalkChange = { seq: ++seq, op, running: true, ok: false, error: "", already: false, kept: false };
+    jobs.set(id, job);
+    return { seq: job.seq, done: follow(a, job) };
   }
 
   return {
@@ -194,9 +223,10 @@ export function createCrosstalk(o: Options) {
       await checking;
       return view();
     },
-    install: (id: string) => change("install", id),
-    update: (id: string) => change("update", id),
-    remove: (id: string) => change("remove", id),
+    start: begin,
+    install: async (id: string) => begin("install", id).done,
+    update: async (id: string) => begin("update", id).done,
+    remove: async (id: string) => begin("remove", id).done,
     guard(id: string, on: boolean): { id: string; ok: boolean } {
       accountOf(id);
       if (changing) throw fail("busy", "Another Crosstalk change is still running. Try again when it has finished.");
@@ -209,7 +239,6 @@ export function createCrosstalk(o: Options) {
       if (g.locked === "shared_name") throw fail("shared_name", "Another account has the same Crosstalk name, so one switch would change both.");
       const folder = sharedDir(env, home);
       writeGuard(folder, profileOf(dirOf(accountOf(id)), readSetup(folder).setup, env, home), on);
-      switched = true;
       readGuards();
       return { id, ok: true };
     },

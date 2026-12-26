@@ -1,4 +1,5 @@
 // Settings > Crosstalk and the first run's card: GET and POST /api/v2/crosstalk over src/accounts/crosstalk.ts. A GET starts nothing and answers from memory.
+// Install, update and remove are answered at once (202): they can take minutes, longer than some web views hold a request. The page reads GET until they end.
 "use strict";
 const { answerFixed } = require("../server/http-kit");
 
@@ -22,9 +23,14 @@ function crosstalkRoutes({ crosstalk, record = () => {} }) {
       const what = m.op === "guard" ? "Turned the Crosstalk usage guard " + (m.on ? "on" : "off") + " for account " + m.id : DONE[m.op] + " for account " + m.id;
       try {
         if (m.op === "check") return c.send(200, { ok: true, ...(await crosstalk.check()) });
-        const result = m.op === "guard" ? crosstalk.guard(m.id, m.on) : await crosstalk[m.op](m.id);
-        audit(what, result.ok);
-        return c.send(200, { ok: true, ...crosstalk.view(), result });
+        if (m.op === "guard") {
+          const result = crosstalk.guard(m.id, m.on);
+          audit(what, result.ok);
+          return c.send(200, { ok: true, ...crosstalk.view(), result });
+        }
+        const { seq, done } = crosstalk.start(m.op, m.id);
+        done.then((r) => { if (!r.already) audit(what, r.ok); }, () => audit(what, false));
+        return c.send(202, { ok: true, ...crosstalk.view(), started: seq });
       } catch (e) {
         if (!e || !CODES.includes(e.code)) { if (m.op !== "check") audit(what, false); throw e; }
         if (e.code !== "busy") audit(what, false);

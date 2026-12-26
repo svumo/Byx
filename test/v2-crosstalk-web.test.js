@@ -43,7 +43,8 @@ test("the Try it pages: the first run's card, Not now, and Settings with install
   await S("Page.enable"); await S("Runtime.enable");
   const ev = async (expr) => (await S("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
   const waitFor = async (expr) => { for (let i = 0; i < 100; i++) { if (await ev(expr)) return; await sleep(100); } assert.fail("never: " + expr + " :: " + String(await ev("document.querySelector('.ct') && document.querySelector('.ct').innerText")).slice(0, 3000)); };
-  const press = (name) => ev("document.querySelector('[data-ct=\"" + name + "\"]').click(); true");
+  const press = (name) => ev("(() => { const b = document.querySelector('[data-ct=\"" + name + "\"]'); b.focus(); b.click(); return true; })()");
+  const focused = () => ev("document.activeElement.dataset.ct || document.activeElement.tagName");
   async function look(name, w) {
     for (const theme of ["light", "dark"]) {
       await ev("document.documentElement.setAttribute('data-theme', '" + theme + "'); document.querySelector('.ct').scrollIntoView(); true");
@@ -69,11 +70,16 @@ test("the Try it pages: the first run's card, Not now, and Settings with install
     await waitFor("!!document.querySelector('.ct [data-ct=\"check\"]')");
     await press("check");
     await waitFor("document.querySelector('.ct').textContent.includes('Checked just now') && !!document.querySelector('[data-ct=\"all\"]')");
+    assert.equal(await focused(), "check", "the focus stays after Check");
+    await press("install:default");
+    await waitFor("!!document.querySelector('[data-ct=\"update:default\"]:not([disabled])')");
+    assert.equal(await focused(), "update:default", "Install is gone: the same account's row keeps the focus");
     await press("all");
     await waitFor("document.querySelectorAll('.ct-bad').length === 1 && !!document.querySelector('[data-ct=\"guard:default\"]')");
     await press("guard:work");
     await waitFor("document.querySelector('[data-ct=\"guard:work\"]').getAttribute('aria-checked') === 'false'");
     assert.equal(await ev("document.querySelector('[data-ct=\"guard:default\"]').getAttribute('aria-checked')"), "true");
+    assert.equal(await focused(), "guard:work", "the focus stays on the guard switch");
     await look("settings", w);
     await fetch(origin + "/fake/crosstalk?reset=1");
   }

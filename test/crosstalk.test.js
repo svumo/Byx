@@ -112,3 +112,68 @@ test("update refreshes the list first, remove keeps the shared folder, another c
   assert.equal(r.calls().length, m);
   assert.equal(rowOf(r.engine.view(), "home").state, "signed_out");
 });
+
+const plugins = (dir, list) => fs.writeFileSync(path.join(dir, "plugins.json"), JSON.stringify(list));
+const copy = (scope, id = "crosstalk@claude-crosstalk") => ({ id, version: "1.10.0", scope, enabled: true });
+
+test("remove succeeds when the same plugin is also installed for a project, and the row then shows that copy", async (t) => {
+  const r = rig(t);
+  plugins(r.dirs.work, [copy("user"), copy("project")]);
+  const res = await r.engine.remove("work");
+  assert.equal(res.ok, true);
+  assert.equal(rowOf(r.engine.view(), "work").state, "other_copy");
+});
+
+test("install reads the account first: another copy is left alone and no folder is made; an installed one runs nothing", async (t) => {
+  const r = rig(t);
+  for (const list of [[copy("user", "crosstalk@somewhere-else")], [copy("project")]]) {
+    plugins(r.dirs.work, list);
+    const res = await r.engine.install("work");
+    assert.equal(res.ok, false);
+    assert.match(res.error, /left alone/);
+    assert.equal(rowOf(r.engine.view(), "work").state, "other_copy");
+  }
+  plugins(r.dirs.work, [copy("user")]);
+  assert.deepEqual(await r.engine.install("work"), { id: "work", ok: true, already: true });
+  fs.writeFileSync(path.join(r.dirs.work, "plugins.json"), '{"not":"a list"}');
+  assert.equal((await r.engine.install("work")).ok, false);
+  assert.ok(r.calls().every((c) => c.args[1] === "list"));
+  assert.equal(fs.existsSync(r.shared), false);
+});
+
+test("the note about the guard says only what can be known, also after a restart", async (t) => {
+  const r = rig(t);
+  assert.equal((await r.engine.install("work")).kept, false);
+  assert.equal(r.engine.view().setup, "new");
+  r.engine.guard("work", true);
+  assert.equal(r.engine.view().setup, "");
+  const again = createCrosstalk({ accounts: () => [{ id: "work", label: "work", kind: "claude", signedIn: true }, { id: "home", label: "home", kind: "claude", signedIn: true }], dirOf: (id) => r.dirs[id], cwd: r.root, home: r.root,
+    env: { ...process.env, CLAUDE_CROSSTALK_DIR: r.shared, STANDIN_LOG: path.join(r.root, "log.jsonl"), STANDIN_DEFAULT: r.dirs.default }, find: () => "claude", spawn: (_bin, args, opts) => cp.spawn(process.execPath, [STAND_IN, ...args], opts) });
+  t.after(() => again.stop());
+  assert.equal((await again.check()).setup, "");
+  assert.equal((await again.install("home")).kept, true);      // the folder was there and nothing was written
+  assert.equal(again.view().setup, "");
+});
+
+test("when the connection drops during an install, the next account still waits for it and is installed", async (t) => {
+  const { runChanges } = await import("../web/src/lib/crosstalk.js");
+  const r = rig(t);
+  const get = async () => JSON.parse(JSON.stringify({ ok: true, ...r.engine.view() }));
+  const out = [];
+  let posts = 0, gets = 0;
+  await runChanges({
+    op: "install", ids: ["work", "home"], view: await get(), onView() {}, onStart() {}, onDone: (id, o) => out.push([id, o.failed || o.change.ok]),
+    post: async (body) => { posts++; r.engine.start(body.op, body.id).done.catch(() => {}); return { ok: false, lost: true, error: "Load failed" }; },
+    get: async () => (++gets % 3 === 0 ? null : get()),      // some reads drop too
+    wait: () => new Promise((res) => setTimeout(res, 50)),
+  });
+  assert.equal(posts, 2);
+  assert.deepEqual(out, [["work", true], ["home", true]]);
+  assert.equal(rowOf(r.engine.view(), "home").state, "installed");
+
+  const lost = [];
+  await runChanges({ op: "update", ids: ["work", "home"], view: await get(), onView() {}, onStart() {}, onDone: (id, o) => lost.push(o.failed), tries: 3,
+    post: async () => ({ ok: false, lost: true }), get: async () => null, wait: async () => {} });
+  assert.match(lost[0], /could not be reached/);
+  assert.match(lost[1], /^Not tried/);
+});

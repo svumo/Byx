@@ -13,7 +13,11 @@ export const WARNING = Object.freeze([
 ]);
 export const BILLED = "Messages that wake a chat here are billed to that key or service.";
 export const GUARD_TEXT = "When on, Crosstalk stops a session near its usage limit and offers to move the work to another account.";
-export const SETUP_NOTE = Object.freeze({ new: `${NAME} starts it off for every account.`, yours: `${NAME} has not changed your setting.` });
+export const SETUP_NOTE = Object.freeze({ new: `${NAME} starts it off for every account.`, yours: `${NAME} left your guard setting as it was.` });
+export const WORKING = "Working…";
+export const NOT_CONFIRMED = "The change could not be confirmed. Check again.";
+export const UNREACHABLE = `${NAME} could not be reached. Check again.`;
+export const NOT_TRIED = `Not tried: ${NAME} could not be reached.`;
 export const RESTART = "Restart open chats on this account to use the change.";
 export const SHARED_GUARD = "This version has one guard setting, which covers all accounts. Update Crosstalk for a switch per account, or type these in a chat to turn it off:";
 export const OFF_COMMANDS = Object.freeze(["/crosstalk usage off", "/crosstalk usage large off"]);
@@ -52,3 +56,45 @@ export const LATER = "byx.v2.crosstalk.later";
 const pageStore = () => { try { return globalThis.localStorage || null; } catch { return null; } };
 export function isLater(store = pageStore()) { try { return !!store && store.getItem(LATER) === "1"; } catch { return false; } }
 export function setLater(store = pageStore()) { try { if (store) store.setItem(LATER, "1"); } catch { /* no storage: this page only */ } }
+
+const rowsOf = (v) => (v && Array.isArray(v.accounts) ? v.accounts : []);
+export const changeOf = (v, id) => (rowsOf(v).find((a) => a.id === id) || {}).change || null;
+export const isChanging = (v) => rowsOf(v).some((a) => a.change && a.change.running);
+
+/** What a finished install, update or remove says in its row. */
+export function changeText(c, folder) {
+  if (!c.ok) return { text: c.error || "That did not work.", bad: true };
+  if (c.already) return { text: "Crosstalk is already installed here." };
+  return { text: RESTART + (c.op === "remove" ? " Messages and settings stay in " + folder + "." : "") + (c.kept ? " " + SETUP_NOTE.yours : "") };
+}
+
+/** Reads GET until the engine is changing nothing. false: it could not be reached "tries" times in a row. */
+export async function waitIdle({ view, get, wait, onView, tries = 120 }) {
+  for (let v = view, misses = 0; ;) {
+    if (v) { misses = 0; onView(v); if (!isChanging(v)) return true; } else if (++misses >= tries) return false;
+    await wait();
+    const r = await get();
+    v = r && r.ok && Array.isArray(r.accounts) ? r : null;
+  }
+}
+
+/**
+ * One change per account, one after another. The next starts only when the engine has finished the one before, also when the connection dropped: the
+ * engine goes on by itself, so a lost answer is read from GET. onStart(id), onDone(id, { change } or { failed }).
+ */
+export async function runChanges({ op, ids, view, post, get, wait, onView, onStart, onDone, tries = 120 }) {
+  let v = view, gone = false;
+  const see = (next) => { v = next; onView(next); };
+  for (const id of ids) {
+    if (gone) { onDone(id, { failed: NOT_TRIED }); continue; }
+    onStart(id);
+    const before = (changeOf(v, id) || {}).seq || 0;
+    const r = await post({ op, id });
+    const answered = !!(r && r.ok);
+    if (!answered && !(r && r.lost)) { onDone(id, { failed: (r && r.error) || "That did not work." }); continue; }
+    if (!(await waitIdle({ view: answered ? r : null, get, wait, onView: see, tries }))) { gone = true; onDone(id, { failed: UNREACHABLE }); continue; }
+    const c = changeOf(v, id);
+    const ours = !!c && c.op === op && (answered ? c.seq === r.started : c.seq > before);
+    onDone(id, ours ? { change: c } : { failed: NOT_CONFIRMED });
+  }
+}

@@ -16,4 +16,4 @@ else if (verb === "list") process.stdout.write(JSON.stringify(list));
 else if (verb === "install") {
   if (process.env.STANDIN_FAIL === "1") { process.stderr.write("\u001b[31mcould not clone the marketplace\u001b[0m\n"); process.exit(1); }
   list.push({ id: "crosstalk@claude-crosstalk", version: process.env.STANDIN_VERSION || "1.10.0", scope: "user", enabled: true }); save();
-} else if (verb === "uninstall") { list = list.filter((p) => p.id !== "crosstalk@claude-crosstalk"); save(); }
+} else if (verb === "uninstall") { list = list.filter((p) => p.id !== "crosstalk@claude-crosstalk" || p.scope !== "user"); save(); }
