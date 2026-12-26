@@ -31,9 +31,12 @@ function masker(root) {
   const names = [[user, "<user>"], [os.hostname(), "<host>"]].filter(([n]) => n.length > 2)
     .map(([n, as]) => [new RegExp("(?<![A-Za-z0-9])" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![A-Za-z0-9])", "gi"), as]);
   return (text) => {
-    let s = String(text).replace(/\\\\/g, "\\");      // a path quoted in an assert message has its backslashes doubled
+    // shares first: with its doubled backslashes collapsed, a plain \\server\share would no longer look like one. Not after a drive
+    // ("C:\\" is a quoted drive path) or inside a name (a doubled separator of a quoted path).
+    let s = String(text).replace(/(?<!(?<![A-Za-z])[A-Za-z]:|[\\\w.$)-])(?:\\{2,}|(?<![:/<>])\/\/)[^\\/\s'"][^\s'"]*/g, "<path>")
+      .replace(/\\\\/g, "\\");      // a path quoted in an assert message has its backslashes doubled
     for (const [f, as] of folders) s = s.split(f).join(as);
-    // any other absolute path: a drive, a share, or two folders or more from the top
+    // any other absolute path: a drive, what is left of a share, or two folders or more from the top
     s = s.replace(/(?<![A-Za-z])[A-Za-z]:[\\/][^\s'"]*|\\\\[^\s'"]+|file:\/\/[^\s'"]*|(?<![\w.<>/\\-])\/(?:[^\s'"/]+\/)+[^\s'"]*/g, "<path>");
     for (const [re, as] of names) s = s.replace(re, as);
     return s;

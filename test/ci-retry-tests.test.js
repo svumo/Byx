@@ -107,6 +107,19 @@ test("--test-shard is left out of the second run, so the failed file really runs
   assert.equal(r.record.shard, "2/2");
 });
 
+test("the record's mask takes a network path with its host name, plain or quoted", () => {
+  const mask = require("../scripts/tests/ci").masker(ROOT);
+  const BS = "\\", plain = BS + BS + "fileserver" + BS + "team" + BS + "x.txt";      // two backslashes, then the server
+  for (const text of [plain, JSON.stringify(plain), "'" + plain + "'", "Error:" + plain, "cwd=" + plain, BS + BS + "fileserver", "//fileserver/team/x.txt"]) {
+    const out = mask("ENOENT: open " + text);
+    assert.match(out, /<path>/, text + " -> " + out);
+    assert.doesNotMatch(out, /fileserver|team/, text + " -> " + out);
+  }
+  // a quoted drive path is still one path, and a doubled backslash inside a relative one is not a share
+  assert.equal(mask(JSON.stringify(["C:", "work", "x.txt"].join(BS))), '"<path>"');
+  assert.equal(mask(["test", "x.test.js"].join(BS + BS)), ["test", "x.test.js"].join(BS));
+});
+
 test("test.yml runs test:ci and keeps the record of a test job for 90 days", () => {
   const yml = fs.readFileSync(path.join(ROOT, ".github", "workflows", "test.yml"), "utf8").replace(/\r/g, "");
   assert.match(yml, /run: npm run test:ci "--" --record "\$\{\{ runner\.temp \}\}\/first-try\.json"\n        if: matrix\.shard != 0/);
