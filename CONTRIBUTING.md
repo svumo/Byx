@@ -62,6 +62,8 @@ node scripts/shots/readme.js                                 writes docs/images/
 
 Before you commit a picture, look at it at full size and check it against your denylist (the same one as above): no real names, hosts, tailnet or LAN addresses, usernames in the title bar, taskbar or tray. Keep each file at about 500 KB or less.
 
+The fake server has made-up Crosstalk accounts with `BYX_FAKE_CROSSTALK=1`: `/v2/first-run.html?reset=1` is a fresh Desktop's first run, `/v2/#/settings/crosstalk` the Settings section.
+
 ## Documentation status
 
 <details>

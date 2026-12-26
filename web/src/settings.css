@@ -316,3 +316,20 @@
 .set-ptabs-acts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .set-ptabs-acts[hidden] { display: none; }
 .set-ptabs .switch[disabled] { opacity: .55; cursor: default; }
+
+/* Crosstalk (ui/crosstalk.js): Settings > Crosstalk, the first run's card and My setup's line */
+.ct { min-width: 0; }
+.ct-c { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+.ct-p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--tx2); overflow-wrap: anywhere; }
+.ct-bad { color: var(--tx); font-weight: 600; }
+.ct-acc { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; }
+.ct-h { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.ct-state { font-size: 12.5px; color: var(--tx3); }
+.ct-guard { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.ct-cmd { display: block; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-m); font-size: 12.5px; }
+.ct-link { align-self: flex-start; }
+.smap .ct-mapline { margin: 0; font-size: 12.5px; color: var(--tx3); }
+@media (max-width: 899px) {
+  .ct .btn, .ct .linkbtn { min-height: 44px; }
+  .ct .linkbtn { display: inline-flex; align-items: center; }
+}

@@ -411,6 +411,8 @@ export function createSetupMap({ folds = () => ({}), setFold = () => {}, wide = 
           m.total ? fk(off(button("Adopt all that match (" + m.total + ")", { variant: "primary", onClick: adoptAll })), "all") : null)),
         storeLine(), status(), offers(), groups(history), recent(history));
     }
+    // Crosstalk has its controls in Settings: a link only, with no request from here
+    if (state !== "loading") el.append(h("p", { class: "ct-mapline" }, "Messages between your sessions: ", h("a", { class: "linkbtn", href: "#/settings/crosstalk" }, "Settings › Crosstalk")));
     drawDetail();
     onCount(inv() ? inv().items.length : null);
     if (focusKey) { const sel = '[data-fk="' + focusKey.replace(/["\\]/g, "") + '"]', to = el.querySelector(sel) || detail.querySelector(sel); if (to) to.focus(); }

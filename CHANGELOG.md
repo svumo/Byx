@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Settings → **Crosstalk**, and a card on the first run: install, update or remove the separate [Crosstalk](docs/accounts.md#crosstalk) plugin per Claude account, with its usage guard switch. Crosstalk can wake a chat without you typing; Byx itself still never sends a prompt on its own.
+
 ## [2.9.0] - 2026-12-25
 
 Update your Servers to 2.9.0 too: with an older Server, a message you stopped and send again after a lost connection may not arrive.

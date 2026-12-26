@@ -56,6 +56,10 @@ short-tmp case (tmux sockets, which only Linux and macOS have).
 | `usage.supported` | Settings > Server usage has numbers (the platform has a system reader) | `false` | `true` | `false` | Linux reads /proc, /sys/fs/cgroup and statfs; the macOS and Windows readers come later behind the same SysReader interface (src/sysstats/types.ts) |
 | `look.textRaster` | how glyph edges are rasterised in screenshots | `"DirectWrite"` | `"FreeType"` | `"CoreText"` | each OS's own font rasteriser; the fonts (Inter, JetBrains Mono, Space Grotesk) are bundled, so only anti-aliasing differs |
 
+## Crosstalk
+
+On Windows a `claude.cmd` runs through `cmd.exe` with fixed arguments. On Windows an install can fail from folder paths of about 140 characters. On Linux and macOS what is left of a command's process group is killed when it ends.
+
 ## Model lists
 
 On Windows an npm-installed `codex` or `copilot` is a `.cmd` shim, which cannot run without a shell. Byx runs the package's own script with Node instead; if it cannot find it, the built-in list is shown.

@@ -176,6 +176,9 @@ const ACCOUNT_STORE = require("../v2/account-store").createAccountStore({ home: 
 // Settings > Accounts > Find Chrome browsers (src/accounts/chrome-browsers.ts): on a press only, one short claude per signed-in Claude account, started in the data folder.
 const CHROME_BROWSERS = require("../src/accounts/chrome-browsers.ts").createChromeBrowsers({ accounts: () => ACCOUNT_STORE.list(), env: process.env, cwd: DATA,
   dirOf: (id) => ACC.terminalDir(id, HOME, process.env), ownKey: (dir) => require("../src/accounts/detect.ts").ownKey(dir, { home: HOME }), log: LOG.scoped("accounts") });
+// Settings > Crosstalk (src/accounts/crosstalk.ts): on a press only, the official `claude plugin` commands for one Claude account, started in the data folder.
+const CROSSTALK = require("../src/accounts/crosstalk.ts").createCrosstalk({ accounts: () => ACCOUNT_STORE.list(), env: process.env, home: HOME, cwd: DATA,
+  dirOf: (id) => ACC.terminalDir(id, HOME, process.env), ownKey: (dir) => require("../src/accounts/detect.ts").ownKey(dir, { home: HOME }), log: LOG.scoped("accounts") });
 // Settings > Accounts > Set up Chrome and Open Chrome (src/accounts/chrome-profiles.ts, chrome-open.ts): Byx Desktop only. The app starts Chrome, asked over its own socket.
 const CHROME_APP = DESKTOP ? require("../src/accounts/chrome-open.ts").createShellChrome({ send: (m) => bcastTo(shellClients, m) > 0 }) : null;
 const CHROME_PROFILES = require("../src/accounts/chrome-profiles.ts").createChromeProfiles({ userDataDir: () => PLAT.chromeUserDataDir(process.env), file: path.join(DATA, "chrome-matches.json"),
@@ -310,6 +313,7 @@ const V2 = require("../v2").createV2({
   sharedSetup: SHARED,
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
   chromeBrowsers: CHROME_BROWSERS,                                                       // Settings > Accounts: Find Chrome browsers (/api/v2/logins/chrome-browsers)
+  crosstalk: CROSSTALK,                                                                  // Settings > Crosstalk (/api/v2/crosstalk)
   chromeSetup: CHROME_SETUP,                                                             // Settings > Accounts: Set up and Open Chrome (/api/v2/logins/chrome-profile)
   clis: require("../src/desktop/clis.ts").createCliCheck(),              // which CLIs are on PATH (/api/v2/clis): Byx Desktop's first run, and New chat's "CLIs on this Server" list
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)

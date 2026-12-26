@@ -20,6 +20,7 @@ export const SECTIONS = Object.freeze([
   { sec: "accounts", label: "Accounts", group: "This app", modes: ["server", "desktop"] },
   { sec: "projects", label: "Project folders", group: "This app", modes: ["server", "desktop"] },
   { sec: "shared", label: "Shared setup", group: "This app", modes: ["server", "desktop"] },
+  { sec: "crosstalk", label: "Crosstalk", group: "This app", modes: ["server", "desktop"] },
   { sec: "providers", label: "Other providers", group: "This app", modes: ["server", "desktop"] },
   { sec: "flows", label: "Workflows", group: "This app", modes: ["server", "desktop"] },
   { sec: "notify", label: "Notifications", group: "This app", modes: ["server", "desktop"] },

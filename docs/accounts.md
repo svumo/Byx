@@ -153,6 +153,14 @@ Only when you press it, Byx starts the official `claude` with `--claude-in-chrom
 
 The `--claude-in-chrome-mcp` flag is not documented by Anthropic and can change or stop working with any Claude Code update.
 
+## Crosstalk
+
+[Crosstalk](https://github.com/svumo/claude-crosstalk) is a separate plugin, not part of Byx: it lets your Claude Code sessions on this computer send each other messages, also between your accounts. **Byx itself never sends a prompt on its own. Crosstalk does:** a message from another session can wake a chat and use that account's plan without you typing. An idle chat can be woken up to 25 times in a row. Messages are plain text on disk.
+
+Settings → Crosstalk (also offered on the first run): **Set up Crosstalk** asks each Claude account what it has, then **Install**, **Update** and **Remove** work per account. Restart open chats on the account afterwards. Remove keeps the messages and settings in the shared folder (`~/.claude-crosstalk`). A copy from another source, or one for a single project, is left alone. A signed-out account must sign in first. On an account with its own key or service, messages that wake a chat are billed to it.
+
+**Usage guard.** From Crosstalk 1.10.0 each account has a switch. An older version has one setting for all accounts; the page shows it and how to turn it off. On a computer that never had Crosstalk, Byx starts the guard off. Byx cannot see `CLAUDE_CROSSTALK_USAGE_STOP` set outside its own environment, or a session's own `/crosstalk usage here`. See [adr/0008](adr/0008-crosstalk-plugin.md).
+
 ## Set up Chrome and Open Chrome
 
 Byx Desktop only, for Google Chrome. **Settings → Accounts → Set up Chrome** on a Claude account lists your Chrome profiles; you confirm which one belongs to it. A single profile with the account's email is preselected. Two accounts can share a profile only when they hold the same Claude login.
