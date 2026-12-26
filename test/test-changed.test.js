@@ -123,7 +123,7 @@ test("the real tree: a change to server/server.js runs the tests of its routes, 
   has(run(["src/enrol.ts"]), "test/prestrip.test.js");      // it loads every .ts file of the engine
   // a test left out never says the base name of a changed file, whatever reason it is given
   for (const changed of ["desktop/src-tauri/tauri.conf.json", "web/src/main.js", "web/index.html", "server/server.js"]) {
-    const base = new RegExp("(^|[^\\w.-])" + path.basename(changed).replace(/\./g, "\\.") + "(?![\\w-])");
+    const base = new RegExp("(^|[^\\w.-])" + path.basename(changed).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w-])");
     for (const l of run([changed]).left) if (!/made up/.test(l.reason)) assert.doesNotMatch(fs.readFileSync(path.join(root, l.file), "utf8"), base, l.file + " says " + path.basename(changed) + " and was left out");
   }
   // the page and the static files of the console are inputs of its build, like its source
