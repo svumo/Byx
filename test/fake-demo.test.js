@@ -58,7 +58,9 @@ test("demo data: fuller chats, each ending where its state says, and a screen in
     assert.match(s, /Claude Code v/); assert.match(s, /^ ❯ /m); assert.match(s, /● \w+\(/); assert.match(s, /⎿/); assert.doesNotMatch(s, /PS C:|\$ $/m, t.id + " is not a shell prompt");
     if (t.status !== "needs_you") assert.match(s, /^❯ /m, t.id + " has the input box");
   }
-  assert.match(plain(D.screens.t1), /✻ Thinking… \(6m 0s · .*esc to interrupt\)/);
+  assert.match(plain(D.screens.t1), /✻ Thinking… \(6m 14s · .*esc to interrupt\)/); assert.match(plain(D.screens.t6), /Working \(8m 37s/);
+  for (const [id, secs] of [["t1", 374], ["t6", 517]]) assert.equal(NOW - D.terminals[id].items.filter((i) => i.role === "user").pop().at, secs * 1000, id + ": the chat's timer says what its terminal says");
+  for (const t of claude) assert.equal(/accept edits on/.test(plain(D.screens[t.id])), t.permissionMode === "acceptEdits", t.id + ": the same permission mode in the chat and its terminal");
   assert.match(plain(D.screens.t1), /Bash\(npx vitest run/); assert.match(plain(D.screens.t1), /^\s+\d+ \+ /m, "a diff line");
   assert.match(plain(D.screens.t2), /Do you want to proceed\?/); assert.match(plain(D.screens.t2), /npm run build/);
   assert.match(D.screens.t5, /\x1b\[48;5;22m/, "added lines are green"); assert.match(D.screens.t5, /\x1b\[48;5;52m/, "removed lines are red");
@@ -99,17 +101,22 @@ function onlyPlaceholders(all, allowed = []) {
 test("a demo screen fits the terminal it is shown in, and keeps its words", () => {
   const plain = (s) => s.replace(/\x1b\[[0-9;]*[mK]/g, "");
   for (const cols of [48, 60, 64, 72, 100]) for (const t of chats) for (const l of plain(fit(D.screens[t.id], cols)).split("\r\n")) assert.ok([...l].length <= cols, t.id + " at " + cols + ": " + l);
-  assert.equal(fit("one two three", 8), "one two\r\n  three");
-  assert.equal(fit("─".repeat(72), 60), "─".repeat(60));
+  for (const cols of [60, 100]) { assert.equal(fit("─".repeat(72), cols), "─".repeat(cols)); for (const id of ["t1", "t3", "t5"]) assert.equal(plain(fit(D.screens[id], cols)).split("\r\n").filter((l) => l === "─".repeat(cols)).length, 2, id + ": both rules of the input box reach the edge at " + cols); }
+  for (const t of chats) assert.doesNotMatch(fit(D.screens[t.id], 72), /\r\n$/, t.id + ": no empty row under the prompt");
+  assert.equal(fit("● one two\r\n  three four", 40), "● one two three four", "prose is wrapped again, not only cut");
+  assert.equal(fit("● one two\r\n  three four", 11), "● one two\r\n  three\r\n  four");
+  assert.equal(fit("    12 +        code that is long", 20), "    12 +        cod…", "code keeps its indent");
   assert.doesNotMatch(fit(D.screens.t1, 60), /[⎿⏵]/, "signs most fonts lack are swapped");
 });
 
-test("a finished picture has round corners, a border and at most 256 colours", () => {
+test("a finished picture has round corners, a border and every colour", () => {
   const w = 60, h = 40, data = Buffer.alloc(w * h * 4); for (let i = 0; i < w * h; i++) { data[i * 4] = i % 251; data[i * 4 + 1] = i % 241; data[i * 4 + 2] = 20; data[i * 4 + 3] = 255; }
-  const shot = encode({ width: w, height: h, data }), small = finish(shot, { scale: 1, radius: 8 }), full = finish(shot, { scale: 1, radius: 8, full: true });
-  assert.deepEqual([small.width, small.height, full.gap], [w, h, 0]);
-  const at = small.png.indexOf("PLTE"); assert.ok(small.png.readUInt32BE(at - 4) <= 768); assert.equal(small.png[25], 3, "a palette picture");
-  const img = decode(full.png); assert.equal(img.data[3], 0, "the corner is clear"); assert.deepEqual([...img.data.subarray((w / 2) * 4, (w / 2) * 4 + 4)], [0x3a, 0x3f, 0x47, 255], "the border");
+  const shot = encode({ width: w, height: h, data }), done = finish(shot, { scale: 1, radius: 8 });
+  assert.deepEqual([done.width, done.height], [w, h]);
+  assert.equal(done.png[25], 6, "RGBA, no palette");
+  const two = decode(finish([shot, shot], { scale: 1, radius: 8, space: 10 }).png), px = (x, y) => [...two.data.subarray((y * two.width + x) * 4, (y * two.width + x) * 4 + 4)];
+  assert.deepEqual([two.width, two.height], [w * 2 + 10, h]); assert.equal(px(w + 5, 20)[3], 0, "clear between two pictures"); assert.equal(px(w + 10, 0)[3], 0, "the second has corners of its own"); assert.deepEqual(px(w + 10, 20), [0x3a, 0x3f, 0x47, 255], "and a border");
+  const img = decode(done.png); assert.equal(img.data[3], 0, "the corner is clear"); assert.deepEqual([...img.data.subarray((w / 2) * 4, (w / 2) * 4 + 4)], [0x3a, 0x3f, 0x47, 255], "the border");
   assert.deepEqual([...img.data.subarray((20 * w + 30) * 4, (20 * w + 30) * 4 + 4)], [...data.subarray((20 * w + 30) * 4, (20 * w + 30) * 4 + 4)], "the middle is untouched");
 });
 

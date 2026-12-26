@@ -15,32 +15,31 @@ const { withProfile } = require("../../server/chrome-profile");
 const { finish } = require("./finish.js");
 
 const ROOT = path.join(__dirname, "..", "..");
-const SCALE = 2;
+const SCALE = 2;      // device pixels per CSS pixel (3 is no sharper at the 838 px GitHub shows)
 const NOW = 1795600000000;      // the fake data's clock and the page's (a fixed moment, so "2 min ago" is the same on every run)
 const BUNDLED = ["Inter", "JetBrains Mono", "Space Grotesk"];
-// Windows side by side, a chat each. tree: how they are laid out (web/src/lib/mux.js).
-const mux = (ids, tree = null) => ({ "byx.v2.mux": JSON.stringify({ groups: ids.map((u) => ({ u, chats: [u], active: u })), focus: ids[0], tree, tabs: {} }) });
+// Windows side by side. ids: a chat each, or [chats of its tabs, the first one shown]. tree: how they are laid out, by first chat (web/src/lib/mux.js).
+const mux = (ids, tree = null) => ({ "byx.v2.mux": JSON.stringify({ groups: ids.map((x) => [].concat(x)).map((chats) => ({ u: chats[0], chats, active: chats[0] })), focus: [].concat(ids[0])[0], tree, tabs: {} }) });
 const row = (k, s) => ({ d: "r", k, s }), column = (k, s) => ({ d: "c", k, s });
 /** A press on the nth visible element that matches and says exactly this text (or, with part, has it in it). */
 const press = (sel, text, { nth = 0, part = false } = {}) => "(() => { const e = [...document.querySelectorAll(" + JSON.stringify(sel) + ")].filter((x) => x.offsetParent !== null && (" + part + " ? x.textContent.includes(" + JSON.stringify(text) + ") : x.textContent.trim() === " + JSON.stringify(text) + "))[" + nth + "]; if (!e) throw new Error('nothing to press'); e.click(); return true; })()";
 const terminal = (nth) => press("button", "Terminal", { nth });      // the Terminal side of the nth window
 const type = (sel, text) => "(() => { const e = document.querySelector(" + JSON.stringify(sel) + "); e.value = " + JSON.stringify(text) + "; e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()";
 // Each picture: name (the file in the out folder), size in CSS pixels (drawn at 2 device pixels each), the page, the browser's saved state, what is pressed before the picture,
-// and full: every colour kept, for a picture with a soft shadow.
+// and pages: several pages side by side in one file.
 const SHOTS = [
-  { name: "hero", w: 1440, h: 900, route: "#/sessions/t1", store: mux(["t1", "t5", "t6"], row(["t1", column(["t5", "t6"], [1, 1])], [1, 1.1])), act: [terminal(1)] },
-  { name: "chat-terminal", w: 1360, h: 800, route: "#/sessions/t2", store: mux(["t2", "t1"]), act: [terminal(1)] },
-  { name: "split-four", w: 1440, h: 940, route: "#/sessions/t1", store: mux(["t1", "t4", "t3", "t6"], row([column(["t1", "t4"], [1, 1]), column(["t3", "t6"], [1, 1])], [1, 1])), act: [terminal(3), terminal(1)] },
-  { name: "fleet", w: 1280, h: 800, route: "#/fleet", store: { "byx.v2.fleet.view": "agents" } },
-  { name: "workflow-builder", w: 1280, h: 1000, route: "#/flows/edit/d2" },
-  { name: "workflow-run", w: 1280, h: 880, route: "#/flows/run/r1" },
-  { name: "library-setup", w: 1280, h: 800, route: "#/library/map", act: [press(".sm-name", "release-notes")] },
-  { name: "library-mcp", w: 1280, h: 720, route: "#/library", act: [press("[role=tab]", "MCP servers", { part: true }), press(".lb-name", "docs-search")] },
-  { name: "library-memory", w: 1280, h: 660, route: "#/memory" },
-  { name: "accounts", w: 1280, h: 700, route: "#/settings/accounts" },
-  { name: "new-chat", w: 1280, h: 800, full: true, route: "#/new", store: { "byx.v2.project": "/home/you/projects/tidepool" }, act: [type(".newchat textarea", "Show the wind speed next to the temperature, in the unit the person picked."), press(".newchat button", "personal")] },
-  { name: "phone", w: 390, h: 844, touch: true, route: "#/sessions/t2" },
-  { name: "phone-fleet", w: 390, h: 844, touch: true, route: "#/fleet", store: { "byx.v2.fleet.view": "agents" } },
+  { name: "hero", w: 1280, h: 800, route: "#/sessions/t1", store: mux([["t1", "t7"], ["t6", "t9"]]), act: [terminal(1)] },
+  { name: "chat-terminal", w: 1280, h: 800, route: "#/sessions/t2", store: mux(["t2", "t1"]), act: [terminal(1)] },
+  { name: "split-four", w: 1280, h: 860, route: "#/sessions/t1", store: mux(["t1", "t4", "t3", "t6"], row([column(["t1", "t4"], [1, 1]), column(["t3", "t6"], [1, 1])], [1, 1])), act: [terminal(3), terminal(1)] },
+  { name: "fleet", w: 1200, h: 800, route: "#/fleet", store: { "byx.v2.fleet.view": "agents" } },
+  { name: "workflow-builder", w: 1200, h: 1000, route: "#/flows/edit/d2" },
+  { name: "workflow-run", w: 1200, h: 880, route: "#/flows/run/r1" },
+  { name: "library-setup", w: 1200, h: 800, route: "#/library/map", act: [press(".sm-name", "release-notes")] },
+  { name: "library-mcp", w: 1200, h: 446, route: "#/library", act: [press("[role=tab]", "MCP servers", { part: true }), press(".lb-name", "docs-search")] },
+  { name: "library-memory", w: 1200, h: 660, route: "#/memory" },
+  { name: "accounts", w: 1200, h: 700, route: "#/settings/accounts" },
+  { name: "new-chat", w: 1200, h: 800, route: "#/new", store: { "byx.v2.project": "/home/you/projects/tidepool" }, act: [type(".newchat textarea", "Show the wind speed next to the temperature, in the unit the person picked."), press(".newchat button", "personal")] },
+  { name: "phones", w: 390, h: 844, touch: true, pages: [{ route: "#/sessions/t2" }, { route: "#/fleet", store: { "byx.v2.fleet.view": "agents" } }] },
 ];
 
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : d; };
@@ -95,32 +94,35 @@ async function main() {
             + " document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }'; document.head.appendChild(s); }); })();" });
           const evaluate = async (expr) => { const r = await S("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + " " + expr.slice(0, 80)); return r.result.value; };
           const load = async (url) => { const fired = cdp.once("Page.loadEventFired", 30000).catch(() => null); await S("Page.navigate", { url }); await fired; };
-          for (const { name, w, h, route, store: storage = {}, act = [], full = false } of jobs) {
+          for (const { name, w, h, pages, ...page } of jobs) {
+            const shots = [], computed = [], drawn = {}, system = [], fallback = new Set();      // fallback: only signs (▾, box lines, ●) the bundled fonts do not have, as on a real machine
+            errors.length = 0;
             await S("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: SCALE, mobile: touch });
             if (touch) await S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
             const media = await evaluate("({ hover: matchMedia('(hover: hover)').matches, fine: matchMedia('(pointer: fine)').matches })");
             if (media.hover === touch || media.fine === touch) throw new Error("Chrome did not take the pinned input type at " + w + " px: " + JSON.stringify(media));
-            await load(origin + "/v2/"); await evaluate("localStorage.clear(); " + Object.entries(storage).map(([k, v]) => "localStorage.setItem(" + JSON.stringify(k) + ", " + JSON.stringify(v) + ");").join(" ") + " true");
-            await load("about:blank"); errors.length = 0;
-            await load(origin + "/v2/" + route);
-            await evaluate("document.fonts.ready.then(() => true)");
-            await sleep(2500);      // the chat opens, the transcript arrives, the Terminal tab (if shown) plays its screen
-            for (const x of act) { await evaluate(x); await sleep(600); }
-            // fonts, two ways: the computed first family of every element with text of its own, and the font Chrome really drew each run of text with
-            const computed = await evaluate("(() => { const B = " + JSON.stringify(BUNDLED) + ", bad = []; for (const el of document.querySelectorAll('body *')) { if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue; const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') continue; const first = cs.fontFamily.split(',')[0].trim().replace(/^[\"']|[\"']$/g, ''); if (!B.includes(first)) bad.push(el.tagName.toLowerCase() + ': ' + first + ' (' + el.textContent.trim().slice(0, 30) + ')'); } return bad; })()");
-            const doc = await S("DOM.getDocument", { depth: -1 });
-            const words = (n) => (n.nodeType === 3 ? n.nodeValue : (n.children || []).map(words).join(""));      // all the text in it: Chrome counts the glyphs of everything inside
-            const withText = []; (function walk(n) { if (n.nodeType === 1 && (n.children || []).some((c) => c.nodeType === 3 && c.nodeValue.trim())) withText.push({ id: n.nodeId, text: words(n).trim() }); for (const c of n.children || []) walk(c); for (const c of n.shadowRoots || []) walk(c); })(doc.root);
-            const drawn = {}, system = [], fallback = new Set();      // fallback: only signs (▾, box lines, ●) the bundled fonts do not have, as on a real machine
-            for (const n of withText.slice(0, 2500)) {
-              let r; try { r = await S("CSS.getPlatformFontsForNode", { nodeId: n.id }); } catch { continue; }
-              for (const f of r.fonts) { drawn[f.familyName] = (drawn[f.familyName] || 0) + f.glyphCount; if (f.isCustomFont) continue; if (f.glyphCount <= signs(n.text)) fallback.add(f.familyName); else system.push(f.familyName + " (" + n.text.slice(0, 40) + ")"); }
+            for (const { route, store: storage = {}, act = [] } of pages || [page]) {
+              await load(origin + "/v2/"); await evaluate("localStorage.clear(); " + Object.entries(storage).map(([k, v]) => "localStorage.setItem(" + JSON.stringify(k) + ", " + JSON.stringify(v) + ");").join(" ") + " true");
+              await load("about:blank");
+              await load(origin + "/v2/" + route);
+              await evaluate("document.fonts.ready.then(() => true)");
+              await sleep(2500);      // the chat opens, the transcript arrives, the Terminal tab (if shown) plays its screen
+              for (const x of act) { await evaluate(x); await sleep(600); }
+              // fonts, two ways: the computed first family of every element with text of its own, and the font Chrome really drew each run of text with
+              computed.push(...await evaluate("(() => { const B = " + JSON.stringify(BUNDLED) + ", bad = []; for (const el of document.querySelectorAll('body *')) { if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue; const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') continue; const first = cs.fontFamily.split(',')[0].trim().replace(/^[\"']|[\"']$/g, ''); if (!B.includes(first)) bad.push(el.tagName.toLowerCase() + ': ' + first + ' (' + el.textContent.trim().slice(0, 30) + ')'); } return bad; })()"));
+              const doc = await S("DOM.getDocument", { depth: -1 });
+              const words = (n) => (n.nodeType === 3 ? n.nodeValue : (n.children || []).map(words).join(""));      // all the text in it: Chrome counts the glyphs of everything inside
+              const withText = []; (function walk(n) { if (n.nodeType === 1 && (n.children || []).some((c) => c.nodeType === 3 && c.nodeValue.trim())) withText.push({ id: n.nodeId, text: words(n).trim() }); for (const c of n.children || []) walk(c); for (const c of n.shadowRoots || []) walk(c); })(doc.root);
+              for (const n of withText.slice(0, 2500)) {
+                let r; try { r = await S("CSS.getPlatformFontsForNode", { nodeId: n.id }); } catch { continue; }
+                for (const f of r.fonts) { drawn[f.familyName] = (drawn[f.familyName] || 0) + f.glyphCount; if (f.isCustomFont) continue; if (f.glyphCount <= signs(n.text)) fallback.add(f.familyName); else system.push(f.familyName + " (" + n.text.slice(0, 40) + ")"); }
+              }
+              const shot = await S("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }); shots.push(Buffer.from(shot.data, "base64"));
             }
-            const shot = await S("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
-            const target = path.join(out, name + ".png"), done = finish(Buffer.from(shot.data, "base64"), { scale: SCALE, radius: touch ? 24 : 10, full });
+            const target = path.join(out, name + ".png"), done = finish(shots, { scale: SCALE, radius: touch ? 24 : 10 });
             fs.writeFileSync(target, done.png); wrote.push(target);
             const problem = system.length || computed.length; if (problem) bad++;
-            console.log((problem ? "FONT " : "ok   ") + path.relative(ROOT, target) + "  " + done.width + "x" + done.height + " " + Math.round(done.png.length / 1024) + " KB, colours within " + done.gap + "  drawn: " + Object.entries(drawn).map(([k, v]) => k + " " + v).join(", ") + (fallback.size ? "  signs from: " + [...fallback].join(", ") : "") + (system.length ? "  SYSTEM: " + [...new Set(system)].slice(0, 6).join("; ") : "") + (computed.length ? "  not bundled: " + computed.slice(0, 4).join("; ") : "") + (errors.length ? "  errors: " + errors.join(" | ") : ""));
+            console.log((problem ? "FONT " : "ok   ") + path.relative(ROOT, target) + "  " + done.width + "x" + done.height + " " + Math.round(done.png.length / 1024) + " KB  drawn: " + Object.entries(drawn).map(([k, v]) => k + " " + v).join(", ") + (fallback.size ? "  signs from: " + [...fallback].join(", ") : "") + (system.length ? "  SYSTEM: " + [...new Set(system)].slice(0, 6).join("; ") : "") + (computed.length ? "  not bundled: " + computed.slice(0, 4).join("; ") : "") + (errors.length ? "  errors: " + errors.join(" | ") : ""));
           }
           cdp.close();
         } finally { try { browser.kill(); } catch { /* gone */ } await PLAT.killProfileHolders(profile).catch(() => {}); }

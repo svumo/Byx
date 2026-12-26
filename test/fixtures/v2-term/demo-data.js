@@ -39,7 +39,7 @@ function build(now) {
     asst(n1("a"), t0(11.5), [sh(n1, "npx vitest run src/App.test.tsx", VITEST_RUN + " ✓ src/App.test.tsx (5 tests) 31ms\n\n Test Files  1 passed (1)\n      Tests  5 passed (5)\n   Duration  0.94s")]),
     asst(n1("a"), t0(11), [text("Done. The tab now reads \`Tokyo · tidepool\` and follows the city picker. The App tests pass (5).")]),
     end(n1("te"), t0(10.5), 96000),
-    user(n1("u"), t0(6), "Add a 7-day forecast strip under the hourly chart, and cover it with a vitest test."),
+    user(n1("u"), t0(6 + 14 / 60), "Add a 7-day forecast strip under the hourly chart, and cover it with a vitest test."),
     asst(n1("a"), t0(5.5), [text("I'll start with how the hourly chart gets its data."),
       rd(n1, "src/components/HourlyChart.tsx", "1  import { useForecast } from '../hooks/useForecast';\n2  import { formatHour } from '../lib/format';\n3  \n4  export function HourlyChart({ city }: { city: string }) {\n5    const { hourly, loading } = useForecast(city);\n6    if (loading) return <Skeleton rows={6} />;\n7    return <Chart points={hourly.map((h) => ({ x: formatHour(h.time), y: h.tempC }))} />;\n8  }"),
       rd(n1, "src/hooks/useForecast.ts", "14  export interface DailyPoint { date: string; minC: number; maxC: number; code: number }\n15  \n16  export function useForecast(city: string) {\n17    const [data, setData] = useState<Forecast | null>(null);\n18    // ...\n41    return { hourly: data.hourly, daily: data.daily.slice(0, 7), loading: !data };\n42  }"),
@@ -89,7 +89,7 @@ function build(now) {
     user(n3("u"), t0(32), "Good. Cover the clock change in March too, then commit it."),
     asst(n3("a"), t0(31), [text("I'll add a test for the day the clocks change in New York."),
       ed(n3, "src/lib/format.test.ts", "  it('uses the city timezone', () => {", "  it('keeps the hour right across the March clock change', () => {\n    expect(formatHour('2026-03-08T06:30:00Z', 'America/New_York')).toBe('1 AM');\n    expect(formatHour('2026-03-08T07:30:00Z', 'America/New_York')).toBe('3 AM');\n  });\n\n  it('uses the city timezone', () => {"),
-      sh(n3, "npx vitest run", " RUN  v2.1.8 /home/you/projects/tidepool\n\n ✓ src/lib/format.test.ts (7 tests) 4ms\n ✓ src/hooks/useForecast.test.ts (9 tests) 11ms\n ✓ src/components/HourlyChart.test.tsx (8 tests) 38ms\n ✓ src/components/CityPicker.test.tsx (4 tests) 22ms\n\n Test Files  4 passed (4)\n      Tests  27 passed (27)\n   Duration  1.62s"),
+      sh(n3, "npx vitest run", " RUN  v2.1.8 /home/you/projects/tidepool\n\n ✓ src/lib/format.test.ts (7 tests) 4ms\n ✓ src/hooks/useForecast.test.ts (9 tests) 11ms\n ✓ src/components/HourlyChart.test.tsx (8 tests) 38ms\n ✓ src/components/CityPicker.test.tsx (3 tests) 22ms\n\n Test Files  4 passed (4)\n      Tests  27 passed (27)\n   Duration  1.62s"),
       sh(n3, "git commit -am \"fix(hourly): label hours in the city's timezone\"", "[main 8c41f2e] fix(hourly): label hours in the city's timezone\n 4 files changed, 21 insertions(+), 3 deletions(-)"),
       sh(n3, "git log --oneline -5", "8c41f2e fix(hourly): label hours in the city's timezone\nd03b9a1 feat(picker): remember the last city\n51e7c4b test: cover the 12-hour clock\na9f20d6 feat(chart): smooth the temperature line\n3b8e117 chore: update vite to 6")]),
     asst(n3("a"), t0(30), [text("All set. The clock-change test passes and the work is committed as \`8c41f2e\`.\n\n- \`formatHour\` takes the timezone as a second argument\n- two tests: Tokyo hours, and the New York clock change on 8 March\n- 27 tests pass")]),
@@ -136,7 +136,7 @@ function build(now) {
     asst(n5("a"), t0(23), [sh(n5, "git add -A", "(No output)"),
       sh(n5, "git commit -m \"fix(items): reject a quantity below 1\"", "[main e27c9b4] fix(items): reject a quantity below 1\n 2 files changed, 12 insertions(+), 1 deletion(-)"),
       sh(n5, "git diff HEAD~1 --stat", " app/schemas.py      |  4 ++--\n tests/test_items.py | 10 ++++++++++\n 2 files changed, 12 insertions(+), 2 deletions(-)")]),
-    asst(n5("a"), t0(22), [text("Committed as \`e27c9b4\`: the one-line model change plus two tests. Nothing else in the diff.")]),
+    asst(n5("a"), t0(22), [text("Committed as \`e27c9b4\`: the small model change plus two tests. Nothing else in the diff.")]),
     end(n5("te"), t0(21), 24000),
   ];
 
@@ -147,7 +147,7 @@ function build(now) {
     asst(n6("a"), t0(15.5), [sh(n6, "pytest -q", "........................                                                 [100%]\n24 passed in 0.88s"),
       text("24 tests, all passing.")], CX),
     end(n6("te"), t0(15), 9000),
-    user(n6("u"), t0(8), "Add an optional expiry date to items and a GET /items/expiring?days=7 route."),
+    user(n6("u"), t0(8 + 37 / 60), "Add an optional expiry date to items and a GET /items/expiring?days=7 route."),
     asst(n6("a"), t0(7.5), [text("I'll read the model and the routes, then add the field, the route and tests."),
       rd(n6, "app/models.py", "5   class Item(Base):\n6       __tablename__ = 'items'\n7       id = Column(Integer, primary_key=True)\n8       name = Column(String, nullable=False)\n9       quantity = Column(Integer, default=1)"),
       rd(n6, "app/routes/items.py", "1   from fastapi import APIRouter, Depends\n2   from sqlalchemy.orm import Session\n3   \n4   router = APIRouter(prefix='/items')\n5   \n6   @router.get('')\n7   def list_items(db: Session = Depends(get_db)):\n8       return db.query(Item).order_by(Item.name).all()")], CX),
@@ -210,7 +210,7 @@ function build(now) {
   const TIDE = "~/projects/tidepool";
 
   const vitestAll = (n, t) => [dim("RUN  v2.1.8 /home/you/projects/tidepool"), "",
-    grn("✓") + dim(" src/lib/format.test.ts (" + t + " tests) 4ms"), grn("✓") + dim(" src/hooks/useForecast.test.ts (9 tests) 11ms"), grn("✓") + dim(" src/components/HourlyChart.test.tsx (8 tests) 38ms"), grn("✓") + dim(" src/components/CityPicker.test.tsx (4 tests) 22ms"), "",
+    grn("✓") + dim(" src/lib/format.test.ts (" + t + " tests) 4ms"), grn("✓") + dim(" src/hooks/useForecast.test.ts (9 tests) 11ms"), grn("✓") + dim(" src/components/HourlyChart.test.tsx (8 tests) 38ms"), grn("✓") + dim(" src/components/CityPicker.test.tsx (3 tests) 22ms"), "",
     dim("Test Files  ") + grn("4 passed") + dim(" (4)"), dim("     Tests  ") + grn(n + " passed") + dim(" (" + n + ")")];
 
   const t1Screen = lines(ccHead("Sonnet 5.5", "Claude Pro", TIDE),
@@ -227,7 +227,7 @@ function build(now) {
     ccCtx(10, "        <CityPicker value={city} onChange={setCity} />"), ccCtx(11, "        <HourlyChart city={city} />"), ccAdd(12, "        <DailyStrip city={city} />"), ccCtx(13, "      </main>"), "",
     ccTool("Bash", "npx tsc --noEmit"), ccRes(dim("(No content)")), "",
     ccTool("Bash", "npx vitest run src/components/DailyStrip.test.tsx", true), ccRes(dim("Running…")), "",
-    ccWork("6m 0s", "↑ 1.2k tokens"), ccBox("⏵⏵ accept edits on (shift+tab to cycle)"));
+    ccWork("6m 14s", "↑ 1.2k tokens"), ccBox("? for shortcuts"));
 
   const t2Screen = lines(ccHead("Sonnet 5.5", "Claude Team", TIDE),
     ccUser("Build the app and tell me how big the main bundle is now."),
@@ -276,8 +276,8 @@ function build(now) {
     ccTool("Update", "tests/test_items.py"), ccRes(dim("Updated tests/test_items.py with 10 additions")),
     ccAdd(12, "def test_rejects_negative_quantity(client):"), ccAdd(13, "    r = client.post('/items', json={'quantity': -3})"), ccAdd(14, "    assert r.status_code == 422"), "",
     ccTool("Bash", "pytest -q"), ccRes(grn("........................") + dim("                         [100%]"), grn("24 passed") + dim(" in 0.91s")), "",
-    ccTool("Bash", "git diff HEAD~1 --stat"), ccRes(dim(" app/schemas.py      |  4 ++--"), dim(" tests/test_items.py | 10 ++++++++++"), dim(" 2 files changed, 12 insertions(+), 2 deletions(-)")), "",
-    ccSay("Committed as e27c9b4: the one-line model change plus two tests.", "Nothing else in the diff."),
+    ccTool("Bash", "git diff HEAD~1 --stat"), ccRes(dim("app/schemas.py      |  4 ++--"), dim("tests/test_items.py | 10 ++++++++++"), dim("2 files changed, 12 insertions(+), 2 deletions(-)")), "",
+    ccSay("Committed as e27c9b4: the small model change plus two tests.", "Nothing else in the diff."),
     ccBox("? for shortcuts"));
 
   // OpenAI Codex
@@ -295,7 +295,7 @@ function build(now) {
     "    " + dim(" 5  "), "    " + E + "48;5;22m" + " 6 +def expiring(days: int = 7, db: Session = Depends(get_db)):" + E + "K" + R, "    " + E + "48;5;22m" + " 7 +    limit = date.today() + timedelta(days=days)" + E + "K" + R, "    " + E + "48;5;22m" + " 8 +    return db.query(Item).filter(Item.expires <= limit).all()" + E + "K" + R, "    " + dim("   …"), "",
     cxDot(bold("Added") + " tests/test_expiry.py " + dim("(") + grn("+7") + " " + red("-0") + dim(")")), "",
     cxDot(bold("Running") + " pytest -q tests/test_expiry.py"), cxSub("collecting ..."), "",
-    org("◦ Working") + dim(" (8m 00s • esc to interrupt)"), "",
+    org("◦ Working") + dim(" (8m 37s • esc to interrupt)"), "",
     E + "48;5;237m" + "▌ Ask Codex to do anything" + E + "K" + R, "", dim("  ⏎ send   ⌃J newline   ⌃T transcript   ⌃C quit        92% context left"));
 
   const more = moreChats.build(now);

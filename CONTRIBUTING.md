@@ -59,11 +59,11 @@ node scripts/shots/readme.js                                 writes every README
 node scripts/shots/readme.js --only hero,fleet --out /tmp/shots     only some, somewhere else
 ```
 
-The list `SHOTS` in that script has one entry per picture: its size, page and what is pressed first. Pictures are drawn in the dark theme at two device pixels per CSS pixel, because GitHub shows a README at most 838 px wide, and the rounded corners and thin border are part of the file. The script fails when a word is drawn with a font that is not bundled. Signs the bundled fonts lack (▾, box lines) come from the machine and are listed.
+The list `SHOTS` in that script has one entry per picture: its size, page and what is pressed first. Pictures are drawn in the dark theme at two device pixels per CSS pixel. GitHub shows a README at most 838 px wide, so keep the window at about 1200 to 1280 CSS pixels: a wider one makes the text too small to read there. Every colour is kept, and the rounded corners and thin border are part of the file. An entry with `pages` puts several pages side by side in one file. The script fails when a word is drawn with a font that is not bundled. Signs the bundled fonts lack (▾, box lines) come from the machine and are listed.
 
 The README does not use a picture of the Byx Desktop window at the moment. To take one, use a **debug** build. Start the fake server with `BYX_FAKE_DEMO=1` on a port, then start the debug build with `BYX_DESKTOP_DEMO_PORT=<that port>`: the window then talks to the fake server instead of its own engine. The override only exists in debug builds (`cfg(debug_assertions)`), and a release build ignores it. It takes a loopback port number only (`policy::demo_port`).
 
-Before you commit a picture, look at it at full size and check it against your denylist (the same one as above): no real names, hosts, tailnet or LAN addresses, usernames in the title bar, taskbar or tray. Keep each file at about 500 KB or less.
+Before you commit a picture, look at it at full size and check it against your denylist (the same one as above): no real names, hosts, tailnet or LAN addresses, usernames in the title bar, taskbar or tray. Keep each file well under 1 MB.
 
 ## Documentation status
 

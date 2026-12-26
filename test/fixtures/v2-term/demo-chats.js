@@ -16,7 +16,7 @@ function wrap(s, n) {
 
 // A step: [kind, what it was on, what came back, "running" when it has not ended]. kind: Read, Grep, Bash, Edit (back: [old, new]), Write (back: the text)
 const LIST = [
-  { id: "t7", name: "Import bank exports in OFX format", project: "ledgerline", account: "copilot-work", model: "claude-sonnet-5.5", status: "running", at: [26, 9, 0], turns: [
+  { id: "t7", name: "Import bank exports in OFX format", project: "ledgerline", account: "copilot-work", model: "claude-sonnet-5.5", status: "running", at: [26, 9.4, 0], turns: [
     { ask: "Which file formats can the import command read today?", steps: [["Grep", "enum Format", "src/import/mod.rs:6:pub enum Format { Csv, Qif }"]], say: "Two: CSV and QIF. The format is picked from the file's extension in \x60src/import/mod.rs\x60." },
     { ask: "Add OFX, the format my bank exports. Keep the same Row type.", steps: [["Read", "src/import/qif.rs", "61 lines"], ["Write", "src/import/ofx.rs", "use super::Row;\n\npub fn parse(text: &str) -> Result<Vec<Row>> {\n    transactions(text).map(row_from).collect()\n}"], ["Edit", "src/import/mod.rs", ["pub enum Format { Csv, Qif }", "pub enum Format { Csv, Qif, Ofx }"]], ["Bash", "cargo test import", "running", "running"]], say: "QIF already returns Row, so OFX can sit beside it with the same signature." }] },
   { id: "t8", name: "Paginate the item list", project: "pantry-api", account: "work", model: "claude-opus-5-6", status: "needs_you", at: [22, 6, 3], question: true, turns: [
@@ -34,7 +34,7 @@ const LIST = [
   { id: "t12", name: "Plan the offline mode", project: "tidepool", account: "work", model: "claude-opus-5-6", status: "needs_you", at: [19, 14, 5], plan: true, turns: [
     { ask: "What happens today when tidepool loses its connection?", steps: [["Grep", "catch", "src/hooks/useForecast.ts:31:  .catch(() => setData(null))"]], say: "The forecast is cleared and the page shows an empty chart." },
     { ask: "Plan an offline mode that keeps the last forecast.", steps: [["Read", "src/hooks/useForecast.ts", "44 lines"], ["Read", "vite.config.ts", "7 lines"], ["ExitPlanMode", "", "running", "running"]], say: "I have what I need. The plan is ready for you." }] },
-  { id: "t13", name: "Add rate limits to the public routes", project: "pantry-api", account: "copilot", model: "claude-sonnet-5.5", status: "running", at: [12, 7, 0], turns: [
+  { id: "t13", name: "Add rate limits to the public routes", project: "pantry-api", account: "copilot", model: "claude-sonnet-5.5", status: "running", at: [12, 7.7, 0], turns: [
     { ask: "Which routes work without a login?", steps: [["Grep", "public=True", "app/routes/items.py:9\napp/routes/health.py:5"]], say: "Two: the item list and the health check." },
     { ask: "Limit the item list to 60 requests a minute per address.", steps: [["Read", "app/main.py", "38 lines"], ["Write", "app/limits.py", "from time import monotonic\n\nWINDOW, LIMIT = 60, 60"], ["Edit", "app/routes/items.py", ["@router.get('', public=True)", "@router.get('', public=True, limit=per_minute(60))"]], ["Bash", "pytest -q tests/test_limits.py", "running", "running"]], say: "The health check stays open, so monitoring keeps working." }] },
   { id: "t14", name: "Add a dark style to the radar map", project: "tidepool", account: "personal", model: "claude-sonnet-5-5", status: "idle", at: [400, 380, 371], turns: [
