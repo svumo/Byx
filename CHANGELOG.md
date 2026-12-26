@@ -9,6 +9,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 - Fleet: the filled rows under Needs you have a gap between them.
+- Terminal: the empty strip on the right is as narrow as the scrollbar needs, and the rows are no longer too tight when the font arrives late.
 
 ## [2.9.0] - 2026-12-25
 
