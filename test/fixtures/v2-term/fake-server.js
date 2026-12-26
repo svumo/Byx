@@ -23,7 +23,7 @@ const norm = T.createNormalizer(); norm.push(fs.readFileSync(path.join(__dirname
 const real = norm.items();
 // BYX_FAKE_NOW (ms): a fixed "now" for the data, so two runs (or two OSes: scripts/parity/shots.js) draw the same "2 min ago" labels
 const now = Number(process.env.BYX_FAKE_NOW) || Date.now(), t0 = (m) => now - m * 60000;
-// BYX_FAKE_DEMO=1: demo data for the README pictures (demo-data.js: three made-up projects, no failures, no usage). Off by default: every reply below is then what it always was.
+// BYX_FAKE_DEMO=1: demo data for the README pictures (demo-data.js: four made-up projects, no failures, no usage). Off by default: every reply below is then what it always was.
 const { applyCors } = require("../../../server/security-headers.js");
 const DEMO_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
 const DEMO = process.env.BYX_FAKE_DEMO === "1", D = DEMO ? require("./demo-data.js").build(now) : null, PAGES = DEMO ? require("./demo-pages.js").create(now, D) : null;

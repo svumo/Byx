@@ -165,7 +165,7 @@ The first MCP server you adopt also turns on "Use only Byx's MCP servers". From 
 
 ### Fleet: everything that is running
 
-Fleet lists every agent and terminal on every machine you add, with the ones that need you first. Group them by state, project or account, then open one or stop it from there.
+Fleet lists every agent and terminal on the computer Byx runs on, with the ones that need you first. Group them by state, project or account, then open one or stop it from there. It keeps your SSH machines in one list too, and Byx Desktop can add the chats of the servers it is linked to (a preview you turn on).
 
 <p align="center">
   <a href="docs/images/fleet.png"><img src="docs/images/fleet.png" alt="Fleet: three agents waiting for you and five working, across Claude Code, Copilot and Codex accounts" width="100%"></a>
@@ -305,7 +305,7 @@ Pull requests that add scheduled runs, automation on a plan login, login sharing
 ## What's next
 
 - **Voice input:** talk instead of typing, transcribed on your own machine ([#51](https://github.com/svumo/Byx/issues/51)).
-- **Crosstalk in setup:** an optional install from inside Byx.
+- **Crosstalk in setup:** the option to install it from inside Byx. It stays a separate plugin, and off unless you add it.
 - Reach a Byx Desktop from your phone, the way you can a server.
 - Code-signed Windows installers, and a signed and notarized macOS app.
 
