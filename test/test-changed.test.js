@@ -45,9 +45,34 @@ test("a changed test runs, with the four guards, and every other test is listed 
 
 test("a test that names the changed file is picked", () => only(["desktop/alpha.js"], "test/alpha-named.test.js"));
 
-test("a file name used twice matches only by its path, also in path.join parts and through imp()", () => {
-  only(["v2/files.js"], "test/reader-v2.test.js", "test/boot.test.js");
-  only(["web/src/ui/files.js"], "test/ui-loader.test.js", ...WEB);
+test("a file's base name picks a test that says it, also when two files share the name, in path.join parts and through imp(); not inside a longer name", () => {
+  // both tests say "files.js": either may read the changed one through a path it works out, so both run
+  only(["v2/files.js"], "test/reader-v2.test.js", "test/ui-loader.test.js", "test/boot.test.js");
+  only(["web/src/ui/files.js"], "test/ui-loader.test.js", "test/reader-v2.test.js", ...WEB);
+  const files = { ...REPO, "desktop/conf.json": "", "test/conf.test.js": 'read(path.join(dir, "conf.json"))', "test/longer.test.js": 'read("my-conf.json"); read("conf.json5"); read("xconf.json")' };
+  assert.deepEqual(picked(choose(["desktop/conf.json"], files, [...TESTS, "test/conf.test.js", "test/longer.test.js"])), ["test/conf.test.js"]);
+});
+
+test("a test that only says a base name other files have too is run, but is not the file's own test: an untested file with such a name runs everything", () => {
+  const files = { ...REPO, "desktop/one/index.js": "", "desktop/two/index.js": "", "desktop/three/thing.js": "", "desktop/four/thing.js": "",
+    "test/one.test.js": 'read(path.join(root, "desktop/one/index.js"))', "test/reads-it.test.js": 'read(path.join(dir, "thing.js"))' };
+  const tests = [...TESTS, "test/one.test.js", "test/reads-it.test.js"];
+  // its path is in a test: that test is its own
+  const own = choose(["desktop/one/index.js"], files, tests);
+  assert.equal(own.all, null);
+  assert.deepEqual(picked(own), ["test/one.test.js"]);
+  // only its base name is, and that is the other file's test
+  assert.match(String(choose(["desktop/two/index.js"], files, tests).all), /no test found for desktop\/two\/index\.js/);
+  // a name two files share, said by a test that may mean either: everything
+  assert.match(String(choose(["desktop/four/thing.js"], files, tests).all), /no test found for desktop\/four\/thing\.js/);
+  // a new file with a common name, even when it is the only one so far
+  for (const f of ["desktop/new/main.js", "desktop/new/index.js"]) assert.match(String(choose([f], { ...files, "test/main.test.js": 'load("main.js"); load("index.js")' }, [...tests, "test/main.test.js"]).all), /no test found/, f);
+  // the test is still run when something else gives the file a test of its own
+  const withOwn = { ...files, "test/four.test.js": 'require("../desktop/four/thing.js");' };
+  const r = choose(["desktop/four/thing.js"], withOwn, [...tests, "test/four.test.js"]);
+  assert.equal(r.all, null);
+  assert.deepEqual(picked(r), ["test/four.test.js", "test/reads-it.test.js"].sort());
+  assert.match(r.picked.find((p) => p.file === "test/reads-it.test.js").reasons.join(), /says thing\.js, a name other files have too/);
 });
 
 test("a test that reaches the file through another module is picked", () => only(["desktop/deep.js"], "test/mid.test.js"));
@@ -99,11 +124,33 @@ test("a path inside a test of the picker is not a test of that file: everything 
   assert.ok(!picked(choose(["public/v2/assets/a.js"], files, tests)).includes("test/picker.test.js"));
 });
 
-test("the real tree: a change to server/server.js runs the tests of its routes, gate and redirects", (t) => {
+// the picker on this repo itself; null outside a git checkout
+function realTree() {
   const { repoFiles } = require("../scripts/tests/changed"), { suite } = require("../scripts/tests/suite"), root = path.join(__dirname, "..");
   let files;
-  try { files = repoFiles(root); } catch { return t.skip("not a git checkout"); }
-  const run = (changed) => pick({ changed, files, tests: suite(root).files, views: require("./helpers/web-src").VIEWS });
+  try { files = repoFiles(root); } catch { return null; }
+  const tests = suite(root).files, views = require("./helpers/web-src").VIEWS;
+  return { root, files, run: (changed) => pick({ changed, files, tests, views }) };
+}
+
+test("the real tree: a file whose base name other files have runs everything without a test of its own, and no file runs fewer tests than under the strict name rule", (t) => {
+  const tree = realTree();
+  if (!tree) return t.skip("not a git checkout");
+  const { run } = tree;
+  // the same names in a folder no test names by path: a test that says "index.js" or "build.rs" is not theirs, so everything runs
+  for (const f of ["desktop/isolation/index.js", "desktop/setup/src-tauri/build.rs", "desktop/src-tauri/capabilities/default.json", "web/public/theme-init.js", "desktop/setup/src-tauri/tauri.conf.json",
+    "desktop/newthing/main.js", "v2/newthing/index.js", "src/newthing/main.js", "web/src/newthing/index.js"]) assert.match(String(run([f]).all), /no test found for /, f);
+  // the wide name rule only adds: none of these runs fewer tests than it did before the rule (the counts of the strict rule it replaced)
+  for (const [f, least] of [["server/server.js", 86], ["v2/index.js", 84], ["v2/files.js", 94], ["src/terminals/claude.ts", 123], ["web/src/main.js", 42], ["web/src/ui/sidebar.js", 57], ["web/index.html", 31]]) {
+    const r = run([f]);
+    assert.ok(r.all || r.picked.length >= least, f + " runs " + r.picked.length + " tests, fewer than " + least);
+  }
+});
+
+test("the real tree: a change to server/server.js runs the tests of its routes, gate and redirects", (t) => {
+  const tree = realTree();
+  if (!tree) return t.skip("not a git checkout");
+  const { root, files, run } = tree;
   const has = (r, ...want) => { assert.equal(r.all, null); for (const f of want) assert.ok(r.picked.some((p) => p.file === f), f); };
   has(run(["server/server.js"]), "test/v2-route.test.js", "test/gate.test.js", "test/https-redirect.test.js");
   // started by a computed path, required by nothing
@@ -111,6 +158,18 @@ test("the real tree: a change to server/server.js runs the tests of its routes, 
   // the tests that walk a folder, and a browser test that loads the source in the page
   has(run(["web/src/ui/sidebarMachineGroups.js"]), "test/v2-byx-rule.test.js", "test/v2-redesign-overlays.test.js", "test/web-transport.test.js", "test/v2-view-split.test.js", "test/v2-sidebar-layout-browser.test.js");
   has(run(["desktop/src-tauri/src/main.rs"]), "test/desktop-config.test.js");
+  // names that several files share, read by tests through a path they work out
+  has(run(["desktop/src-tauri/tauri.conf.json"]), "test/desktop-config.test.js", "test/release.test.js");
+  has(run(["desktop/src-tauri/Cargo.toml"]), "test/desktop-config.test.js");
+  has(run(["desktop/src-tauri/build.rs"]), "test/desktop-config.test.js");
+  has(run(["web/src/main.js"]), "test/desktop-guard.test.js", "test/desktop-titlebar.test.js", "test/v2-first-run-web.test.js", "test/v2-memory-web.test.js", "test/v2-security-web.test.js");
+  has(run(["web/index.html"]), "test/v2-theme.test.js", "test/v2-phone-tabs.test.js");
+  has(run(["src/enrol.ts"]), "test/prestrip.test.js");      // it loads every .ts file of the engine
+  // a test left out never says the base name of a changed file, whatever reason it is given
+  for (const changed of ["desktop/src-tauri/tauri.conf.json", "web/src/main.js", "web/index.html", "server/server.js"]) {
+    const base = new RegExp("(^|[^\\w.-])" + path.basename(changed).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w-])");
+    for (const l of run([changed]).left) if (!/made up/.test(l.reason)) assert.doesNotMatch(fs.readFileSync(path.join(root, l.file), "utf8"), base, l.file + " says " + path.basename(changed) + " and was left out");
+  }
   // the page and the static files of the console are inputs of its build, like its source
   has(run(["web/index.html"]), "test/v2-route.test.js", "test/start.test.js");
   has(run(["docs/SETTINGS.md"]), "test/version-sync.test.js");
