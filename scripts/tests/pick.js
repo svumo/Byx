@@ -25,11 +25,16 @@ const DOC_TABLE = [
   [/^docs\/(library|memory|mcp|copilot|codex|accounts)\.md$/, "test/restored.test.js"],
 ];
 
-// tests that walk a whole folder and name no file in it
+// tests that walk a whole folder and name no file in it. test/test-changed.test.js fails when a test that lists web/src, docs or test
+// is neither here nor on its "not a scanner" list.
 const SCAN_TABLE = [
-  [/^web\/src\//, ["test/v2-byx-rule.test.js", "test/v2-redesign-overlays.test.js", "test/v2-redesign-css-split.test.js", "test/v2-redesign-tokens.test.js"]],
-  [/^(docs\/.+\.md|README\.md)$/, ["test/version-sync.test.js"]],
+  [/^web\/src\//, ["test/v2-byx-rule.test.js", "test/v2-redesign-overlays.test.js", "test/v2-redesign-css-split.test.js", "test/v2-redesign-tokens.test.js", "test/web-transport.test.js",
+    "test/v2-view-split.test.js", "test/v2-theme.test.js", "test/v2-private-gate.test.js", "test/v2-topbar.test.js", "test/v2-setup-map-web.test.js"]],
+  [/^(docs\/.+\.md|README\.md)$/, ["test/version-sync.test.js", "test/desktop-features.test.js"]],
   [/^test\/.+\.(js|ts)$/, ["test/test-chrome-dir.test.js", "test/run-tests.test.js", "test/test-tiers.test.js"]],
+  [/^test\/parity\/.+\.js$/, ["test/parity/table.test.js"]],
+  [/^desktop\/src-tauri\/src\/.+\.rs$/, ["test/desktop-config.test.js"]],
+  [/^desktop\/setup\//, ["test/desktop-setup.test.js"]],
 ];
 
 const esc = (s) => s.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
@@ -135,6 +140,7 @@ function pick({ changed, files, tests, views = {} }) {
     }
     // the console's source is what public/v2 is built from
     if (file.startsWith("web/src/")) { built = true; source = true; }
+    if (file === "web/index.html" || file.startsWith("web/public/")) built = true;      // inputs of the build too
     if (!found && !DOC_OR_IMAGE.test(file)) return all("no test found for " + file);
   }
   if (built) {
@@ -153,4 +159,4 @@ function pick({ changed, files, tests, views = {} }) {
   return { all: null, picked, left };
 }
 
-module.exports = { pick, names, imports, GUARDS };
+module.exports = { pick, names, imports, GUARDS, SCAN_TABLE };

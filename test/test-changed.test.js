@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const cp = require("node:child_process");
-const { pick, GUARDS } = require("../scripts/tests/pick");
+const { pick, GUARDS, SCAN_TABLE } = require("../scripts/tests/pick");
 
 const REPO = {
   "desktop/alpha.js": "", "desktop/deep.js": "", "desktop/mid.js": 'require("./deep");', "desktop/untested.js": "", "server/whole.js": "",
@@ -109,7 +109,10 @@ test("the real tree: a change to server/server.js runs the tests of its routes, 
   // started by a computed path, required by nothing
   has(run(["src/terminals/tmux-exec.js"]), "test/terminal-tmux.test.js", "test/terminals-http.test.js");
   // the tests that walk a folder, and a browser test that loads the source in the page
-  has(run(["web/src/ui/sidebarMachineGroups.js"]), "test/v2-byx-rule.test.js", "test/v2-redesign-overlays.test.js", "test/v2-sidebar-layout-browser.test.js");
+  has(run(["web/src/ui/sidebarMachineGroups.js"]), "test/v2-byx-rule.test.js", "test/v2-redesign-overlays.test.js", "test/web-transport.test.js", "test/v2-view-split.test.js", "test/v2-sidebar-layout-browser.test.js");
+  has(run(["desktop/src-tauri/src/main.rs"]), "test/desktop-config.test.js");
+  // the page and the static files of the console are inputs of its build, like its source
+  has(run(["web/index.html"]), "test/v2-route.test.js", "test/start.test.js");
   has(run(["docs/SETTINGS.md"]), "test/version-sync.test.js");
   has(run(["test/gate.test.js"]), "test/gate.test.js", "test/test-chrome-dir.test.js", "test/run-tests.test.js");
   // the console's source with its build runs at least what the build alone runs, the browser tests among them
@@ -132,6 +135,65 @@ test("public/v2, its source, or both: the tests that read the built console and 
   only(["public/v2/assets/a.js"], ...BUILD);
   only(["public/v2/assets/a.js", "web/src/lib/draw.js"], "test/ui-loader.test.js", ...WEB);
   only(["web/src/lib/draw.js"], "test/ui-loader.test.js", ...WEB);
+});
+
+// Tests that list a folder but do not check every file of web/src, docs or test, with what they list instead. A test that does check
+// every file belongs in SCAN_TABLE (scripts/tests/pick.js), so that test:changed runs it for any change in that folder.
+const NOT_A_SCANNER = {
+  "web/src": {
+    "test/design-tokens.test.js": "walks public/, and names the two files of web/src it reads",
+    "test/desktop-config.test.js": "lists the desktop app's Rust files",
+    "test/desktop-features.test.js": "lists docs/ (it is in the table for that) and a temp folder",
+    "test/discover.test.js": "stands in for readdirSync on temp folders",
+    "test/v2-library-editor-web.test.js": "names the files it reads",
+    "test/v2-model-lists.test.js": "lists a temp folder",
+    "test/v2-prompts.test.js": "names the files it reads",
+    "test/v2-route.test.js": "copies the repo's top folders to a temp checkout",
+    "test/v2-setup-followup.test.js": "lists temp folders",
+    "test/v2-setup-followup2.test.js": "lists temp folders",
+    "test/v2-termbridge.test.js": "lists temp folders",
+    "test/version-sync.test.js": "lists docs/ (it is in the table for that)",
+  },
+  docs: {
+    "test/desktop-setup.test.js": "walks desktop/setup (it is in the table for that) and names one document",
+    "test/parity/table.test.js": "names docs/platform-differences.md, which picks it",
+    "test/release.test.js": "lists a temp folder",
+    "test/shared-setup.test.js": "lists temp folders",
+    "test/test-tiers.test.js": "names docs/SECURITY-FIXES.md, which picks it",
+    "test/v2-setup-map-web.test.js": "lists the style sheets of web/src (it is in the table for that)",
+    "test/v2-setup-mcp.test.js": "walks temp folders",
+  },
+  test: {
+    "test/parity/table.test.js": "lists test/parity (it is in the table for that)",
+    "test/v2-setup-mcp.test.js": "walks temp folders",
+  },
+};
+
+test("the real tree: a test that lists web/src, docs or test is in SCAN_TABLE or on the not-a-scanner list, so the table cannot fall behind", () => {
+  const { suite } = require("../scripts/tests/suite"), root = path.join(__dirname, "..");
+  const lists = /readdirSync|globSync|opendirSync|\breaddir\(/;
+  // how a test says the folder: "web", "src" joined, the helper that knows web/src, "docs", or the test folder itself
+  const says = {
+    "web/src": [/web\/src\b|helpers\/web-src\b/, "web/src/x.js"],
+    docs: [/(^|[^\w.\/-])docs(\/|["'`])/, "docs/x.md"],
+    test: [/(readdirSync|walk|globSync)\(\s*(__dirname|path\.join\(\s*(ROOT|root|__dirname)\s*\/\s*test["'`])/, "test/x.test.js"],
+  };
+  const problems = [], used = new Set();
+  for (const file of suite(root).files) {
+    if (GUARDS.includes(file) || file === "test/test-changed.test.js") continue;      // the guards run after any change; this file holds the patterns themselves
+    const text = fs.readFileSync(path.join(root, file), "utf8").replace(/(["'`])\s*,\s*["'`]/g, "/");
+    if (!lists.test(text)) continue;
+    for (const [folder, [re, probe]] of Object.entries(says)) {
+      if (!re.test(text)) continue;
+      const inTable = SCAN_TABLE.some(([changed, tests]) => changed.test(probe) && tests.includes(file));
+      if (Object.hasOwn(NOT_A_SCANNER[folder], file)) used.add(folder + " " + file);
+      else if (!inTable) problems.push(file + " lists a folder and says " + folder + ": add it to SCAN_TABLE in scripts/tests/pick.js, or to NOT_A_SCANNER here with what it lists instead");
+    }
+  }
+  assert.deepEqual(problems, []);
+  const stale = Object.entries(NOT_A_SCANNER).flatMap(([folder, files]) => Object.keys(files).map((f) => folder + " " + f)).filter((k) => !used.has(k));
+  assert.deepEqual(stale, [], "on the not-a-scanner list for no reason any more");
+  for (const [, tests] of SCAN_TABLE) for (const f of tests) assert.ok(fs.existsSync(path.join(root, f)), f + " exists");
 });
 
 /** a small git repo with the scripts and two tests, on a branch off main */

@@ -25,9 +25,11 @@ These rules put safety before speed:
 - A change under `web/src` or `public/v2` also runs every test that reads the built console and the checks of the build. A change under
   `web/src` runs every `*-browser.test.js` as well.
 - Tests that walk a whole folder and name no file in it are listed in `SCAN_TABLE` in `scripts/tests/pick.js`: the brand-font and overlay
-  rules for `web/src`, the pull-request-number check for the documents, and the checks on the test files themselves.
+  rules for `web/src`, the pull-request-number check for the documents, the checks on the test files themselves, and the command list of the
+  desktop app's Rust code. `test/test-changed.test.js` fails when a test that lists one of those folders is neither in the table nor on its
+  "not a scanner" list.
 
-What it cannot know: a test that walks a folder and is not in that table, or reads a file by a path it works out, is left out, and `--list`
+What it cannot know: a test that walks some other folder, or reads a file by a path it works out, is left out, and `--list`
 says "not known to read it some other way" for it. `npm run test:fast` and CI run those. Add such a test to the table when you write one.
 
 A signal to any of the three commands is passed on to the run, which stops its tests and removes its folders.
@@ -58,7 +60,9 @@ its temp folder and names the largest process.
 - macOS gives resident sizes only. A whole run measured there peaked at 3.0 GB on a 4-core machine with 8 GB, so the default is about twice a
   normal peak. A process that grows without end is compressed or swapped, and its resident size stays under the machine's memory, so the cap may
   never be reached: on macOS the time limit is the main protection. That slow machine took just under 30 minutes for `npm test`, hence 60.
-- Windows: if `taskkill` cannot stop the tree, the message says that only `node --test` itself was ended.
+- A stop that does not go through says "tried to stop" and names only what was done. On Windows, when `taskkill` fails, a kill was sent to
+  `node --test` itself only. On Linux and macOS, when the processes cannot be read part-way, it went to `node --test` and to the processes
+  already frozen. Either way, processes the run started may still be running.
 - A helper that detaches and whose parent ends within about a second of starting it can be missed.
 
 See [platform differences](../platform-differences.md).

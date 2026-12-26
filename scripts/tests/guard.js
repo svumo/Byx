@@ -154,7 +154,8 @@ const signal = (pid, sig) => { try { process.kill(pid, sig); } catch { /* gone *
 /**
  * Freeze the tree until nothing new shows up in it, so nothing can start a process behind our back, then kill all of it.
  * A read of the process table can fail part-way (ps timing out on a busy Mac): whatever was frozen by then is killed all the same,
- * never left stopped, and the error goes on to the caller.
+ * never left stopped, and the error goes on to the caller with frozenKilled, the number of processes that got that kill. Processes seen
+ * in earlier looks are not killed from memory: without a table there is no telling whether a pid is still the same process.
  */
 function killTree(update, platform, read = readTable) {
   const frozen = new Set(), killed = new Set();
@@ -166,7 +167,17 @@ function killTree(update, platform, read = readTable) {
       for (const p of fresh) { signal(p.pid, "SIGSTOP"); frozen.add(p.pid); }
     }
     for (const p of update(read(platform))) kill(p.pid);
+  } catch (e) {
+    e.frozenKilled = frozen.size;
+    throw e;
   } finally { for (const pid of frozen) kill(pid); }
+}
+
+/** what to add to the message when a stop did not go through: only what was done, and no word on whether any process has ended */
+function stopTrouble(tree, reason, frozenKilled = 0) {
+  const sent = !tree ? "a kill was sent to node --test itself only"
+    : "a kill was sent to node --test" + (frozenKilled ? " and to the " + frozenKilled + " process" + (frozenKilled === 1 ? "" : "es") + " already frozen" : ", and to nothing else");
+  return "\n  The whole run could not be stopped (" + reason + "): " + sent + ". Processes the run started may still be running.";
 }
 
 /**
@@ -199,13 +210,13 @@ function watch(child, limit, onHit, platform = process.platform) {
       if (tree) killTree(update, platform);
       else {
         const r = cp.spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 60000 });
-        if (r.error || r.status !== 0) throw new Error("taskkill " + (r.error ? "did not run (" + r.error.message + ")" : "ended with code " + r.status));
+        if (r.error || r.status !== 0) throw new Error("taskkill " + (r.error ? "did not run (" + r.error.message + ")" : "gave code " + r.status));
       }
     } catch (e) {
       child.kill("SIGKILL");
-      trouble = "\n  The whole run could not be stopped for certain (" + e.message + "): node --test and every process seen so far were ended, and others it started may still be running.";
+      trouble = stopTrouble(tree, e.message, e.frozenKilled);
     }
-    onHit(EXIT[kind], "run-tests: stopped the test run: " + what + "\n  Largest process: " + largest + trouble);
+    onHit(EXIT[kind], "run-tests: " + (trouble ? "tried to stop" : "stopped") + " the test run: " + what + "\n  Largest process: " + largest + trouble);
   };
   if (limit.timeMs) timer = setTimeout(() => {
     hit("time", "it passed the time limit of " + limit.timeMs / 60000 + " minutes (ran " + Math.round((Date.now() - started) / 1000) + " s). Change it with BYX_TEST_RUN_MINUTES (0 or off for none).", tree ? look() : []);
@@ -235,4 +246,4 @@ function watch(child, limit, onHit, platform = process.platform) {
   return stop;
 }
 
-module.exports = { limits, offNote, nodeOptions, parsePs, pageSize, readTable, readTableLater, tracker, usage, recount, killTree, watch, EXIT };
+module.exports = { limits, offNote, nodeOptions, parsePs, pageSize, readTable, readTableLater, tracker, usage, recount, killTree, stopTrouble, watch, EXIT };

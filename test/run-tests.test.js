@@ -265,6 +265,29 @@ test("a stop whose second or third look at the processes fails still kills what 
   }
 });
 
+test("a stop whose first look at the processes fails kills nothing from memory, and the message says only what was done", { skip: WIN && "no SIGSTOP on Windows" }, async (t) => {
+  const { killTree } = require("../scripts/tests/guard");
+  const kid = cp.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  t.after(() => kid.kill("SIGKILL"));
+  let error = null;
+  try { killTree(() => [{ pid: kid.pid }], "darwin", () => { throw new Error("ps timed out"); }); } catch (e) { error = e; }
+  assert.match(error.message, /ps timed out/);
+  assert.equal(error.frozenKilled, 0);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(kid.signalCode, null, "seen in an earlier look, not frozen now: not touched");
+  assert.equal(kid.exitCode, null);
+});
+
+test("the message of a stop that did not go through: Windows names node --test only, elsewhere the frozen processes too, never that anything ended", () => {
+  const { stopTrouble } = require("../scripts/tests/guard");
+  const win = stopTrouble(false, "taskkill gave code 1"), none = stopTrouble(true, "ps timed out", 0), some = stopTrouble(true, "ps timed out", 3);
+  assert.match(win, /could not be stopped \(taskkill gave code 1\): a kill was sent to node --test itself only\. Processes the run started may still be running\./);
+  assert.match(none, /\(ps timed out\): a kill was sent to node --test, and to nothing else\./);
+  assert.match(some, /a kill was sent to node --test and to the 3 processes already frozen\./);
+  assert.match(stopTrouble(true, "x", 1), /the 1 process already frozen/);
+  for (const m of [win, none, some]) { assert.doesNotMatch(m, /\bended\b|every process/); assert.match(m, /may still be running/); }
+});
+
 test("Linux: the page size comes from the system, and a process's own size is read with it", { skip: process.platform !== "linux" && "reads /proc" }, () => {
   const { pageSize, readTable } = require("../scripts/tests/guard");
   assert.equal(pageSize(), Number(cp.execFileSync("getconf", ["PAGESIZE"], { encoding: "utf8" })));
