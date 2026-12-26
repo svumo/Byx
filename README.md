@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/hero.png" alt="Byx with three sessions open at once: a Claude Code chat running tests, a second Claude account in its terminal, and a Codex chat, beside a sidebar of chats from several projects" width="100%">
+  <img src="docs/images/hero.png" alt="Byx with two windows side by side: a Claude Code chat running tests on the left and a live Codex terminal on the right, each with a second chat in a tab, beside a sidebar of chats from several projects" width="100%">
 </p>
 
 I had several Claude Code accounts and got tired of juggling them, so I built one place to run them all. Then I moved it onto a server, because long agent runs were slowing down my gaming PC. People wanted it without having to run a server, so it became a desktop app too. It's MIT licensed, and I build it on my own in my spare time.
