@@ -343,10 +343,10 @@ test("permission hook: the overlay registers it with a long timeout; a held requ
   const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm" });
   const s = JSON.parse(S.h().args[S.h().args.indexOf("--settings") + 1]);
   assert.match(s.hooks.PermissionRequest[0].hooks[0].command, /terminal-perm-hook\.js" ".*\.perm"$/); assert.equal(s.hooks.PermissionRequest[0].hooks[0].timeout, 330);
-  await ready(S, t);
+  S.h().dataCb(inBox("")); S.ev(t, { hook_event_name: "SessionStart", source: "startup" }); await until(() => S.m.info(t).status === "idle"); assert.equal(S.m.info(t).status, "idle");
   const dir = path.join(S.dir, t.id + ".perm"); assert.ok(fs.existsSync(path.join(dir, "alive")), "heartbeat folder exists from launch");
   fs.writeFileSync(path.join(dir, "aaaaaa.req.json"), JSON.stringify({ rid: "aaaaaa", pid: process.pid, at: Date.now(), tool: "Bash", label: "npm test", preview: "{}", canAlways: true }));
-  await sleep(120);
+  await until(() => S.m.permRequest(t.id)?.rid === "aaaaaa");
   const live = S.m.get(t.id); assert.equal(live.needsInput.type, "permission_hook"); assert.match(live.needsInput.message, /Allow Bash: npm test\?/); assert.equal(S.m.permRequest(t.id).rid, "aaaaaa");
   assert.equal(S.m.answerPermission(t.id, { via: "bogus" }), false); assert.equal(S.m.answerPermission("nope", { via: "allow" }), false);
   assert.equal(S.m.answerPermission(t.id, { via: "always" }), true);
@@ -354,7 +354,8 @@ test("permission hook: the overlay registers it with a long timeout; a held requ
   assert.equal(S.m.get(t.id).needsInput, null, "answered: no longer waiting"); assert.equal(S.m.permRequest(t.id), null);
   fs.unlinkSync(path.join(dir, "aaaaaa.req.json")); fs.unlinkSync(path.join(dir, "aaaaaa.res.json"));
   // a request whose hook is gone (Esc in the terminal) clears itself; 'always' is refused when Claude offered nothing to remember
-  fs.writeFileSync(path.join(dir, "bbbbbb.req.json"), JSON.stringify({ rid: "bbbbbb", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "{}", canAlways: false })); await sleep(120);
+  fs.writeFileSync(path.join(dir, "bbbbbb.req.json"), JSON.stringify({ rid: "bbbbbb", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "{}", canAlways: false })); await until(() => S.m.permRequest(t.id)?.rid === "bbbbbb");
+  assert.equal(S.m.permRequest(t.id)?.rid, "bbbbbb");
   assert.equal(S.m.answerPermission(t.id, { via: "always" }), false, "nothing to remember"); assert.equal(S.m.answerPermission(t.id, { via: "deny", message: "no" }), true);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "bbbbbb.res.json"), "utf8")).message, "no");
   S.m.stop();

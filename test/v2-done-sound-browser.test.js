@@ -86,11 +86,18 @@ async function page(prefs, o = {}) {
   await load(() => S("Page.reload"));
   const mouse = (type, x, y) => S("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   const clickAt = async (x, y) => { await S("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y); };
-  // a real mouse click on the middle of sel
+  // a real mouse click on the middle of sel, once it is in the same place twice and on top there; a click that did not reach it is an error
   const clickSel = async (sel) => {
-    const a = await ev("(() => { const e = document.querySelector(" + JSON.stringify(sel) + "); if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2); const hit = document.elementFromPoint(x, y); return { x, y, hit: !!hit && (hit === e || e.contains(hit)) }; })()");
-    if (!a) throw new Error("no element " + sel); if (!a.hit) throw new Error("element covered: " + sel);
+    const spot = () => ev("(() => { const e = document.querySelector(" + JSON.stringify(sel) + "); if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2); const hit = document.elementFromPoint(x, y); return { x, y, hit: !!hit && (hit === e || e.contains(hit)) }; })()");
+    let a = null;
+    for (const end = Date.now() + 10000 * scale; ;) {
+      const before = await spot(); await sleep(100); a = await spot();
+      if (before && a && a.hit && before.x === a.x && before.y === a.y) break;
+      if (Date.now() > end) throw new Error(!a ? "no element " + sel : !a.hit ? "element covered: " + sel : "element never stopped moving: " + sel);
+    }
+    await ev("(() => { window.__clicked = false; document.querySelector(" + JSON.stringify(sel) + ").addEventListener('click', () => { window.__clicked = true; }, { capture: true, once: true }); })()");
     await clickAt(a.x, a.y);
+    if (!(await ev("window.__clicked"))) throw new Error("the click did not reach " + sel + " at " + a.x + "," + a.y + " (it moved or was covered between the reading and the click)");
   };
   /** a real click on a spot of the page that does nothing (not a link, button, field or terminal): it only counts as the user's first click for the browser's audio rule */
   const clickBlank = async () => {

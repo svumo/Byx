@@ -14,6 +14,10 @@ const SKIP = !findBrowser() ? "no Chrome or Edge here" : !fs.existsSync(path.joi
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cleanups = [], t = { after: (f) => cleanups.push(f) };
 const failed = []; let consoleErrors = [];
+// how long each part of the journey took, printed when it fails or runs out of time, so that the slow part is named
+const parts = []; let partName = "start", partAt = Date.now();
+const part = (name) => { parts.push(partName + " " + ((Date.now() - partAt) / 1000).toFixed(1) + " s"); partName = name; partAt = Date.now(); };
+const partTimes = () => "time per part: " + [...parts, partName + " " + ((Date.now() - partAt) / 1000).toFixed(1) + " s (not finished)"].join(", ");
 const ok = (name, cond, extra = "") => { if (!cond) failed.push(name + " <- " + String(extra).slice(0, 600)); };
 
 let down = false; const live = new Set();
@@ -55,6 +59,23 @@ async function page(cdp, origin, w = 1280, h = 1000) {
     await S("Input.dispatchMouseEvent", { type: "mousePressed", ...r, button: "left", buttons: 1, clickCount: 1 }); await S("Input.dispatchMouseEvent", { type: "mouseReleased", ...r, button: "left", clickCount: 1 });
     await sleep(250);
   };
+  /** a click on a button that may still move (the socket-lost banner above the page goes when the connection is back, and everything under it moves up):
+   *  wait until the banner is gone and the button is enabled, in the same place twice and on top there, then click. -> whether the click reached it */
+  const clickSteady = async (sel, txt) => {
+    const f = find(sel, txt);
+    const spot = "(() => { const e = " + f + "; if (!e || e.disabled || document.querySelector('.conn-bar:not([hidden])')) return null; const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; const h = document.elementFromPoint(x, y); return h && (h === e || e.contains(h)) ? { x, y } : null; })()";
+    let at = null;
+    for (const end = Date.now() + 20000; !at;) {
+      if (await ev("!!" + f)) await ev(f + ".scrollIntoView({block:'center'})");
+      const a = await ev(spot); await sleep(200); const b = await ev(spot);
+      if (a && b && a.x === b.x && a.y === b.y) at = b;
+      else if (Date.now() > end) throw new Error("never ready to click: " + sel + " " + txt + " :: " + (await ev("document.body.innerText")).slice(0, 1200));
+    }
+    await ev("(() => { window.__landed = false; " + f + ".addEventListener('click', () => { window.__landed = true; }, { capture: true, once: true }); })()");
+    await S("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+    await S("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", buttons: 1, clickCount: 1 }); await S("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
+    return ev("window.__landed");
+  };
   const fill = async (sel, text, nth = 0) => { const f = find(sel, "", nth); if (!(await until("!!" + f))) throw new Error("no field " + sel); await ev("(() => { const e = " + f + "; e.scrollIntoView({block:'center'}); e.focus(); e.select && e.select(); })()"); await S("Input.insertText", { text }); await sleep(80); };
   const go = async (hash) => { await ev("location.hash = " + JSON.stringify(hash)); await sleep(500); };
   const text = () => ev("document.body.innerText");
@@ -68,7 +89,7 @@ async function page(cdp, origin, w = 1280, h = 1000) {
   await S("Page.navigate", { url: origin + "/v2/" });
   // drawn, and past the console's own choice of its first page, which would replace the one a test goes to
   if (!(await until("location.hash.length > 2 && !!document.querySelector('nav.sb-nav a[data-dest=fleet]')", 60000))) throw new Error("the console was not drawn: " + (await text()).slice(0, 600));
-  return { ev, until, click, fill, go, text, pick, size, S };
+  return { ev, until, click, clickSteady, fill, go, text, pick, size, S };
 }
 const has = (s) => "document.body.innerText.includes(" + JSON.stringify(s) + ")";
 const layout = "(() => { const small = [...document.querySelectorAll('.flows button, .flows a.btn, .flows input:not([type=checkbox]), .flw-set button, .flw-set input:not([type=checkbox])')].filter((e) => e.offsetParent !== null).map((e) => [e.textContent.trim() || e.getAttribute('aria-label') || e.placeholder, Math.round(e.getBoundingClientRect().height)]).filter((x) => x[1] < 44 && x[0] !== 'Turn Workflows on'); return { over: document.documentElement.scrollWidth - innerWidth, inner: [...document.querySelectorAll('.flows *, .flw-set *')].filter((e) => e.offsetParent !== null && e.getBoundingClientRect().right > innerWidth + 1).length, small }; })()";
@@ -97,6 +118,7 @@ async function journey() {
   await p.ev("(() => { document.querySelector('.flw-set .set-err').dataset.old = '1'; const f = document.querySelector('input[name=flw-label]'); f.focus(); f.setSelectionRange(2, 2); [...document.querySelectorAll('.flw-set button')].find((b) => b.textContent === 'Add key').click(); })()");
   ok("a redraw leaves the cursor where it was", await p.until("!!document.querySelector('.flw-set .set-err:not([data-old])')", 8000) && (await p.ev("document.activeElement.name + ':' + document.activeElement.selectionStart")) === "flw-label:2", await p.ev("document.activeElement.outerHTML.slice(0, 200)"));
 
+  part("the example");
   // the example, start to finish
   await p.go("#/flows"); await p.click("a", "Edit"); await p.until("!!document.querySelector('.flw-builder')");
   const opts = await p.pick("Account");
@@ -121,6 +143,7 @@ async function journey() {
   await p.click("button", "Remove worktree"); ok("remove worktree names unsaved work", await p.until(has("made-by-step.txt"), 6000), await p.text());
   await p.click("button", "Remove"); ok("worktree removed", await p.until(has("(removed)"), 8000), await p.text());
 
+  part("permission, stop and limit");
   const state = await s.state(), key = "key:" + state.keys[0].id;
   const make = async (name, prompt, extra = {}) => s.def([{ kind: "ai", name: "Work", account: key, mode: "default", prompt, ...extra }], { name });
   const start = async (name) => { await p.go("#/settings"); await p.go("#/flows"); await p.until(has(name)); const i = await p.ev("[...document.querySelectorAll('.flows .flw-step')].findIndex((e) => e.querySelector('b').textContent === " + JSON.stringify(name) + ")"); await p.click("button", "Start", i); await p.until("location.hash.startsWith('#/flows/run/')"); return p.ev("location.hash.split('/').pop()"); };
@@ -143,6 +166,7 @@ async function journey() {
 
   for (const [w, say] of [["BADKEY", "The API key was not accepted"], ["NOCREDIT", "no credit left"]]) { await make(w + " flow", w); const c = s.starts().length; await start(w + " flow"); ok(w + ": plain message, run stops", await p.until(has(say), 20000), await p.text()); await sleep(1200); ok(w + ": no second process", s.starts().length === c + 1, s.starts().length - c); }
 
+  part("the dropped connection");
   // the connection drops while a run works: the open page reads the run again when it is back, and when the page is looked at again
   {
     const wait = "node -e \"const f=require('fs');setInterval(()=>{if(f.existsSync('go'))process.exit(0)},100)\"", go = path.join(s.project, "go");
@@ -155,10 +179,11 @@ async function journey() {
       ok(how + ": the dropped page has not heard of it", !(await p.ev(has("Approve to continue"))), await p.text());
       await back();
       ok(how + ": the question shows without leaving the page", await p.until(has("Approve to continue: Look"), 40000), await p.text());
-      cut(false); await p.click(".flw-ask button", "Refuse and stop"); await s.until(id, (r) => r.state === "stopped");
+      cut(false); ok(how + ": the click reached 'Refuse and stop'", await p.clickSteady(".flw-ask button", "Refuse and stop"), await p.text()); await s.until(id, (r) => r.state === "stopped");
     }
   }
 
+  part("double press and refusals");
   // a double press answers once
   { const d = await s.def([{ kind: "approval", name: "First" }, { kind: "approval", name: "Second" }], { name: "Twice", worktree: false }); void d; await p.go("#/settings"); await p.go("#/flows"); await p.until(has("Twice"));
     const i = await p.ev("[...document.querySelectorAll('.flows .flw-step')].findIndex((e) => e.querySelector('b').textContent === 'Twice')"); const runsBefore = (await s.state()).runs.length;
@@ -172,12 +197,14 @@ async function journey() {
     const r = await s.flows({ op: "start", defId: d.id }); const held = await s.until(r.json.run.id, (x) => x.state === "waiting"); const c = s.starts().length; await s.flows({ op: "removeKey", id: key.slice(4) }); await s.flows({ op: "approve", id: r.json.run.id, ask: held.wait.ask }); const e = await s.until(r.json.run.id, (x) => x.state !== "running" && x.state !== "waiting"); ok("key gone before step two: stopped, nothing started", e.state === "stopped" && s.starts().length === c, JSON.stringify(e).slice(0, 400)); }
   { const r = await s.flows({ op: "save", def: { name: "By", project: s.project, steps: [{ kind: "ai", name: "Work", account: key, mode: "bypassPermissions", prompt: "hi" }] } }); const k2 = (await s.flows({ op: "addKey", label: "Second", key: KEY })).json.key.id; if (r.json.ok) { const d = r.json.def; d.steps[0].account = "key:" + k2; const sv = await s.flows({ op: "save", def: d }); const st = await s.flows({ op: "start", defId: sv.json.def.id }); ok("server refuses Bypass while Byx does not allow it", st.status === 400 && /[Bb]ypass/.test(st.json.error), st.body); } else ok("server refuses Bypass while Byx does not allow it", /[Bb]ypass/.test(r.json.error), r.body); }
 
+  part("three widths");
   for (const [w, h] of [[390, 844], [768, 1024], [1440, 900]]) for (const r of ["#/flows", "#/flows/edit/new", "#/flows/run/" + ids, "#/settings/flows"]) { await p.size(w, h, w < 700); await p.go(r); await sleep(500); const l = await p.ev(layout); ok("layout " + w + " " + r.replace(ids, "<id>") + ": no sideways overflow", l.over <= 0 && l.inner === 0, JSON.stringify(l)); if (w === 390) { ok("layout 390 " + r.replace(ids, "<id>") + ": 44px targets", !l.small.length, JSON.stringify(l.small)); } }
 
   const dump = fs.readdirSync(s.home); let leak = [];
   (function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (e.isFile() && e.name !== "flow-keys.json") { try { if (fs.readFileSync(f, "utf8").includes(KEY)) leak.push(path.relative(s.home, f)); } catch {} } } })(s.home);
   ok("the key is in no other file of the server", !leak.length, leak.join(", ")); ok("the key is not in the server's output or answers", !s.output().includes(KEY) && !JSON.stringify(await s.state()).includes(KEY)); ok("the key is in no process argument", !JSON.stringify(s.starts()).includes(KEY));
 
+  part("Bypass");
   // a Byx that allows Bypass
   const b = await flowServer(t, { env: { BYX_ALLOW_BYPASS: "1" } }); const bk = await b.key(); await b.def([{ kind: "ai", name: "Work", account: "key:" + bk, mode: "default", prompt: "hi" }], { name: "Byp", worktree: false });
   const q = await page(cdp, await proxy(b)); await q.go("#/flows"); await q.until(has("Byp"));
@@ -189,8 +216,12 @@ async function journey() {
   ok("no console errors", !consoleErrors.length, consoleErrors.join(" | "));
 }
 
-test("Workflows in a real browser: the switch, a key, the example, every question, the limit, the refusals and the three widths", { skip: SKIP, timeout: 170000 }, async () => {
+test("Workflows in a real browser: the switch, a key, the example, every question, the limit, the refusals and the three widths", { skip: SKIP, timeout: 170000 }, async (tc) => {
+  // a run that is out of time never gets to the lines below
+  tc.signal.addEventListener("abort", () => { if (partName !== "done") console.error(partTimes()); });
   try { await journey(); } catch (e) { failed.push("the journey ran to its end <- " + e.stack); }
   finally { for (const c of cleanups.reverse()) { try { await c(); } catch { /* gone */ } } }
+  if (failed.length) console.error(partTimes());
+  partName = "done";
   assert.deepEqual(failed, []);
 });
