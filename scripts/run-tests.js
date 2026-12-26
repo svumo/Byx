@@ -49,6 +49,9 @@ let limit;
 try { limit = guard.limits(process.env); }
 catch (e) { console.error("run-tests: " + e.message); process.exit(1); }
 
+const note = guard.offNote(process.env);
+if (note) console.error(note);
+
 sweep();
 const runDir = fs.mkdtempSync(path.join(parent, "byxr-" + process.pid + "-"));
 const env = { ...process.env, TMPDIR: runDir, TMP: runDir, TEMP: runDir, BYX_TEST_RUN_DIR: runDir, BYX_TEST_BASE_TMP: process.env.BYX_TEST_BASE_TMP || os.tmpdir() };

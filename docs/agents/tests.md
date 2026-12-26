@@ -3,7 +3,7 @@
 | Command | What it runs | When |
 |---|---|---|
 | `npm run test:changed` | the test files a change can affect | while working |
-| `npm run test:fast` | every test file that is not slow | before a push |
+| `npm run test:fast` | every test file that is not slow, and the security tests, slow or not | before a push |
 | `npm run test:slow` | `*-browser.test.js` and the files in `test/slow-tests.json` | when you want them |
 | `npm test` | the whole suite | CI; locally when a change cannot be placed |
 
@@ -12,18 +12,29 @@ Run the whole suite only through `npm test`, so any limit the machine sets appli
 ## test:changed
 
 `npm run test:changed -- --list` prints the choice and runs nothing. The rules are in `scripts/tests/pick.js`. Changes are compared with where the
-branch left `origin/main` (or `main`), uncommitted and untracked files included. A test is picked when it changed, names the changed file, is named
-after it, or reaches it through `require` or `import`; a small table covers styles, split views, documents and the console build. The four
-whole-repo guards always run. It runs everything for `package.json`, a lockfile, `tsconfig*.json`, `scripts/`, test helpers and fixtures, a source
-file that finds no test, or when no main branch is found.
+branch left `origin/main` (or `main`), uncommitted and untracked files included. A test is picked when it changed, names the changed file by its
+path, is named after it, or reaches it through `require` or `import`; a small table covers styles, split views and documents. The four whole-repo
+guards always run. It runs everything for `package.json`, a lockfile, `tsconfig*.json`, `scripts/`, test helpers and fixtures, a source file that
+finds no test of its own, or when no main branch is found.
 
-Tests that start the whole server are not followed through the server: they run when they name the file or its feature. CI runs the rest.
+Two rules put safety before speed:
+
+- A change to anything the server loads when it starts (all of `server/`, and what its entry points require from `v2/` and `src/`) also runs
+  every test that starts the whole server through `test/helpers/server.js`. That is about 70 files, so a server change runs about a quarter of
+  the suite.
+- A change under `web/src` or `public/v2` also runs every test that reads the built console, the browser tests among them, and the checks of the
+  build.
+
+A signal to any of the three commands is passed on to the run, which stops its tests and removes its folders.
 
 ## Slow tests
 
 `test:fast` fails on a test over 3 s (9 s on Windows) after running its file up to twice more on its own: it fails
-only if the test is over the limit every time. Make it faster, or add the file to
-`test/slow-tests.json` with a short reason.
+only if the test is over the limit every time. A test with subtests is judged by its own time, and each subtest by its own. Make it faster, or add
+the file to `test/slow-tests.json` with a short reason.
+
+The security tests listed as `SECURITY` in `scripts/tests/suite.js` start real servers and are on the slow list, and `test:fast` runs them all
+the same, without the 3 s check. `npm run test:fast -- --list` (or `test:slow`) names the files a tier runs and the ones it leaves out.
 
 ## The runaway guard
 
@@ -32,11 +43,17 @@ its temp folder and names the largest process.
 
 | Setting | Default |
 |---|---|
-| `BYX_TEST_RUN_MINUTES` | 30; 90 on Windows |
-| `BYX_TEST_MEMORY_MAX` | a size such as `6G`. For the whole run: on Linux half the machine's memory, at most 8 GB; on macOS the machine's memory. On Windows 2 GB of heap per Node process |
+| `BYX_TEST_RUN_MINUTES` | 30; 60 on macOS; 90 on Windows |
+| `BYX_TEST_MEMORY_MAX` | a size such as `6G`. For the whole run: on Linux half the machine's memory, at least 4 GB and at most 8 GB, never more than the machine has; on macOS three quarters of the machine's memory. On Windows 2 GB of heap per Node process |
 
-`0` or `off` switches a limit off. With `CI` set, both are off unless given.
+`0` or `off` switches a limit off. With `CI` set, both are off unless given, and the run says so in one line.
 
-The macOS cap is higher because macOS gives only resident sizes, which count shared pages once per process, and nothing to confirm them with. A
-whole run measured there peaked at 3.0 GB on a 4-core machine with 8 GB. That machine is slow and took just under 30 minutes for `npm test`: on
-one like it, set `BYX_TEST_RUN_MINUTES` higher. See [platform differences](../platform-differences.md).
+- Linux adds up resident sizes first. Over the cap, it counts again with shared pages once (`smaps_rollup`) and stops only if that is over too.
+  Where that cannot be read (WSL 1, an old kernel, some sandboxes) the memory cap switches itself off with one line, and the time limit stays.
+- macOS gives resident sizes only. A whole run measured there peaked at 3.0 GB on a 4-core machine with 8 GB, so the default is about twice a
+  normal peak. A process that grows without end is compressed or swapped, and its resident size stays under the machine's memory, so the cap may
+  never be reached: on macOS the time limit is the main protection. That slow machine took just under 30 minutes for `npm test`, hence 60.
+- Windows: if `taskkill` cannot stop the tree, the message says that only `node --test` itself was ended.
+- A helper that detaches and whose parent ends within about a second of starting it can be missed.
+
+See [platform differences](../platform-differences.md).

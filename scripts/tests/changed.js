@@ -36,7 +36,7 @@ function repoFiles(root) {
   return files;
 }
 
-function main(argv, root = ROOT) {
+async function main(argv, root = ROOT) {
   const listOnly = argv.includes("--list");
   const { flags, files: tests } = suite(root);
   const changed = changedFiles(root);
@@ -58,5 +58,5 @@ function main(argv, root = ROOT) {
   return run(root, flags, result.picked.map((p) => p.file));
 }
 
-if (require.main === module) process.exitCode = main(process.argv.slice(2));
-module.exports = { main, changedFiles };
+if (require.main === module) main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => { console.error(e); process.exitCode = 1; });
+module.exports = { main, changedFiles, repoFiles };

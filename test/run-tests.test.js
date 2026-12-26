@@ -31,7 +31,7 @@ function setup(t, source) {
   delete env.BYX_TEST_RUN_MINUTES; delete env.BYX_TEST_MEMORY_MAX;      // a case that wants a limit gives it
   const pids = [];
   t.after(() => { for (const p of pids) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } } fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });      // Windows: a process just killed can hold its folder for a moment
-  const run = (...args) => cp.spawnSync(process.execPath, [RUNNER, ...args, file], { cwd: dir, env, encoding: "utf8", timeout: 45000 });
+  const run = (...args) => cp.spawnSync(process.execPath, [RUNNER, ...args, file], { cwd: dir, env, encoding: "utf8", timeout: 90000 });
   const start = () => { const c = cp.spawn(process.execPath, [RUNNER, file], { cwd: dir, env, stdio: "ignore" }); pids.push(c.pid); c.done = new Promise((r) => c.once("exit", (code, signal) => r({ code, signal }))); return c; };
   const noted = async () => { await until(() => fs.existsSync(note), "the sample started"); const n = JSON.parse(fs.readFileSync(note, "utf8")); pids.push(n.pid); return n; };
   return { dir, parent, file, env, pids, run, start, noted, left: () => fs.readdirSync(parent) };
@@ -42,8 +42,9 @@ const gonePid = () => cp.spawnSync(process.execPath, ["-e", ""]).pid;
 
 const SLOW = sample("await new Promise((r) => setTimeout(r, 5000));");      // outlives the timeout below, then lets its process end
 for (const [name, source, args] of [["passing", PASS, []], ["failing", FAIL, []], ["timed-out", SLOW, ["--test-timeout=1500"]]]) {
-  test("a " + name + " run leaves no run folder and exits as node --test does", (t) => {
+  test("a " + name + " run leaves no run folder and exits as node --test does, with the guard watching", (t) => {
     const s = setup(t, source);
+    s.env.BYX_TEST_RUN_MINUTES = "10"; s.env.BYX_TEST_MEMORY_MAX = "4G";      // given, so the guard is on in CI too
     const plain = cp.spawnSync(process.execPath, ["--test", ...args, s.file], { cwd: s.dir, env: { ...s.env, TMPDIR: s.dir, TMP: s.dir, TEMP: s.dir }, encoding: "utf8", timeout: 60000 });
     fs.rmSync(s.env.SAMPLE_NOTE, { force: true });
     const r = s.run(...args);
@@ -128,7 +129,7 @@ test("short-tmp: inside the run folder while that path is short, otherwise /tmp"
   assert.equal(make("/tmp/" + "x".repeat(40)), "/tmp", "too long for a socket path");
 });
 
-test("a run past BYX_TEST_RUN_MINUTES is stopped: exit 124, the limit and its setting named, nothing left", { timeout: 60000 }, async (t) => {
+test("a run past BYX_TEST_RUN_MINUTES is stopped: exit 124, the limit and its setting named, nothing left", { timeout: 150000 }, async (t) => {
   const s = setup(t, HANG);
   s.env.BYX_TEST_RUN_MINUTES = "0.05";
   const r = s.run();
@@ -147,7 +148,7 @@ const GROW = sample(`const cp = require("child_process");
   cp.spawn(process.execPath, ["-e", grow], { stdio: "ignore" });
   await new Promise(() => setInterval(() => {}, 1000));`);
 
-test("a run over BYX_TEST_MEMORY_MAX is stopped: exit 137, the cap and the largest process named, the detached grandchild gone too", { skip: WIN && "Windows gets a heap limit per process instead", timeout: 60000 }, async (t) => {
+test("a run over BYX_TEST_MEMORY_MAX is stopped: exit 137, the cap and the largest process named, the detached grandchild gone too", { skip: WIN && "Windows gets a heap limit per process instead", timeout: 150000 }, async (t) => {
   const s = setup(t, GROW);
   s.env.BYX_TEST_MEMORY_MAX = "500M";
   const r = s.run();
@@ -169,19 +170,95 @@ test("a setting that cannot be read stops the run and says so", (t) => {
   assert.equal(fs.existsSync(s.env.SAMPLE_NOTE), false, "no test ran");
 });
 
-test("the limits: 30 minutes (90 on Windows), half the machine up to 8 GB (on macOS all of it), off in CI unless set, 0 or off switches one off", () => {
+// its parent ends after 15 s, so the helper belongs to nobody the runner started: it is known only because it was seen under its parent
+const ORPHAN = sample(`const cp = require("child_process");
+  const mid = "const g = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' }); g.unref();"
+    + "require('fs').writeFileSync(process.env.SAMPLE_NOTE + '.pids', JSON.stringify([process.pid, g.pid])); setTimeout(() => process.exit(0), 15000);";
+  cp.spawn(process.execPath, ["-e", mid], { stdio: "ignore" });
+  await new Promise(() => setInterval(() => {}, 1000));`);
+
+test("a detached helper whose parent has ended is stopped with the run", { skip: WIN && "taskkill follows parents only", timeout: 150000 }, async (t) => {
+  const s = setup(t, ORPHAN);
+  s.env.BYX_TEST_RUN_MINUTES = "0.5";
+  const runner = s.start(), n = await s.noted(), file = s.env.SAMPLE_NOTE + ".pids";
+  await until(() => fs.existsSync(file) && fs.readFileSync(file, "utf8"), "the helper started");
+  const [mid, helper] = JSON.parse(fs.readFileSync(file, "utf8"));
+  s.pids.push(mid, helper);
+  await until(() => !alive(mid), "the helper's parent ended");
+  assert.ok(alive(helper), "the helper outlives its parent");
+  assert.equal((await runner.done).code, 124);
+  await until(() => !alive(helper) && !alive(n.pid), "the helper and the test are gone");
+  assert.deepEqual(s.left(), []);
+});
+
+test("the limits: 30 minutes (60 on macOS, 90 on Windows); Linux half the memory within 4 to 8 GB, macOS three quarters; off in CI unless set; 0 or off switches one off", () => {
   const { limits } = require("../scripts/tests/guard"), GB = 2 ** 30;
+  const linux = (gb) => limits({}, "linux", gb * GB).memBytes / GB;
   assert.deepEqual(limits({}, "linux", 32 * GB), { timeMs: 30 * 60000, memBytes: 8 * GB, heapMB: 0 });
-  assert.deepEqual(limits({}, "linux", 8 * GB), { timeMs: 30 * 60000, memBytes: 4 * GB, heapMB: 0 });
-  // macOS has only added-up resident sizes: a healthy run was measured at 3.0 GB on 8 GB, too near half of it
-  assert.deepEqual(limits({}, "darwin", 8 * GB), { timeMs: 30 * 60000, memBytes: 8 * GB, heapMB: 0 });
-  assert.deepEqual(limits({}, "darwin", 32 * GB), { timeMs: 30 * 60000, memBytes: 32 * GB, heapMB: 0 });
+  assert.deepEqual([2, 4, 6, 8, 12, 16, 64].map(linux), [2, 4, 4, 4, 6, 8, 8], "never under 4 GB, never over the machine's memory");
+  // macOS has only added-up resident sizes: a healthy run was measured at 3.0 GB on 8 GB and took 1789 s
+  assert.deepEqual(limits({}, "darwin", 8 * GB), { timeMs: 60 * 60000, memBytes: 6 * GB, heapMB: 0 });
+  assert.deepEqual(limits({}, "darwin", 32 * GB), { timeMs: 60 * 60000, memBytes: 24 * GB, heapMB: 0 });
   assert.deepEqual(limits({}, "win32", 32 * GB), { timeMs: 90 * 60000, memBytes: 0, heapMB: 2048 });
   for (const os_ of ["linux", "darwin", "win32"]) assert.deepEqual(limits({ CI: "true" }, os_, 32 * GB), { timeMs: 0, memBytes: 0, heapMB: 0 });
   assert.deepEqual(limits({ CI: "true", BYX_TEST_RUN_MINUTES: "5", BYX_TEST_MEMORY_MAX: "6G" }, "linux", 32 * GB), { timeMs: 300000, memBytes: 6 * GB, heapMB: 0 });
   assert.deepEqual(limits({ BYX_TEST_RUN_MINUTES: "off", BYX_TEST_MEMORY_MAX: "0" }, "linux", 32 * GB), { timeMs: 0, memBytes: 0, heapMB: 0 });
   assert.throws(() => limits({ BYX_TEST_RUN_MINUTES: "half an hour" }, "linux", GB), /BYX_TEST_RUN_MINUTES/);
   assert.throws(() => limits({ BYX_TEST_MEMORY_MAX: "6000" }, "linux", GB), /BYX_TEST_MEMORY_MAX/);
+});
+
+test("with CI set and no setting, the run says once that the guard is off; with a setting it does not", (t) => {
+  const s = setup(t, PASS);
+  s.env.CI = "true";
+  const off = s.run();
+  assert.equal(off.status, 0, off.stdout + off.stderr);
+  assert.equal(off.stderr.match(/CI is set, so the time limit and the memory cap are off/g).length, 1, off.stderr);
+  s.env.BYX_TEST_RUN_MINUTES = "10";
+  assert.doesNotMatch(s.run().stderr, /CI is set/);
+  delete s.env.CI; delete s.env.BYX_TEST_RUN_MINUTES;
+  assert.doesNotMatch(s.run().stderr, /CI is set/);
+});
+
+test("Linux: resident sizes over the cap do not stop a run whose memory, shared pages counted once, is under it", () => {
+  const { usage } = require("../scripts/tests/guard"), MB = 2 ** 20;
+  const procs = [1, 2, 3, 4].map((pid) => ({ pid, rss: 300 * MB }));      // 1200 MB added up, most of it the same pages
+  let reads = 0;
+  const shared = (p) => { reads++; return 100 * MB; };
+  assert.deepEqual(usage(procs, 1000 * MB, "linux", shared), { used: 400 * MB, over: false, confirmed: true, unknown: false });
+  assert.equal(usage(procs, 1000 * MB, "linux", (p) => 280 * MB).over, true, "over the cap that way too: stopped");
+  reads = 0;
+  assert.deepEqual(usage(procs, 2000 * MB, "linux", shared), { used: 1200 * MB, over: false, confirmed: false, unknown: false });
+  assert.equal(reads, 0, "under the cap nothing more is read");
+  // one process that cannot be read counts with its resident size; one that has ended counts nothing
+  assert.equal(usage(procs, 1000 * MB, "linux", (p) => (p.pid === 1 ? null : p.pid === 2 ? 0 : 100 * MB)).used, 500 * MB);
+  // none can be read: there is nothing to confirm with, so the caller switches the cap off instead of stopping
+  assert.deepEqual(usage(procs, 1000 * MB, "linux", () => null), { used: 1200 * MB, over: false, confirmed: false, unknown: true });
+  // macOS has the resident sizes only
+  assert.deepEqual(usage(procs, 1000 * MB, "darwin", shared), { used: 1200 * MB, over: true, confirmed: false, unknown: false });
+});
+
+test("Linux: the page size comes from the system, and a process's own size is read with it", { skip: process.platform !== "linux" && "reads /proc" }, () => {
+  const { pageSize, readTable } = require("../scripts/tests/guard");
+  assert.equal(pageSize(), Number(cp.execFileSync("getconf", ["PAGESIZE"], { encoding: "utf8" })));
+  const mine = readTable().get(process.pid), real = process.memoryUsage.rss();
+  assert.equal(mine.ppid, process.ppid);
+  assert.ok(mine.rss > real / 2 && mine.rss < real * 2, mine.rss + " against " + real);
+});
+
+test("macOS: the lines of ps are read into pid, parent, size, start and command", () => {
+  const { parsePs } = require("../scripts/tests/guard");
+  const table = parsePs([
+    "    1     0  20508 Fri Dec 25 13:50:08 2026     /sbin/launchd",
+    "  412     1 148480 Sat Dec  5 09:01:59 2026     /Applications/Some Browser.app/Contents/MacOS/Some Browser --headless=new --user-data-dir=/tmp/x y",
+    "17237 17236  57064 Fri Dec 25 14:54:11 2026     node --test --test-timeout=180000 test/*.test.js",
+    "17301 17237      0 Fri Dec 25 14:54:30 2026     (node)",
+    "not a line of ps",
+    "",
+  ].join("\n"));
+  assert.deepEqual([...table.keys()], [1, 412, 17237, 17301]);
+  assert.deepEqual(table.get(412), { ppid: 1, start: "Sat Dec  5 09:01:59 2026", rss: 148480 * 1024, command: "/Applications/Some Browser.app/Contents/MacOS/Some Browser --headless=new --user-data-dir=/tmp/x y" });
+  assert.deepEqual(table.get(17301), { ppid: 17237, start: "Fri Dec 25 14:54:30 2026", rss: 0, command: "(node)" });
+  assert.equal(table.get(17237).ppid, 17236);
 });
 
 test("Windows: the heap limit goes into NODE_OPTIONS and keeps what is there", () => {

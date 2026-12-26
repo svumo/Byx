@@ -1,8 +1,8 @@
 "use strict";
 // The rules of npm run test:changed. Pure: no file system, no git. scripts/tests/changed.js reads both and prints the answer.
 const path = require("path").posix;
+const { GUARDS } = require("./suite");
 
-const GUARDS = ["test/stripped.test.js", "test/no-personal-data.test.js", "test/root-layout.test.js", "test/security-release-gate.test.js"];
 // a change here can touch any test
 const EVERYTHING = [/(^|\/)package\.json$/, /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock)$/, /(^|\/)tsconfig[^/]*\.json$/, /^scripts\//, /^test\/helpers\//, /^test\/fixtures\//];
 // names that say nothing on their own: a test has to name the path
@@ -10,6 +10,10 @@ const COMMON = new Set(["index.js", "index.ts", "index.html", "claude.ts", "clau
 // feature names too broad to match a test's file name on
 const BROAD = new Set(["index", "main", "types", "utils", "util", "app", "web", "server", "v2", "readme", "test"]);
 const SERVER_HELPER = "test/helpers/server.js";
+// what the server loads when it starts: these and everything they require. server/ counts whole, in case a file is loaded some other way.
+const SERVER_ENTRIES = ["server.js", "ts-hook.js", "server/server.js", "server/start.js", "server/ts-hook.js"];
+// the tests of the picker hold made-up repos: a path in one of them is not a test of that file
+const PICKER = /scripts\/tests\/pick\b/;
 const DOC_OR_IMAGE = /\.(md|txt|png|jpe?g|gif|svg|ico|webp)$/i;
 // the tests that check the console build itself, for a public/v2 change that comes with its source
 const BUILD_CHECKS = ["test/start.test.js", "test/v2-private-gate.test.js", "test/v2-route.test.js", "test/desktop-config.test.js"];
@@ -81,9 +85,12 @@ function pick({ changed, files, tests, views = {} }) {
     reach.set(t, seen);
   }
   const texts = new Map(tests.map((t) => [t, joined(files.get(t) || "")]));
+  const madeUp = new Set(tests.filter((t) => PICKER.test(texts.get(t))));
+  const loaded = new Set(SERVER_ENTRIES.filter((f) => known.has(f)));
+  for (const f of loaded) for (const d of deps(f)) loaded.add(d);
+  const startsServer = tests.filter((t) => reach.get(t).has(SERVER_HELPER));
   const each = (test, why) => { let hit = false; for (const t of tests) if (test(texts.get(t), t)) hit = add(t, why) || hit; return hit; };
 
-  const webSource = changed.some((c) => c.startsWith("web/src/"));
   let built = false;
   for (const file of changed) {
     if (isTest.has(file)) { add(file, "changed"); continue; }
@@ -92,13 +99,14 @@ function pick({ changed, files, tests, views = {} }) {
     let found = false;
     const count = (hit) => { found = hit || found; };
     for (const t of tests) {
-      if (GUARDS.includes(t)) continue;      // they run anyway, and naming a file is not testing it
+      if (GUARDS.includes(t) || madeUp.has(t)) continue;      // the guards run anyway, and naming a file is not testing it
       if (names(texts.get(t), file, shared)) count(add(t, "names " + file));
       else if (reach.get(t).has(file)) count(add(t, "imports " + file));
     }
     const feature = kebab(path.basename(file).replace(/\.[^.]+$/, ""));
     if (!DOC_OR_IMAGE.test(file) && !BROAD.has(feature)) {
-      const re = new RegExp("(^|-)" + esc(feature) + "(-|$)");
+      // one word (store, files) is named only at the start of a test's name, after v2- or desktop- at most: account-store is another thing
+      const re = new RegExp(feature.includes("-") ? "(^|-)" + esc(feature) + "(-|$)" : "^((v2|desktop)-)?" + esc(feature) + "(-|$)");
       count(each((_, t) => !GUARDS.includes(t) && re.test(path.basename(t, ".test.js")), "named after " + feature));
     }
     if (/^web\/src\/.+\.css$/.test(file)) count(each((s) => /\bweb\b/.test(s) && /\.css\b/.test(s), "reads the console's styles (" + file + ")"));
@@ -107,18 +115,22 @@ function pick({ changed, files, tests, views = {} }) {
       if (parts.includes(ui[1])) count(each((s) => s.includes("web-src") && new RegExp("[\"'`]" + esc(view) + "[\"'`]|VIEWS\\." + esc(view) + "\\b").test(s), "reads the " + view + " view (" + file + ")"));
     }
     for (const [re, t] of DOC_TABLE) if (re.test(file)) add(t, "reads " + file);
+    // safety before speed: whatever the server loads can break any test that starts the whole server
+    if (file.startsWith("server/") || loaded.has(file)) for (const t of startsServer) add(t, "starts the whole server, which loads " + file);
+    // the console's source is what public/v2 is built from
+    if (file.startsWith("web/src/")) built = true;
     if (!found && !DOC_OR_IMAGE.test(file)) return all("no test found for " + file);
   }
   if (built) {
-    if (webSource) for (const t of BUILD_CHECKS) add(t, "checks the console build (public/v2 changed)");
-    else each((s) => s.includes("public/v2"), "names public/v2");
+    for (const t of BUILD_CHECKS) add(t, "checks the console build");
+    each((s, t) => !madeUp.has(t) && s.includes("public/v2"), "reads the built console (public/v2)");
   }
   for (const g of GUARDS) add(g, "whole-repo guard");
 
   const picked = [], left = [];
   for (const file of tests) {
     if (reasons.has(file)) picked.push({ file, reasons: [...reasons.get(file)] });
-    else left.push({ file, reason: reach.get(file).has(SERVER_HELPER) ? "starts the whole server and names nothing that changed; CI runs it" : "does not reach anything that changed" });
+    else left.push({ file, reason: reach.get(file).has(SERVER_HELPER) ? "starts the whole server, which loads nothing that changed" : "does not reach anything that changed" });
   }
   return { all: null, picked, left };
 }
