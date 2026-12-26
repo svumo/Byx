@@ -61,7 +61,7 @@ test("the four options of a captured Bash screen are four buttons in the termina
   for (let i = 0; i < 4; i++) {
     const c = await card(t, needs);
     const names = c.names(); assert.equal(names.length, 4); assert.equal(new Set(names).size, 4, names.join(" | "));
-    assert.equal(names[0], "Yes"); assert.equal(names[3], "No"); assert.match(names[1], /ask again for: node \*/); assert.match(names[2], /switch to auto mode/);
+    assert.equal(names[0], "Yes"); assert.equal(names[3], "No"); assert.equal(names[1], "Always allow node *"); assert.match(names[2], /switch to auto mode/);
     assert.deepEqual(c.numbered().map((b) => b.classList.contains("btn--primary")), [true, false, false, false]);
     c.numbered()[i].click(); await tick(); assert.equal(c.sent[0].n, i + 1); assert.equal(c.sent[0].label, needs.options[i].label); assert.equal(c.sent[0].sig, needs.sig); assert.ok(needs.sig);
   }
@@ -86,15 +86,28 @@ test("nothing a request asks for is left out: outside the sandbox, in the backgr
   assert.ok(w.text().includes("+1") && !w.text().includes("-0"), "a Write does not say that nothing is removed");
 });
 
-test("an answer that repeats the whole command says so in short; a wider or different rule keeps the terminal's words, and the terminal's words are sent", async (t) => {
+test("a don't-ask-again answer is said in few words with its rule in it, a long different rule keeps the terminal's words, and the terminal's words are sent", async (t) => {
   const command = "timeout 20 ssh -o BatchMode=yes 'example-host' 'powershell -NoProfile -Command \"Get-ChildItem\"' 2>&1", rule = (r) => "Yes, and don’t ask again for: " + r;
   const with_ = (r, cmd = command) => ({ kind: "permission", via: "hook", screen: true, sig: "s", tool: "Bash", input: { command: cmd }, at: 1, options: [{ n: 1, label: "Yes" }, { n: 2, label: rule(r) }, { n: 3, label: "No" }] });
   const c = await card(t, with_(command.replace("-NoProfile", "- NoProfile")));      // the screen wraps it anywhere
-  assert.match(c.numbered()[1].textContent, /^Yes, and don’t ask again for this exact command/);
+  assert.match(c.numbered()[1].textContent, /^Always allow this exact command/);
   c.numbered()[1].click(); await tick(); assert.equal(c.sent[0].n, 2); assert.equal(c.sent[0].label, rule(command.replace("-NoProfile", "- NoProfile")));
-  for (const [r, cmd] of [["timeout 20 ssh -o BatchMode=yes 'example-host' *", command], [command + " | more", command], ["node *", "node a.js"], ["ls", "ls"]]) {
+  for (const [r, cmd] of [["timeout 20 ssh -o BatchMode=yes 'example-host' *", command], [command + " | more", command]]) {
     const d = await card(t, with_(r, cmd)); assert.ok(d.numbered()[1].textContent.startsWith(rule(r)), r);
   }
+  for (const [r, cmd] of [["node *", "node a.js"], ["ls", "ls"]]) {
+    const d = await card(t, with_(r, cmd)), b = d.numbered()[1]; assert.equal(d.names()[1], "Always allow " + r); assert.equal(b.getAttribute("title"), rule(r), "the tooltip has the terminal's words");
+  }
+});
+
+test("a rule for one folder is 'here' only when the card shows that folder", async () => {
+  const { permView } = await imp("lib/permView.js");
+  const label = (where, cwd, tool = "Bash", input = { command: "npm run build" }) => permView({ needs: held({ tool, input, screen: true, options: [YES, { n: 2, label: "Yes, and don't ask again for npm run build commands in " + where, choice: "allow_task" }, { ...NO, n: 3 }] }), items: [], cwd }).buttons[1].label;
+  assert.equal(label("/home/you/app", "/home/you/app"), "Always allow npm run build here");
+  assert.equal(label("C:\\x\\app", "C:\\x\\app\\"), "Always allow npm run build here");
+  assert.match(label("/home/you", "/home/you/app"), /^Yes, and don't ask again .* in \/home\/you$/, "another folder is named");
+  assert.match(label("/home/you/app", ""), /^Yes, and/, "no folder on the card");
+  assert.match(label("/home/you/app", "/home/you/app", "WebSearch", { query: "x" }), /^Yes, and/, "a search shows no folder");
 });
 
 test("lib/permView.js: the card for opening your own Chrome asks in plain words; other tools of the same server are as before", async () => {
@@ -231,7 +244,7 @@ test("what the composer said about the card goes when the card goes, and nothing
 test("the way to the terminal is also an icon in the title row (a phone), and only short answers may share a row", async (t) => {
   const c = await card(t, screen({ options: [YES, { n: 2, label: "Yes, and don't ask again for: node *", choice: "allow_task" }, { ...NO, n: 3 }] }));
   const icon = c.host.querySelector(".tneeds-h .perm-termi"); assert.equal(icon.getAttribute("aria-label"), "Answer in the terminal"); icon.click(); assert.deepEqual(c.tabs, ["term"]);
-  assert.deepEqual(c.numbered().map((b) => b.classList.contains("is-long")), [false, true, false]); assert.deepEqual(c.names(), ["Yes", "Yes, and don't ask again for: node *", "No"], "the terminal's order");
+  assert.deepEqual(c.numbered().map((b) => b.classList.contains("is-long")), [false, true, false]); assert.deepEqual(c.names(), ["Yes", "Always allow node *", "No"], "the terminal's order");
 });
 
 test("a note is sent with the denial in one request; the box keeps the text unless the server says it went in", async (t) => {

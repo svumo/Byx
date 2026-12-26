@@ -5,7 +5,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Changed
-- The card that asks for permission is tidier in a narrow window, such as a split: Yes and No are normal buttons side by side, a long answer goes under them, and the way to the terminal is the icon at the top right of the card. It stretched every answer into a full-width bar.
+- The card that asks for permission is tidier in a narrow window, such as a split: the answers are normal buttons on one line, and the way to the terminal is the icon at the top right of the card. It stretched every answer into a full-width bar.
+- "Yes, and don't ask again for npm run build commands in ..." on that card is now "Always allow npm run build here". The full words are in its tooltip, and what Claude Code receives is the same.
 
 ### Fixed
 - Fleet: the filled rows under Needs you have a gap between them.
