@@ -86,11 +86,12 @@ test("cleanEnv / cleanInput", () => {
 });
 
 test("permission prompts surface as needsInput until answered", async () => {
-  const S = setup(); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
-  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Bash" }); await sleep(120);
+  const S = setup(); const t = S.m.create({ cwd: S.cwd });
+  S.h().dataCb(inBox("")); S.ev(t, { hook_event_name: "SessionStart", source: "startup" }); await until(() => S.m.info(t).status === "idle"); assert.equal(S.m.info(t).status, "idle");
+  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Bash" }); await until(() => S.m.info(t).needsInput);
   assert.ok(S.m.info(t).needsInput && /permission/.test(S.m.info(t).needsInput.message));
   S.m.write(t.id, "1"); assert.equal(S.m.info(t).needsInput, null, "answering clears it");
-  S.ev(t, { hook_event_name: "Stop", prompt_id: "1", last_assistant_message: "ok" }); await sleep(120); S.m.stop();
+  S.ev(t, { hook_event_name: "Stop", prompt_id: "1", last_assistant_message: "ok" }); S.m.stop();
 });
 test("BYX_AUTO_TRUST is off by default: the folder-trust dialog is never answered for the person, and the env var turns it on", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd }); const h = S.h(); assert.equal(S.m.get(t.id) && true, true);
