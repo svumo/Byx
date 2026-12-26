@@ -34,6 +34,7 @@ npm test                  node scripts/run-tests.js --test-timeout=180000 "test/
 npm run test:changed      only the tests a change can affect; "-- --list" prints the choice
 npm run test:fast         every test file that is not slow, and the security tests; "-- --list" names what it leaves out
 npm run test:slow         the browser tests and the files in test/slow-tests.json
+npm run test:ci           what CI runs: npm test, and up to 5 failed test files once more (docs/agents/tests.md)
 npm run web:install       npm ci inside web/
 npm run web:build         builds the console from web/ into public/v2
 npm run web:check         rebuilds into a temp folder and checks that the committed public/v2 is up to date
