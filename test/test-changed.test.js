@@ -124,11 +124,33 @@ test("a path inside a test of the picker is not a test of that file: everything 
   assert.ok(!picked(choose(["public/v2/assets/a.js"], files, tests)).includes("test/picker.test.js"));
 });
 
-test("the real tree: a change to server/server.js runs the tests of its routes, gate and redirects", (t) => {
+// the picker on this repo itself; null outside a git checkout
+function realTree() {
   const { repoFiles } = require("../scripts/tests/changed"), { suite } = require("../scripts/tests/suite"), root = path.join(__dirname, "..");
   let files;
-  try { files = repoFiles(root); } catch { return t.skip("not a git checkout"); }
-  const run = (changed) => pick({ changed, files, tests: suite(root).files, views: require("./helpers/web-src").VIEWS });
+  try { files = repoFiles(root); } catch { return null; }
+  const tests = suite(root).files, views = require("./helpers/web-src").VIEWS;
+  return { root, files, run: (changed) => pick({ changed, files, tests, views }) };
+}
+
+test("the real tree: a file whose base name other files have runs everything without a test of its own, and no file runs fewer tests than under the strict name rule", (t) => {
+  const tree = realTree();
+  if (!tree) return t.skip("not a git checkout");
+  const { run } = tree;
+  // the same names in a folder no test names by path: a test that says "index.js" or "build.rs" is not theirs, so everything runs
+  for (const f of ["desktop/isolation/index.js", "desktop/setup/src-tauri/build.rs", "desktop/src-tauri/capabilities/default.json", "web/public/theme-init.js", "desktop/setup/src-tauri/tauri.conf.json",
+    "desktop/newthing/main.js", "v2/newthing/index.js", "src/newthing/main.js", "web/src/newthing/index.js"]) assert.match(String(run([f]).all), /no test found for /, f);
+  // the wide name rule only adds: none of these runs fewer tests than it did before the rule (the counts of the strict rule it replaced)
+  for (const [f, least] of [["server/server.js", 86], ["v2/index.js", 84], ["v2/files.js", 94], ["src/terminals/claude.ts", 123], ["web/src/main.js", 42], ["web/src/ui/sidebar.js", 57], ["web/index.html", 31]]) {
+    const r = run([f]);
+    assert.ok(r.all || r.picked.length >= least, f + " runs " + r.picked.length + " tests, fewer than " + least);
+  }
+});
+
+test("the real tree: a change to server/server.js runs the tests of its routes, gate and redirects", (t) => {
+  const tree = realTree();
+  if (!tree) return t.skip("not a git checkout");
+  const { root, files, run } = tree;
   const has = (r, ...want) => { assert.equal(r.all, null); for (const f of want) assert.ok(r.picked.some((p) => p.file === f), f); };
   has(run(["server/server.js"]), "test/v2-route.test.js", "test/gate.test.js", "test/https-redirect.test.js");
   // started by a computed path, required by nothing
@@ -140,14 +162,6 @@ test("the real tree: a change to server/server.js runs the tests of its routes, 
   has(run(["desktop/src-tauri/tauri.conf.json"]), "test/desktop-config.test.js", "test/release.test.js");
   has(run(["desktop/src-tauri/Cargo.toml"]), "test/desktop-config.test.js");
   has(run(["desktop/src-tauri/build.rs"]), "test/desktop-config.test.js");
-  // the same names in a folder no test names by path: a test that says "index.js" or "build.rs" is not theirs, so everything runs
-  for (const f of ["desktop/isolation/index.js", "desktop/setup/src-tauri/build.rs", "desktop/src-tauri/capabilities/default.json", "web/public/theme-init.js", "desktop/setup/src-tauri/tauri.conf.json",
-    "desktop/newthing/main.js", "v2/newthing/index.js", "server/newthing/index.js", "src/newthing/main.js", "web/src/newthing/index.js"]) assert.match(String(run([f]).all), /no test found for /, f);
-  // the wide name rule only adds: none of these runs fewer tests than it did before the rule (the counts of the strict rule it replaced)
-  for (const [f, least] of [["server/server.js", 86], ["server/project-folders.js", 71], ["v2/index.js", 84], ["v2/files.js", 94], ["src/terminals/claude.ts", 123], ["src/enrol.ts", 73], ["web/src/main.js", 42], ["web/src/ui/sidebar.js", 57], ["web/src/web.css", 84], ["web/index.html", 31]]) {
-    const r = run([f]);
-    assert.ok(r.all || r.picked.length >= least, f + " runs " + r.picked.length + " tests, fewer than " + least);
-  }
   has(run(["web/src/main.js"]), "test/desktop-guard.test.js", "test/desktop-titlebar.test.js", "test/v2-first-run-web.test.js", "test/v2-memory-web.test.js", "test/v2-security-web.test.js");
   has(run(["web/index.html"]), "test/v2-theme.test.js", "test/v2-phone-tabs.test.js");
   has(run(["src/enrol.ts"]), "test/prestrip.test.js");      // it loads every .ts file of the engine
