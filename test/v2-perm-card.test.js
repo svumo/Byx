@@ -107,6 +107,10 @@ test("a rule for one folder is 'here' only when the card shows that folder", asy
   assert.equal(label("C:\\x\\app", "C:\\x\\app\\"), "Always allow npm run build here");
   assert.match(label("/home/you", "/home/you/app"), /^Yes, and don't ask again .* in \/home\/you$/, "another folder is named");
   assert.match(label("/home/you/app", ""), /^Yes, and/, "no folder on the card");
+  const says = (words, command = "npm test") => permView({ needs: held({ tool: "Bash", input: { command }, screen: true, options: [YES, { n: 2, label: "Yes, and don't ask again for" + words, choice: "allow_task" }, { ...NO, n: 3 }] }), items: [], cwd: "/a" }).buttons[1].label;
+  const wide = "cp -r /srv/projects/example/data/2026/* /srv/backup/example/*";
+  assert.equal(says(": " + wide, wide), "Yes, and don't ask again for: " + wide, "a * is wider than the exact command");
+  assert.match(says(" similar commands in /a"), /^Yes, and/); assert.match(says(": npm test\u202e x"), /^Yes, and/, "a hidden character");
   assert.match(label("/home/you/app", "/home/you/app", "WebSearch", { query: "x" }), /^Yes, and/, "a search shows no folder");
 });
 
