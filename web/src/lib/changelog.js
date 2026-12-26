@@ -6,6 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
+  { date: "2026-12-26", kind: "fix", text: "Version 2.9.1: the card that asks for permission is tidier in a narrow window, with its answers on one line and shorter wording. The terminal keeps its spacing when the font arrives late, and the filled rows in Fleet have a gap between them." },
   { date: "2026-12-25", kind: "new", text: "Version 2.9.0: messages stay with their own chat and are sent once, also after a lost connection. Set up Chrome matches a Chrome profile to each Claude account. Activity cards fold, and iPhone fields no longer zoom the page. Update your Servers to 2.9.0 too." },
   { date: "2026-12-24", kind: "fix", text: "Version 2.8.1: My setup can adopt a big skill (up to 5,000 files and 200 MB) without freezing the app, and says \"too big\" where Adopt would be refused. A password after a flag on an MCP server's command line is shown as dots and never copied. The Quick window starts on the Claude model you picked." },
   { date: "2026-12-24", kind: "internal", text: "Version 2.8.0: this release reorganises code under the hood. Nothing looks or works differently. The desktop app's engine start and stop, terminal screen reading, the console's start-up code and the per-CLI code each moved into parts of their own." },
