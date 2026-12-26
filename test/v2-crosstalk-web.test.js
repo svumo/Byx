@@ -59,7 +59,11 @@ test("the Try it pages: the first run's card, Not now, and Settings with install
     await S("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
     await S("Page.navigate", { url: origin + "/v2/first-run.html?reset=1" });
     await waitFor("!!document.querySelector('.ct [data-ct=\"check\"]')");
-    assert.ok(await ev("document.querySelector('.ct').textContent.includes('Byx itself never sends a prompt')"));
+    assert.ok(await ev("document.querySelector('.ct').textContent.includes('can wake a chat and use that account')"), "the two lines come before Install");
+    assert.ok(!(await ev("document.querySelector('.ct').textContent.includes('do not send passwords')")), "the rest is behind More");
+    await press("more");
+    assert.ok(await ev("document.querySelector('.ct').textContent.includes('do not send passwords')"));
+    await press("more");
     await press("check");
     await waitFor("!!document.querySelector('[data-ct=\"install:default\"]')");
     await look("first-run", w);

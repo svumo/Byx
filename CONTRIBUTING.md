@@ -50,17 +50,20 @@ The console is a Vite app in `web/`. The server (plain Node, no framework) serve
 
 ### Remaking the screenshots
 
-The README pictures come from **demo data**, never from a real chat: the fake server in `test/fixtures/v2-term/fake-server.js` with `BYX_FAKE_DEMO=1` serves three made-up projects (tidepool, ledgerline, pantry-api) on two accounts, with chats in Claude Code, Copilot and Codex. The data lives in `test/fixtures/v2-term/demo-data.js`. It has no failures, usage or limit bars, and only placeholder names (`you`, `device-a`, `you@example.com`, `example.ts.net`). Without the flag the fake server answers as it always did.
+The README pictures come from **demo data**, never from a real chat: the fake server in `test/fixtures/v2-term/fake-server.js` with `BYX_FAKE_DEMO=1` serves four made-up projects (tidepool, ledgerline, pantry-api, fieldnotes) on six accounts, with chats in Claude Code, Copilot and Codex. The chats live in `demo-data.js` and `demo-chats.js` in `test/fixtures/v2-term/`, and the other pages (Workflows, Library, Memory, Fleet, providers) in `demo-pages.js`. The data has no failures, usage or limit bars, and only placeholder names (`you`, `device-a`, `you@example.com`, `example.ts.net`). Without the flag the fake server answers as it always did.
 
 ```
 npm run web:build
 BYX_FAKE_DEMO=1 node test/fixtures/v2-term/fake-server.js     look at it: http://127.0.0.1:8618/v2/
-node scripts/shots/readme.js                                 writes docs/images/fleet.png and phone.png (dark theme, bundled fonts only)
+node scripts/shots/readme.js                                 writes every README picture to docs/images
+node scripts/shots/readme.js --only hero,fleet --out /tmp/shots     only some, somewhere else
 ```
 
-`scripts/shots/readme.js` also writes a browser render of the three-pane split to `.scratch/` (not committed) as a reference for the Desktop shot. The Byx Desktop pictures (`desktop-windows.png`, `desktop-macos.png`, `desktop-linux.png`) are real windows of a **debug** build. Start the fake server with `BYX_FAKE_DEMO=1` on a port, then start the debug build with `BYX_DESKTOP_DEMO_PORT=<that port>`: the window then talks to the fake server instead of its own engine. The override only exists in debug builds (`cfg(debug_assertions)`), and a release build ignores it. It takes a loopback port number only (`policy::demo_port`).
+The list `SHOTS` in that script has one entry per picture: its size, page and what is pressed first. Pictures are drawn in the dark theme at two device pixels per CSS pixel. GitHub shows a README at most 838 px wide, so take a page in a window of about 920 CSS pixels, and a split view in one of 1100 to 1280: a wider one makes the text too small and soft there. Every colour is kept, and the rounded corners and thin border are part of the file. An entry with `pages` puts several pages side by side in one file. The script fails when a word is drawn with a font that is not bundled. Signs the bundled fonts lack (▾, box lines) come from the machine and are listed.
 
-Before you commit a picture, look at it at full size and check it against your denylist (the same one as above): no real names, hosts, tailnet or LAN addresses, usernames in the title bar, taskbar or tray. Keep each file at about 500 KB or less.
+The README does not use a picture of the Byx Desktop window at the moment. To take one, use a **debug** build. Start the fake server with `BYX_FAKE_DEMO=1` on a port, then start the debug build with `BYX_DESKTOP_DEMO_PORT=<that port>`: the window then talks to the fake server instead of its own engine. The override only exists in debug builds (`cfg(debug_assertions)`), and a release build ignores it. It takes a loopback port number only (`policy::demo_port`).
+
+Before you commit a picture, look at it at full size and check it against your denylist (the same one as above): no real names, hosts, tailnet or LAN addresses, usernames in the title bar, taskbar or tray. Keep each file well under 1 MB.
 
 The fake server has made-up Crosstalk accounts with `BYX_FAKE_CROSSTALK=1`: `/v2/first-run.html?reset=1` is a fresh Desktop's first run, `/v2/#/settings/crosstalk` the Settings section.
 

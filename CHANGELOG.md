@@ -7,6 +7,17 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Added
 - Settings → **Crosstalk**, and a card on the first run: install, update or remove the separate [Crosstalk](docs/accounts.md#crosstalk) plugin per Claude account, with its usage guard switch. Crosstalk can wake a chat without you typing; Byx itself still never sends a prompt on its own.
 
+## [2.9.1] - 2026-12-26
+
+### Changed
+- The card that asks for permission is tidier in a narrow window, such as a split: the answers are normal buttons on one line, and the way to the terminal is the icon at the top right of the card. It stretched every answer into a full-width bar.
+- "Yes, and don't ask again for npm run build commands in ..." on that card is now "Always allow npm run build here". The full words are in its tooltip, and what Claude Code receives is the same.
+- The README is rewritten, with new pictures.
+
+### Fixed
+- Fleet: the filled rows under Needs you have a gap between them.
+- Terminal: the empty strip on the right is as narrow as the scrollbar needs, and the rows are no longer too tight when the font arrives late.
+
 ## [2.9.0] - 2026-12-25
 
 Update your Servers to 2.9.0 too: with an older Server, a message you stopped and send again after a lost connection may not arrive.

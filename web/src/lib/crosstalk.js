@@ -11,6 +11,11 @@ export const WARNING = Object.freeze([
   "An idle chat can be woken up to 25 times in a row before it waits for you. Messages are plain text on disk, so do not send passwords or keys. A message is not your approval.",
   "The plugin comes from github.com/svumo/claude-crosstalk and runs inside your Claude Code sessions.",
 ]);
+/** The first run's card: these two lines, and the rest of WARNING behind More. */
+export const BRIEF = Object.freeze([
+  "Let your Claude Code chats message each other, also between accounts. Optional, and off until you install it.",
+  `It is a separate plugin. Crosstalk, not ${NAME}, can wake a chat and use that account's plan without you typing.`,
+]);
 export const BILLED = "Messages that wake a chat here are billed to that key or service.";
 export const GUARD_TEXT = "When on, Crosstalk stops a session near its usage limit and offers to move the work to another account.";
 export const SETUP_NOTE = Object.freeze({ new: `${NAME} starts it off for every account.`, yours: `${NAME} left your guard setting as it was.` });

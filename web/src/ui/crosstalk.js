@@ -5,11 +5,11 @@ import { h, clear } from "../lib/dom.js";
 import { button, switchEl, sec, item, confirmDialog } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { byxText } from "../lib/brand.js";
-import { URL_, SETTINGS_ROUTE, WARNING, BILLED, GUARD_TEXT, SETUP_NOTE, RESTART, SHARED_GUARD, OFF_COMMANDS, LOCKED, WORKING, stateLine, guardLine, changeText, isChanging, waitIdle, runChanges, isLater, setLater } from "../lib/crosstalk.js";
+import { URL_, SETTINGS_ROUTE, WARNING, BRIEF, BILLED, GUARD_TEXT, SETUP_NOTE, RESTART, SHARED_GUARD, OFF_COMMANDS, LOCKED, WORKING, stateLine, guardLine, changeText, isChanging, waitIdle, runChanges, isLater, setLater } from "../lib/crosstalk.js";
 
 /** short: the first run's form (it can be put off, and links to Settings). onChange(): it appeared or went. */
 export function createCrosstalkPanel({ short = false, nav = (hash) => { location.hash = hash; }, onChange = () => {} } = {}) {
-  let v = null, busy = false, note = "", later = false, open = false, asked = false;
+  let v = null, busy = false, note = "", later = false, open = false, asked = false, more = false;
   const results = new Map();
   const el = h("div", { class: "ct" + (short ? " ct--short" : " grp") });
   let asRow = false;
@@ -87,19 +87,27 @@ export function createCrosstalkPanel({ short = false, nav = (hash) => { location
         a.state === "not_installed" ? btn("install:" + a.id, "Install", () => change("install", [a.id])) : null,
         installed ? btn("update:" + a.id, "Update", () => change("update", [a.id])) : null,
         installed ? btn("remove:" + a.id, "Remove", () => remove(a), { variant: "ghost" }) : null),
-      ...guardPart(a),
+      ...(short ? [] : guardPart(a)),      // the first run only installs: the guard is in Settings
       result ? h("p", { class: "ct-p" + (result.bad ? " ct-bad" : ""), role: "status" }, result.text) : null);
+  }
+
+  function moreBtn() {
+    const b = btn("more", more ? "Less" : "More", () => { more = !more; draw(); }, { variant: "ghost" });
+    b.setAttribute("aria-expanded", String(more));
+    return b;
   }
 
   function parts() {
     const checked = !!(v && v.checkedAt), rows = v && checked ? v.accounts : [];
     const toInstall = rows.filter((a) => a.state === "not_installed");
     return [
-      ...WARNING.map((t) => p(t)),
+      ...(short ? BRIEF : WARNING).map((t) => p(t)),
+      ...(short && more ? WARNING.slice(2).map((t) => p(t)) : []),
       h("div", { class: "chipsrow" },
         btn("check", checked ? "Check again" : "Set up Crosstalk", check, { variant: checked ? undefined : "primary" }),
         toInstall.length > 1 ? btn("all", "Install in all accounts", () => change("install", toInstall.map((a) => a.id)), { variant: "primary" }) : null,
-        short ? btn("later", "Not now", () => { setLater(); later = true; want = ""; draw(); onChange(); }, { variant: "ghost" }) : null),
+        short ? btn("later", "Not now", () => { setLater(); later = true; want = ""; draw(); onChange(); }, { variant: "ghost" }) : null,
+        short ? moreBtn() : null),
       note ? h("p", { class: "ct-p", role: "status" }, note) : null,
       checked && !short ? p("Last checked " + new Date(v.checkedAt).toLocaleTimeString() + ".") : null,
       ...rows.map(accountRow),
