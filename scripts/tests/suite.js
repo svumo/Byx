@@ -12,6 +12,7 @@ const GUARDS = ["test/stripped.test.js", "test/no-personal-data.test.js", "test/
 const SECURITY = [
   "test/device-scope.test.js", "test/devices-http.test.js", "test/https-redirect.test.js", "test/outside-http.test.js", "test/profiles-matrix.test.js",
   "test/read-only-lists.test.js", "test/read-only-walk-files.test.js", "test/read-only-walk.test.js", "test/security-release-gate.test.js", "test/stepup-http.test.js",
+  "test/sync-desktop.test.js", "test/v2-livebrowser.test.js",      // named in docs/SECURITY-FIXES.md; test/test-tiers.test.js keeps the two in step
 ];
 
 /** { flags, files }: the options and the test files of the "test" script */

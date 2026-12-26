@@ -31,6 +31,7 @@ async function main(argv, root = ROOT) {
   if (tier !== "fast" && tier !== "slow") { console.error("usage: node scripts/tests/tier.js fast|slow [--list]"); return 2; }
   // BYX_TEST_FAST_LIMIT_MS: for test/test-tiers.test.js only, so that it does not have to race a real clock
   const limit = Number(process.env.BYX_TEST_FAST_LIMIT_MS) || LIMIT_MS;
+  if (tier === "fast" && limit !== LIMIT_MS) console.log("test:fast: BYX_TEST_FAST_LIMIT_MS is set, so a test is called slow over " + limit / 1000 + " s, not " + LIMIT_MS / 1000 + " s.");
   const { flags, files } = suite(root), chosen = choose(tier, files, slowList(root));
   const kept = tier === "fast" ? chosen.run.filter((f) => SECURITY.includes(f)).length : 0;
   console.log("test:" + tier + ": " + chosen.run.length + " of " + files.length + " test files" + (kept ? " (" + kept + " security tests among them, slow or not)" : "") + ". "

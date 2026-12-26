@@ -237,6 +237,34 @@ test("Linux: resident sizes over the cap do not stop a run whose memory, shared 
   assert.deepEqual(usage(procs, 1000 * MB, "darwin", shared), { used: 1200 * MB, over: true, confirmed: false, unknown: false });
 });
 
+test("Linux: over the cap on resident sizes, shared pages are counted again after the wait, or at once when the sizes grew by a tenth of the cap", () => {
+  const { recount } = require("../scripts/tests/guard"), GB = 2 ** 30, cap = 8 * GB;
+  assert.equal(recount(1000, 9 * GB, { after: 0, rss: 0 }, cap), true, "the first time");
+  const last = { after: 6000, rss: 9 * GB };
+  assert.equal(recount(2000, 9 * GB, last, cap), false, "nothing grew: wait");
+  assert.equal(recount(2000, 9.7 * GB, last, cap), false, "grew by less than a tenth of the cap");
+  assert.equal(recount(2000, 9.9 * GB, last, cap), true, "grew by more: now");
+  assert.equal(recount(6000, 9 * GB, last, cap), true, "the wait is over");
+});
+
+test("a stop whose second or third look at the processes fails still kills what it had frozen", { skip: WIN && "no SIGSTOP on Windows" }, async (t) => {
+  const { killTree } = require("../scripts/tests/guard");
+  for (const failAt of [2, 3]) {
+    const kids = [1, 2].map(() => cp.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }));
+    t.after(() => { for (const k of kids) k.kill("SIGKILL"); });
+    const ended = kids.map((k) => new Promise((r) => k.once("exit", (code, signal) => r(signal))));
+    let reads = 0;
+    const read = () => { if (++reads === failAt) throw new Error("ps timed out"); return reads; };
+    // the first look shows one process, later ones both
+    const update = (n) => kids.slice(0, n === 1 ? 1 : 2).map((k) => ({ pid: k.pid }));
+    assert.throws(() => killTree(update, "darwin", read), /ps timed out/);
+    // frozen by then: the first process at look 2, both at look 3. A stopped process that was not killed would never end.
+    const frozen = failAt === 2 ? 1 : 2;
+    assert.deepEqual(await Promise.all(ended.slice(0, frozen)), Array(frozen).fill("SIGKILL"), "fail at look " + failAt);
+    if (frozen === 1) { assert.equal(kids[1].signalCode, null, "a process never seen is not touched"); kids[1].kill("SIGKILL"); await ended[1]; }
+  }
+});
+
 test("Linux: the page size comes from the system, and a process's own size is read with it", { skip: process.platform !== "linux" && "reads /proc" }, () => {
   const { pageSize, readTable } = require("../scripts/tests/guard");
   assert.equal(pageSize(), Number(cp.execFileSync("getconf", ["PAGESIZE"], { encoding: "utf8" })));

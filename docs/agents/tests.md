@@ -17,13 +17,18 @@ path, is named after it, or reaches it through `require` or `import`; a small ta
 guards always run. It runs everything for `package.json`, a lockfile, `tsconfig*.json`, `scripts/`, test helpers and fixtures, a source file that
 finds no test of its own, or when no main branch is found.
 
-Two rules put safety before speed:
+These rules put safety before speed:
 
-- A change to anything the server loads when it starts (all of `server/`, and what its entry points require from `v2/` and `src/`) also runs
-  every test that starts the whole server through `test/helpers/server.js`. That is about 70 files, so a server change runs about a quarter of
-  the suite.
-- A change under `web/src` or `public/v2` also runs every test that reads the built console, the browser tests among them, and the checks of the
-  build.
+- A change to any code of the server (a code file under `server/`, `v2/` or `src/`) also runs every test that starts the whole server through
+  `test/helpers/server.js`. That is about 70 files, so a server change runs about a quarter of the suite. A file that nothing requires by name
+  (it is started by a path worked out at run time) also runs the tests that use the code next to it.
+- A change under `web/src` or `public/v2` also runs every test that reads the built console and the checks of the build. A change under
+  `web/src` runs every `*-browser.test.js` as well.
+- Tests that walk a whole folder and name no file in it are listed in `SCAN_TABLE` in `scripts/tests/pick.js`: the brand-font and overlay
+  rules for `web/src`, the pull-request-number check for the documents, and the checks on the test files themselves.
+
+What it cannot know: a test that walks a folder and is not in that table, or reads a file by a path it works out, is left out, and `--list`
+says "not known to read it some other way" for it. `npm run test:fast` and CI run those. Add such a test to the table when you write one.
 
 A signal to any of the three commands is passed on to the run, which stops its tests and removes its folders.
 

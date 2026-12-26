@@ -10,8 +10,9 @@ const COMMON = new Set(["index.js", "index.ts", "index.html", "claude.ts", "clau
 // feature names too broad to match a test's file name on
 const BROAD = new Set(["index", "main", "types", "utils", "util", "app", "web", "server", "v2", "readme", "test"]);
 const SERVER_HELPER = "test/helpers/server.js";
-// what the server loads when it starts: these and everything they require. server/ counts whole, in case a file is loaded some other way.
-const SERVER_ENTRIES = ["server.js", "ts-hook.js", "server/server.js", "server/start.js", "server/ts-hook.js"];
+// the server's code: every code file in these folders counts as loaded by the server (some are started by a computed path, so following
+// require and import would miss them), and so do the two files at the root that only load it
+const SERVER_CODE = /^((server|v2|src)\/.+\.(js|mjs|cjs|ts|json)|server\.js|ts-hook\.js)$/;
 // the tests of the picker hold made-up repos: a path in one of them is not a test of that file
 const PICKER = /scripts\/tests\/pick\b/;
 const DOC_OR_IMAGE = /\.(md|txt|png|jpe?g|gif|svg|ico|webp)$/i;
@@ -22,6 +23,13 @@ const DOC_TABLE = [
   [/^(docs\/[^/]+\.md|README\.md)$/, "test/desktop-features.test.js"],
   [/^docs\/platform-differences\.md$/, "test/parity/table.test.js"],
   [/^docs\/(library|memory|mcp|copilot|codex|accounts)\.md$/, "test/restored.test.js"],
+];
+
+// tests that walk a whole folder and name no file in it
+const SCAN_TABLE = [
+  [/^web\/src\//, ["test/v2-byx-rule.test.js", "test/v2-redesign-overlays.test.js", "test/v2-redesign-css-split.test.js", "test/v2-redesign-tokens.test.js"]],
+  [/^(docs\/.+\.md|README\.md)$/, ["test/version-sync.test.js"]],
+  [/^test\/.+\.(js|ts)$/, ["test/test-chrome-dir.test.js", "test/run-tests.test.js", "test/test-tiers.test.js"]],
 ];
 
 const esc = (s) => s.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
@@ -86,13 +94,14 @@ function pick({ changed, files, tests, views = {} }) {
   }
   const texts = new Map(tests.map((t) => [t, joined(files.get(t) || "")]));
   const madeUp = new Set(tests.filter((t) => PICKER.test(texts.get(t))));
-  const loaded = new Set(SERVER_ENTRIES.filter((f) => known.has(f)));
-  for (const f of loaded) for (const d of deps(f)) loaded.add(d);
   const startsServer = tests.filter((t) => reach.get(t).has(SERVER_HELPER));
+  let requiredSet = null;      // every file some other file requires or imports
+  const required = () => { if (!requiredSet) { requiredSet = new Set(); for (const f of known) for (const d of deps(f)) requiredSet.add(d); } return requiredSet; };
   const each = (test, why) => { let hit = false; for (const t of tests) if (test(texts.get(t), t)) hit = add(t, why) || hit; return hit; };
 
-  let built = false;
+  let built = false, source = false;
   for (const file of changed) {
+    for (const [re, scanners] of SCAN_TABLE) if (re.test(file)) for (const t of scanners) add(t, "reads every file of that folder (" + file + ")");
     if (isTest.has(file)) { add(file, "changed"); continue; }
     if (/^test\/(parity\/)?[^/]+\.test\.js$/.test(file)) continue;      // a deleted test
     if (file.startsWith("public/v2/")) { built = true; continue; }
@@ -116,21 +125,30 @@ function pick({ changed, files, tests, views = {} }) {
     }
     for (const [re, t] of DOC_TABLE) if (re.test(file)) add(t, "reads " + file);
     // safety before speed: whatever the server loads can break any test that starts the whole server
-    if (file.startsWith("server/") || loaded.has(file)) for (const t of startsServer) add(t, "starts the whole server, which loads " + file);
+    if (SERVER_CODE.test(file)) {
+      for (const t of startsServer) add(t, "starts the whole server (" + file + " is its code)");
+      // required by nothing: it is started by a path worked out at run time, most likely by a file next to it
+      if (!required().has(file)) {
+        const dir = path.dirname(file) + "/";
+        for (const t of tests) if (!GUARDS.includes(t) && [...reach.get(t)].some((f) => f !== file && f.startsWith(dir) && !f.slice(dir.length).includes("/"))) add(t, "uses code next to " + file + ", which nothing requires by name");
+      }
+    }
     // the console's source is what public/v2 is built from
-    if (file.startsWith("web/src/")) built = true;
+    if (file.startsWith("web/src/")) { built = true; source = true; }
     if (!found && !DOC_OR_IMAGE.test(file)) return all("no test found for " + file);
   }
   if (built) {
     for (const t of BUILD_CHECKS) add(t, "checks the console build");
     each((s, t) => !madeUp.has(t) && s.includes("public/v2"), "reads the built console (public/v2)");
   }
+  // a browser test can load the console's source straight into the page, and what that source imports is not followed
+  if (source) each((_, t) => t.endsWith("-browser.test.js"), "a browser test, and the console's source changed");
   for (const g of GUARDS) add(g, "whole-repo guard");
 
   const picked = [], left = [];
   for (const file of tests) {
     if (reasons.has(file)) picked.push({ file, reasons: [...reasons.get(file)] });
-    else left.push({ file, reason: reach.get(file).has(SERVER_HELPER) ? "starts the whole server, which loads nothing that changed" : "does not reach anything that changed" });
+    else left.push({ file, reason: reach.get(file).has(SERVER_HELPER) ? "starts the whole server, and no code of the server changed" : "names nothing that changed and does not import it; not known to read it some other way" });
   }
   return { all: null, picked, left };
 }

@@ -37,6 +37,13 @@ test("test:fast also runs every security test, slow or not; test:slow runs every
   assert.deepEqual(fast.left, slow.run.filter((f) => !SECURITY.includes(f)));
 });
 
+test("every test that docs/SECURITY-FIXES.md names as proof of a fix runs in test:fast", () => {
+  const { files } = suite(ROOT), fast = choose("fast", files, slowList(ROOT)).run;
+  const named = [...new Set(fs.readFileSync(path.join(ROOT, "docs", "SECURITY-FIXES.md"), "utf8").match(/test\/[\w./-]+\.test\.js/g))].filter((f) => files.includes(f));
+  assert.ok(named.length > 10, "the document names its tests");
+  assert.deepEqual(named.filter((f) => !fast.includes(f)), [], "add these to SECURITY in scripts/tests/suite.js");
+});
+
 const WIN = process.platform === "win32";
 /** a small repo with the scripts and one test file; its temp folders and run folders stay inside it */
 function sampleRepo(t, source, limit) {
@@ -66,6 +73,7 @@ test("a slow test fails the fast tier and is named with its file and time", (t) 
   assert.match(r.stderr, /\d\.\d s  test\/sample\.test\.js  "sleeps too long"/);
   assert.match(r.stderr, /test\/slow-tests\.json/);
   assert.match(r.stdout, /test:fast: 1 of 1 test files\. 0 left out, listed by: npm run test:fast -- --list/);
+  assert.match(r.stdout, /BYX_TEST_FAST_LIMIT_MS is set, so a test is called slow over 1 s, not \d s\./);
 });
 
 test("a test that is slow in the full run and once alone passes on its second run alone", (t) => {

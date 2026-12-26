@@ -151,15 +151,30 @@ function commandOf(proc) {
 
 const signal = (pid, sig) => { try { process.kill(pid, sig); } catch { /* gone */ } };
 
-/** freeze the tree until nothing new shows up in it, so nothing can start a process behind our back, then kill all of it */
-function killTree(update, platform) {
-  const frozen = new Set();
-  for (let round = 0; round < 10; round++) {
-    const fresh = update(readTable(platform)).filter((p) => !frozen.has(p.pid));
-    if (!fresh.length) break;
-    for (const p of fresh) { signal(p.pid, "SIGSTOP"); frozen.add(p.pid); }
-  }
-  for (const p of update(readTable(platform))) signal(p.pid, "SIGKILL");
+/**
+ * Freeze the tree until nothing new shows up in it, so nothing can start a process behind our back, then kill all of it.
+ * A read of the process table can fail part-way (ps timing out on a busy Mac): whatever was frozen by then is killed all the same,
+ * never left stopped, and the error goes on to the caller.
+ */
+function killTree(update, platform, read = readTable) {
+  const frozen = new Set(), killed = new Set();
+  const kill = (pid) => { if (!killed.has(pid)) { signal(pid, "SIGKILL"); killed.add(pid); } };
+  try {
+    for (let round = 0; round < 10; round++) {
+      const fresh = update(read(platform)).filter((p) => !frozen.has(p.pid));
+      if (!fresh.length) break;
+      for (const p of fresh) { signal(p.pid, "SIGSTOP"); frozen.add(p.pid); }
+    }
+    for (const p of update(read(platform))) kill(p.pid);
+  } finally { for (const pid of frozen) kill(pid); }
+}
+
+/**
+ * Linux, resident sizes over the cap: is it time to count shared pages once (Pss) again? That count is slow, so after one that came
+ * out under the cap it waits (state.after), unless the resident sizes have grown by more than a tenth of the cap since.
+ */
+function recount(now, rss, state, memBytes) {
+  return now >= state.after || rss - state.rss > memBytes / 10;
 }
 
 const mb = (n) => Math.round(n / MB) + " MB";
@@ -188,7 +203,7 @@ function watch(child, limit, onHit, platform = process.platform) {
       }
     } catch (e) {
       child.kill("SIGKILL");
-      trouble = "\n  The whole run could not be stopped (" + e.message + "): only node --test itself was ended, and processes it started may still be running.";
+      trouble = "\n  The whole run could not be stopped for certain (" + e.message + "): node --test and every process seen so far were ended, and others it started may still be running.";
     }
     onHit(EXIT[kind], "run-tests: stopped the test run: " + what + "\n  Largest process: " + largest + trouble);
   };
@@ -197,20 +212,21 @@ function watch(child, limit, onHit, platform = process.platform) {
   }, Math.min(limit.timeMs, 2 ** 31 - 1));
   if (tree) {
     // one look a second, the next one only after this one has ended
-    let pssAfter = 0;      // Linux: when shared pages may be counted again
+    const last = { after: 0, rss: 0 };      // Linux: the last count with shared pages once
     const sample = async () => {
       let table = null;
       try { table = await readTableLater(platform); } catch { /* no reading this time */ }
       if (done) return;
       const procs = table ? update(table) : [];
-      if (limit.memBytes && procs.reduce((sum, p) => sum + p.rss, 0) > limit.memBytes && Date.now() >= pssAfter) {
+      const rss = procs.reduce((sum, p) => sum + p.rss, 0);
+      if (limit.memBytes && rss > limit.memBytes && recount(Date.now(), rss, last, limit.memBytes)) {
         const began = Date.now(), u = usage(procs, limit.memBytes, platform);
         if (u.unknown) {
           limit = { ...limit, memBytes: 0 };
           console.error("run-tests: the memory cap is off on this system: memory with shared pages counted once (/proc/<pid>/smaps_rollup) cannot be read, and resident sizes alone count them many times. The time limit stays.");
         } else if (u.over) hit("memory", "it used " + mb(u.used) + ", over the memory cap of " + mb(limit.memBytes) + ". Change it with BYX_TEST_MEMORY_MAX (0 or off for none).", procs);
-        // reading every process's pages holds the runner up: not again for 5 s, or 20 times what it took
-        else if (u.confirmed) pssAfter = Date.now() + Math.max(5000, 20 * (Date.now() - began));
+        // reading every process's pages holds the runner up: not again for 5 s, or 20 times what it took, unless the sizes grow (recount)
+        else if (u.confirmed) { last.after = Date.now() + Math.max(5000, 20 * (Date.now() - began)); last.rss = rss; }
       }
       if (!done) poll = setTimeout(sample, 1000);
     };
@@ -219,4 +235,4 @@ function watch(child, limit, onHit, platform = process.platform) {
   return stop;
 }
 
-module.exports = { limits, offNote, nodeOptions, parsePs, pageSize, readTable, readTableLater, tracker, usage, watch, EXIT };
+module.exports = { limits, offNote, nodeOptions, parsePs, pageSize, readTable, readTableLater, tracker, usage, recount, killTree, watch, EXIT };

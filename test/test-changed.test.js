@@ -25,18 +25,19 @@ const REPO = {
   "test/built.test.js": 'read("public/v2/assets")',
   "test/start.test.js": "",
   "test/account-store.test.js": "", "test/store-sync.test.js": "", "test/v2-store.test.js": "",
-  "test/whole-unit.test.js": "", "test/loaded.test.js": "",
+  "test/whole-unit.test.js": "", "test/loaded.test.js": "", "test/look-browser.test.js": "", "test/v2-byx-rule.test.js": "", "test/version-sync.test.js": "", "test/test-chrome-dir.test.js": "",
   "test/desktop-features.test.js": "",
   ...Object.fromEntries(GUARDS.map((g) => [g, ""])),
 };
 const TESTS = Object.keys(REPO).filter((f) => /^test\/[^/]+\.test\.js$/.test(f));
 const choose = (changed, files = REPO, tests = TESTS) => pick({ changed, files: new Map(Object.entries(files)), tests, views: { sidebar: ["sidebar.js", "sidebarRows.js"] } });
 const picked = (r) => r.picked.map((p) => p.file).filter((f) => !GUARDS.includes(f)).sort();
-const WEB = ["test/built.test.js", "test/start.test.js"];      // what any change to the console's source or build runs
+const BUILD = ["test/built.test.js", "test/start.test.js"];      // what any change to the console's build runs
+const WEB = [...BUILD, "test/look-browser.test.js", "test/v2-byx-rule.test.js"];      // and to its source: the browser tests and the tests that walk web/src
 const only = (changed, ...want) => { const r = choose(changed); assert.equal(r.all, null, String(r.all)); assert.deepEqual(picked(r), want.sort()); return r; };
 
 test("a changed test runs, with the four guards, and every other test is listed with a reason", () => {
-  const r = only(["test/mid.test.js"], "test/mid.test.js");
+  const r = only(["test/mid.test.js"], "test/mid.test.js", "test/test-chrome-dir.test.js");
   for (const g of GUARDS) assert.ok(r.picked.some((p) => p.file === g), g);
   assert.equal(r.picked.length + r.left.length, TESTS.length);
   for (const x of [...r.picked, ...r.left]) assert.ok((x.reasons || [x.reason]).join(""), x.file);
@@ -45,7 +46,7 @@ test("a changed test runs, with the four guards, and every other test is listed 
 test("a test that names the changed file is picked", () => only(["desktop/alpha.js"], "test/alpha-named.test.js"));
 
 test("a file name used twice matches only by its path, also in path.join parts and through imp()", () => {
-  only(["v2/files.js"], "test/reader-v2.test.js");
+  only(["v2/files.js"], "test/reader-v2.test.js", "test/boot.test.js");
   only(["web/src/ui/files.js"], "test/ui-loader.test.js", ...WEB);
 });
 
@@ -69,15 +70,25 @@ test("a source file that finds no test runs everything; so does package.json, a 
   }
 });
 
-test("a document no test names gets the guards only; the docs table picks readers that name no file", () => {
+test("a picture no test names gets the guards only; a document also gets the tests that read every document", () => {
   only(["docs/img.png"]);
-  only(["docs/SETTINGS.md"], "test/desktop-features.test.js");
+  only(["docs/SETTINGS.md"], "test/desktop-features.test.js", "test/version-sync.test.js");
 });
 
-test("a change to anything the server loads runs every test that starts the whole server", () => {
+test("tests that walk a whole folder run for any change in it: the console's source, the documents, the tests", () => {
+  only(["web/src/lib/draw.js"], "test/ui-loader.test.js", ...WEB);
+  only(["test/mid.test.js"], "test/mid.test.js", "test/test-chrome-dir.test.js");
+  const r = only(["test/mid.test.js"], "test/mid.test.js", "test/test-chrome-dir.test.js");
+  assert.match(r.left.find((l) => l.file === "test/sidebar-look.test.js").reason, /not known to read it some other way/);
+});
+
+test("a change to any code of the server (server/, v2/, src/) runs every test that starts the whole server", () => {
   only(["server/whole.js"], "test/whole-unit.test.js", "test/boot.test.js");
-  only(["v2/loaded.js"], "test/loaded.test.js", "test/boot.test.js");      // outside server/, required by it
-  const r = only(["v2/files.js"], "test/reader-v2.test.js");                // not loaded by the server
+  only(["v2/loaded.js"], "test/loaded.test.js", "test/boot.test.js");
+  // nothing requires it (it is started by a path worked out at run time): also the tests that use the code next to it
+  const files = { ...REPO, "src/terminals/started-by-path.js": "", "src/terminals/tmux.ts": "", "test/started-by-path.test.js": "", "test/tmux.test.js": 'require("../src/terminals/tmux.ts");' };
+  assert.deepEqual(picked(choose(["src/terminals/started-by-path.js"], files, [...TESTS, "test/started-by-path.test.js", "test/tmux.test.js"])), ["test/boot.test.js", "test/started-by-path.test.js", "test/tmux.test.js"]);
+  const r = only(["desktop/alpha.js"], "test/alpha-named.test.js");
   assert.match(r.left.find((l) => l.file === "test/boot.test.js").reason, /whole server/);
 });
 
@@ -93,9 +104,14 @@ test("the real tree: a change to server/server.js runs the tests of its routes, 
   let files;
   try { files = repoFiles(root); } catch { return t.skip("not a git checkout"); }
   const run = (changed) => pick({ changed, files, tests: suite(root).files, views: require("./helpers/web-src").VIEWS });
-  const server = run(["server/server.js"]);
-  assert.equal(server.all, null);
-  for (const f of ["test/v2-route.test.js", "test/gate.test.js", "test/https-redirect.test.js"]) assert.ok(server.picked.some((p) => p.file === f), f);
+  const has = (r, ...want) => { assert.equal(r.all, null); for (const f of want) assert.ok(r.picked.some((p) => p.file === f), f); };
+  has(run(["server/server.js"]), "test/v2-route.test.js", "test/gate.test.js", "test/https-redirect.test.js");
+  // started by a computed path, required by nothing
+  has(run(["src/terminals/tmux-exec.js"]), "test/terminal-tmux.test.js", "test/terminals-http.test.js");
+  // the tests that walk a folder, and a browser test that loads the source in the page
+  has(run(["web/src/ui/sidebarMachineGroups.js"]), "test/v2-byx-rule.test.js", "test/v2-redesign-overlays.test.js", "test/v2-sidebar-layout-browser.test.js");
+  has(run(["docs/SETTINGS.md"]), "test/version-sync.test.js");
+  has(run(["test/gate.test.js"]), "test/gate.test.js", "test/test-chrome-dir.test.js", "test/run-tests.test.js");
   // the console's source with its build runs at least what the build alone runs, the browser tests among them
   const build = [...files.keys()].filter((f) => f.startsWith("public/v2/")).slice(0, 2);
   const alone = run(build).picked.map((p) => p.file), both = run(["web/src/main.js", ...build]);
@@ -113,7 +129,7 @@ test("a deleted file and both paths of a renamed one still find their tests", ()
 });
 
 test("public/v2, its source, or both: the tests that read the built console and the checks of the build", () => {
-  only(["public/v2/assets/a.js"], ...WEB);
+  only(["public/v2/assets/a.js"], ...BUILD);
   only(["public/v2/assets/a.js", "web/src/lib/draw.js"], "test/ui-loader.test.js", ...WEB);
   only(["web/src/lib/draw.js"], "test/ui-loader.test.js", ...WEB);
 });
@@ -150,7 +166,7 @@ test("--list prints the choice with reasons and runs nothing", (t) => {
   const out = r.run();
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /run   test\/other\.test\.js  \(changed\)/);
-  assert.match(out.stdout, /left  test\/uses\.test\.js  \(does not reach/);
+  assert.match(out.stdout, /left  test\/uses\.test\.js  \(names nothing that changed/);
   assert.equal(fs.existsSync(path.join(r.dir, "ran.txt")), false);
 });
 
