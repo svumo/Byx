@@ -56,10 +56,19 @@ jobs:
         if: runner.os == 'macOS'
         run: command -v tmux || brew install tmux
       - run: npm ci
-      - run: npm test
+      # npm test, and a few failed test files once more (docs/agents/tests.md). "--" is quoted so that PowerShell on Windows passes it on to npm.
+      - run: npm run test:ci "--" --record "${{ runner.temp }}/first-try.json"
         if: matrix.shard != 0
         env:
           NODE_OPTIONS: ${{ matrix.shards > 1 && format('--test-shard={0}/{1}', matrix.shard, matrix.shards) || '' }}
+      # what failed on the first try, also when the second try passed; scripts/ci-flaky.js adds these up
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard != 0
+        with:
+          name: first-try-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/first-try.json
+          if-no-files-found: ignore
+          retention-days: 90
       - run: npm run typecheck
         if: matrix.shards == 1 || matrix.shard == 0
       - run: npm run web:install

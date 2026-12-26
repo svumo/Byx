@@ -40,10 +40,10 @@ function passSignalsOn() {
 }
 
 /**
- * Run the files through scripts/run-tests.js; times = a file to get one JSON line per test. Resolves the exit code: the run's, or
+ * Run the files through scripts/run-tests.js; times = a file to get one JSON line per test; env = its environment. Resolves the exit code: the run's, or
  * 128 + the signal's number when this process was told to stop (then nothing more is started).
  */
-function run(root, flags, files, times) {
+function run(root, flags, files, times, env = process.env) {
   passSignalsOn();
   const stopCode = () => 128 + os.constants.signals[stopped];
   if (stopped) return Promise.resolve(stopCode());
@@ -52,7 +52,7 @@ function run(root, flags, files, times) {
     ? ["--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=" + pathToFileURL(path.join(__dirname, "times.js")).href, "--test-reporter-destination=" + times]
     : [];
   return new Promise((resolve) => {
-    const child = cp.spawn(process.execPath, [path.join(root, "scripts", "run-tests.js"), ...flags, ...reporters, ...files], { cwd: root, stdio: "inherit" });
+    const child = cp.spawn(process.execPath, [path.join(root, "scripts", "run-tests.js"), ...flags, ...reporters, ...files], { cwd: root, env, stdio: "inherit" });
     live.add(child);
     const end = (code) => { live.delete(child); resolve(stopped ? stopCode() : code); };
     child.once("error", (e) => { console.error("could not start the test run: " + e.message); end(1); });

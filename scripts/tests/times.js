@@ -13,6 +13,13 @@ module.exports = async function* times(source) {
     sums.length = depth + 1;      // its subtests are accounted for
     sums[depth] = (sums[depth] || 0) + total;
     if (data.details.type === "suite" || data.skip !== undefined) continue;
-    yield JSON.stringify({ name: data.name, file: data.file, ms: Math.round(Math.max(0, total - children)), ok: type === "test:pass" }) + "\n";
+    const line = { name: data.name, file: data.file, ms: Math.round(Math.max(0, total - children)), ok: type === "test:pass" };
+    if (!line.ok) {      // why it failed, for test:ci (scripts/tests/ci.js): the first line of the error
+      const error = data.details.error || {}, cause = error.cause ?? error;
+      line.error = String(cause.message ?? cause).split(/\r?\n/)[0].slice(0, 300);
+      if (error.failureType === "subtestsFailed") line.parent = true;      // it failed only because a subtest did
+      if (data.todo !== undefined) line.todo = true;      // does not fail the run
+    }
+    yield JSON.stringify(line) + "\n";
   }
 };
