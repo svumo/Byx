@@ -330,17 +330,19 @@ pre code { background: none; padding: 0; }
   .tneeds.perm .perm-b .btn, .tneeds.perm .perm-term { min-height: 44px; }
   .tneeds.perm .perm-wait-t { display: none; }
 }
-/* a narrow card (a split window; a phone has its own rules below): the short answers keep their own size and share a row, a long one goes under them, and the way to the terminal
+/* a narrow card (a split window; a phone has its own rules below): the answers keep their own size and share one line, a long one goes under them, and the way to the terminal
    is the icon in the title row. With a mouse the buttons are 36px, also in a split; with touch they stay 44px. */
 @container permcard (max-width: 600px) {
   .tneeds.perm .perm-b .btn { flex: 0 1 auto; min-width: 84px; justify-content: center; min-height: 44px; }
-  .tneeds.perm .perm-b .btn.is-long { order: 1; flex: 1 1 100%; justify-content: space-between; text-align: left; }
+  .tneeds.perm .perm-b .btn.is-xlong { order: 1; flex: 1 1 100%; justify-content: space-between; text-align: left; }
   .tneeds.perm > .perm-boxw, .tneeds.perm .perm-boxw > .perm-box { min-height: 36px; }
   .tneeds.perm .perm-termi { display: inline-flex; width: 44px; height: 44px; margin: -10px -8px -10px -4px; }
   .tneeds.perm .perm-b .perm-term { display: none; }
 }
-@media (hover: hover) and (pointer: fine) {
-  @container permcard (max-width: 600px) { .tneeds.perm .perm-b .btn, .mwin .tneeds.perm .perm-b .btn { min-height: 36px; } }
+@container permcard (max-width: 440px) { .tneeds.perm .perm-b .btn.is-long { order: 1; flex: 1 1 100%; justify-content: space-between; text-align: left; } }      /* no room for a middle-sized one beside Yes and No */
+@media (min-width: 600px) and (hover: hover) and (pointer: fine) {
+  .mwin .tneeds.perm .perm-b .btn, .mwin .tneeds.perm .perm-term { min-height: 36px; }
+  @container permcard (max-width: 600px) { .tneeds.perm .perm-b .btn { min-height: 36px; } }
 }
 .tflash { margin: 0 0 8px; padding: 6px 12px; border-radius: var(--r-m); background: var(--bg2); color: var(--tx2); font-size: 13px; }
 .tflash.err { color: var(--err); }
@@ -579,7 +581,7 @@ pre code { background: none; padding: 0; }
   .tneeds.perm .is-more > .perm-more { position: absolute; inset: auto 1px 1px; display: flex; align-items: flex-end; justify-content: flex-end; gap: 4px; height: 34px; padding: 0 8px 3px; border-radius: 0 0 var(--r-m) var(--r-m); background: linear-gradient(to bottom, transparent, var(--bg0) 62%); color: var(--tx); font: 500 12px var(--font); pointer-events: none; }
   .tneeds.perm .perm-b { gap: 6px; }
   .tneeds.perm .perm-b .btn, .tneeds.perm .perm-b--many .btn { flex: 1 1 calc(50% - 3px); padding-inline: 10px; }
-  .tneeds.perm .perm-b .btn.is-long { order: 1; flex-basis: 100%; }
+  .tneeds.perm .perm-b .btn.is-long { order: 1; flex-basis: 100%; justify-content: center; text-align: center; }
   .tneeds.perm .perm-b .nkey, .tneeds.perm .perm-b .perm-term { display: none; }
   .dock-in:has(> .tneeds-host > .tneeds.perm:not(.tneeds--done)) > .composer .chips { display: none; }
   .dock-in:has(> .tneeds-host > .tneeds.perm:not(.tneeds--done)) > .composer { row-gap: 6px; padding: 4px 8px; }
