@@ -23,10 +23,10 @@ const norm = T.createNormalizer(); norm.push(fs.readFileSync(path.join(__dirname
 const real = norm.items();
 // BYX_FAKE_NOW (ms): a fixed "now" for the data, so two runs (or two OSes: scripts/parity/shots.js) draw the same "2 min ago" labels
 const now = Number(process.env.BYX_FAKE_NOW) || Date.now(), t0 = (m) => now - m * 60000;
-// BYX_FAKE_DEMO=1: demo data for the README pictures (demo-data.js: three made-up projects, no failures, no usage). Off by default: every reply below is then what it always was.
+// BYX_FAKE_DEMO=1: demo data for the README pictures (demo-data.js: four made-up projects, no failures, no usage). Off by default: every reply below is then what it always was.
 const { applyCors } = require("../../../server/security-headers.js");
 const DEMO_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
-const DEMO = process.env.BYX_FAKE_DEMO === "1", D = DEMO ? require("./demo-data.js").build(now) : null;
+const DEMO = process.env.BYX_FAKE_DEMO === "1", D = DEMO ? require("./demo-data.js").build(now) : null, PAGES = DEMO ? require("./demo-pages.js").create(now, D) : null;
 const tool = (id, name, label, input, status = "done", out = "ok", decision = "once") => ({ type: "tool_use", id, name, label, input, status, result: status === "running" ? null : { text: out, isError: status === "error", decision } });
 const asst = (id, at, blocks) => ({ type: "message", id, role: "assistant", at, model: "claude-sonnet-5-5", sidechain: false, blocks, usage: { input: 2, output: 80, cacheWrite: 900, cacheRead: 41000 } });
 const user = (id, at, text) => ({ type: "message", id, role: "user", at, sidechain: false, blocks: [{ type: "text", text }] });
@@ -287,7 +287,7 @@ ws.on("connection", (c) => {
         T_[id] = nt; return out({ type: "v2_term_created", terminal: summary(nt), worktree: null });
       } else { const c = capacity(); if (c.running >= c.max) return err(fullMessage(c.running, c.max), "at_capacity"); return err("the fake server starts no new chats", "bad_request"); }
       case "v2_term_open": if (!t) return err("no such terminal", "no_such_terminal"); if (!subs.has(t.id)) subs.set(t.id, new Set()); subs.get(t.id).add(c);
-        return out({ type: "v2_term_snapshot", id: t.id, summary: summary(t), items: t.items.slice(-(m.limit || 300)), truncatedBefore: t.id === "t4" ? 12 : 0, stats: statsOf(t) });
+        return out({ type: "v2_term_snapshot", id: t.id, summary: summary(t), items: t.items.slice(-(m.limit || 300)), truncatedBefore: t.id === "t4" && !DEMO ? 12 : 0, stats: statsOf(t) });
       case "v2_term_close": if (t && subs.has(t.id)) subs.get(t.id).delete(c); return;
       case "v2_term_send": if (!t) return err("no such terminal", "no_such_terminal"); if (t.status === "needs_you") return err("answer the open question first", "busy"); if (t.status === "stopped") return err("terminal is not running", "not_running");
         out({ type: "v2_term_ack", id: t.id, op: "send" }); upsert(t, user("u" + Date.now(), Date.now(), m.text)); return runTurn(t, m.text);
@@ -296,7 +296,7 @@ ws.on("connection", (c) => {
         out({ type: "v2_term_ack", id: t.id, op: "answer", n: o.n }); setStatus(t, "running"); await wait(1500);
         const last = t.items[t.items.length - 1]; if (last && last.blocks) upsert(t, { ...last, blocks: last.blocks.map((b) => (b.type === "tool_use" ? { ...b, status: o.choice === "deny" ? "error" : "done", result: { text: o.choice === "deny" ? "The user denied this tool call." : "built in 105ms", isError: o.choice === "deny", decision: o.choice === "deny" ? "denied" : o.choice === "allow_task" ? "session" : "once" } } : b)) });
         return setStatus(t, "idle"); }
-      case "v2_models": case "v2_models_refresh": if (MODELS) out(modelList(m.account)); return;
+      case "v2_models": case "v2_models_refresh": if (DEMO) { const list = PAGES.models(m.account); if (list) out(list); return; } if (MODELS) out(modelList(m.account)); return;
       case "v2_server_usage_sub": if (m.on === true) setTimeout(() => reply({ type: "v2_server_usage", snapshot: usageSnap(now + 5000, 12) }), 200); return;
       case "v2_term_mode": {      // stop, resume in the new --permission-mode, ack (v2/term-restarts.js mode()); a chat whose Claude Code has no Auto stays where it was and says so
         if (!t) return err("no such terminal", "no_such_terminal"); if (!MODES.includes(m.mode)) return err("mode must be one of " + MODES.join(", "), "bad_request");
@@ -350,13 +350,19 @@ const server = http.createServer(async (req, res) => {
   }
   // BYX_FAKE_DEMO=1: the README pictures (demo-data.js). Accounts, projects, the terminal list and the logins come from the demo set; there is no usage, limit or guard data anywhere.
   if (DEMO) {
+    if (p.startsWith("/api/")) {
+      let body = null; if (req.method === "POST" && p.startsWith("/api/v2/setup")) { let raw = ""; for await (const ch of req) raw += ch; try { body = JSON.parse(raw); } catch { body = {}; } }
+      const a = PAGES.answer(req.method, p, u.searchParams, body); if (a) return json(res, a.status, a.body);
+    }
     if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: D.accountsApi });
+    if (p === "/api/hello") return json(res, 200, { ok: true, level: 2, minLevel: 1, version: require("../../../package.json").version, features: ["pairing"] });
+    if (p === "/api/v2/settings" && req.method === "GET") return json(res, 200, { ok: true, settings: { accent: "#2bd373", sidebar: { projectColors: D.projects.map((x) => x.path + "=" + x.color) } } });
     if (p === "/api/projects") return json(res, 200, { projects: D.projects });
     if (p === "/api/v2/logins") return json(res, 200, { ok: true, accounts: D.logins, found: [], tools: { claude: { found: true }, copilot: { found: true }, codex: { found: true } } });
     if (p === "/api/v2/clis") return json(res, 200, { ok: true, os: "unix", clis: D.clis });
     if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: now, accounts: {} });
     if (p === "/api/v2/server-usage") return json(res, 200, { ok: true, supported: false, caps: null, now, snapshot: null, history: { minute: [], live: [] } });
-    if (p === "/api/terminals" && req.method === "GET") return json(res, 200, { ok: true, available: true, terminals: Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, closedIdle: null })), outside: [], projects: D.projects.map((x) => x.name), accounts: D.accounts.map((a) => a.id), accountStatus: D.accounts.map((a) => ({ name: a.id, loggedIn: true, email: a.who || "", expiresAt: null })), modes: [] });
+    if (p === "/api/terminals" && req.method === "GET") return json(res, 200, { ok: true, available: true, terminals: Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, closedIdle: null })), outside: D.outside, projects: D.projects.map((x) => x.name), accounts: D.accounts.map((a) => a.id), accountStatus: D.accounts.map((a) => ({ name: a.id, loggedIn: true, email: a.who || "", expiresAt: null })), modes: [] });
   }
   // Providers added in Settings (v2/custom-providers.js), kept in memory here. A key is accepted and never returned, like the real one.
   if (p === "/api/v2/custom-providers") {
@@ -500,7 +506,7 @@ server.on("upgrade", (req, sock, head) => {
   const p = new URL(req.url, "http://x").pathname;
   if (process.env.BYX_FAKE_NOWS === "1" && p === "/ws") { sock.destroy(); return; }
   if (p === "/ws") ws.handleUpgrade(req, sock, head, (c) => ws.emit("connection", c));
-  else if (p === "/term-ws") ws.handleUpgrade(req, sock, head, (c) => { const screen = DEMO && D.screens[new URL(req.url, "http://x").searchParams.get("id")]; c.send(JSON.stringify({ type: "hello" })); c.send(JSON.stringify({ type: "out", data: screen || "\x1b[2mfake terminal: no process behind this screen\x1b[0m\r\n$ " })); c.on("message", () => {}); });
+  else if (p === "/term-ws") ws.handleUpgrade(req, sock, head, (c) => { const screen = DEMO && D.screens[new URL(req.url, "http://x").searchParams.get("id")]; c.send(JSON.stringify({ type: "hello" })); c.send(JSON.stringify({ type: "out", data: screen || "\x1b[2mfake terminal: no process behind this screen\x1b[0m\r\n$ " })); c.on("message", (raw) => { const m = screen ? JSON.parse(String(raw)) : {}; if (m.type === "resize" && m.cols > 20) c.send(JSON.stringify({ type: "out", data: "\x1b[2J\x1b[3J\x1b[H" + require("./demo-screen.js").fit(screen, m.cols) })); }); });
   else sock.destroy();
 });
 server.listen(PORT, "127.0.0.1", () => console.log("fake Byx on http://127.0.0.1:" + PORT + "/v2/"));

@@ -1,5 +1,5 @@
 "use strict";
-// BYX_FAKE_DEMO=1: the demo data for the README pictures (test/fixtures/v2-term/demo-data.js, served by the fake server). It must hold the three made-up projects in every state,
+// BYX_FAKE_DEMO=1: the demo data for the README pictures (test/fixtures/v2-term/demo-data.js, served by the fake server). It must hold the four made-up projects in every state,
 // the three tools and a canned terminal screen each, and it must never carry failures, usage or limit data, or anything that is not a placeholder. Without the flag the fake server
 // answers as before (the parity shots and test/v2-drag-browser.test.js depend on that).
 const test = require("node:test");
@@ -7,6 +7,9 @@ const assert = require("node:assert/strict");
 const path = require("path"), cp = require("child_process"), net = require("net");
 const WebSocket = require("ws");
 const { build } = require("./fixtures/v2-term/demo-data.js");
+const { fit } = require("./fixtures/v2-term/demo-screen.js");
+const { finish } = require("../scripts/shots/finish.js");
+const { encode, decode } = require("../scripts/parity/png.js");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
 
 const ROOT = path.join(__dirname, "..");
@@ -21,9 +24,9 @@ const kindOf = (t) => (D.accounts.find((a) => a.id === t.account) || {}).kind;
 function strings(v, out = []) { if (typeof v === "string") out.push(v); else if (v && typeof v === "object") for (const k of Object.keys(v)) { out.push(k); strings(v[k], out); } return out; }
 function walk(v, fn) { if (v && typeof v === "object") for (const k of Object.keys(v)) { fn(k, v[k]); walk(v[k], fn); } }
 
-test("demo data: three made-up projects, every state, all three tools, a canned screen each", () => {
+test("demo data: four made-up projects, every state, all three tools, a canned screen each", () => {
   const names = D.projects.map((p) => p.name);
-  for (const n of ["tidepool", "ledgerline", "pantry-api"]) assert.ok(names.includes(n), n);
+  for (const n of ["tidepool", "ledgerline", "pantry-api", "fieldnotes"]) assert.ok(names.includes(n), n);
   assert.ok(D.accounts.some((a) => a.id === "personal") && D.accounts.some((a) => a.id === "work"));
   assert.ok(chats.length >= 4);
   for (const s of ["running", "needs_you", "idle"]) assert.ok(chats.some((t) => t.status === s), "a chat is " + s);
@@ -55,7 +58,9 @@ test("demo data: fuller chats, each ending where its state says, and a screen in
     assert.match(s, /Claude Code v/); assert.match(s, /^ ❯ /m); assert.match(s, /● \w+\(/); assert.match(s, /⎿/); assert.doesNotMatch(s, /PS C:|\$ $/m, t.id + " is not a shell prompt");
     if (t.status !== "needs_you") assert.match(s, /^❯ /m, t.id + " has the input box");
   }
-  assert.match(plain(D.screens.t1), /✻ Thinking… \(\d+s · .*esc to interrupt\)/);
+  assert.match(plain(D.screens.t1), /✻ Thinking… \(6m 14s · .*esc to interrupt\)/); assert.match(plain(D.screens.t6), /Working \(8m 37s/);
+  for (const [id, secs] of [["t1", 374], ["t6", 517]]) assert.equal(NOW - D.terminals[id].items.filter((i) => i.role === "user").pop().at, secs * 1000, id + ": the chat's timer says what its terminal says");
+  for (const t of claude) assert.equal(/accept edits on/.test(plain(D.screens[t.id])), t.permissionMode === "acceptEdits", t.id + ": the same permission mode in the chat and its terminal");
   assert.match(plain(D.screens.t1), /Bash\(npx vitest run/); assert.match(plain(D.screens.t1), /^\s+\d+ \+ /m, "a diff line");
   assert.match(plain(D.screens.t2), /Do you want to proceed\?/); assert.match(plain(D.screens.t2), /npm run build/);
   assert.match(D.screens.t5, /\x1b\[48;5;22m/, "added lines are green"); assert.match(D.screens.t5, /\x1b\[48;5;52m/, "removed lines are red");
@@ -70,7 +75,11 @@ test("demo data: no failures, usage or limit data, and nothing but placeholders"
     assert.ok(!(k === "failure" && v != null), "no failure card");
     assert.ok(!["pct5h", "pct7d", "percent", "guard", "resetAt", "meters", "suggest"].includes(k), "no usage key: " + k);
   });
-  const all = strings(D);
+  onlyPlaceholders(strings(D));
+});
+
+/** Nothing in these strings is about limits, and every address, host and path is a placeholder. allowed: public names a picture may show. */
+function onlyPlaceholders(all, allowed = []) {
   const banned = /rate_limit|usage limit|hit your .* limit|\bpct5h\b|\bpercent\b|Probe run|Limit hit|Old terminal|94%/i;
   const emails = new Set(), hosts = new Set();
   for (const s of all) {
@@ -81,12 +90,34 @@ test("demo data: no failures, usage or limit data, and nothing but placeholders"
     assert.doesNotMatch(s, PERSONAL_PATH, "a personal path: " + s.slice(0, 60));
   }
   assert.deepEqual([...emails], ["you@example.com"].filter((e) => emails.has(e)));
-  for (const h of hosts) assert.ok(["example.com", "example.ts.net"].includes(h), "host " + h);
+  for (const h of hosts) assert.ok(["example.com", "example.ts.net", ...allowed].includes(h.replace(/^.*\.(?=example\.com$)/, "")), "host " + h);
   if (process.env.BYX_DENYLIST) {
     const fs = require("fs");
     const rx = fs.readFileSync(process.env.BYX_DENYLIST, "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => new RegExp(l, "i"));
     for (const s of all) for (const r of rx) assert.ok(!r.test(s), "a denylist entry matches a demo string");
   }
+}
+
+test("a demo screen fits the terminal it is shown in, and keeps its words", () => {
+  const plain = (s) => s.replace(/\x1b\[[0-9;]*[mK]/g, "");
+  for (const cols of [48, 60, 64, 72, 100]) for (const t of chats) for (const l of plain(fit(D.screens[t.id], cols)).split("\r\n")) assert.ok([...l].length <= cols, t.id + " at " + cols + ": " + l);
+  for (const cols of [60, 100]) { assert.equal(fit("─".repeat(72), cols), "─".repeat(cols)); for (const id of ["t1", "t3", "t5"]) assert.equal(plain(fit(D.screens[id], cols)).split("\r\n").filter((l) => l === "─".repeat(cols)).length, 2, id + ": both rules of the input box reach the edge at " + cols); }
+  for (const t of chats) assert.doesNotMatch(fit(D.screens[t.id], 72), /\r\n$/, t.id + ": no empty row under the prompt");
+  assert.equal(fit("● one two\r\n  three four", 40), "● one two three four", "prose is wrapped again, not only cut");
+  assert.equal(fit("● one two\r\n  three four", 11), "● one two\r\n  three\r\n  four");
+  assert.equal(fit("    12 +        code that is long", 20), "    12 +        cod…", "code keeps its indent");
+  assert.doesNotMatch(fit(D.screens.t1, 60), /[⎿⏵]/, "signs most fonts lack are swapped");
+});
+
+test("a finished picture has round corners, a border and every colour", () => {
+  const w = 60, h = 40, data = Buffer.alloc(w * h * 4); for (let i = 0; i < w * h; i++) { data[i * 4] = i % 251; data[i * 4 + 1] = i % 241; data[i * 4 + 2] = 20; data[i * 4 + 3] = 255; }
+  const shot = encode({ width: w, height: h, data }), done = finish(shot, { scale: 1, radius: 8 });
+  assert.deepEqual([done.width, done.height], [w, h]);
+  assert.equal(done.png[25], 6, "RGBA, no palette");
+  const two = decode(finish([shot, shot], { scale: 1, radius: 8, space: 10 }).png), px = (x, y) => [...two.data.subarray((y * two.width + x) * 4, (y * two.width + x) * 4 + 4)];
+  assert.deepEqual([two.width, two.height], [w * 2 + 10, h]); assert.equal(px(w + 5, 20)[3], 0, "clear between two pictures"); assert.equal(px(w + 10, 0)[3], 0, "the second has corners of its own"); assert.deepEqual(px(w + 10, 20), [0x3a, 0x3f, 0x47, 255], "and a border");
+  const img = decode(done.png); assert.equal(img.data[3], 0, "the corner is clear"); assert.deepEqual([...img.data.subarray((w / 2) * 4, (w / 2) * 4 + 4)], [0x3a, 0x3f, 0x47, 255], "the border");
+  assert.deepEqual([...img.data.subarray((20 * w + 30) * 4, (20 * w + 30) * 4 + 4)], [...data.subarray((20 * w + 30) * 4, (20 * w + 30) * 4 + 4)], "the middle is untouched");
 });
 
 test("demo data: the pre-push scan is clean with the new files in the tree", () => {
@@ -131,10 +162,15 @@ test("the fake server with BYX_FAKE_DEMO=1 serves only the demo set, with no usa
     const terms = await getJson(srv.port, "/api/terminals");
     assert.ok(!("usage" in terms) && !("stopAt" in terms), "no usage on /api/terminals");
     for (const row of terms.terminals) assert.ok(!("guard" in row), "no guard on a row");
-    assert.deepEqual(terms.outside, []);
-    assert.deepEqual((await getJson(srv.port, "/api/projects")).projects.map((p) => p.name), ["tidepool", "ledgerline", "pantry-api"]);
-    assert.deepEqual((await getJson(srv.port, "/api/v2/accounts")).accounts.map((a) => a.id), ["personal", "work", "copilot", "codex"]);
+    assert.deepEqual(terms.outside.map((x) => x.name), ["Tidy the search index"]);
+    assert.deepEqual((await getJson(srv.port, "/api/projects")).projects.map((p) => p.name), ["tidepool", "ledgerline", "pantry-api", "fieldnotes"]);
+    assert.deepEqual((await getJson(srv.port, "/api/v2/accounts")).accounts.map((a) => a.id), ["personal", "work", "copilot", "copilot-work", "codex", "deepseek"]);
     assert.equal((await getJson(srv.port, "/api/v2/server-usage")).supported, false);
+    // the other pages the pictures show, each filled and with placeholders only
+    for (const p of ["/api/v2/flows", "/api/v2/flows/run?id=r1", "/api/v2/setup", "/api/v2/claude-memory", "/api/v2/custom-providers", "/api/v2/skills", "/api/v2/mcp", "/api/library", "/api/v2/prompts", "/api/servers", "/api/v2/settings", "/api/hello"]) {
+      const body = await getJson(srv.port, p); assert.notEqual(body.ok, false, p); onlyPlaceholders(strings(body), ["api.deepseek.com"]);
+    }
+    const run = (await getJson(srv.port, "/api/v2/flows/run?id=r1")).run; assert.match(JSON.stringify(run), /waiting/i, "a run waits for an approval");
     const screen = await screenOf(srv.port, "t3");
     assert.match(screen, /\x1b\[/); assert.match(screen, /27 passed/); assert.doesNotMatch(screen, /no process behind/);
   } finally { srv.stop(); }

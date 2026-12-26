@@ -1,12 +1,13 @@
 "use strict";
-// Demo data for the README pictures (BYX_FAKE_DEMO=1 on test/fixtures/v2-term/fake-server.js). Three made-up projects, two accounts and a Copilot and a Codex login, six chats in
+// Demo data for the README pictures (BYX_FAKE_DEMO=1 on test/fixtures/v2-term/fake-server.js). Four made-up projects, two Claude accounts, two Copilot logins, a Codex login and a custom provider, six chats in
 // every state worth showing (several turns each, 4-8 tool steps in a turn), and a canned terminal screen for each chat that looks like the tool it belongs to mid-task. No failures,
 // no usage or limit data, and only placeholder names: you, device-a, you@example.com, example.ts.net. test/fake-demo.test.js loads this file and checks all of that.
-// Nothing here is used by the real server.
-//   build(now) -> { projects, accounts, accountsApi, logins, clis, terminals, screens }
+// The rest of the chats are in demo-chats.js, the answers of the other pages (Workflows, Library, Memory, providers) in demo-pages.js. Nothing here is used by the real server.
+//   build(now) -> { projects, accounts, accountsApi, logins, clis, terminals, screens, outside }
 // "now" is the fake server's clock (BYX_FAKE_NOW), so every run draws the same "2 min ago" labels.
 
-const WIN = "C:\\Users\\you\\projects\\", NIX = "/home/you/projects/";
+const moreChats = require("./demo-chats.js");
+const NIX = "/home/you/projects/";
 
 const tool = (id, name, label, input, status = "done", out = "ok", decision = "once") => ({ type: "tool_use", id, name, label, input, status, result: status === "running" ? null : { text: out, isError: false, decision } });
 const text = (t) => ({ type: "text", text: t });
@@ -25,7 +26,7 @@ function build(now) {
   const end = (id, at, ms) => ({ type: "turn_end", id, at, durationMs: ms });
   const base = { permissionMode: "default", source: "ui", failure: null, live: true, needs: null };
 
-  const VITEST_RUN = " RUN  v2.1.8 C:/Users/you/projects/tidepool\n\n";
+  const VITEST_RUN = " RUN  v2.1.8 /home/you/projects/tidepool\n\n";
 
   // t1: running. Turn 1 is finished (the page title); turn 2 is the forecast strip, stopped on a test run in progress.
   const n1 = seq();
@@ -38,7 +39,7 @@ function build(now) {
     asst(n1("a"), t0(11.5), [sh(n1, "npx vitest run src/App.test.tsx", VITEST_RUN + " ✓ src/App.test.tsx (5 tests) 31ms\n\n Test Files  1 passed (1)\n      Tests  5 passed (5)\n   Duration  0.94s")]),
     asst(n1("a"), t0(11), [text("Done. The tab now reads \`Tokyo · tidepool\` and follows the city picker. The App tests pass (5).")]),
     end(n1("te"), t0(10.5), 96000),
-    user(n1("u"), t0(6), "Add a 7-day forecast strip under the hourly chart, and cover it with a vitest test."),
+    user(n1("u"), t0(6 + 14 / 60), "Add a 7-day forecast strip under the hourly chart, and cover it with a vitest test."),
     asst(n1("a"), t0(5.5), [text("I'll start with how the hourly chart gets its data."),
       rd(n1, "src/components/HourlyChart.tsx", "1  import { useForecast } from '../hooks/useForecast';\n2  import { formatHour } from '../lib/format';\n3  \n4  export function HourlyChart({ city }: { city: string }) {\n5    const { hourly, loading } = useForecast(city);\n6    if (loading) return <Skeleton rows={6} />;\n7    return <Chart points={hourly.map((h) => ({ x: formatHour(h.time), y: h.tempC }))} />;\n8  }"),
       rd(n1, "src/hooks/useForecast.ts", "14  export interface DailyPoint { date: string; minC: number; maxC: number; code: number }\n15  \n16  export function useForecast(city: string) {\n17    const [data, setData] = useState<Forecast | null>(null);\n18    // ...\n41    return { hourly: data.hourly, daily: data.daily.slice(0, 7), loading: !data };\n42  }"),
@@ -60,7 +61,7 @@ function build(now) {
       ed(n2, "src/App.tsx", "import { RadarMap } from './components/RadarMap';", "const RadarMap = lazy(() => import('./components/RadarMap').then((m) => ({ default: m.RadarMap })));"),
       ed(n2, "src/App.tsx", "        <RadarMap city={city} />", "        <Suspense fallback={<Skeleton rows={4} />}>\n          <RadarMap city={city} />\n        </Suspense>"),
       ed(n2, "src/App.tsx", "import { useState } from 'react';", "import { lazy, Suspense, useState } from 'react';")]),
-    asst(n2("a"), t0(26), [sh(n2, "npx tsc --noEmit", "(No output)"), sh(n2, "npx vitest run", " RUN  v2.1.8 C:/Users/you/projects/tidepool\n\n ✓ src/App.test.tsx (5 tests) 33ms\n ✓ src/components/HourlyChart.test.tsx (8 tests) 38ms\n ✓ src/components/CityPicker.test.tsx (4 tests) 22ms\n ✓ src/components/RadarMap.test.tsx (7 tests) 41ms\n\n Test Files  4 passed (4)\n      Tests  24 passed (24)\n   Duration  1.48s")]),
+    asst(n2("a"), t0(26), [sh(n2, "npx tsc --noEmit", "(No output)"), sh(n2, "npx vitest run", " RUN  v2.1.8 /home/you/projects/tidepool\n\n ✓ src/App.test.tsx (5 tests) 33ms\n ✓ src/components/HourlyChart.test.tsx (8 tests) 38ms\n ✓ src/components/CityPicker.test.tsx (4 tests) 22ms\n ✓ src/components/RadarMap.test.tsx (7 tests) 41ms\n\n Test Files  4 passed (4)\n      Tests  24 passed (24)\n   Duration  1.48s")]),
     asst(n2("a"), t0(25), [text("The radar map is now loaded on demand behind a skeleton, and it stays out of the first paint. Types are clean and all 24 tests pass.")]),
     end(n2("te"), t0(24.5), 118000),
     user(n2("u"), t0(3), "Build the app and tell me how big the main bundle is now."),
@@ -82,13 +83,13 @@ function build(now) {
       ed(n3, "src/components/HourlyChart.tsx", "const { hourly, loading } = useForecast(city);", "const { hourly, timezone, loading } = useForecast(city);"),
       ed(n3, "src/components/HourlyChart.tsx", "formatHour(h.time)", "formatHour(h.time, timezone)"),
       ed(n3, "src/lib/format.test.ts", "describe('formatHour', () => {", "describe('formatHour', () => {\n  it('uses the city timezone', () => {\n    expect(formatHour('2026-03-01T12:00:00Z', 'Asia/Tokyo')).toBe('9 PM');\n  });\n")]),
-    asst(n3("a"), t0(64), [sh(n3, "npx vitest run", " RUN  v2.1.8 C:/Users/you/projects/tidepool\n\n ✓ src/lib/format.test.ts (6 tests) 4ms\n ✓ src/hooks/useForecast.test.ts (9 tests) 11ms\n ✓ src/components/HourlyChart.test.tsx (8 tests) 38ms\n ✓ src/components/CityPicker.test.tsx (3 tests) 20ms\n\n Test Files  4 passed (4)\n      Tests  26 passed (26)\n   Duration  1.58s")]),
+    asst(n3("a"), t0(64), [sh(n3, "npx vitest run", " RUN  v2.1.8 /home/you/projects/tidepool\n\n ✓ src/lib/format.test.ts (6 tests) 4ms\n ✓ src/hooks/useForecast.test.ts (9 tests) 11ms\n ✓ src/components/HourlyChart.test.tsx (8 tests) 38ms\n ✓ src/components/CityPicker.test.tsx (3 tests) 20ms\n\n Test Files  4 passed (4)\n      Tests  26 passed (26)\n   Duration  1.58s")]),
     asst(n3("a"), t0(63), [text("Fixed. Tokyo now shows Tokyo hours whatever your laptop's clock says, and a new test pins it. All 26 tests pass.")]),
     end(n3("te"), t0(62), 71000),
     user(n3("u"), t0(32), "Good. Cover the clock change in March too, then commit it."),
     asst(n3("a"), t0(31), [text("I'll add a test for the day the clocks change in New York."),
       ed(n3, "src/lib/format.test.ts", "  it('uses the city timezone', () => {", "  it('keeps the hour right across the March clock change', () => {\n    expect(formatHour('2026-03-08T06:30:00Z', 'America/New_York')).toBe('1 AM');\n    expect(formatHour('2026-03-08T07:30:00Z', 'America/New_York')).toBe('3 AM');\n  });\n\n  it('uses the city timezone', () => {"),
-      sh(n3, "npx vitest run", " RUN  v2.1.8 C:/Users/you/projects/tidepool\n\n ✓ src/lib/format.test.ts (7 tests) 4ms\n ✓ src/hooks/useForecast.test.ts (9 tests) 11ms\n ✓ src/components/HourlyChart.test.tsx (8 tests) 38ms\n ✓ src/components/CityPicker.test.tsx (4 tests) 22ms\n\n Test Files  4 passed (4)\n      Tests  27 passed (27)\n   Duration  1.62s"),
+      sh(n3, "npx vitest run", " RUN  v2.1.8 /home/you/projects/tidepool\n\n ✓ src/lib/format.test.ts (7 tests) 4ms\n ✓ src/hooks/useForecast.test.ts (9 tests) 11ms\n ✓ src/components/HourlyChart.test.tsx (8 tests) 38ms\n ✓ src/components/CityPicker.test.tsx (3 tests) 22ms\n\n Test Files  4 passed (4)\n      Tests  27 passed (27)\n   Duration  1.62s"),
       sh(n3, "git commit -am \"fix(hourly): label hours in the city's timezone\"", "[main 8c41f2e] fix(hourly): label hours in the city's timezone\n 4 files changed, 21 insertions(+), 3 deletions(-)"),
       sh(n3, "git log --oneline -5", "8c41f2e fix(hourly): label hours in the city's timezone\nd03b9a1 feat(picker): remember the last city\n51e7c4b test: cover the 12-hour clock\na9f20d6 feat(chart): smooth the temperature line\n3b8e117 chore: update vite to 6")]),
     asst(n3("a"), t0(30), [text("All set. The clock-change test passes and the work is committed as \`8c41f2e\`.\n\n- \`formatHour\` takes the timezone as a second argument\n- two tests: Tokyo hours, and the New York clock change on 8 March\n- 27 tests pass")]),
@@ -135,7 +136,7 @@ function build(now) {
     asst(n5("a"), t0(23), [sh(n5, "git add -A", "(No output)"),
       sh(n5, "git commit -m \"fix(items): reject a quantity below 1\"", "[main e27c9b4] fix(items): reject a quantity below 1\n 2 files changed, 12 insertions(+), 1 deletion(-)"),
       sh(n5, "git diff HEAD~1 --stat", " app/schemas.py      |  4 ++--\n tests/test_items.py | 10 ++++++++++\n 2 files changed, 12 insertions(+), 2 deletions(-)")]),
-    asst(n5("a"), t0(22), [text("Committed as \`e27c9b4\`: the one-line model change plus two tests. Nothing else in the diff.")]),
+    asst(n5("a"), t0(22), [text("Committed as \`e27c9b4\`: the small model change plus two tests. Nothing else in the diff.")]),
     end(n5("te"), t0(21), 24000),
   ];
 
@@ -146,7 +147,7 @@ function build(now) {
     asst(n6("a"), t0(15.5), [sh(n6, "pytest -q", "........................                                                 [100%]\n24 passed in 0.88s"),
       text("24 tests, all passing.")], CX),
     end(n6("te"), t0(15), 9000),
-    user(n6("u"), t0(8), "Add an optional expiry date to items and a GET /items/expiring?days=7 route."),
+    user(n6("u"), t0(8 + 37 / 60), "Add an optional expiry date to items and a GET /items/expiring?days=7 route."),
     asst(n6("a"), t0(7.5), [text("I'll read the model and the routes, then add the field, the route and tests."),
       rd(n6, "app/models.py", "5   class Item(Base):\n6       __tablename__ = 'items'\n7       id = Column(Integer, primary_key=True)\n8       name = Column(String, nullable=False)\n9       quantity = Column(Integer, default=1)"),
       rd(n6, "app/routes/items.py", "1   from fastapi import APIRouter, Depends\n2   from sqlalchemy.orm import Session\n3   \n4   router = APIRouter(prefix='/items')\n5   \n6   @router.get('')\n7   def list_items(db: Session = Depends(get_db)):\n8       return db.query(Item).order_by(Item.name).all()")], CX),
@@ -158,10 +159,10 @@ function build(now) {
 
   const mk = (id, name, extra, items) => ({ ...base, id, name, title: name, sid: "a" + id.slice(1), items, ...extra });
   const terminals = {
-    t1: mk("t1", "Add a 7-day forecast strip", { cwd: WIN + "tidepool", project: "tidepool", account: "personal", model: "claude-sonnet-5-5", status: "running", pid: 4101, turns: 2, createdAt: t0(14), lastActiveAt: t0(0) }, t1Items),
-    t2: mk("t2", "Check the production bundle size", { cwd: WIN + "tidepool", project: "tidepool", account: "work", model: "claude-sonnet-5-5", status: "needs_you", pid: 4102, turns: 2, createdAt: t0(30), lastActiveAt: t0(1),
-      needs: { kind: "permission", message: "Claude needs your permission", at: t0(1), question: "Do you want to run npm run build?", options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "Yes, and don't ask again for npm run build commands in " + WIN + "tidepool", choice: "allow_task" }, { n: 3, label: "No", choice: "deny" }], choices: ["allow_once", "allow_task", "deny"] } }, t2Items),
-    t3: mk("t3", "Fix the timezone bug in the hourly labels", { cwd: WIN + "tidepool", project: "tidepool", account: "personal", model: "claude-opus-5-5", status: "idle", pid: 4103, turns: 2, createdAt: t0(90), lastActiveAt: t0(8),
+    t1: mk("t1", "Add a 7-day forecast strip", { cwd: NIX + "tidepool", project: "tidepool", account: "personal", model: "claude-sonnet-5-5", status: "running", pid: 4101, turns: 2, createdAt: t0(14), lastActiveAt: t0(0) }, t1Items),
+    t2: mk("t2", "Check the production bundle size", { cwd: NIX + "tidepool", project: "tidepool", account: "work", model: "claude-sonnet-5-5", status: "needs_you", pid: 4102, turns: 2, createdAt: t0(30), lastActiveAt: t0(1),
+      needs: { kind: "permission", message: "Claude needs your permission", at: t0(1), question: "Do you want to run npm run build?", options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "Yes, and don't ask again for npm run build commands in " + NIX + "tidepool", choice: "allow_task" }, { n: 3, label: "No", choice: "deny" }], choices: ["allow_once", "allow_task", "deny"] } }, t2Items),
+    t3: mk("t3", "Fix the timezone bug in the hourly labels", { cwd: NIX + "tidepool", project: "tidepool", account: "personal", model: "claude-opus-5-5", status: "idle", pid: 4103, turns: 2, createdAt: t0(90), lastActiveAt: t0(8),
       stats: { tokens: 71000, window: 200000, pct: 36, model: "claude-opus-5-5", title: "Fix the timezone bug in the hourly labels", partial: false } }, t3Items),
     t4: mk("t4", "Add a --month filter to the report", { cwd: NIX + "ledgerline", project: "ledgerline", account: "copilot", model: M, status: "idle", pid: 4104, turns: 2, createdAt: t0(55), lastActiveAt: t0(12) }, t4Items),
     t5: mk("t5", "Reject a negative quantity on POST /items", { cwd: NIX + "pantry-api", project: "pantry-api", account: "work", model: "claude-sonnet-5-5", status: "idle", pid: 4105, turns: 2, createdAt: t0(70), lastActiveAt: t0(20) }, t5Items),
@@ -172,14 +173,17 @@ function build(now) {
     { id: "personal", kind: "claude", label: "personal", color: "#8b7bff", default: true, who: "you@example.com" },
     { id: "work", kind: "claude", label: "work", color: "#5db8ff", default: false, signedIn: true },
     { id: "copilot", kind: "copilot", label: "GitHub Copilot", color: "#cb6adc", default: false, signedIn: true },
+    { id: "copilot-work", kind: "copilot", label: "Copilot work", color: "#ff8fb1", default: false, signedIn: true },
     { id: "codex", kind: "codex", label: "OpenAI Codex", color: "#e0a458", default: false, signedIn: true },
+    { id: "deepseek", kind: "api", label: "DeepSeek", color: "#4fd1c5", default: false, models: { sonnet: "deepseek-chat", opus: "deepseek-reasoner" }, modelList: ["deepseek-chat", "deepseek-reasoner"] },
   ];
   const projects = [
-    { name: "tidepool", path: "C:\\Users\\you\\projects\\tidepool", branch: "main" },
-    { name: "ledgerline", path: "/home/you/projects/ledgerline", branch: "main" },
-    { name: "pantry-api", path: "/home/you/projects/pantry-api", branch: "main" },
+    { name: "tidepool", path: "/home/you/projects/tidepool", branch: "main", color: "#5db8ff" },
+    { name: "ledgerline", path: "/home/you/projects/ledgerline", branch: "main", color: "#ffb84d" },
+    { name: "pantry-api", path: "/home/you/projects/pantry-api", branch: "main", color: "#cb6adc" },
+    { name: "fieldnotes", path: "/home/you/projects/fieldnotes", branch: "main", color: "#ff8fb1" },
   ];
-  const logins = accounts.map((a) => ({ id: a.id, kind: a.kind, label: a.label, color: a.color, default: a.default, source: a.kind === "claude" && !a.default ? "file" : "builtin", folder: "~/." + (a.kind === "claude" ? (a.default ? "claude" : "claude-" + a.id) : a.kind), removable: a.kind === "claude" && !a.default, signedIn: true, who: a.who || "", org: "", sameAs: [] }));
+  const logins = accounts.filter((a) => a.kind !== "api").map((a) => ({ id: a.id, kind: a.kind, label: a.label, color: a.color, default: a.default, source: /work$/.test(a.id) ? "file" : "builtin", folder: "~/." + a.kind + (/work$/.test(a.id) ? "-work" : ""), removable: /work$/.test(a.id), signedIn: true, who: a.who || "", org: "", sameAs: [] }));
   const clis = [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: true, version: "0.46.0" }, { kind: "copilot", found: true, version: "0.0.354" }];
 
   // The Terminal tab: a canned screen per chat, drawn like the tool it belongs to, caught in the middle of the same task as the chat.
@@ -200,13 +204,13 @@ function build(now) {
   const ccCtx = (n, s) => "     " + dim(pad(n) + "   " + s);
   const ccAdd = (n, s) => "     " + E + "48;5;22m" + pad(n) + " + " + s + E + "K" + R;
   const ccDel = (n, s) => "     " + E + "48;5;52m" + pad(n) + " - " + s + E + "K" + R;
-  const ccWork = (secs, extra) => [org("✻ Thinking…") + dim(" (" + secs + "s · " + (extra ? extra + " · " : "") + "esc to interrupt)"), ""];
+  const ccWork = (time, extra) => [org("✻ Thinking…") + dim(" (" + time + " · " + (extra ? extra + " · " : "") + "esc to interrupt)"), ""];
   const ccBox = (hint) => [RULE, "❯ " + E + "7m " + R, RULE, dim("  " + hint)];
-  const ccPass = (tests, file) => [dim("RUN  v2.1.8 C:/Users/you/projects/tidepool"), "", grn("✓") + dim(" " + file), "", dim("Test Files  ") + grn("1 passed") + dim(" (1)"), dim("     Tests  ") + grn(tests + " passed") + dim(" (" + tests + ")")];
-  const TIDE = "C:\\Users\\you\\projects\\tidepool";
+  const ccPass = (tests, file) => [dim("RUN  v2.1.8 /home/you/projects/tidepool"), "", grn("✓") + dim(" " + file), "", dim("Test Files  ") + grn("1 passed") + dim(" (1)"), dim("     Tests  ") + grn(tests + " passed") + dim(" (" + tests + ")")];
+  const TIDE = "~/projects/tidepool";
 
-  const vitestAll = (n, t) => [dim("RUN  v2.1.8 C:/Users/you/projects/tidepool"), "",
-    grn("✓") + dim(" src/lib/format.test.ts (" + t + " tests) 4ms"), grn("✓") + dim(" src/hooks/useForecast.test.ts (9 tests) 11ms"), grn("✓") + dim(" src/components/HourlyChart.test.tsx (8 tests) 38ms"), grn("✓") + dim(" src/components/CityPicker.test.tsx (4 tests) 22ms"), "",
+  const vitestAll = (n, t) => [dim("RUN  v2.1.8 /home/you/projects/tidepool"), "",
+    grn("✓") + dim(" src/lib/format.test.ts (" + t + " tests) 4ms"), grn("✓") + dim(" src/hooks/useForecast.test.ts (9 tests) 11ms"), grn("✓") + dim(" src/components/HourlyChart.test.tsx (8 tests) 38ms"), grn("✓") + dim(" src/components/CityPicker.test.tsx (3 tests) 22ms"), "",
     dim("Test Files  ") + grn("4 passed") + dim(" (4)"), dim("     Tests  ") + grn(n + " passed") + dim(" (" + n + ")")];
 
   const t1Screen = lines(ccHead("Sonnet 5.5", "Claude Pro", TIDE),
@@ -223,7 +227,7 @@ function build(now) {
     ccCtx(10, "        <CityPicker value={city} onChange={setCity} />"), ccCtx(11, "        <HourlyChart city={city} />"), ccAdd(12, "        <DailyStrip city={city} />"), ccCtx(13, "      </main>"), "",
     ccTool("Bash", "npx tsc --noEmit"), ccRes(dim("(No content)")), "",
     ccTool("Bash", "npx vitest run src/components/DailyStrip.test.tsx", true), ccRes(dim("Running…")), "",
-    ccWork(12, "↑ 1.2k tokens"), ccBox("⏵⏵ accept edits on (shift+tab to cycle)"));
+    ccWork("6m 14s", "↑ 1.2k tokens"), ccBox("? for shortcuts"));
 
   const t2Screen = lines(ccHead("Sonnet 5.5", "Claude Team", TIDE),
     ccUser("Build the app and tell me how big the main bundle is now."),
@@ -272,8 +276,8 @@ function build(now) {
     ccTool("Update", "tests/test_items.py"), ccRes(dim("Updated tests/test_items.py with 10 additions")),
     ccAdd(12, "def test_rejects_negative_quantity(client):"), ccAdd(13, "    r = client.post('/items', json={'quantity': -3})"), ccAdd(14, "    assert r.status_code == 422"), "",
     ccTool("Bash", "pytest -q"), ccRes(grn("........................") + dim("                         [100%]"), grn("24 passed") + dim(" in 0.91s")), "",
-    ccTool("Bash", "git diff HEAD~1 --stat"), ccRes(dim(" app/schemas.py      |  4 ++--"), dim(" tests/test_items.py | 10 ++++++++++"), dim(" 2 files changed, 12 insertions(+), 2 deletions(-)")), "",
-    ccSay("Committed as e27c9b4: the one-line model change plus two tests.", "Nothing else in the diff."),
+    ccTool("Bash", "git diff HEAD~1 --stat"), ccRes(dim("app/schemas.py      |  4 ++--"), dim("tests/test_items.py | 10 ++++++++++"), dim("2 files changed, 12 insertions(+), 2 deletions(-)")), "",
+    ccSay("Committed as e27c9b4: the small model change plus two tests.", "Nothing else in the diff."),
     ccBox("? for shortcuts"));
 
   // OpenAI Codex
@@ -291,11 +295,15 @@ function build(now) {
     "    " + dim(" 5  "), "    " + E + "48;5;22m" + " 6 +def expiring(days: int = 7, db: Session = Depends(get_db)):" + E + "K" + R, "    " + E + "48;5;22m" + " 7 +    limit = date.today() + timedelta(days=days)" + E + "K" + R, "    " + E + "48;5;22m" + " 8 +    return db.query(Item).filter(Item.expires <= limit).all()" + E + "K" + R, "    " + dim("   …"), "",
     cxDot(bold("Added") + " tests/test_expiry.py " + dim("(") + grn("+7") + " " + red("-0") + dim(")")), "",
     cxDot(bold("Running") + " pytest -q tests/test_expiry.py"), cxSub("collecting ..."), "",
-    org("◦ Working") + dim(" (14s • esc to interrupt)"), "",
+    org("◦ Working") + dim(" (8m 37s • esc to interrupt)"), "",
     E + "48;5;237m" + "▌ Ask Codex to do anything" + E + "K" + R, "", dim("  ⏎ send   ⌃J newline   ⌃T transcript   ⌃C quit        92% context left"));
 
-  const screens = { t1: t1Screen, t2: t2Screen, t3: t3Screen, t4: t4Screen, t5: t5Screen, t6: t6Screen };
-  return { projects, accounts, accountsApi: accounts, logins, clis, terminals, screens };
+  const more = moreChats.build(now);
+  Object.assign(terminals, more.terminals);
+  const screens = { ...more.screens, t1: t1Screen, t2: t2Screen, t3: t3Screen, t4: t4Screen, t5: t5Screen, t6: t6Screen };
+  // one Claude Code session somebody started in an ordinary terminal, outside Byx: Fleet lists it, and Take over opens it here
+  const outside = [{ sid: "9a0f0c1e-0000-4000-8000-000000000001", pid: 6240, account: "personal", cwd: NIX + "fieldnotes", name: "Tidy the search index", startedAt: t0(34), entrypoint: "cli" }];
+  return { projects, accounts, accountsApi: accounts, logins, clis, terminals, screens, outside };
 }
 
 module.exports = { build };
