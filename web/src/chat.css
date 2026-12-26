@@ -330,12 +330,17 @@ pre code { background: none; padding: 0; }
   .tneeds.perm .perm-b .btn, .tneeds.perm .perm-term { min-height: 44px; }
   .tneeds.perm .perm-wait-t { display: none; }
 }
-/* a narrow card (a phone, a narrow split window): the answers wrap, two share the first row, three or more get a row each, the Terminal link its own line */
+/* a narrow card (a split window; a phone has its own rules below): the short answers keep their own size and share a row, a long one goes under them, and the way to the terminal
+   is the icon in the title row. With a mouse the buttons are 36px, also in a split; with touch they stay 44px. */
 @container permcard (max-width: 600px) {
-  .tneeds.perm .perm-b { flex-wrap: wrap; }
-  .tneeds.perm .perm-b .btn { flex: 1 1 0; max-width: 100%; justify-content: center; min-height: 44px; }
-  .tneeds.perm .perm-b--many .btn { flex: 1 1 100%; max-width: 100%; }
-  .tneeds.perm .perm-term { flex: 1 1 100%; margin-left: 0; min-height: 44px; text-align: center; justify-content: center; }
+  .tneeds.perm .perm-b .btn { flex: 0 1 auto; min-width: 84px; justify-content: center; min-height: 44px; }
+  .tneeds.perm .perm-b .btn.is-long { order: 1; flex: 1 1 100%; justify-content: space-between; text-align: left; }
+  .tneeds.perm > .perm-boxw, .tneeds.perm .perm-boxw > .perm-box { min-height: 36px; }
+  .tneeds.perm .perm-termi { display: inline-flex; width: 44px; height: 44px; margin: -10px -8px -10px -4px; }
+  .tneeds.perm .perm-b .perm-term { display: none; }
+}
+@media (hover: hover) and (pointer: fine) {
+  @container permcard (max-width: 600px) { .tneeds.perm .perm-b .btn, .mwin .tneeds.perm .perm-b .btn { min-height: 36px; } }
 }
 .tflash { margin: 0 0 8px; padding: 6px 12px; border-radius: var(--r-m); background: var(--bg2); color: var(--tx2); font-size: 13px; }
 .tflash.err { color: var(--err); }
