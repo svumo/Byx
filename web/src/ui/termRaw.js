@@ -23,6 +23,13 @@ function loadXterm() {
   return loading;
 }
 
+// xterm measures a character once, when it opens: with the font still loading it measured the fallback, and the rows stayed too tight. Waits for the font, 1.5 s at most.
+function fontReady() {
+  const f = document.fonts;
+  if (!f || typeof f.load !== "function") return;
+  return Promise.race([f.load(BASE_FONT + 'px "JetBrains Mono"').catch(() => {}), new Promise((res) => setTimeout(res, 1500))]);
+}
+
 /** opts.attach(id, images) -> Promise<paths>: the page's way to have the server save pasted pictures (v2_term_attach_image). Without it, paste is text only. */
 /** opts.net: where the terminal's socket goes (lib/net.js: this computer's engine, or a Linked Server for a chat there). opts.readOnly() -> "" or why typing is off here
  * (a device the Server made Read only: the stream shows, keystrokes and resizes are not sent; the Server refuses them anyway).
@@ -127,7 +134,7 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
     show(id) {
       if (curId === id && term) { resync(true); if (!touchOnly()) term.focus(); return; }
       stop(); curId = id; const g = gen; msg.hidden = false; msg.textContent = "Loading the terminal viewer...";
-      loadXterm().then(() => {
+      loadXterm().then(fontReady).then(() => {
         if (g !== gen) return;
         const css = getComputedStyle(document.documentElement);
         term = new window.Terminal({ cursorBlink: true, fontSize: Math.round(BASE_FONT * scale), scrollback: 5000, fontFamily: css.getPropertyValue("--mono").trim() || "monospace", theme: { background: css.getPropertyValue("--term-bg").trim() || "#121317", foreground: css.getPropertyValue("--term-tx").trim() || "#e8e9ee" } });
