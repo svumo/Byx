@@ -107,6 +107,15 @@ The sidebar's right-click menus (New chat and the rest) also open with the conte
 - **Custom colour… for a project or a space.** It opens the colour picker of the browser, or of the system's web view in Byx Desktop, so the picker looks different on
   each OS. The colour is saved and drawn the same way everywhere.
 
+## The test runner's runaway guard
+
+`npm test`, `test:fast`, `test:slow` and `test:changed` go through `scripts/run-tests.js`. On Linux and macOS it reads the process tree and stops a
+run over its memory cap (Linux confirms with shared pages counted once; macOS adds up resident sizes, so its default cap is three quarters of
+the machine's memory and the time limit is its main protection). Windows has no such reading: each Node process
+gets a heap limit, so Chrome, buffers and many small processes are not capped, a process over the limit is an ordinary test failure with Node's own
+message, and the time limit stops the tree with `taskkill`. The default time limit is 90 minutes on Windows, 60 on macOS and 30 on Linux, and `test:fast` calls a
+test slow over 9 s on Windows and 3 s elsewhere.
+
 ## Sound
 
 The optional chime (Settings › Notifications › Sound, [SETTINGS.md](SETTINGS.md#sound)) is made with Web Audio in the page, so it depends on the webview or browser.

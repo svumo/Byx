@@ -165,6 +165,8 @@ You should not need these. Byx sets some itself, and others exist for the test s
 | `BYX_LOG_LEVEL` | Set to exactly `debug` to also print debug lines in the server log |
 | `BYX_SSH_STUB` | Test hook: a script that stands in for ssh |
 | `BYX_DENYLIST` | Development: a file of your own identifiers (one regex per line) that `scripts/prepush-scan.js` and `test/no-personal-data.test.js` also look for. Keep it outside the repository |
+| `BYX_TEST_RUN_MINUTES`, `BYX_TEST_MEMORY_MAX` | Development: the time limit and the memory cap of a test run (`npm test`, `test:fast`, `test:slow`, `test:changed`). Defaults and what each does are in [agents/tests.md](agents/tests.md#the-runaway-guard) |
+| `BYX_TEST_FAST_LIMIT_MS` | Test hook: replaces the 3 s limit of `npm run test:fast` (9 s on Windows). Only `test/test-tiers.test.js` sets it, and `test:fast` says so when it is set |
 | `BYX_WHOIS_STUB`, `BYX_TEST_WHOIS` | Test hooks for the `tailscale whois` check. Only honoured when `NODE_ENV=test` |
 
 ## Workflows
