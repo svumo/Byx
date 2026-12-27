@@ -75,6 +75,7 @@ export function createCrosstalk(o: Options) {
   const guards = new Map<string, Guard>();
   const jobs = new Map<string, CrosstalkChange>();
   const ended = new Map<string, number>();      // account -> when its last change ended
+  const replaced = new Set<string>();      // accounts checked since their last change ended: its result goes once keepMs has passed
   const stamps = new Map<string, number>();      // how many times a change of the account started or ended
   const stamp = (id: string): void => { stamps.set(id, (stamps.get(id) || 0) + 1); };
   const ownStop = new Map<string, number>();      // profile -> the percentage the switch replaced with 0, put back when it is turned on again (until Byx restarts)
@@ -148,12 +149,15 @@ export function createCrosstalk(o: Options) {
   }
 
   const rowOf = (a: Account): CrosstalkRow => ({ id: a.id, label: a.label || a.id, billed: billed(a), ...(last.get(a.id) || found("unchecked")), guard: guards.get(a.id) || null, change: jobs.get(a.id) || null });
-  const view = () => ({ accounts: accounts().map(rowOf), checkedAt, folder: sharedDir(env, home), setup: setupKind });
+  const dropOld = (): void => { for (const id of replaced) if (Date.now() - (ended.get(id) || 0) >= limits.keepMs) { jobs.delete(id); replaced.delete(id); } };
+  const view = () => { dropOld(); return viewNow(); };
+  const viewNow = () => ({ accounts: accounts().map(rowOf), checkedAt, folder: sharedDir(env, home), setup: setupKind });
 
   async function checkAll(): Promise<void> {
     stopped = false;
     // a new check replaces what was said before, but the page that started a change may still have to read how it went
-    for (const [id, job] of jobs) if (!job.running && Date.now() - (ended.get(id) || 0) >= limits.keepMs) jobs.delete(id);
+    for (const [id, job] of jobs) if (!job.running) replaced.add(id);
+    dropOld();
     const rows = accounts(), bin = find(env);
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(limits.atOnce, rows.length) }, async () => {
@@ -221,7 +225,7 @@ export function createCrosstalk(o: Options) {
     if (changing) throw fail("busy", "Another Crosstalk change is still running. Try again when it has finished.");
     changing = true; stopped = false; stamp(id);
     const job: CrosstalkChange = { seq: ++seq, op, running: true, ok: false, error: "", already: false };
-    jobs.set(id, job);
+    jobs.set(id, job); replaced.delete(id);
     return { seq: job.seq, done: follow(a, job) };
   }
 
@@ -250,6 +254,7 @@ export function createCrosstalk(o: Options) {
       const folder = sharedDir(env, home);
       const profile = profileOf(dirOf(accountOf(id)), readSetup(folder).setup, env, home);
       const was = writeGuard(folder, profile, on, ownStop.get(profile));
+      if (replaced.delete(id)) jobs.delete(id);      // the row was checked since: no older result beside the switch
       if (on) ownStop.delete(profile); else if (was) ownStop.set(profile, was);
       readGuards();
       return { id, ok: true };

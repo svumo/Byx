@@ -303,6 +303,18 @@ test("a check by another page leaves a finished change readable for a short whil
     const c = rowOf(r.engine.view(), "work").change;
     assert.equal(c && c.ok, keepMs ? true : null);
   }
+  const r = rig(t, { limits: { keepMs: 10000 } }), now = Date.now;
+  t.after(() => { Date.now = now; });
+  await r.engine.install("work"); await r.engine.install("home");
+  Date.now = () => now() + 60000;
+  assert.equal(rowOf(r.engine.view(), "work").change.ok, true, "without a check it stays");
+  Date.now = now;
+  await r.engine.check();
+  r.engine.guard("work", false);
+  assert.equal(rowOf(r.engine.view(), "work").change, null, "gone once its switch is used");
+  assert.equal(rowOf(r.engine.view(), "home").change.ok, true);
+  Date.now = () => now() + 60000;
+  assert.equal(rowOf(r.engine.view(), "home").change, null, "gone by itself, with no further check");
 });
 
 test("a first setup that cannot be written leaves no folder behind", (t) => {
