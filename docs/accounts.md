@@ -155,7 +155,7 @@ The `--claude-in-chrome-mcp` flag is not documented by Anthropic and can change 
 
 ## Crosstalk
 
-[Crosstalk](https://github.com/svumo/claude-crosstalk) is a separate plugin, not part of Byx: it lets your Claude Code sessions on this computer send each other messages, also between your accounts. **Byx itself never sends a prompt on its own. Crosstalk does:** a message from another session can wake a chat and use that account's plan without you typing. An idle chat can be woken up to 25 times in a row. Messages are plain text on disk.
+[Crosstalk](https://github.com/svumo/claude-crosstalk) is a separate plugin, not part of Byx. It works with normal Claude plans and with API accounts. It lets your Claude Code sessions on this computer send each other messages, also between your accounts. **Byx itself never sends a prompt on its own. Crosstalk does:** a message from another session can wake a chat and use that account's plan without you typing. An idle chat can be woken up to 25 times in a row. Messages are plain text on disk.
 
 Settings → Crosstalk (also offered on the first run): **Set up** asks each Claude account what it has, then **Install** works per account, with **Update** and **Remove** in the account's ⋯ menu. Restart open chats on the account afterwards. Remove keeps the messages and settings in the shared folder (`~/.claude-crosstalk`). A copy from another source, or one for a single project, is left alone. A signed-out account must sign in first. On an account with its own key or service, messages that wake a chat are billed to it.
 

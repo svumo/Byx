@@ -9,7 +9,7 @@ const load = (f) => import(pathToFileURL(path.join(WEB, f)).href);
 
 test("the warning says who sends prompts, that the plugin is separate, and has no em dash", async () => {
   const C = await load("lib/crosstalk.js");
-  assert.match(C.BRIEF, /not part of Byx\. With it, one chat can wake another and use that account's plan without you typing\. Byx never does that itself\./);
+  assert.match(C.BRIEF, /^Works with normal Claude plans and API accounts\. .*not part of Byx: one chat can wake another and use that account without you typing\. Byx never does that itself\./);
   for (const t of [C.TITLE, C.BRIEF, ...C.DETAILS, C.BILLED, C.GUARD_TEXT]) assert.ok(!t.includes("\u2014"), t);
   const ui = fs.readFileSync(path.join(WEB, "ui", "crosstalk.js"), "utf8");
   assert.ok(ui.indexOf("byxText(BRIEF)") > 0 && ui.indexOf("byxText(BRIEF)") < ui.indexOf('"Install in all accounts"'), "the text comes before any Install button");

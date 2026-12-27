@@ -6,13 +6,13 @@ export const SETTINGS_ROUTE = "#/settings/crosstalk";
 
 /** What a person reads before any Install button: a title and one line, with the rest behind More. */
 export const TITLE = "Let your Claude chats message each other";
-export const BRIEF = `Crosstalk is an optional plugin, not part of ${NAME}. With it, one chat can wake another and use that account's plan without you typing. ${NAME} never does that itself.`;
+export const BRIEF = `Works with normal Claude plans and API accounts. Crosstalk is an optional plugin, not part of ${NAME}: one chat can wake another and use that account without you typing. ${NAME} never does that itself.`;
 export const DETAILS = Object.freeze([
   "Chats can wake each other up to 25 times in a row, then they wait for you.",
   "Messages are saved as plain text, so leave passwords out of them.",
   "It comes from github.com/svumo/claude-crosstalk.",
 ]);
-export const BILLED = "pays per use, so messages cost money";
+export const BILLED = "API account, so messages are paid per use";
 export const GUARD_LABEL = "Stop near limit";
 export const GUARD_TEXT = "Stop near limit: a chat pauses before its account runs out, and offers to carry on in another account. Crosstalk calls this the usage guard.";
 export const GUARD_NEW = "It starts off.";
