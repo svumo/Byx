@@ -110,3 +110,78 @@ test("the guard in words, and Not now is remembered", async () => {
   const m = new Map(), store = { getItem: (k) => m.get(k) || null, setItem: (k, v) => m.set(k, v) };
   assert.equal(C.isLater(store), false); C.setLater(store); assert.equal(C.isLater(store), true);
 });
+
+// ---- in the mini DOM: where the offer is shown, when it is not, and My setup's link
+const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
+const VIEW = { ok: true, accounts: [{ id: "default", label: "Personal", state: "unchecked", billed: false, version: "", enabled: false, guard: null, change: null }], checkedAt: 0, folder: "~/.claude-crosstalk", setup: "", envStop: null };
+function page(t, crosstalk) {
+  const restore = require("./helpers/mini-dom").install(), real = globalThis.fetch, had = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), m = new Map(), asked = [];
+  const store = { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+  Object.defineProperty(globalThis, "localStorage", { value: store, configurable: true, writable: true });
+  globalThis.fetch = async (url, o) => {
+    const p = String(url).replace(/^https?:\/\/[^/]+/, "").split("?")[0], say = (a) => ({ ok: !!a, status: a ? 200 : 404, json: async () => a, headers: { get: () => "" } });
+    if (p === "/api/v2/crosstalk") { asked.push((o && o.method) || "GET"); return say(crosstalk); }
+    if (p === "/api/v2/clis") return say({ ok: true, os: "unix", clis: [{ kind: "claude", found: true, version: "2.4.1" }] });
+    if (p === "/api/v2/setup") return say({ ok: true, consent: { granted: false, at: 0, who: "" }, scannedAt: 0, inventory: null });
+    return say({ ok: true, csrf: "c", found: [], candidates: [], accounts: [], projects: [] });
+  };
+  t.after(() => { globalThis.fetch = real; if (had) Object.defineProperty(globalThis, "localStorage", had); else delete globalThis.localStorage; restore(); });
+  return { asked, store };
+}
+async function firstRun(o) {
+  const { createFirstRun } = await load("ui/firstRun.js");
+  const f = createFirstRun(o); document.body.append(f.el); await tick(60);
+  return f.el;
+}
+const buttons = (el) => [...el.querySelectorAll("button")], named = (el, s) => buttons(el).find((b) => b.textContent === s);
+
+test("the first run: the card comes right after Scan my setup, is only read, and Not now takes it away for this browser", async (t) => {
+  const p = page(t, VIEW), el = await firstRun({ compact: () => false });
+  const kids = [...el.children].map((c) => c.className), at = kids.findIndex((c) => /\bct--short\b/.test(c));
+  assert.equal(at, kids.indexOf("fr-setup") + 1, kids.join(" | "));
+  const words = el.children[at].textContent;
+  assert.ok(words.includes("Byx never does that itself"), words);
+  assert.ok(!named(el, "Install"), "no Install before Set up is pressed");
+  assert.deepEqual([...new Set(p.asked)], ["GET"]);
+  named(el.children[at], "Not now").click(); await tick();
+  assert.ok(!el.querySelector(".ct .card"));
+  assert.equal(p.store.getItem("byx.v2.crosstalk.later"), "1");
+  assert.ok(!(await firstRun({ compact: () => false })).querySelector(".ct .card"), "and it stays away");
+});
+
+test("a Server's console: one row in the short list, not while the chat list is still loading", async (t) => {
+  page(t, VIEW);
+  let ready = false;
+  const { createFirstRun } = await load("ui/firstRun.js");
+  const f = createFirstRun({ compact: () => true, where: "this Server", loaded: () => ready }); document.body.append(f.el); await tick(60);
+  assert.ok(!f.el.querySelector(".ct"), "nothing while the chats load");
+  ready = true; f.redraw(); await tick(40);
+  assert.equal(f.el.querySelectorAll(".ct .li").length, 1);
+  assert.ok(named(f.el, "Look at Crosstalk"));
+  assert.deepEqual(buttons(f.el.querySelector(".ct")).map((b) => b.textContent), ["Look at Crosstalk"], "nothing can be installed from the row itself");
+});
+
+test("no offer on a Read only device or an older engine", async (t) => {
+  for (const answer of [{ ok: true, device: true, access: "read", accounts: [{ id: "default", label: "Personal", state: "installed" }] }, null]) {
+    page(t, answer);
+    assert.ok(!(await firstRun({ compact: () => false })).querySelector(".ct .card"));
+  }
+});
+
+test("My setup links to Settings > Crosstalk and asks nothing of it", async (t) => {
+  const p = page(t, VIEW);
+  const { createSetupMap } = await load("ui/setupMap.js");
+  const m = createSetupMap({}); document.body.append(m.el); m.show(""); await tick(60);
+  const a = m.el.querySelectorAll(".ct-mapline a");
+  assert.deepEqual([...a].map((x) => x.getAttribute("href")), ["#/settings/crosstalk"]);
+  assert.deepEqual(p.asked, []);
+  const ui = fs.readFileSync(path.join(WEB, "ui", "setupMap.js"), "utf8");
+  assert.ok(!/api\/v2\/crosstalk|ui\/crosstalk|\.\/crosstalk/.test(ui));
+});
+
+test("the screen's source: text goes in as text, and the stub shell is in no file the engine serves", () => {
+  for (const f of ["ui/crosstalk.js", "lib/crosstalk.js"]) { const s = fs.readFileSync(path.join(WEB, f), "utf8"); assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(s) && !s.includes("\u2014"), f); }
+  assert.ok(!fs.existsSync(path.join(ROOT, "public", "v2", "first-run.html")));
+  const engine = ["server/server.js", "v2/index.js", "v2/crosstalk.js"].map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("");
+  assert.ok(!/crosstalk-fixture|BYX_FAKE_CROSSTALK|first-run\.html/.test(engine));
+});

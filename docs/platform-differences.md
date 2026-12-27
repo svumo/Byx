@@ -58,7 +58,7 @@ short-tmp case (tmux sockets, which only Linux and macOS have).
 
 ## Crosstalk
 
-On Windows a `claude.cmd` runs through `cmd.exe` with fixed arguments. On Windows an install can fail from folder paths of about 140 characters. On Linux and macOS what is left of a command's process group is killed when it ends.
+On Windows a `claude.cmd` runs through `cmd.exe` with fixed arguments. On Windows an install can fail from folder paths of about 140 characters, and the guard switch says to try again when another program has `setup.json` open. On Linux and macOS the switch keeps the file's permissions. On Linux and macOS what is left of a command's process group is killed when it ends.
 
 ## Model lists
 

@@ -44,3 +44,40 @@ test("extra fields, unknown ops and unknown accounts are refused; a change leave
   assert.deepEqual(r.audit.map((a) => a.res), ["fail", "ok"]);
   assert.ok(!JSON.stringify(r.audit).includes("secret"));
 });
+
+// ---- the real server: nothing starts claude but a POST, and a Read only device cannot make one
+const fs = require("fs"), path = require("path");
+const { startServer, request } = require("./helpers/server");
+const { newDevice } = require("./helpers/device-client");
+const P = require("../src/protocol.ts");
+const WIN = process.platform === "win32", STAND_IN = path.join(__dirname, "fixtures", "crosstalk-claude.js"), URL_ = "/api/v2/crosstalk", JSON_H = { "content-type": "application/json", "x-byx": "1" };
+
+test("over the real server: starting it, its pages' data and GET start no claude; a press does; a Read only device is refused", async (t) => {
+  const dev = newDevice(), id = "devReadOnly1", machine = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.5.5.5" };      // helpers/whois-stub.js: d-100-5-5-5
+  let log = "";
+  const s = await startServer(t, {
+    env: (home) => { log = path.join(home, "log.jsonl"); return { BYX_CLAUDE_BIN: path.join(home, WIN ? "claude.cmd" : "claude"), STANDIN_LOG: log, STANDIN_DEFAULT: path.join(home, ".claude"), CLAUDE_CROSSTALK_USAGE_STOP: undefined, CLAUDE_CROSSTALK_NAME: undefined }; },
+    setup: (home) => {
+      fs.writeFileSync(path.join(home, WIN ? "claude.cmd" : "claude"), WIN ? '@"' + process.execPath + '" "' + STAND_IN + '" %*\r\n' : "#!/bin/sh\nexec '" + process.execPath + "' '" + STAND_IN + "' \"$@\"\n", { mode: 0o755 });
+      fs.mkdirSync(path.join(home, ".claude"), { recursive: true }); fs.mkdirSync(path.join(home, "data"), { recursive: true });
+      fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-1", emailAddress: "you@example.com" } }));
+      fs.writeFileSync(path.join(home, "data", "devices.json"), JSON.stringify({ v: 1, devices: [{ id, name: "Tablet", os: "linux", publicKey: dev.publicKey, login: "me@example.com", tailnetDevice: "d-100-5-5-5", pairedAt: Date.now(), confirmedAt: Date.now(), lastSeen: null, scope: "read" }] }));
+    },
+  });
+  const plugin = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []).filter((c) => c.args[0] === "plugin");
+  for (const p of ["/api/v2/logins", "/api/v2/settings", "/api/v2/setup", URL_]) assert.equal((await s.req("GET", p)).status, 200, p);
+  const before = (await s.req("GET", URL_)).json;
+  assert.deepEqual([before.checkedAt, before.accounts.map((a) => a.state)], [0, ["unchecked"]]);
+
+  const post = (p, headers, body) => request(s.port, "POST", p, { ...machine, ...JSON_H, ...headers }, body);
+  const c = await post(P.DEVICE_ROUTES.challenge, {}, JSON.stringify({ deviceId: id })); assert.equal(c.status, 200, c.body);
+  const tk = await post(P.DEVICE_ROUTES.token, {}, JSON.stringify({ deviceId: id, challenge: c.json.challenge, signature: dev.sign("token", id, c.json.challenge) })); assert.equal(tk.status, 200, tk.body);
+  assert.equal((await post(URL_, { authorization: "Bearer " + tk.json.token }, JSON.stringify({ op: "check" }))).status, 403);
+  assert.deepEqual(plugin(), [], "nothing has started claude's plugin command");
+
+  const r = await s.req("POST", URL_, JSON_H, JSON.stringify({ op: "check" }));
+  assert.equal(r.status, 200, r.body);
+  assert.deepEqual(r.json.accounts.map((a) => a.state), ["not_installed"]);
+  assert.deepEqual(plugin().map((x) => x.args.join(" ")), ["plugin list --json"]);
+  assert.equal(fs.realpathSync(plugin()[0].cwd), fs.realpathSync(s.data));
+});

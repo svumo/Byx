@@ -13,6 +13,6 @@ What is run, only on a press, in one module (`src/accounts/crosstalk.ts`), with 
 
 Each install, update or remove lists the plugins first, so an install never adds a second copy beside another one. The request is answered at once and the page reads the result from memory, because some web views drop a request that stays silent for about a minute.
 
-What is read and written: only `setup.json` in Crosstalk's shared folder (`src/accounts/crosstalk-guard.ts`). Before the first install on a computer with no shared folder, Byx writes `usageStop: 0` and `usageLarge: false`, so the guard starts off; a confirmed failed install takes it back. In an existing folder an install writes nothing. A guard switch changes one `usageProfiles` entry. The format is claude-crosstalk's `docs/setup-json.md` (commit 0a691a7, version 1.10.0).
+What is read and written: only `setup.json` in Crosstalk's shared folder (`src/accounts/crosstalk-guard.ts`). Before the first install on a computer with no shared folder, Byx writes `usageStop: 0` and `usageLarge: false`, so the guard starts off; a confirmed failed install takes it back. In an existing folder an install writes nothing. A guard switch changes one `usageProfiles` entry. The format is claude-crosstalk's `docs/setup-json.md` (commit 15a49d9, version 1.10.0).
 
 What stays forbidden: opening anything else in the shared folder, passing `-y` or `--accept-command`, running any of this at start-up, on a timer, on page load or when an account is added. [0006](0006-setup-scan-reads-login-folders.md) is unchanged.

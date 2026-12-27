@@ -1,5 +1,5 @@
 // Settings > Crosstalk, the engine (src/accounts/crosstalk.ts, crosstalk-guard.ts): the fixed `claude plugin` commands and Crosstalk's shared setup.json. A stand-in claude
-// (test/fixtures/crosstalk-claude.js) takes the commands; every folder is a temporary one. The guard's format is claude-crosstalk's setup-json notes (PR #11, commit 0a691a7).
+// (test/fixtures/crosstalk-claude.js) takes the commands; every folder is a temporary one. The guard's format is claude-crosstalk's setup-json notes (PR #11, commit 15a49d9).
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -7,7 +7,7 @@ const fs = require("fs"), path = require("path"), os = require("os"), cp = requi
 const { createCrosstalk } = require("../src/accounts/crosstalk.ts");
 
 const STAND_IN = path.join(__dirname, "fixtures", "crosstalk-claude.js");
-function rig(t, { env: extra = {}, accounts, limits } = {}) {
+function rig(t, { env: extra = {}, accounts, limits, ...over } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ct-")), shared = path.join(root, "shared"), log = path.join(root, "log.jsonl");
   const dirs = { default: path.join(root, ".claude"), work: path.join(root, ".claude-work"), home: path.join(root, ".claude-home") };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
@@ -16,9 +16,13 @@ function rig(t, { env: extra = {}, accounts, limits } = {}) {
   Object.assign(env, extra);
   const engine = createCrosstalk({
     accounts: () => accounts || Object.keys(dirs).map((id) => ({ id, label: id, kind: "claude", signedIn: true })), dirOf: (id) => (id === "default" ? "" : dirs[id]), cwd: root, home: root, env, limits,
-    find: () => "claude", spawn: (_bin, args, opts) => cp.spawn(process.execPath, [STAND_IN, ...args], opts),
+    find: () => "claude", spawn: (_bin, args, opts) => cp.spawn(process.execPath, [STAND_IN, ...args], opts), ...over,
   });
-  t.after(() => { engine.stop(); fs.rmSync(root, { recursive: true, force: true }); });
+  t.after(async () => {
+    engine.stop();
+    // Windows lets go of a killed process's working folder a moment later
+    for (let i = 0; ; i++) { try { fs.rmSync(root, { recursive: true, force: true }); return; } catch (e) { if (i > 100) throw e; await new Promise((r) => setTimeout(r, 50)); } }
+  });
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
   const setupFile = path.join(shared, "setup.json");
   const read = () => JSON.parse(fs.readFileSync(setupFile, "utf8"));
@@ -176,4 +180,122 @@ test("when the connection drops during an install, the next account still waits 
     post: async () => ({ ok: false, lost: true }), get: async () => null, wait: async () => {} });
   assert.match(lost[0], /could not be reached/);
   assert.match(lost[1], /^Not tried/);
+});
+
+// ---- the guard's format and names, what stops a write, and the states that must never read as "not installed"
+const { guardOf, profileOf, writeGuard } = require("../src/accounts/crosstalk-guard.ts");
+const WIN = process.platform === "win32", ROOTLESS = !WIN && process.getuid() !== 0;
+
+test("the guard as Crosstalk 1.10.0 reads it: off only when nothing stops a chat, odd values are the defaults, and the first setting that is set wins", () => {
+  const of = (setup, version = "1.10.0", env = {}) => { const g = guardOf({ problem: "", text: "", setup }, "work", version, env); return [g.state, g.stop, g.large && g.large.stop, g.locked]; };
+  assert.deepEqual(of({}), ["on", 93, 85, ""]);
+  assert.deepEqual(of({ usageStop: 0 }), ["off", 0, null, ""], "from 1.10.0 off turns the whole guard off");
+  assert.deepEqual(of({ usageStop: 0 }, "1.9.1"), ["partly", 0, 85, ""], "before it the large-session rule still stops a chat");
+  assert.deepEqual(of({ usageLarge: false }, "1.9.1"), ["partly", 93, null, ""]);
+  assert.deepEqual(of({ usageStop: 0, usageLarge: false }, "1.9.1"), ["off", 0, null, ""]);
+  assert.deepEqual(of({ usageStop: 0, usageLarge: { stop: 0 } }, "1.9.1"), ["off", 0, null, ""], "a stop of 0 is off as well");
+  assert.deepEqual(of({ usageStop: 0, usageProfiles: { work: 80 } }), ["on", 80, 85, ""]);
+  assert.deepEqual(of({ usageStop: "80", usageProfiles: { work: 101 }, usageLarge: { stop: "x", context: 0 } }), ["on", 93, 85, ""]);
+  assert.deepEqual(of({ usageProfiles: { work: 80 } }, "1.10.0", { CLAUDE_CROSSTALK_USAGE_STOP: "off" }), ["off", 0, null, "env"]);
+  assert.deepEqual(of({ usageProfiles: { work: 80 } }, "1.10.0", { CLAUDE_CROSSTALK_USAGE_STOP: "nonsense" }), ["on", 80, 85, ""]);
+});
+
+test("an account is called what Crosstalk calls it, with Windows and Unix folders alike", () => {
+  const home = "C:\\Users\\you";
+  assert.equal(profileOf("", {}, {}, home), "default");
+  assert.equal(profileOf("C:\\Users\\you\\.claude-work", {}, {}, home), "work");
+  assert.equal(profileOf("/home/you/.claude-My Work/", {}, {}, "/home/you"), "my-work");
+  assert.equal(profileOf("C:\\Users\\you\\.claude-work", { names: { "c:/users/you/.claude-work/": "Studio" } }, {}, home), "studio");
+  assert.equal(profileOf("/home/you/.claude-work", {}, { CLAUDE_CROSSTALK_NAME: "one" }, "/home/you"), "one");
+});
+
+test("the switch is refused, and setup.json left alone, when the variable is set, two accounts share a name, or the file is a link", async (t) => {
+  const locked = rig(t, { env: { CLAUDE_CROSSTALK_USAGE_STOP: "70" } });
+  await locked.engine.install("work");
+  const text = fs.readFileSync(locked.setupFile, "utf8");
+  assert.throws(() => locked.engine.guard("work", true), { code: "env" });
+  assert.equal(fs.readFileSync(locked.setupFile, "utf8"), text);
+
+  const same = rig(t);
+  await same.engine.install("work"); await same.engine.install("home");
+  const names = JSON.stringify({ names: { [same.dirs.home]: "work" } });
+  fs.writeFileSync(same.setupFile, names);
+  assert.throws(() => same.engine.guard("work", false), { code: "shared_name" });
+  assert.equal(fs.readFileSync(same.setupFile, "utf8"), names);
+
+  const linked = rig(t), real = path.join(linked.root, "real.json");
+  await linked.engine.install("work");
+  fs.renameSync(linked.setupFile, real); const was = fs.readFileSync(real, "utf8");
+  try { fs.symlinkSync(real, linked.setupFile, "file"); } catch (e) { if (WIN && e.code === "EPERM") return t.diagnostic("Windows does not allow a file link here"); throw e; }
+  assert.throws(() => linked.engine.guard("work", true), { code: "link" });
+  assert.equal(fs.readFileSync(real, "utf8"), was);
+  assert.ok(fs.lstatSync(linked.setupFile).isSymbolicLink());
+});
+
+test("a write keeps the file's permissions, and a folder closed to Byx is said in words with nothing left behind", { skip: !ROOTLESS && "needs Unix permissions and a user that is not root" }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ct-mode-")), file = path.join(dir, "setup.json");
+  t.after(() => { fs.chmodSync(dir, 0o700); fs.rmSync(dir, { recursive: true, force: true }); });
+  fs.writeFileSync(file, "{}"); fs.chmodSync(file, 0o600);
+  writeGuard(dir, "work", false);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const text = fs.readFileSync(file, "utf8");
+  fs.chmodSync(dir, 0o500);
+  assert.throws(() => writeGuard(dir, "work", true), { code: "held" });
+  assert.equal(fs.readFileSync(file, "utf8"), text);
+  assert.deepEqual(fs.readdirSync(dir), ["setup.json"]);
+});
+
+test("a failed first install leaves the shared folder when something else is in it by then", async (t) => {
+  const r = rig(t, { env: { STANDIN_FAIL: "touch" } });
+  assert.equal((await r.engine.install("work")).ok, false);
+  assert.deepEqual(fs.readdirSync(r.shared).sort(), ["other.json", "setup.json"]);
+});
+
+test("a list that never comes or cannot be read is a time-out or unknown, never not installed, and nothing is changed on it", async (t) => {
+  const slow = rig(t, { env: { STANDIN_HANG: "list" }, limits: { statusMs: 500 } });
+  assert.ok((await slow.engine.check()).accounts.every((a) => a.state === "timeout"));
+  assert.equal((await slow.engine.install("work")).ok, false);
+  assert.ok(slow.calls().every((c) => c.args[1] === "list"));
+  assert.equal(fs.existsSync(slow.shared), false);
+  const odd = rig(t);
+  fs.writeFileSync(path.join(odd.dirs.work, "plugins.json"), '{"not":"a list"}');
+  assert.equal(rowOf(await odd.engine.check(), "work").state, "unknown");
+  const none = rig(t, { find: () => null });
+  assert.ok((await none.engine.check()).accounts.every((a) => a.state === "no_claude"));
+  assert.deepEqual(none.calls(), []);
+});
+
+test("an account with its own key is offered and flagged as billed; other tools' accounts are not listed; at most four checks run at once", async (t) => {
+  let now = 0, most = 0;
+  const claude = Array.from({ length: 6 }, (_, n) => ({ id: "a" + n, label: "a" + n, kind: "claude", signedIn: true }));
+  const r = rig(t, { accounts: [...claude, { id: "work", label: "work", kind: "claude", signedIn: null, ownAccess: true }, { id: "cop", kind: "copilot", signedIn: true }, { id: "cdx", kind: "codex", signedIn: true }],
+    dirOf: (id) => path.join(r.root, ".claude-" + id),
+    spawn: (_bin, args, opts) => { most = Math.max(most, ++now); const c = cp.spawn(process.execPath, [STAND_IN, ...args], opts); c.once("exit", () => now--); return c; } });
+  for (const a of claude) fs.mkdirSync(path.join(r.root, ".claude-" + a.id));
+  const v = await r.engine.check();
+  assert.deepEqual(v.accounts.map((a) => [a.id, a.billed, a.state]), [...claude.map((a) => [a.id, false, "not_installed"]), ["work", true, "not_installed"]]);
+  assert.ok(most > 1 && most <= 4, "at once: " + most);
+  assert.equal((await r.engine.install("work")).ok, true);
+});
+
+test("stop() ends a change that is still running and leaves no process", async (t) => {
+  const kids = [];
+  const r = rig(t, { env: { STANDIN_HANG: "1" }, spawn: (_bin, args, opts) => { const c = cp.spawn(process.execPath, [STAND_IN, ...args], opts); kids.push(c); return c; } });
+  const done = r.engine.install("work");
+  for (let i = 0; i < 200 && !r.calls().some((c) => c.args[1] === "install"); i++) await new Promise((res) => setTimeout(res, 25));
+  r.engine.stop();
+  assert.equal((await done).ok, false);
+  for (let i = 0; i < 200 && kids.some((c) => c.exitCode === null && c.signalCode === null); i++) await new Promise((res) => setTimeout(res, 25));
+  assert.ok(kids.length >= 2 && kids.every((c) => c.exitCode !== null || c.signalCode !== null));
+});
+
+test("Windows: a claude.cmd in a folder with spaces gets the fixed arguments; a path with a percent sign is refused", { skip: !WIN && "Windows only" }, async (t) => {
+  const r = rig(t, { find: () => path.join(r.root, "with spaces", "claude.cmd"), spawn: undefined });
+  fs.mkdirSync(path.join(r.root, "with spaces"));
+  fs.writeFileSync(path.join(r.root, "with spaces", "claude.cmd"), '@"' + process.execPath + '" "' + STAND_IN + '" %*\r\n');
+  assert.equal((await r.engine.install("work")).ok, true);
+  assert.deepEqual(r.calls().find((c) => c.args[1] === "install").args, ["plugin", "install", "crosstalk", "--marketplace", "svumo/claude-crosstalk", "--scope", "user"]);
+  const bad = rig(t, { find: () => path.join(bad.root, "100%", "claude.cmd"), spawn: undefined });
+  assert.equal(rowOf(await bad.engine.check(), "work").state, "unknown");
+  assert.deepEqual(bad.calls(), []);
 });

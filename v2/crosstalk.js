@@ -4,7 +4,7 @@
 const { answerFixed } = require("../server/http-kit");
 
 const OPS = { check: [], install: ["id"], update: ["id"], remove: ["id"], guard: ["id", "on"] };
-const CODES = ["busy", "unknown", "older", "env", "shared_name", "not_installed", "link", "invalid", "changed"];
+const CODES = ["busy", "unknown", "older", "env", "shared_name", "not_installed", "link", "invalid", "changed", "held"];
 const DONE = { install: "Installed Crosstalk", update: "Updated Crosstalk", remove: "Removed Crosstalk" };
 
 function crosstalkRoutes({ crosstalk, record = () => {} }) {

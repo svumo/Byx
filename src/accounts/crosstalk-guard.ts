@@ -1,6 +1,6 @@
 // Crosstalk's shared setup.json: the usage guard it holds. Only that one file of the shared folder is opened; usage, sessions, inbox and handoffs never are.
-// The format is claude-crosstalk's docs/setup-json.md (PR #11, commit 0a691a7, version 1.10.0), and the profile name follows profileName() of its hooks/core.mjs:
-//   usageStop (0 = off, missing = 93), usageProfiles { profile: 0..100 } (1.10.0 on), usageLarge { stop, context } | false (missing = 85 at 60).
+// The format is claude-crosstalk's docs/setup-json.md (PR #11, commit 15a49d9, version 1.10.0), and the profile name follows profileName() of its hooks/core.mjs:
+//   usageStop (0 = off, missing = 93), usageProfiles { profile: 0..100 } (1.10.0 on), usageLarge { stop, context } | false (missing = 85 at 60; stop 0 = off).
 //   From 1.10.0 a profile that is off has no large-session stop either; before it, the large-session rule works on its own.
 import fs from "node:fs";
 import os from "node:os";
@@ -65,7 +65,7 @@ export function guardOf(read: Read, profile: string, version: string, env: Env):
   const own = perAccount(version), s = read.setup, fromEnv = envStop(env);
   const entry = own && isObject(s.usageProfiles) && Object.hasOwn(s.usageProfiles, profile) ? percent(s.usageProfiles[profile]) : null;
   const stop = fromEnv ?? entry ?? percent(s.usageStop) ?? STOP;
-  let large = s.usageLarge === false ? null : { stop: percent(s.usageLarge?.stop, 1) ?? LARGE.stop, context: percent(s.usageLarge?.context, 1) ?? LARGE.context };
+  let large = s.usageLarge === false || s.usageLarge?.stop === 0 ? null : { stop: percent(s.usageLarge?.stop, 1) ?? LARGE.stop, context: percent(s.usageLarge?.context, 1) ?? LARGE.context };
   if (own && stop === 0) large = null;
   const state = stop === 0 ? (large ? "partly" : "off") : !own && !large ? "partly" : "on";
   return { scope: own ? "account" : "shared", state, stop, large, locked: read.problem || (fromEnv !== null ? "env" : "") };
@@ -101,9 +101,14 @@ export function writeGuard(folder: string, profile: string, on: boolean): void {
   fs.mkdirSync(folder, { recursive: true });
   const file = path.join(folder, "setup.json"), temp = file + "." + process.pid + ".tmp";
   try {
+    if (before.text !== null) fs.copyFileSync(file, temp);      // a copy has the file's permissions, so the rename does not open up a file its owner closed
     fs.writeFileSync(temp, JSON.stringify(next, null, 2) + "\n");
     const now = readSetup(folder);
     if (now.problem || now.text !== before.text) throw fail("changed", "setup.json changed while Byx was writing it. Try again.");
     fs.renameSync(temp, file);
+  } catch (e: any) {
+    // Windows refuses to replace a file another program has open; anywhere, the folder can be closed to Byx
+    if (e && ["EPERM", "EACCES", "EBUSY", "EROFS"].includes(e.code)) throw fail("held", "setup.json is in use or closed to Byx, so nothing was changed. Try again.");
+    throw e;
   } finally { fs.rmSync(temp, { force: true }); }
 }
