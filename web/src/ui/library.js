@@ -337,7 +337,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   function kindEls(cur) {
     if (cur.kind === "cred" || cur.kind === "rcred") return [credentialCard(cur, credCtx()), cur.kind === "cred" ? statusCard(L.credStatus, recheck) : null];
     if (cur.kind === "mcp") return [kv([["Kind", cur.raw.transport === "http" ? "HTTP server" : "Command server"], ["Can start", cur.ready ? "Yes" : cur.status]]), mcpEnv(cur.raw),
-      h("p", { class: "tk-hint" }, ...mcpWhere("One JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses, read from ", ". Set BYX_MCP to use another file. You edit it yourself; Byx adds a server only when you adopt one in My setup."))];
+      h("p", { class: "tk-hint" }, ...mcpWhere("One JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses, read from ", ". Set BYX_MCP to use another file. Edit it yourself, or adopt a server in My setup to add it here."))];
     const out = [];
     if (cur.kind === "skill" && cur.sources.length) out.push(kv([["Folders", cur.sources.map((s) => (s.kind === "user" && !s.root ? "a login folder (not shown)" : (s.kind === "user" ? "~/" + s.root : s.root + "/.claude") + "/skills/" + cur.id)).join(", ")]]));
     out.push(actions(cur));
@@ -412,7 +412,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
         ...where([["One project", "<project>/.claude/skills/<name>/"], ["Every project", "~/.claude/skills/<name>/"]], "It shows up here within seconds. Then switch on where it applies; running chats pick it up at their next pause."));
       else if (kind === "agent") put(inner, h("p", { class: "lnote" }, "An agent is one Markdown file with a name and a description at the top. Put it in one of these places:"),
         ...where([["One project", "<project>/.claude/agents/<name>.md"], ["Every project", "~/.claude/agents/<name>.md"]], "Claude Code finds it the next time a chat starts."));
-      else if (kind === "mcp") put(inner, h("p", { class: "lnote" }, ...mcpWhere("Add the server to ", ": one JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses. You edit it yourself; Byx adds a server only when you adopt one in My setup.")),
+      else if (kind === "mcp") put(inner, h("p", { class: "lnote" }, ...mcpWhere("Add the server to ", ": one JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses. Edit it yourself, or adopt a server in My setup to add it here.")),
         h("p", { class: "lnote" }, "Keep secrets as ${NAME} references; their values stay on the server."), h("div", { class: "popa" }, button("Close", { onClick: () => m.close() })));
       else {
         const t = h("input", { class: "field", type: "text", name: "title", maxlength: String(MAX_TITLE), placeholder: "Short name, e.g. Review this diff", value: draft.title });
