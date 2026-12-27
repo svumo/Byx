@@ -76,7 +76,11 @@ export function firstSetup(folder: string): { takeBack(): boolean } | null {
   if (fs.existsSync(folder)) return null;
   fs.mkdirSync(folder, { recursive: true });
   const file = path.join(folder, "setup.json");
-  fs.writeFileSync(file, FIRST_SETUP, { flag: "wx" });
+  try { fs.writeFileSync(file, FIRST_SETUP, { flag: "wx" }); } catch (e: any) {
+    // a folder left behind would count as an existing one next time, and the guard would start on
+    try { if (e?.code !== "EEXIST") fs.rmSync(file, { force: true }); fs.rmdirSync(folder); } catch { /* something else is in it */ }
+    throw e;
+  }
   return {
     takeBack() {
       try {

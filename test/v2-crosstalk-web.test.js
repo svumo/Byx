@@ -113,7 +113,7 @@ test("the guard in words, and Not now is remembered", async () => {
 
 // ---- in the mini DOM: where the offer is shown, when it is not, and My setup's link
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
-const VIEW = { ok: true, accounts: [{ id: "default", label: "Personal", state: "unchecked", billed: false, version: "", enabled: false, guard: null, change: null }], checkedAt: 0, folder: "~/.claude-crosstalk", setup: "", envStop: null };
+const VIEW = { ok: true, accounts: [{ id: "default", label: "Personal", state: "unchecked", billed: false, version: "", enabled: false, guard: null, change: null }], checkedAt: 0, folder: "~/.claude-crosstalk", setup: "" };
 function page(t, crosstalk) {
   const restore = require("./helpers/mini-dom").install(), real = globalThis.fetch, had = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), m = new Map(), asked = [];
   const store = { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
@@ -159,6 +159,16 @@ test("a Server's console: one row in the short list, not while the chat list is 
   assert.equal(f.el.querySelectorAll(".ct .li").length, 1);
   assert.ok(named(f.el, "Look at Crosstalk"));
   assert.deepEqual(buttons(f.el.querySelector(".ct")).map((b) => b.textContent), ["Look at Crosstalk"], "nothing can be installed from the row itself");
+});
+
+test("an older result is not shown again once the account was checked", async (t) => {
+  const { createCrosstalkPanel } = await load("ui/crosstalk.js");
+  for (const replaced of [undefined, true]) {
+    page(t, { ...VIEW, checkedAt: 1, accounts: [{ ...VIEW.accounts[0], state: "not_installed", change: { seq: 5, op: "install", running: false, ok: false, error: "could not reach the marketplace", already: false, replaced } }] });
+    const c = createCrosstalkPanel({}); document.body.append(c.el); c.update(); await tick(60);
+    assert.ok(c.el.textContent.includes("Personal"), c.el.textContent);
+    assert.equal(c.el.textContent.includes("could not reach the marketplace"), !replaced);
+  }
 });
 
 test("no offer on a Read only device or an older engine", async (t) => {
