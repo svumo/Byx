@@ -9,7 +9,7 @@ const load = (f) => import(pathToFileURL(path.join(WEB, f)).href);
 
 test("the warning says who sends prompts, that the plugin is separate, and has no em dash", async () => {
   const C = await load("lib/crosstalk.js");
-  assert.match(C.BRIEF, /separate from Byx\. Crosstalk, not Byx, can wake a chat and use that account's plan without you typing/);
+  assert.match(C.BRIEF, /not part of Byx\. With it, one chat can wake another and use that account's plan without you typing\. Byx never does that itself\./);
   for (const t of [C.TITLE, C.BRIEF, ...C.DETAILS, C.BILLED, C.GUARD_TEXT]) assert.ok(!t.includes("\u2014"), t);
   const ui = fs.readFileSync(path.join(WEB, "ui", "crosstalk.js"), "utf8");
   assert.ok(ui.indexOf("byxText(BRIEF)") > 0 && ui.indexOf("byxText(BRIEF)") < ui.indexOf('"Install in all accounts"'), "the text comes before any Install button");
@@ -52,6 +52,7 @@ test("the Try it pages: the first run's card, Not now, and Settings with install
       assert.ok(m.sw <= m.vw, name + " " + w + " " + theme + ": no sideways scroll (" + m.sw + ")");
       assert.equal(await ev("[...document.querySelectorAll('.ct small')].filter((s) => s.scrollWidth > s.clientWidth + 1).length"), 0, name + " " + w + ": no words cut off");
       if (w < 900) assert.ok(m.h.every((h) => h >= 44), name + " " + w + ": buttons " + m.h.join(","));
+      assert.deepEqual(await ev("(() => { const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const words = [...document.querySelectorAll('.ct small, .ct b, .ct .ct-more')]; return [...document.querySelectorAll('.ct button')].filter((b) => words.some((s) => !s.contains(b) && hit(b.getBoundingClientRect(), s.getBoundingClientRect()))).map((b) => b.textContent); })()"), [], name + " " + w + ": no button over the words");
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, name + "-" + w + "-" + theme + ".png"), Buffer.from((await S("Page.captureScreenshot", { format: "png" })).data, "base64"));
     }
   }
@@ -59,10 +60,12 @@ test("the Try it pages: the first run's card, Not now, and Settings with install
     await S("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
     await S("Page.navigate", { url: origin + "/v2/first-run.html?reset=1" });
     await waitFor("!!document.querySelector('.ct [data-ct=\"check\"]')");
-    assert.ok(await ev("document.querySelector('.ct').textContent.includes('can wake a chat and use that account')"), "the line comes before Install");
-    assert.ok(!(await ev("document.querySelector('.ct').textContent.includes('do not send passwords')")), "the rest is behind More");
+    assert.ok(await ev("document.querySelector('.ct').textContent.includes('can wake another and use that account')"), "the line comes before Install");
+    assert.ok(!(await ev("document.querySelector('.ct').textContent.includes('leave passwords out')")), "the rest is behind More");
     await press("more");
-    assert.ok(await ev("document.querySelector('.ct').textContent.includes('do not send passwords')"));
+    assert.ok(await ev("document.querySelector('.ct').textContent.includes('leave passwords out')"));
+    const at = await ev("(() => { const b = document.querySelector('[data-ct=\"more\"]'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+    await S("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
     await look("start", w);
     await press("more");
     await press("check");
@@ -71,6 +74,7 @@ test("the Try it pages: the first run's card, Not now, and Settings with install
     await press("later");
     await S("Page.reload"); await sleep(1500);
     assert.equal(await ev("!!document.querySelector('.ct .card')"), false, "Not now stays after a reload");
+    await fetch(origin + "/fake/crosstalk?reset=1&fail=1");
     await S("Page.navigate", { url: origin + "/v2/#/settings/crosstalk" });
     await waitFor("!!document.querySelector('.ct [data-ct=\"check\"]')");
     await press("check");
@@ -102,7 +106,7 @@ test("the guard in words, and Not now is remembered", async () => {
   assert.equal(C.guardNote({ state: "on", stop: 93, large: { stop: 85, context: 60 } }), "");
   assert.match(C.guardNote({ state: "partly", stop: 0, large: { stop: 85, context: 60 } }), /large chats stop at 85%/);
   assert.match(C.guardNote({ state: "on", stop: 93, large: null }), /no earlier stop for large chats/);
-  assert.match(C.guardNote({ scope: "shared", state: "on", stop: 93, large: null }), /on for all accounts, update to set it for each/);
+  assert.match(C.guardNote({ scope: "shared", state: "on", stop: 93, large: null }), /needs an update/);
   const m = new Map(), store = { getItem: (k) => m.get(k) || null, setItem: (k, v) => m.set(k, v) };
   assert.equal(C.isLater(store), false); C.setLater(store); assert.equal(C.isLater(store), true);
 });

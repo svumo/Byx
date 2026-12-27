@@ -6,20 +6,21 @@ export const SETTINGS_ROUTE = "#/settings/crosstalk";
 
 /** What a person reads before any Install button: a title and one line, with the rest behind More. */
 export const TITLE = "Let your Claude chats message each other";
-export const BRIEF = `Optional plugin, separate from ${NAME}. Crosstalk, not ${NAME}, can wake a chat and use that account's plan without you typing.`;
+export const BRIEF = `Crosstalk is an optional plugin, not part of ${NAME}. With it, one chat can wake another and use that account's plan without you typing. ${NAME} never does that itself.`;
 export const DETAILS = Object.freeze([
-  "An idle chat can be woken up to 25 times in a row before it waits for you.",
-  "Messages are plain text on disk, so do not send passwords or keys. A message is not your approval.",
-  "It comes from github.com/svumo/claude-crosstalk and runs inside your Claude Code sessions.",
+  "Chats can wake each other up to 25 times in a row, then they wait for you.",
+  "Messages are saved as plain text, so leave passwords out of them.",
+  "It comes from github.com/svumo/claude-crosstalk.",
 ]);
-export const BILLED = "wakes are billed to its key";
-export const GUARD_TEXT = "Usage guard stops a chat near its usage limit and offers to move the work to another account.";
+export const BILLED = "pays per use, so messages cost money";
+export const GUARD_LABEL = "Stop near limit";
+export const GUARD_TEXT = "Stop near limit: a chat pauses before its account runs out, and offers to carry on in another account. Crosstalk calls this the usage guard.";
 export const GUARD_NEW = "It starts off.";
 export const WORKING = "Working…";
 export const NOT_CONFIRMED = "The change could not be confirmed. Check again.";
 export const UNREACHABLE = `${NAME} could not be reached. Check again.`;
 export const NOT_TRIED = `Not tried: ${NAME} could not be reached.`;
-export const RESTART = "restart open chats to use it";
+export const RESTART = "restart open chats";
 export const LOCKED = Object.freeze({
   env: `CLAUDE_CROSSTALK_USAGE_STOP is set for ${NAME}, and it wins in chats ${NAME} starts.`,
   shared_name: "Another account has the same Crosstalk name, so one switch would change both.",
@@ -28,19 +29,19 @@ export const LOCKED = Object.freeze({
 });
 
 const STATES = {
-  unchecked: "Not checked yet", not_installed: "Not installed", installed: "Installed", other_copy: "Has its own copy, left alone",
+  unchecked: "Not checked yet", not_installed: "Not installed", installed: "Installed", other_copy: "Installed from somewhere else",
   signed_out: "Sign in to this account first", no_claude: "Claude Code was not found", timeout: "Unknown: claude did not answer in time",
   unsupported: "This Claude Code has no plugin command", unknown: "Unknown",
 };
 export function stateLine(a) {
   if (!a || a.state !== "installed") return STATES[a && a.state] || STATES.unknown;
-  return (a.version ? "Version " + a.version : STATES.installed) + (a.enabled === false ? ", switched off in Claude Code" : "");
+  return STATES.installed + (a.enabled === false ? ", switched off in Claude Code" : "");
 }
 
 /** What the switch does not say: an older version's one setting for all accounts, a lock, or numbers other than Crosstalk's own (93%; 85% at 60% context). */
 export function guardNote(g) {
   if (!g) return "";
-  if (g.scope === "shared") return "usage guard is " + (g.state === "off" ? "off" : "on") + " for all accounts, update to set it for each";
+  if (g.scope === "shared") return "needs an update";
   const large = g.large ? "large chats stop at " + g.large.stop + "% once " + g.large.context + "% full" : "no earlier stop for large chats";
   const usual = g.stop === 93 && g.large && g.large.stop === 85 && g.large.context === 60;
   const numbers = g.stop === 0 ? (g.large ? large : "") : usual ? "" : "stops at " + g.stop + "%, " + large;

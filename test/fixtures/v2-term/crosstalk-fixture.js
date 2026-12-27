@@ -3,7 +3,7 @@
 // no claude is started and no real folder is touched (the shared folder is a temporary one).
 //   /v2/first-run.html           the built console as a fresh Byx Desktop with no chats (a stub shell, served by this fake server only)
 //   /v2/first-run.html?reset=1   the made-up accounts back to the start, and "Not now" forgotten
-//   /v2/#/settings/crosstalk     the permanent place;  /fake/crosstalk?reset=1 puts the accounts back
+//   /v2/#/settings/crosstalk     the permanent place;  /fake/crosstalk?reset=1 puts the accounts back (&fail=1: one install fails)
 const fs = require("fs"), os = require("os"), path = require("path");
 const { EventEmitter } = require("events");
 const { createCrosstalk } = require("../../../src/accounts/crosstalk.ts");
@@ -12,12 +12,13 @@ const { crosstalkRoutes } = require("../../../v2/crosstalk.js");
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "byx-fake-crosstalk-")), SHARED = path.join(ROOT, "shared");
 process.on("exit", () => { try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch { /* busy */ } });
-const ACCOUNTS = [["default", "Claude"], ["work", "work"], ["older", "older"], ["side", "side"], ["ownkey", "own key"], ["failing", "failing"]].map(([id, label]) => ({ id, label, kind: "claude", signedIn: id !== "ownkey", ownAccess: id === "ownkey" }));
+const ACCOUNTS = [["default", "Personal"], ["work", "Work"], ["older", "Studio"], ["ownkey", "Client"], ["failing", "Side project"]].map(([id, label]) => ({ id, label, kind: "claude", signedIn: id !== "ownkey", ownAccess: id === "ownkey" }));
 const dirOf = (id) => (id === "default" ? "" : path.join(ROOT, ".claude-" + id));
 const mine = (version) => [{ id: "crosstalk@claude-crosstalk", version, scope: "user", enabled: true }];
-let plugins, engine, table;
-function reset() {
-  plugins = { work: mine("1.10.0"), older: mine("1.9.1"), side: [{ id: "crosstalk@somewhere-else", version: "1.0.0", scope: "user", enabled: true }] };
+let plugins, engine, table, failing = false;
+function reset(fail = false) {
+  failing = fail;
+  plugins = { work: mine("1.10.0"), older: mine("1.9.1") };
   fs.rmSync(SHARED, { recursive: true, force: true }); fs.mkdirSync(SHARED);
   fs.writeFileSync(path.join(SHARED, "setup.json"), JSON.stringify({ usageStop: 93 }));
   if (engine) engine.stop();
@@ -32,7 +33,7 @@ function standIn(_bin, args, opts) {
   setTimeout(() => {
     let code = 0;
     if (args[1] === "list") child.stdout.emit("data", Buffer.from(JSON.stringify(plugins[id] || [])));
-    else if (args[1] === "install" && id === "failing") { code = 1; child.stderr.emit("data", Buffer.from("Failed to add the marketplace: could not reach github.com")); }
+    else if (args[1] === "install" && id === "failing" && failing) { code = 1; child.stderr.emit("data", Buffer.from("Failed to add the marketplace: could not reach github.com")); }
     else if (args[1] === "install") plugins[id] = mine("1.10.0");
     else if (args[1] === "update") plugins[id] = mine("1.10.0");
     else if (args[1] === "uninstall") delete plugins[id];
@@ -61,7 +62,7 @@ const STUB = `(() => {
 
 /** true when the request was answered here. */
 function handle(req, res, p, u, json) {
-  if (p === "/fake/crosstalk") { reset(); json(res, 200, { ok: true }); return true; }
+  if (p === "/fake/crosstalk") { reset(u.searchParams.get("fail") === "1"); json(res, 200, { ok: true }); return true; }
   if (p === "/fake/first-run-stub.js") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }); res.end(STUB); return true; }
   if (p === "/v2/first-run.html") {
     if (u.searchParams.get("reset") === "1") reset();

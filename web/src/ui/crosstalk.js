@@ -6,7 +6,7 @@ import { button, switchEl, sec, item, menu, confirmDialog } from "../components.
 import { icon } from "../lib/icons.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { byxText } from "../lib/brand.js";
-import { URL_, SETTINGS_ROUTE, TITLE, BRIEF, DETAILS, BILLED, GUARD_TEXT, GUARD_NEW, WORKING, stateLine, guardNote, changeText, isChanging, waitIdle, runChanges, isLater, setLater } from "../lib/crosstalk.js";
+import { URL_, SETTINGS_ROUTE, TITLE, BRIEF, DETAILS, BILLED, GUARD_LABEL, GUARD_TEXT, GUARD_NEW, WORKING, stateLine, guardNote, changeText, isChanging, waitIdle, runChanges, isLater, setLater } from "../lib/crosstalk.js";
 
 /** short: the first run's form (it can be put off, and links to Settings). onChange(): it appeared or went. */
 export function createCrosstalkPanel({ short = false, nav = (hash) => { location.hash = hash; }, onChange = () => {} } = {}) {
@@ -74,20 +74,20 @@ export function createCrosstalkPanel({ short = false, nav = (hash) => { location
   function guardSwitch(a) {
     const g = a.guard;
     if (!g || g.scope === "shared") return null;
-    const sw = switchEl({ checked: g.state !== "off", label: "Usage guard for " + a.label, onChange: (on) => { want = "guard:" + a.id; guard(a, on); } });
+    const sw = switchEl({ checked: g.state !== "off", label: GUARD_LABEL + " for " + a.label, onChange: (on) => { want = "guard:" + a.id; guard(a, on); } });
     sw.disabled = busy || !!g.locked;
-    return h("span", { class: "ct-guard" }, h("span", { "aria-hidden": "true" }, "Usage guard"), key("guard:" + a.id, sw));
+    return h("span", { class: "ct-guard" }, h("span", { "aria-hidden": "true" }, GUARD_LABEL), key("guard:" + a.id, sw));
   }
   function menuBtn(a) {
     const b = key("menu:" + a.id, h("button", { class: "iconbtn", type: "button", disabled: busy, "aria-haspopup": "menu", "aria-label": "Update or remove Crosstalk for " + a.label, title: "Update or remove" }, icon("dots", 17)));
-    b.addEventListener("click", () => menu(b, [{ id: "update", label: "Update" }, { id: "remove", label: "Remove" }], (it) => { want = "menu:" + a.id; if (it.id === "update") change("update", [a.id]); else remove(a); }));
+    b.addEventListener("click", () => menu(b, [a.version ? { title: "Version " + a.version } : null, { id: "update", label: "Update" }, { id: "remove", label: "Remove" }].filter(Boolean), (it) => { want = "menu:" + a.id; if (it.id === "update") change("update", [a.id]); else remove(a); }));
     return b;
   }
 
   // One line per account: its name, what is there, and what can be done. The first run only installs: the guard and the menu are in Settings.
   function accountRow(a) {
     const c = a.change, result = results.get(a.id) || (c ? (c.running ? { text: WORKING } : changeText(c, v.folder)) : null);
-    const words = [stateLine(a), a.billed ? BILLED : "", short ? "" : guardNote(a.guard)].filter(Boolean).join(" · ");
+    const words = [stateLine(a), a.billed && a.state === "not_installed" ? BILLED : "", short ? "" : guardNote(a.guard)].filter(Boolean).join(" · ");
     const acts = a.state === "not_installed" ? [btn("install:" + a.id, "Install", () => change("install", [a.id]))]
       : a.state !== "installed" || short ? []
       : [guardSwitch(a), a.guard && a.guard.scope === "shared" ? btn("update:" + a.id, "Update", () => change("update", [a.id])) : null, menuBtn(a)];
@@ -100,15 +100,16 @@ export function createCrosstalkPanel({ short = false, nav = (hash) => { location
   function parts() {
     const checked = !!(v && v.checkedAt), rows = checked ? v.accounts : [];
     const toInstall = rows.filter((a) => a.state === "not_installed");
-    const moreBtn = link("more", more ? "Less" : "More", () => { more = !more; draw(); });
+    const moreBtn = btn("more", more ? "Less" : "More", () => { more = !more; draw(); }, { variant: "ghost" });
     moreBtn.setAttribute("aria-expanded", String(more));
-    const head = item(TITLE, [...byxText(BRIEF), " ", moreBtn], h("div", { class: "ct-acts" },
+    const head = item(TITLE, byxText(BRIEF), h("div", { class: "ct-acts" },
+      moreBtn,
       short ? btn("later", "Not now", () => { setLater(); later = true; want = ""; draw(); onChange(); }, { variant: "ghost" }) : null,
       !checked ? btn("check", checking ? "Checking…" : "Set up", check, { variant: "primary" })
         : toInstall.length > 1 ? btn("all", "Install in all accounts", () => change("install", toInstall.map((a) => a.id)), { variant: "primary" }) : null));
     head.classList.add("ct-head");
     if (more) head.querySelector(".li-t").append(h("ul", { class: "ct-more" }, ...DETAILS.map((t) => h("li", null, ...byxText(t)))));
-    const guards = !short && rows.some((a) => a.guard);
+    const guards = !short && rows.some((a) => a.guard && a.guard.scope !== "shared");
     return [
       head,
       ...rows.map(accountRow),

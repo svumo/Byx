@@ -159,7 +159,7 @@ The `--claude-in-chrome-mcp` flag is not documented by Anthropic and can change 
 
 Settings → Crosstalk (also offered on the first run): **Set up** asks each Claude account what it has, then **Install** works per account, with **Update** and **Remove** in the account's ⋯ menu. Restart open chats on the account afterwards. Remove keeps the messages and settings in the shared folder (`~/.claude-crosstalk`). A copy from another source, or one for a single project, is left alone. A signed-out account must sign in first. On an account with its own key or service, messages that wake a chat are billed to it.
 
-**Usage guard.** From Crosstalk 1.10.0 each account has a switch. An older version has one setting for all accounts; the page shows it and offers the update. On a computer that never had Crosstalk, Byx starts the guard off. Byx cannot see `CLAUDE_CROSSTALK_USAGE_STOP` set outside its own environment, or a session's own `/crosstalk usage here`. See [adr/0008](adr/0008-crosstalk-plugin.md).
+**Usage guard.** From Crosstalk 1.10.0 each account has a switch, **Stop near limit**. An older version has one setting for all accounts; the page says it needs an update. On a computer that never had Crosstalk, Byx starts the guard off. Byx cannot see `CLAUDE_CROSSTALK_USAGE_STOP` set outside its own environment, or a session's own `/crosstalk usage here`. See [adr/0008](adr/0008-crosstalk-plugin.md).
 
 ## Set up Chrome and Open Chrome
 

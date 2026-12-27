@@ -336,8 +336,11 @@
   .ct .btn, .ct .iconbtn, .ct-foot > .linkbtn { min-height: 44px; }
   .ct .iconbtn { min-width: 44px; }
   .ct small .linkbtn { display: inline; min-height: 0; padding: 14px 6px; margin: -14px 0; }      /* inside a sentence: a tall press area that does not push the lines apart */
+  .ct small .linkbtn:hover { background: none; }      /* a tap leaves :hover on a phone, and the fill would cover the words around it */
 }
 @media (max-width: 599px) {
   .ct-head { grid-template-columns: minmax(0, 1fr); }
-  .ct-head .ct-acts { justify-content: flex-start; }
+  .ct-head .ct-acts { justify-content: flex-start; flex-wrap: wrap; }
+  .ct-head .btn--primary { order: -1; }
+  .ct-head [data-ct="more"]:only-child { margin: -8px 0 -10px -12px; }      /* alone: its word lines up with the text above */
 }
