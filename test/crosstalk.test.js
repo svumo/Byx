@@ -278,6 +278,23 @@ test("an update that fails says so, although the plugin is still in the list, an
   assert.equal(rowOf(r.engine.view(), "work").state, "installed");
 });
 
+test("a list that cannot be read is said as such by update and remove, and a command's success text is never shown as the error", async (t) => {
+  const r = rig(t, { env: { STANDIN_FAIL: "unread" } });
+  await r.engine.install("work");
+  assert.equal((await r.engine.remove("work")).error, "The change could not be confirmed. Check again.");
+  for (const op of ["update", "remove"]) assert.match((await r.engine[op]("work")).error, /could not read what is in this account/);
+  assert.equal(rowOf(r.engine.view(), "work").state, "unknown");
+});
+
+test("switching on a guard that has a percentage of its own by now leaves it", (t) => {
+  const { writeGuard } = require("../src/accounts/crosstalk-guard.ts"), dir = fs.mkdtempSync(path.join(os.tmpdir(), "ct-own-")), file = path.join(dir, "setup.json");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const text = JSON.stringify({ usageProfiles: { work: 80 } });
+  fs.writeFileSync(file, text);
+  writeGuard(dir, "work", true); writeGuard(dir, "work", true, 60);
+  assert.equal(fs.readFileSync(file, "utf8"), text);
+});
+
 test("a slow check does not put back what an install changed meanwhile", async (t) => {
   const slow = path.join(os.tmpdir(), "ct-slow-" + process.pid);
   const r = rig(t, { env: { STANDIN_SLOW: slow }, accounts: [{ id: "work", label: "work", kind: "claude", signedIn: true }] });

@@ -94,6 +94,7 @@ export function writeGuard(folder: string, profile: string, on: boolean, own = 0
   if (before.problem) throw fail("invalid", "setup.json is not valid JSON, so Byx does not write to it. Fix it, or delete it to start from the defaults.");
   const entries: Setup = isObject(before.setup.usageProfiles) ? { ...before.setup.usageProfiles } : {};
   const was = Object.hasOwn(entries, profile) ? percent(entries[profile]) ?? 0 : 0;
+  if (on && was > 0) return was;      // on already, with a percentage of its own (set in a chat since the page read it): left as it is
   if (!on) entries[profile] = 0;
   else if (own > 0) entries[profile] = own;
   else if ((percent(before.setup.usageStop) ?? STOP) > 0) delete entries[profile];

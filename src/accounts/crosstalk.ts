@@ -179,7 +179,7 @@ export function createCrosstalk(o: Options) {
     const wanted = op === "install" ? "not_installed" : "installed";
     if (before.state !== wanted) {
       last.set(a.id, before); readGuards();
-      if (op !== "install") return { ok: false, error: "Crosstalk from Byx's source is not installed in this account." };
+      if (op !== "install") return { ok: false, error: before.state === "not_installed" || before.state === "other_copy" ? "Crosstalk from Byx's source is not installed in this account." : "Byx could not read what is in this account, so nothing was changed. Check again." };
       if (before.state === "installed") return { ok: true, already: true };
       return { ok: false, error: before.state === "other_copy" ? "Another copy of Crosstalk is installed in this account. It was left alone." : "Byx could not read what is in this account, so nothing was installed. Check again." };
     }
@@ -198,7 +198,7 @@ export function createCrosstalk(o: Options) {
     const left = op === "install" && !!first && !ok && fs.existsSync(path.join(folder, "setup.json"));      // written before this install and not taken back
     log("crosstalk " + op + ": " + a.id + " " + (ok ? "ok" : "failed, " + after.state));
     if (ok) return { ok, kept: op !== "remove" && had && readSetup(folder).text !== FIRST_SETUP };
-    const error = ran.timedOut ? "claude did not finish in time. Check again to see what is there." : clean(ran.err || ran.out, 300) || "The change could not be confirmed. Check again.";
+    const error = ran.timedOut ? "claude did not finish in time. Check again to see what is there." : (!ran.ok && clean(ran.err || ran.out, 300)) || "The change could not be confirmed. Check again.";
     return { ok, error: error + (left ? " Crosstalk's settings folder was made and left in place, with Stop near limit off." : "") };
   }
 
