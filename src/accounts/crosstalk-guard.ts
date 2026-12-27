@@ -87,13 +87,15 @@ export function firstSetup(folder: string): { takeBack(): boolean } | null {
   };
 }
 
-/** Turns one profile's guard on or off: its usageProfiles entry and nothing else. */
-export function writeGuard(folder: string, profile: string, on: boolean): void {
+/** Turns one profile's guard on or off: its usageProfiles entry and nothing else. own: the percentage to put back when it is turned on. Gives the entry it replaced (0: none). */
+export function writeGuard(folder: string, profile: string, on: boolean, own = 0): number {
   const before = readSetup(folder);
   if (before.problem === "link") throw fail("link", "setup.json is a link, so Byx does not write to it.");
   if (before.problem) throw fail("invalid", "setup.json is not valid JSON, so Byx does not write to it. Fix it, or delete it to start from the defaults.");
   const entries: Setup = isObject(before.setup.usageProfiles) ? { ...before.setup.usageProfiles } : {};
+  const was = Object.hasOwn(entries, profile) ? percent(entries[profile]) ?? 0 : 0;
   if (!on) entries[profile] = 0;
+  else if (own > 0) entries[profile] = own;
   else if ((percent(before.setup.usageStop) ?? STOP) > 0) delete entries[profile];
   else entries[profile] = STOP;
   const next: Setup = { ...before.setup, usageProfiles: entries };
@@ -111,4 +113,5 @@ export function writeGuard(folder: string, profile: string, on: boolean): void {
     if (e && ["EPERM", "EACCES", "EBUSY", "EROFS"].includes(e.code)) throw fail("held", "setup.json is in use or closed to Byx, so nothing was changed. Try again.");
     throw e;
   } finally { fs.rmSync(temp, { force: true }); }
+  return was;
 }

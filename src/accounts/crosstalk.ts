@@ -74,6 +74,9 @@ export function createCrosstalk(o: Options) {
   const last = new Map<string, Found>();      // the last check, in memory
   const guards = new Map<string, Guard>();
   const jobs = new Map<string, CrosstalkChange>();
+  const stamps = new Map<string, number>();      // how many times a change of the account started or ended
+  const stamp = (id: string): void => { stamps.set(id, (stamps.get(id) || 0) + 1); };
+  const ownStop = new Map<string, number>();      // profile -> the percentage the switch replaced with 0, put back when it is turned on again (until Byx restarts)
   let seq = Date.now();      // tells one change from another, also across a restart
   // "new" only while setup.json is exactly what Byx writes on a first setup: nothing more can be known after a restart
   let setupKind: "new" | "" = "";
@@ -107,7 +110,7 @@ export function createCrosstalk(o: Options) {
         if (done) return; done = true; clearTimeout(timer); live.delete(child!);
         const finish = () => { child!.stdout?.destroy(); child!.stderr?.destroy(); resolve({ ok, timedOut, out, err }); };
         if (child!.exitCode === null && child!.signalCode === null && child!.pid) killTree(child!.pid, { env }).catch(() => false).then(() => { killGroup(child!); finish(); });
-        else { killGroup(child!); finish(); }
+        else finish();
       };
       const timer = setTimeout(() => end(false, true), ms);
       live.set(child, () => end(false));
@@ -117,7 +120,7 @@ export function createCrosstalk(o: Options) {
       };
       child.stdout!.on("data", take("out")); child.stderr!.on("data", take("err"));
       child.on("error", () => end(false));
-      child.on("exit", (code) => { setTimeout(() => end(code === 0), 500); });      // a helper can hold the pipes open
+      child.on("exit", (code) => { killGroup(child!); setTimeout(() => end(code === 0), 500); });      // a helper can hold the pipes open
       child.on("close", (code) => end(code === 0));
     });
   }
@@ -153,8 +156,9 @@ export function createCrosstalk(o: Options) {
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(limits.atOnce, rows.length) }, async () => {
       while (next < rows.length) {
-        const a = rows[next++]!, why = blocked(a, bin);
-        last.set(a.id, why ? found(why) : await statusOf(a, bin!));
+        const a = rows[next++]!, why = blocked(a, bin), at = stamps.get(a.id);
+        const now = why ? found(why) : await statusOf(a, bin!);
+        if (stamps.get(a.id) === at) last.set(a.id, now);      // a change started or ended meanwhile: what it read is newer
       }
     }));
     checkedAt = Date.now();
@@ -206,14 +210,14 @@ export function createCrosstalk(o: Options) {
     } catch (e) {
       job.error = "The change could not be confirmed. Check again.";
       throw e;
-    } finally { job.running = false; changing = false; }
+    } finally { job.running = false; changing = false; stamp(a.id); }
   }
 
   // Throws at once for an unknown account or a running change. done: how it went; view() tells the same.
   function begin(op: CrosstalkOp, id: string) {
     const a = accountOf(id);
     if (changing) throw fail("busy", "Another Crosstalk change is still running. Try again when it has finished.");
-    changing = true; stopped = false;
+    changing = true; stopped = false; stamp(id);
     const job: CrosstalkChange = { seq: ++seq, op, running: true, ok: false, error: "", already: false, kept: false };
     jobs.set(id, job);
     return { seq: job.seq, done: follow(a, job) };
@@ -241,14 +245,16 @@ export function createCrosstalk(o: Options) {
       if (g.locked === "env") throw fail("env", "CLAUDE_CROSSTALK_USAGE_STOP is set for Byx, and it wins over the switch.");
       if (g.locked === "shared_name") throw fail("shared_name", "Another account has the same Crosstalk name, so one switch would change both.");
       const folder = sharedDir(env, home);
-      writeGuard(folder, profileOf(dirOf(accountOf(id)), readSetup(folder).setup, env, home), on);
+      const profile = profileOf(dirOf(accountOf(id)), readSetup(folder).setup, env, home);
+      const was = writeGuard(folder, profile, on, ownStop.get(profile));
+      if (on) ownStop.delete(profile); else if (was) ownStop.set(profile, was);
       readGuards();
       return { id, ok: true };
     },
     // also at process exit: the groups are killed here and now
     stop(): void {
       stopped = true;
-      for (const [child, end] of [...live]) { killGroup(child); end(); }
+      for (const [child, end] of [...live]) { if (child.exitCode === null && child.signalCode === null) killGroup(child); end(); }
     },
   };
 }

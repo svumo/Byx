@@ -76,7 +76,9 @@ test("the guard switch changes one account only and keeps every other key", asyn
   assert.equal(rowOf(r.engine.view(), "work").guard.state, "off");
   assert.equal(rowOf(r.engine.view(), "home").guard.state, "on");
   r.engine.guard("work", true);
-  assert.deepEqual(r.read().usageProfiles, { personal: 0 });
+  assert.deepEqual(r.read().usageProfiles, { work: 80, personal: 0 }, "the person's own percentage is back");
+  r.engine.guard("home", false); r.engine.guard("home", true);
+  assert.deepEqual(r.read().usageProfiles, { work: 80, personal: 0 });
   // shared rule off: on needs an entry of its own
   fs.writeFileSync(r.setupFile, JSON.stringify({ usageStop: 0, usageLarge: false }));
   r.engine.guard("home", true);
@@ -264,6 +266,29 @@ test("the answers of a real Claude Code are read right, and it took the commands
   for (const op of ["install", "update", "remove"]) assert.equal((await r.engine[op]("work")).ok, true);
   assert.deepEqual(r.calls().filter((c) => c.args[1] !== "list").map((c) => c.args), real.changes.map((c) => c.args));
   assert.ok(real.changes.every((c) => c.code === 0));
+});
+
+test("an update that fails says so, although the plugin is still in the list, and stops at the first failed command", async (t) => {
+  const r = rig(t, { env: { STANDIN_FAIL: "update" } });
+  await r.engine.install("work");
+  const n = r.calls().length, res = await r.engine.update("work");
+  assert.equal(res.ok, false);
+  assert.match(res.error, /could not reach the marketplace/);
+  assert.deepEqual(r.calls().slice(n).map((c) => c.args.slice(0, 3).join(" ")), ["plugin list --json", "plugin marketplace update", "plugin list --json"]);
+  assert.equal(rowOf(r.engine.view(), "work").state, "installed");
+});
+
+test("a slow check does not put back what an install changed meanwhile", async (t) => {
+  const slow = path.join(os.tmpdir(), "ct-slow-" + process.pid);
+  const r = rig(t, { env: { STANDIN_SLOW: slow }, accounts: [{ id: "work", label: "work", kind: "claude", signedIn: true }] });
+  fs.writeFileSync(slow, "");
+  t.after(() => fs.rmSync(slow, { force: true }));
+  const check = r.engine.check();
+  for (let i = 0; i < 400 && fs.existsSync(slow); i++) await new Promise((res) => setTimeout(res, 10));
+  assert.equal((await r.engine.install("work")).ok, true);
+  await check;
+  assert.equal(rowOf(r.engine.view(), "work").state, "installed");
+  assert.equal(rowOf(r.engine.view(), "work").guard.scope, "account");
 });
 
 test("an install that exits with an error but is in the list afterwards counts as installed", async (t) => {

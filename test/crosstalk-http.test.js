@@ -81,3 +81,24 @@ test("over the real server: starting it, its pages' data and GET start no claude
   assert.deepEqual(plugin().map((x) => x.args.join(" ")), ["plugin list --json"]);
   assert.equal(fs.realpathSync(plugin()[0].cwd), fs.realpathSync(s.data));
 });
+
+test("over the real server: an account added under Other providers has a row, and Crosstalk goes into that account's own folder", async (t) => {
+  let log = "", root = "";
+  const s = await startServer(t, {
+    env: (home) => { root = home; log = path.join(home, "log.jsonl"); return { BYX_CLAUDE_BIN: path.join(home, WIN ? "claude.cmd" : "claude"), STANDIN_LOG: log, STANDIN_DEFAULT: path.join(home, ".claude"), CLAUDE_CROSSTALK_DIR: path.join(home, "shared"), CLAUDE_CROSSTALK_USAGE_STOP: undefined, CLAUDE_CROSSTALK_NAME: undefined }; },
+    setup: (home) => {
+      fs.writeFileSync(path.join(home, WIN ? "claude.cmd" : "claude"), WIN ? '@"' + process.execPath + '" "' + STAND_IN + '" %*\r\n' : "#!/bin/sh\nexec '" + process.execPath + "' '" + STAND_IN + "' \"$@\"\n", { mode: 0o755 });
+      for (const d of [".claude", "data", path.join(".byx", "providers", "madeup")]) fs.mkdirSync(path.join(home, d), { recursive: true });
+      fs.writeFileSync(path.join(home, "data", "custom-providers.json"), JSON.stringify({ providers: [{ id: "madeup", label: "Made up", baseUrl: "https://api.example.com/anthropic", key: "k-made-up-000", models: { haiku: "m-1", sonnet: "m-1", opus: "m-1" }, modelList: [], color: "#ff9d5c" }] }));
+    },
+  });
+  const row = (r) => r.json.accounts.find((a) => a.id === "madeup");
+  const first = await s.req("GET", URL_);
+  assert.deepEqual([row(first).label, row(first).billed, row(first).state], ["Made up", true, "unchecked"]);
+  assert.equal((await s.req("POST", URL_, JSON_H, JSON.stringify({ op: "install", id: "madeup" }))).status, 202);
+  let r; for (let i = 0; i < 200; i++) { r = await s.req("GET", URL_); if (!row(r).change.running) break; await new Promise((res) => setTimeout(res, 50)); }
+  assert.deepEqual([row(r).change.ok, row(r).state], [true, "installed"], r.body);
+  const install = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((c) => c.args[1] === "install");
+  assert.equal(path.relative(fs.realpathSync(root), fs.realpathSync(install.configDir)), path.join(".byx", "providers", "madeup"));
+  assert.ok(!fs.readFileSync(log, "utf8").includes("k-made-up-000") && !r.body.includes("k-made-up-000"), "the key is in neither");
+});

@@ -177,7 +177,7 @@ const ACCOUNT_STORE = require("../v2/account-store").createAccountStore({ home: 
 const CHROME_BROWSERS = require("../src/accounts/chrome-browsers.ts").createChromeBrowsers({ accounts: () => ACCOUNT_STORE.list(), env: process.env, cwd: DATA,
   dirOf: (id) => ACC.terminalDir(id, HOME, process.env), ownKey: (dir) => require("../src/accounts/detect.ts").ownKey(dir, { home: HOME }), log: LOG.scoped("accounts") });
 // Settings > Crosstalk (src/accounts/crosstalk.ts): on a press only, the official `claude plugin` commands for one Claude account, started in the data folder.
-const CROSSTALK = require("../src/accounts/crosstalk.ts").createCrosstalk({ accounts: () => ACCOUNT_STORE.list(), env: process.env, home: HOME, cwd: DATA,
+const CROSSTALK = require("../src/accounts/crosstalk.ts").createCrosstalk({ accounts: () => [...ACCOUNT_STORE.list(), ...ACC.publicList().filter((a) => a.kind === "api")], env: process.env, home: HOME, cwd: DATA,
   dirOf: (id) => ACC.terminalDir(id, HOME, process.env), ownKey: (dir) => require("../src/accounts/detect.ts").ownKey(dir, { home: HOME }), log: LOG.scoped("accounts") });
 // Settings > Accounts > Set up Chrome and Open Chrome (src/accounts/chrome-profiles.ts, chrome-open.ts): Byx Desktop only. The app starts Chrome, asked over its own socket.
 const CHROME_APP = DESKTOP ? require("../src/accounts/chrome-open.ts").createShellChrome({ send: (m) => bcastTo(shellClients, m) > 0 }) : null;
