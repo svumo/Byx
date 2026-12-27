@@ -161,6 +161,16 @@ test("a Server's console: one row in the short list, not while the chat list is 
   assert.deepEqual(buttons(f.el.querySelector(".ct")).map((b) => b.textContent), ["Look at Crosstalk"], "nothing can be installed from the row itself");
 });
 
+test("an older result is not shown again once the account was checked", async (t) => {
+  const { createCrosstalkPanel } = await load("ui/crosstalk.js");
+  for (const replaced of [undefined, true]) {
+    page(t, { ...VIEW, checkedAt: 1, accounts: [{ ...VIEW.accounts[0], state: "not_installed", change: { seq: 5, op: "install", running: false, ok: false, error: "could not reach the marketplace", already: false, replaced } }] });
+    const c = createCrosstalkPanel({}); document.body.append(c.el); c.update(); await tick(60);
+    assert.ok(c.el.textContent.includes("Personal"), c.el.textContent);
+    assert.equal(c.el.textContent.includes("could not reach the marketplace"), !replaced);
+  }
+});
+
 test("no offer on a Read only device or an older engine", async (t) => {
   for (const answer of [{ ok: true, device: true, access: "read", accounts: [{ id: "default", label: "Personal", state: "installed" }] }, null]) {
     page(t, answer);

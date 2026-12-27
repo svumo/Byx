@@ -86,7 +86,7 @@ export function createCrosstalkPanel({ short = false, nav = (hash) => { location
 
   // One line per account: its name, what is there, and what can be done. The first run only installs: the guard and the menu are in Settings.
   function accountRow(a) {
-    const c = a.change, result = results.get(a.id) || (c ? (c.running ? { text: WORKING } : changeText(c, v.folder)) : null);
+    const c = a.change && !a.change.replaced ? a.change : null, result = results.get(a.id) || (c ? (c.running ? { text: WORKING } : changeText(c, v.folder)) : null);
     const words = [stateLine(a), a.billed && a.state === "not_installed" ? BILLED : "", short ? "" : guardNote(a.guard)].filter(Boolean).join(" · ");
     const acts = a.state === "not_installed" ? [btn("install:" + a.id, "Install", () => change("install", [a.id]))]
       : a.state !== "installed" || short ? []

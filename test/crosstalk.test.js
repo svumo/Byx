@@ -299,9 +299,9 @@ test("a check by another page leaves a finished change readable for a short whil
   for (const keepMs of [10000, 0]) {
     const r = rig(t, { limits: { keepMs } });
     await r.engine.install("work");
-    assert.equal(rowOf(await r.engine.check(), "work").change, null, "the one who checks sees the row only");
+    await r.engine.check();
     const c = rowOf(r.engine.view(), "work").change;
-    assert.equal(c && c.ok, keepMs ? true : null);
+    assert.deepEqual(c && [c.ok, c.replaced], keepMs ? [true, true] : null, "marked, so a page shows the row and not the older result");
   }
   const r = rig(t, { limits: { keepMs: 10000 } }), now = Date.now;
   t.after(() => { Date.now = now; });
@@ -310,9 +310,8 @@ test("a check by another page leaves a finished change readable for a short whil
   assert.equal(rowOf(r.engine.view(), "work").change.ok, true, "without a check it stays");
   Date.now = now;
   await r.engine.check();
-  r.engine.guard("work", false);
-  assert.equal(rowOf(r.engine.view(), "work").change, null, "gone once its switch is used");
-  assert.equal(rowOf(r.engine.view(), "home").change.ok, true);
+  await r.engine.update("work");
+  assert.deepEqual([rowOf(r.engine.view(), "work").change.replaced, rowOf(r.engine.view(), "home").change.replaced], [undefined, true], "a new change is shown again, the other stays marked");
   Date.now = () => now() + 60000;
   assert.equal(rowOf(r.engine.view(), "home").change, null, "gone by itself, with no further check");
 });
