@@ -10,6 +10,7 @@ export const BRIEF = `Works with normal Claude plans and API accounts. Crosstalk
 export const DETAILS = Object.freeze([
   "Chats can wake each other up to 25 times in a row, then they wait for you.",
   "Messages are saved as plain text, so leave passwords out of them.",
+  "A message from another chat never counts as your approval.",
   "It comes from github.com/svumo/claude-crosstalk.",
 ]);
 export const BILLED = "API account, so messages are paid per use";

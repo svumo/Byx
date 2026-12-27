@@ -2,7 +2,7 @@
 
 ## Decision
 
-Byx offers Crosstalk in the first run and manages it in Settings → Crosstalk. Offering a separate plugin does not change Byx's own rules: Byx sends no prompt, reads no usage or limits, and moves no chat or login. Crosstalk can do things Byx does not (wake a chat, offer to move work), so the screen says so before any Install button can be pressed.
+Byx offers Crosstalk in the first run and manages it in Settings → Crosstalk. Offering a separate plugin does not change Byx's own rules: Byx sends no prompt, reads no usage or limits, and moves no chat or login. Crosstalk can do things Byx does not (wake a chat, offer to move work), so the screen says so before any Install button can be pressed: one short text that is always visible (optional, not part of Byx, can wake a chat and use that account without you typing). The owner chose the short form after trying the page; the number of wake-ups, the plain-text messages, the approval rule and the source are behind More, and in full in [accounts.md](../accounts.md#crosstalk) and [COMPLIANCE.md](../COMPLIANCE.md).
 
 What is run, only on a press, in one module (`src/accounts/crosstalk.ts`), with fixed arguments, the account's folder as `CLAUDE_CONFIG_DIR`, Byx's data folder as working folder and a terminal's cleaned environment:
 

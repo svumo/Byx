@@ -247,8 +247,30 @@ test("a write keeps the file's permissions, and a folder closed to Byx is said i
 
 test("a failed first install leaves the shared folder when something else is in it by then", async (t) => {
   const r = rig(t, { env: { STANDIN_FAIL: "touch" } });
-  assert.equal((await r.engine.install("work")).ok, false);
+  const res = await r.engine.install("work");
+  assert.equal(res.ok, false);
+  assert.match(res.error, /settings folder was made and left in place/);
   assert.deepEqual(fs.readdirSync(r.shared).sort(), ["other.json", "setup.json"]);
+});
+
+test("the answers of a real Claude Code are read right, and it took the commands Byx sends", async (t) => {
+  const real = require("./fixtures/crosstalk-real.json"), r = rig(t);
+  for (const [list, state, version] of [[real.notInstalled, "not_installed", ""], [real.installed, "installed", "1.10.0"], [real.afterRemove, "not_installed", ""]]) {
+    plugins(r.dirs.work, list);
+    const row = rowOf(await r.engine.check(), "work");
+    assert.deepEqual([row.state, row.version], [state, version]);
+  }
+  plugins(r.dirs.work, real.notInstalled);
+  for (const op of ["install", "update", "remove"]) assert.equal((await r.engine[op]("work")).ok, true);
+  assert.deepEqual(r.calls().filter((c) => c.args[1] !== "list").map((c) => c.args), real.changes.map((c) => c.args));
+  assert.ok(real.changes.every((c) => c.code === 0));
+});
+
+test("an install that exits with an error but is in the list afterwards counts as installed", async (t) => {
+  const r = rig(t, { env: { STANDIN_FAIL: "late" } });
+  assert.equal((await r.engine.install("work")).ok, true);
+  assert.equal(rowOf(r.engine.view(), "work").state, "installed");
+  assert.equal(rowOf(r.engine.view(), "work").change.error, "");
 });
 
 test("a list that never comes or cannot be read is a time-out or unknown, never not installed, and nothing is changed on it", async (t) => {

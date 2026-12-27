@@ -283,7 +283,7 @@ Anthropic's terms do not mention a tool like this one. My reading is that it is 
 
 What Byx leaves out on purpose:
 
-- **No automated runs on your plan login.** No scheduler, no loops, no SDK. Workflows are started by hand and use an API key only. The exceptions are short checks that send no prompt: finding or opening Chrome browsers, and listing Codex models. Details below.
+- **No automated runs on your plan login.** No scheduler, no loops, no SDK. Workflows are started by hand and use an API key only. The exceptions are short checks that send no prompt: finding or opening Chrome browsers, installing or removing the Crosstalk plugin, and listing Codex models. Details below.
 - **No automatic account switching, pooling or rotating.** Each chat stays on one login, and Byx does not watch your usage or limits. Carrying a conversation to another account starts a new chat, and only when you press it.
 - **No hosted service and no multi-user mode.** One person, their own machines.
 
@@ -293,6 +293,7 @@ What Byx leaves out on purpose:
 
 - **Find Chrome browsers** (Settings > Accounts) uses your Claude login without a chat. Only when you press it, the official `claude` runs for a few seconds without a terminal to list the connected browsers. No prompt is sent, `claude` itself contacts Anthropic with that account's login, and Byx reads no token.
 - **Open Chrome** (Byx Desktop, beside it) repeats the same check for that one account, on a press or when you approve a chat's request, for up to about a minute, with no prompt.
+- **Crosstalk** (Settings > Crosstalk, and the first run): only when you press a button there, the official `claude plugin` commands list, install, update or remove that plugin in the account you chose. No prompt is sent. Once installed, Crosstalk itself can wake a chat without you typing; Byx does not.
 - **Codex model list:** Byx runs `codex debug models` to fill the model picker, which may contact OpenAI under your Codex login. No prompt is sent.
 - **Test**, on a workflow API key, is the only call Byx itself makes to Anthropic, GitHub or OpenAI, apart from Byx Desktop's update check and downloads on GitHub. It happens only when you press it.
 

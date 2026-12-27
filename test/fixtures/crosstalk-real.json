@@ -1,0 +1,96 @@
+{
+  "note": "What Claude Code 2.1.358 on Linux answered on 2026-12-27 in a throwaway account folder. Lists are cut to Crosstalk and one built-in plugin; the folder name is made up.",
+  "notInstalled": [
+    {
+      "id": "cc-plugin-privacy@builtin",
+      "version": "unknown",
+      "scope": "user",
+      "enabled": true,
+      "hasUserConfig": true,
+      "displayName": "Privacy",
+      "summary": "Blocks your email as a client ID",
+      "category": "security",
+      "defaultEnabled": true
+    }
+  ],
+  "installed": [
+    {
+      "id": "crosstalk@claude-crosstalk",
+      "version": "1.10.0",
+      "scope": "user",
+      "enabled": true,
+      "installPath": "/tmp/account/plugins/cache/claude-crosstalk/crosstalk/1.10.0",
+      "installedAt": "2026-12-27T13:31:50.633Z",
+      "lastUpdated": "2026-12-27T13:31:50.633Z",
+      "projectEnabled": false
+    },
+    {
+      "id": "cc-plugin-privacy@builtin",
+      "version": "unknown",
+      "scope": "user",
+      "enabled": true,
+      "hasUserConfig": true,
+      "displayName": "Privacy",
+      "summary": "Blocks your email as a client ID",
+      "category": "security",
+      "defaultEnabled": true
+    }
+  ],
+  "afterRemove": [
+    {
+      "id": "cc-plugin-privacy@builtin",
+      "version": "unknown",
+      "scope": "user",
+      "enabled": true,
+      "hasUserConfig": true,
+      "displayName": "Privacy",
+      "summary": "Blocks your email as a client ID",
+      "category": "security",
+      "defaultEnabled": true
+    }
+  ],
+  "changes": [
+    {
+      "args": [
+        "plugin",
+        "install",
+        "crosstalk",
+        "--marketplace",
+        "svumo/claude-crosstalk",
+        "--scope",
+        "user"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "plugin",
+        "marketplace",
+        "update",
+        "claude-crosstalk"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "plugin",
+        "update",
+        "crosstalk@claude-crosstalk",
+        "--scope",
+        "user"
+      ],
+      "code": 0
+    },
+    {
+      "args": [
+        "plugin",
+        "uninstall",
+        "crosstalk@claude-crosstalk",
+        "--scope",
+        "user",
+        "--keep-data"
+      ],
+      "code": 0
+    }
+  ]
+}

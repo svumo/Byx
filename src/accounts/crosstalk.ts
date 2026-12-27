@@ -189,10 +189,13 @@ export function createCrosstalk(o: Options) {
     readGuards();
     // a removed user copy can leave one for a single project behind, which the list then shows
     const done = op === "remove" ? after.state === "not_installed" || after.state === "other_copy" : after.state === "installed";
-    const ok = ran.ok && done;
+    // The list decides for an install or remove, whatever the exit code said. It cannot show whether an update happened, so there the exit code counts too.
+    const ok = done && (op !== "update" || ran.ok);
+    const left = op === "install" && !!first && !ok && fs.existsSync(path.join(folder, "setup.json"));      // written before this install and not taken back
     log("crosstalk " + op + ": " + a.id + " " + (ok ? "ok" : "failed, " + after.state));
     if (ok) return { ok, kept: op !== "remove" && had && readSetup(folder).text !== FIRST_SETUP };
-    return { ok, error: ran.timedOut ? "claude did not finish in time. Check again to see what is there." : clean(ran.err || ran.out, 300) || "The change could not be confirmed. Check again." };
+    const error = ran.timedOut ? "claude did not finish in time. Check again to see what is there." : clean(ran.err || ran.out, 300) || "The change could not be confirmed. Check again.";
+    return { ok, error: error + (left ? " Crosstalk's settings folder was made and left in place, with Stop near limit off." : "") };
   }
 
   async function follow(a: Account, job: CrosstalkChange): Promise<Outcome & { id: string }> {
