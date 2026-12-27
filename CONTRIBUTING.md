@@ -9,7 +9,7 @@ Byx is a single-user, Windows-first remote console for your own Claude Code term
 Please open an issue first for anything big. These are out of scope on purpose, so a pull request for them will be declined:
 
 - Handling, storing or forwarding Claude credentials or tokens
-- Scheduled, looped or triggered runs (timers, webhooks, start on boot), and any headless run on a plan login. The headless uses are Workflows (started by hand, API key only, all in `v2/flows/`) and one narrow exception on your own login: Settings → Accounts → Find Chrome browsers (`src/accounts/chrome-browsers.ts`), only on a press, the official `claude` for a few seconds without a terminal, no prompt sent; `claude` itself contacts Anthropic with that login and Byx reads no token. Open Chrome in Byx Desktop (`src/accounts/chrome-open.ts`) repeats the same check for one account, on a press or when you approve a chat's request, for up to about a minute
+- Scheduled, looped or triggered runs (timers, webhooks, start on boot), and any headless run on a plan login. The headless uses are Workflows (started by hand, API key only, all in `v2/flows/`) and two narrow exceptions on your own login. One is Settings → Crosstalk (`src/accounts/crosstalk.ts`): only on a press, the official `claude plugin` commands for that one plugin, no prompt sent ([ADR 0008](docs/adr/0008-crosstalk-plugin.md)). The other is Settings → Accounts → Find Chrome browsers (`src/accounts/chrome-browsers.ts`), only on a press, the official `claude` for a few seconds without a terminal, no prompt sent; `claude` itself contacts Anthropic with that login and Byx reads no token. Open Chrome in Byx Desktop (`src/accounts/chrome-open.ts`) repeats the same check for one account, on a press or when you approve a chat's request, for up to about a minute
 - Account switching or pooling
 - Multi-user or hosted-service features
 
@@ -64,6 +64,8 @@ The list `SHOTS` in that script has one entry per picture: its size, page and wh
 The README does not use a picture of the Byx Desktop window at the moment. To take one, use a **debug** build. Start the fake server with `BYX_FAKE_DEMO=1` on a port, then start the debug build with `BYX_DESKTOP_DEMO_PORT=<that port>`: the window then talks to the fake server instead of its own engine. The override only exists in debug builds (`cfg(debug_assertions)`), and a release build ignores it. It takes a loopback port number only (`policy::demo_port`).
 
 Before you commit a picture, look at it at full size and check it against your denylist (the same one as above): no real names, hosts, tailnet or LAN addresses, usernames in the title bar, taskbar or tray. Keep each file well under 1 MB.
+
+The fake server has made-up Crosstalk accounts with `BYX_FAKE_CROSSTALK=1`: `/v2/first-run.html?reset=1` is a fresh Desktop's first run, `/v2/#/settings/crosstalk` the Settings section.
 
 ## Documentation status
 

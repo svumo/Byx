@@ -63,6 +63,8 @@ Limits: 500 entries per folder; a skill of more than 200 files or 2 MB is not co
 
 A Read only device gets counts only: no items, no paths, no text.
 
+Messages between sessions come from a plugin of its own; My setup only links to it: [Crosstalk](accounts.md#crosstalk).
+
 ### The store
 
 The store is one folder: `~/.byx/shared` (`BYX_SHARED` to use another; on Byx Desktop `<data>/shared`). It is the same folder Share my setup links from ([accounts.md](accounts.md#share-my-setup-between-accounts)).

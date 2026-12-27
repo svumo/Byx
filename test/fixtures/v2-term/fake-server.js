@@ -268,7 +268,8 @@ const modelList = (account) => account === "cop" ? copilotList(account) : ({ typ
   models: Array.from({ length: 24 }, (_, i) => ({ id: "claude-old-" + i, label: "Older model " + (i + 1), section: "older" })) });
 
 const ws = new WebSocketServer({ noServer: true });
-ws.on("connection", (c) => {
+ws.on("connection", (c, req) => {
+  const emptyChats = process.env.BYX_FAKE_CROSSTALK === "1" && !!req && req.url.includes("empty=1");      // crosstalk-fixture.js: the stub Desktop's first run has no chats
   clients.add(c); c.send(JSON.stringify({ type: "ver", v: "fake" }));
   c.send(JSON.stringify({ type: "sessions", sessions: [], folders: {} })); c.send(JSON.stringify({ type: "usage_all", accounts: usageAll }));
   c.on("close", () => { clients.delete(c); for (const s of subs.values()) s.delete(c); });
@@ -279,7 +280,7 @@ ws.on("connection", (c) => {
     const out = (o) => c.send(JSON.stringify({ ...o, ...(m.rid !== undefined ? { rid: m.rid } : {}) }));
     const t = T_[m.id], err = (error, code) => out({ type: "v2_term_error", id: m.id, op: String(m.type).slice(8), error, code });
     switch (m.type) {
-      case "v2_term_list": return out({ type: "v2_term_list", terminals: Object.values(T_).map(summary), accounts, modes: MODES, ...(CAP ? { capacity: capacity() } : {}) });
+      case "v2_term_list": return out({ type: "v2_term_list", terminals: emptyChats ? [] : Object.values(T_).map(summary), accounts, modes: MODES, ...(CAP ? { capacity: capacity() } : {}) });
       // BYX_FAKE_START=1: a new chat starts (test/v2-rightclick-new-chat-browser.test.js); a first message with FAILME in it gets the refusal below, as ever. Off by default: every start is refused.
       case "v2_term_create": if (process.env.BYX_FAKE_START === "1" && !String(m.text || "").includes("FAILME")) {
         const n = ++started, id = "t" + (40 + n), cwd = m.cwd || "C:\\Users\\you";
@@ -451,6 +452,7 @@ const server = http.createServer(async (req, res) => {
     checklist: [{ id: "agents", title: "Terminals are stopped", note: "Done by the panic switch. Terminals can be resumed later." }, { id: "unlock", title: "Every unlocked device is locked again", note: "Done by the panic switch. Everyone has to unlock again." }, { id: "network", title: "Take Byx off the network", note: "On the host: remove the tailscale serve entries (tailscale serve reset) and stop the Byx process." }, { id: "keys", title: "Rotate keys the host could read", note: "GitHub token (gh auth), any API keys in project .env files, and SSH keys in ~/.ssh." }],
     panicReady: true, about: { startedAt: t0(120) } });
   if (p === "/api/local/ws-ticket") return json(res, 200, { ok: true, ticket: "fake-ticket" });      // Byx Desktop's console (a page given window.__BYX_DESKTOP__) asks for a socket ticket first
+  if (process.env.BYX_FAKE_CROSSTALK === "1" && require("./crosstalk-fixture.js").handle(req, res, p, u, json)) return;      // BYX_FAKE_CROSSTALK=1: Settings > Crosstalk and the first run's card (off by default)
   if (process.env.BYX_FAKE_SETUP_STEP && require("./setup-step-fixture.js").handle(req, res, p, u, json)) return;      // BYX_FAKE_SETUP_STEP=1: /api/v2/setup for the "Scan my setup" step (off by default)
   if (p === "/api/v2/clis") return json(res, 200, { ok: true, os: "unix", clis: [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: false, version: null }, { kind: "copilot", found: true, version: "0.0.354" }] });
   if (p === "/api/v2/logins") return json(res, 200, { ok: true, chromeSetup: true, accounts: [{ id: "default", kind: "claude", label: "Claude", color: "#8b7bff", default: true, source: "builtin", folder: HOME_ + "\\.claude", removable: false, signedIn: true, who: "you@example.com", org: "Personal", sameAs: [] }, { id: "work", kind: "claude", label: "work", color: "#5db8ff", default: false, source: "file", folder: HOME_ + "\\.claude-work", removable: true, signedIn: true, who: "work@example.com", org: "Example Co", sameAs: [{ id: "spare", label: "spare" }] }, { id: "spare", kind: "claude", label: "spare", color: "#ff8fb1", default: false, source: "file", folder: HOME_ + "\\.claude-spare", removable: true, signedIn: true, who: "work@example.com", org: "Example Co", sameAs: [{ id: "work", label: "work" }] }, { id: "copilot", kind: "copilot", label: "GitHub Copilot", color: "#cb6adc", default: false, source: "builtin", folder: HOME_ + "\\.copilot", removable: false, signedIn: null, who: "", org: "", sameAs: [] }, { id: "codex", kind: "codex", label: "OpenAI Codex", color: "#af6adc", default: false, source: "builtin", folder: HOME_ + "\\.codex", removable: false, signedIn: false, who: "", org: "", sameAs: [] }],
@@ -505,7 +507,7 @@ if (EMPTY) for (const k of Object.keys(T_)) delete T_[k];
 server.on("upgrade", (req, sock, head) => {
   const p = new URL(req.url, "http://x").pathname;
   if (process.env.BYX_FAKE_NOWS === "1" && p === "/ws") { sock.destroy(); return; }
-  if (p === "/ws") ws.handleUpgrade(req, sock, head, (c) => ws.emit("connection", c));
+  if (p === "/ws") ws.handleUpgrade(req, sock, head, (c) => ws.emit("connection", c, req));
   else if (p === "/term-ws") ws.handleUpgrade(req, sock, head, (c) => { const screen = DEMO && D.screens[new URL(req.url, "http://x").searchParams.get("id")]; c.send(JSON.stringify({ type: "hello" })); c.send(JSON.stringify({ type: "out", data: screen || "\x1b[2mfake terminal: no process behind this screen\x1b[0m\r\n$ " })); c.on("message", (raw) => { const m = screen ? JSON.parse(String(raw)) : {}; if (m.type === "resize" && m.cols > 20) c.send(JSON.stringify({ type: "out", data: "\x1b[2J\x1b[3J\x1b[H" + require("./demo-screen.js").fit(screen, m.cols) })); }); });
   else sock.destroy();
 });

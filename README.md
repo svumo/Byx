@@ -205,7 +205,7 @@ Byx Desktop can link to your servers as well. It can show their chats beside you
 
 ### Goes well with Crosstalk
 
-[Crosstalk](https://github.com/svumo/claude-crosstalk) is my plugin for Claude Code that lets sessions message each other, across accounts. Ask one session to get a review from another, and the reply comes back by itself. Install it on each Claude account and restart its chats. It links sessions on the same computer.
+[Crosstalk](https://github.com/svumo/claude-crosstalk) is my plugin for Claude Code that lets sessions message each other, across accounts. Ask one session to get a review from another, and the reply comes back by itself. Byx can install it for you, per Claude account, on the first run or in **Settings > Crosstalk**; restart the open chats after. Nothing is installed until you press the button. It links sessions on the same computer.
 
 It is a separate project, not part of Byx, and what Byx promises about [your plan logins](#the-terms-of-the-tools-you-run) does not cover it: its messages can start turns on your plan without you typing, and near a usage limit it can offer to move work to another account. Read its [Costs and safety](https://github.com/svumo/claude-crosstalk#costs-and-safety) and your provider's terms first.
 
@@ -283,7 +283,7 @@ Anthropic's terms do not mention a tool like this one. My reading is that it is 
 
 What Byx leaves out on purpose:
 
-- **No automated runs on your plan login.** No scheduler, no loops, no SDK. Workflows are started by hand and use an API key only. The exceptions are short checks that send no prompt: finding or opening Chrome browsers, and listing Codex models. Details below.
+- **No automated runs on your plan login.** No scheduler, no loops, no SDK. Workflows are started by hand and use an API key only. The exceptions are short checks that send no prompt: finding or opening Chrome browsers, installing or removing the Crosstalk plugin, and listing Codex models. Details below.
 - **No automatic account switching, pooling or rotating.** Each chat stays on one login, and Byx does not watch your usage or limits. Carrying a conversation to another account starts a new chat, and only when you press it.
 - **No hosted service and no multi-user mode.** One person, their own machines.
 
@@ -293,6 +293,7 @@ What Byx leaves out on purpose:
 
 - **Find Chrome browsers** (Settings > Accounts) uses your Claude login without a chat. Only when you press it, the official `claude` runs for a few seconds without a terminal to list the connected browsers. No prompt is sent, `claude` itself contacts Anthropic with that account's login, and Byx reads no token.
 - **Open Chrome** (Byx Desktop, beside it) repeats the same check for that one account, on a press or when you approve a chat's request, for up to about a minute, with no prompt.
+- **Crosstalk** (Settings > Crosstalk, and the first run): only when you press a button there, the official `claude plugin` commands list, install, update or remove that plugin in the account you chose. No prompt is sent. Once installed, Crosstalk itself can wake a chat without you typing; Byx does not.
 - **Codex model list:** Byx runs `codex debug models` to fill the model picker, which may contact OpenAI under your Codex login. No prompt is sent.
 - **Test**, on a workflow API key, is the only call Byx itself makes to Anthropic, GitHub or OpenAI, apart from Byx Desktop's update check and downloads on GitHub. It happens only when you press it.
 
@@ -305,7 +306,6 @@ Pull requests that add scheduled runs, automation on a plan login, login sharing
 ## What's next
 
 - **Voice input:** talk instead of typing, transcribed on your own machine ([#51](https://github.com/svumo/Byx/issues/51)).
-- **Crosstalk in setup:** the option to install it from inside Byx. It stays a separate plugin, and off unless you add it.
 - Reach a Byx Desktop from your phone, the way you can a server.
 - Code-signed Windows installers, and a signed and notarized macOS app.
 

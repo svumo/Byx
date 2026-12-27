@@ -155,6 +155,9 @@ _Avoid_: Resolve, merge
 **Chrome match**:
 The Google Chrome profile a person confirmed for one Claude account (Byx Desktop, Settings → Accounts).
 
+**Crosstalk**:
+A separate Claude Code plugin that lets sessions on one computer send each other messages. Byx offers to install it; it is not part of Byx.
+
 ## Workflows
 
 - **Workflow**: an ordered list of steps a person starts by hand, on an API key. In the code: a flow (`v2/flows/`).

@@ -61,6 +61,10 @@ Library › Credentials lists the secrets a chat may use as **references** into 
 - **Load into the chat's environment:** with it on, when a chat the credential applies to starts or resumes, Byx reads the value with the manager's CLI on the machine the chat runs on (no cache, 10 s limit each; Byx waits for it) and puts it only into that chat process's environment as the variable you named. Not into tmux's environment, the launch file, `terminals.json`, a log, Sync or any other machine. A value shorter than 4 characters is refused (too short to hide). The variable may not be one the chat itself relies on (`PATH`, `HOME`, `LD_*`, `NODE_OPTIONS`, `ANTHROPIC_*`, `CLAUDE_*`, `BYX_*` and the like), and two entries may not fill the same variable. If a value cannot be read (not signed in, no such item, the CLI missing), the chat starts anyway with a one-line note naming the credential and why.
 - **Masking:** every value Byx loaded is shown as `[credential <name>]` wherever Byx shows or sends text: the chat's items, the Terminal tab's stream, Sync records, the log, push and native notifications. Claude Code's own transcript file on disk may still hold a value Claude printed.
 
+## Crosstalk
+
+Settings → Crosstalk respects the variables Crosstalk itself uses, as Byx's own environment has them: `CLAUDE_CROSSTALK_DIR` (else `CLAUDE_CROSSTALK_HOME` or the home folder, plus `.claude-crosstalk`) for the shared folder, `CLAUDE_CROSSTALK_USAGE_STOP` (it wins over the guard switch, which is then disabled) and `CLAUDE_CROSSTALK_NAME`.
+
 ## Programs
 
 | Variable | Meaning | Default |

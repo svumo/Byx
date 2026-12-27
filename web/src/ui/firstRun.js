@@ -19,6 +19,7 @@ import { byxText } from "../lib/brand.js";
 import { cliCards, anyFound, osOf, openExternal, cliLine, setupDone, cliSummary, rememberSetup, setupLine } from "../lib/firstRun.js";
 import { createDiscoverList } from "./discoverList.js";
 import { createSetupStep } from "./setupStep.js";
+import { createCrosstalkPanel } from "./crosstalk.js";
 
 const URL_ = "/api/v2/clis";
 
@@ -33,6 +34,7 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
   const projects = createDiscoverList({ first: true, onProjects });      // the first run only: looks when first shown
   const setup = createSetupStep({ nav, onChange: () => draw() });      // "Scan my setup" (ui/setupStep.js): a card on the first run, the last row of the short list
 
+  const crosstalk = createCrosstalkPanel({ short: true, nav, onChange: () => draw() });      // offered until setup is done, then only in Settings
   async function load(fresh) {
     if (busy) return;
     busy = true; if (fresh) { note = "Checking…"; draw(); }
@@ -129,6 +131,7 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
       list.length ? (short ? h("div", { class: "card list" }, ...list.flatMap(row).filter(Boolean), ...setup.view(true)) : h("div", { class: "frcards" }, ...list.map(card))) : null,
       short ? null : h("div", { class: "fr-projects" }, sec("Projects on this computer"), projects.el),
       ...(short ? [] : setup.view(false)),
+      ...(!short ? crosstalk.view(false) : loaded() ? crosstalk.view(true) : []),
       // whose sign-in it is, said once: the CLI's own, in its own terminal (spec 9: nothing about signing in inside the chat)
       short ? null : h("p", { class: "frnote" }, h("span", { class: "ic", "aria-hidden": "true" }, "i"), h("span", null, ...byxText("Each CLI signs in its own way, in its own terminal: Sign in under Settings › Accounts starts it for you, in the right account's folder. That sign-in belongs to the CLI: Byx never sees, stores or sends it. It only shows the email each account is signed in to."))),
       short ? null : accounts(),
@@ -137,7 +140,7 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
   }
 
   // New chat was left and is shown again: a CLI installed or signed in to meanwhile shows without Check again (the engine decides how fresh its answer is)
-  function reopen() { load(false); setup.reload(); loadAccounts().then(() => draw()).catch(() => {}); }
+  function reopen() { load(false); setup.reload(); crosstalk.reload(); loadAccounts().then(() => draw()).catch(() => {}); }
 
   draw(); load(false); loadFound();
   return { el, cards: () => cards || [], refresh: () => load(true), redraw: draw, reopen };

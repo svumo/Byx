@@ -25,6 +25,7 @@ const { createSecurity } = require("./security");              // Security scree
 const { createClaudeMemory, memoryDirOf } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder)
 const { accountRoutes, loginRoutes, chromeBrowserRoutes, chromeProfileRoutes } = require("./account-store");
 const { customProviderRoutes } = require("./custom-providers");
+const { crosstalkRoutes } = require("./crosstalk");
 const { sharedSetupRoutes } = require("./shared-setup");
 const { earlierChatRoutes } = require("../server/earlier-history");
 const { cliRoutes } = require("../src/desktop/clis.ts");
@@ -36,7 +37,7 @@ const { createServerUsage } = require("./server-usage");                    // S
 const { mcpRoutes } = require("../server/mcp");                            // Library > MCP: the servers listed in one JSON file (read-only)
 const CRED = require("../server/credentials");                         // Library > Credentials: references into a password manager, never values (credentials.js)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, chromeBrowsers = null, chromeSetup = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, libraryDir = "", sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, chromeBrowsers = null, chromeSetup = null, crosstalk = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, libraryDir = "", sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below
   const bcast = bcastRaw;
@@ -160,6 +161,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     accountStore && chromeSetup && chromeProfileRoutes({ chromeSetup, accountStore, record: (e) => security.record(e) }),
     chromeBrowsers && chromeBrowserRoutes({ chromeBrowsers, record: (e) => security.record(e) }),
     sharedSetup && sharedSetupRoutes(sharedSetup),
+    crosstalk && crosstalkRoutes({ crosstalk, record: (e) => security.record(e) }),
     setupAdopt && setupAdopt.routes,
     earlierChatRoutes(earlierHistory),
     changelog.routes,
@@ -183,7 +185,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     return true;
   }
 
-  return { credentialEnv, privateCheck, record: (e) => security.record(e), handleApi, routes: table.list, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); flows.stop(); if (chromeSetup) chromeSetup.open.stop(); if (chromeBrowsers) chromeBrowsers.stop(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
+  return { credentialEnv, privateCheck, record: (e) => security.record(e), handleApi, routes: table.list, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { offAccounts(); flows.stop(); if (chromeSetup) chromeSetup.open.stop(); if (chromeBrowsers) chromeBrowsers.stop(); if (crosstalk) crosstalk.stop(); if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
 }
 
 module.exports = { createV2 };
