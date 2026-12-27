@@ -4,8 +4,13 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-27
+
 ### Added
-- Settings → **Crosstalk**, and a card on the first run: install, update or remove the separate [Crosstalk](docs/accounts.md#crosstalk) plugin per Claude account, with its usage guard switch. Crosstalk can wake a chat without you typing; Byx itself still never sends a prompt on its own.
+- Settings → **Crosstalk**, and a card on the first run: install, update or remove the separate [Crosstalk](docs/accounts.md#crosstalk) plugin per Claude account, with its usage guard switch. Crosstalk can wake a chat without you typing; Byx itself still never sends a prompt on its own. It works with normal Claude plans and API accounts.
+
+### Fixed
+- The Library's MCP page no longer says that nothing in Byx edits your MCP file: adopting a server in My setup adds it there.
 
 ## [2.9.1] - 2026-12-26
 

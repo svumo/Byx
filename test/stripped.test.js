@@ -135,13 +135,14 @@ test(".github/workflows holds exactly the CI, release and CodeQL workflows: noth
   }
 });
 
-// The one other start of claude without a terminal: the Chrome check, which sends no prompt. It stays in one module, and only the files named here ask it anything.
-const CHROME_CALLERS = ["src/accounts/chrome-open.ts", "v2/account-store.js"];
+// Two other starts of claude without a terminal, and neither sends a prompt: Crosstalk's plugin commands and the Chrome check. Each stays in one module.
 test("claude's plugin commands are run by one module only", () => {
   const engine = FILES.filter((f) => /^(src|v2|server|scripts|desktop)\/.*\.(m?js|ts)$/.test(f));
   assert.deepEqual(engine.filter((f) => /["']plugin["']\s*,\s*["'](install|update|uninstall|list|marketplace)["']/.test(read(f).replace(/^\s*\/\/.*$/gm, ""))), ["src/accounts/crosstalk.ts"]);
 });
 
+// only the files named here ask the Chrome check anything
+const CHROME_CALLERS = ["src/accounts/chrome-open.ts", "v2/account-store.js"];
 test("claude's Chrome server is started by one module only, and only named files call its check", () => {
   const engine = SOURCES.filter((f) => /^(server|v2|src|scripts)\//.test(f) && /\.(m?js|ts)$/.test(f));
   assert.deepEqual(engine.filter((f) => /--claude-in-chrome-mcp/.test(read(f).replace(/^\s*\/\/.*$/gm, ""))), ["src/accounts/chrome-browsers.ts"]);

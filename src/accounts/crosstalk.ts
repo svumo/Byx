@@ -11,16 +11,16 @@ import { cleanEnv } from "../terminals/env.ts";
 import { findClaude } from "../terminals/agents/claude.ts";
 import { killTree as platformKill } from "../platform/index.ts";
 import type { Env } from "../platform/types.ts";
-import { FIRST_SETUP, envStop, firstSetup, guardOf, perAccount, profileOf, readSetup, sharedDir, writeGuard, type Guard } from "./crosstalk-guard.ts";
+import { FIRST_SETUP, firstSetup, guardOf, perAccount, profileOf, readSetup, sharedDir, writeGuard, type Guard } from "./crosstalk-guard.ts";
 
 export type CrosstalkState = "unchecked" | "not_installed" | "installed" | "other_copy" | "signed_out" | "no_claude" | "timeout" | "unsupported" | "unknown";
 export type CrosstalkOp = "install" | "update" | "remove";
-/** The last install, update or remove of an account. already: it was there, nothing was run. kept: an existing guard setting was left as it was. */
-export interface CrosstalkChange { seq: number; op: CrosstalkOp; running: boolean; ok: boolean; error: string; already: boolean; kept: boolean }
+/** The last install, update or remove of an account. already: it was there, nothing was run. */
+export interface CrosstalkChange { seq: number; op: CrosstalkOp; running: boolean; ok: boolean; error: string; already: boolean }
 export interface CrosstalkRow { id: string; label: string; billed: boolean; state: CrosstalkState; version: string; enabled: boolean; guard: Guard | null; change: CrosstalkChange | null }
-type Outcome = { ok: boolean; error?: string; already?: boolean; kept?: boolean };
+type Outcome = { ok: boolean; error?: string; already?: boolean };
 interface Account { id: string; kind: string; label?: string; signedIn?: boolean | null; route?: unknown; ownAccess?: boolean }
-interface Limits { statusMs: number; changeMs: number; bytes: number; atOnce: number }
+interface Limits { statusMs: number; changeMs: number; keepMs: number; bytes: number; atOnce: number }
 export interface Options {
   accounts: () => Account[];
   /** the account's folder as a terminal gets it, "" or null for the default login */
@@ -43,7 +43,7 @@ const COMMANDS = {
   update: [["plugin", "marketplace", "update", "claude-crosstalk"], ["plugin", "update", PLUGIN, "--scope", "user"]],
   remove: [["plugin", "uninstall", PLUGIN, "--scope", "user", "--keep-data"]],
 };
-export const LIMITS: Limits = { statusMs: 25000, changeMs: 120000, bytes: 256 * 1024, atOnce: 4 };
+export const LIMITS: Limits = { statusMs: 25000, changeMs: 120000, keepMs: 10000, bytes: 256 * 1024, atOnce: 4 };
 
 // Text from another program: no control or direction characters, and a length cap.
 const clean = (v: unknown, n: number): string => (typeof v === "string" ? v.replace(/\u001b\[[0-9;]*m/g, "").replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, " ").replace(/ +/g, " ").trim().slice(0, n) : "");
@@ -74,6 +74,7 @@ export function createCrosstalk(o: Options) {
   const last = new Map<string, Found>();      // the last check, in memory
   const guards = new Map<string, Guard>();
   const jobs = new Map<string, CrosstalkChange>();
+  const ended = new Map<string, number>();      // account -> when its last change ended
   const stamps = new Map<string, number>();      // how many times a change of the account started or ended
   const stamp = (id: string): void => { stamps.set(id, (stamps.get(id) || 0) + 1); };
   const ownStop = new Map<string, number>();      // profile -> the percentage the switch replaced with 0, put back when it is turned on again (until Byx restarts)
@@ -147,11 +148,12 @@ export function createCrosstalk(o: Options) {
   }
 
   const rowOf = (a: Account): CrosstalkRow => ({ id: a.id, label: a.label || a.id, billed: billed(a), ...(last.get(a.id) || found("unchecked")), guard: guards.get(a.id) || null, change: jobs.get(a.id) || null });
-  const view = () => ({ accounts: accounts().map(rowOf), checkedAt, folder: sharedDir(env, home), setup: setupKind, envStop: envStop(env) });
+  const view = () => ({ accounts: accounts().map(rowOf), checkedAt, folder: sharedDir(env, home), setup: setupKind });
 
   async function checkAll(): Promise<void> {
     stopped = false;
-    for (const [id, job] of jobs) if (!job.running) jobs.delete(id);      // a new check replaces what was said before
+    // a new check replaces what was said before, but the page that started a change may still have to read how it went
+    for (const [id, job] of jobs) if (!job.running && Date.now() - (ended.get(id) || 0) >= limits.keepMs) jobs.delete(id);
     const rows = accounts(), bin = find(env);
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(limits.atOnce, rows.length) }, async () => {
@@ -183,7 +185,7 @@ export function createCrosstalk(o: Options) {
       if (before.state === "installed") return { ok: true, already: true };
       return { ok: false, error: before.state === "other_copy" ? "Another copy of Crosstalk is installed in this account. It was left alone." : "Byx could not read what is in this account, so nothing was installed. Check again." };
     }
-    const folder = sharedDir(env, home), had = fs.existsSync(folder);
+    const folder = sharedDir(env, home);
     const first = op === "install" ? firstSetup(folder) : null;
     let ran: Ran = { ok: true, timedOut: false, out: "", err: "" };
     for (const args of COMMANDS[op]) { ran = await run(bin!, dirOf(a), args, limits.changeMs); if (!ran.ok) break; }
@@ -197,7 +199,7 @@ export function createCrosstalk(o: Options) {
     const ok = done && (op !== "update" || ran.ok);
     const left = op === "install" && !!first && !ok && fs.existsSync(path.join(folder, "setup.json"));      // written before this install and not taken back
     log("crosstalk " + op + ": " + a.id + " " + (ok ? "ok" : "failed, " + after.state));
-    if (ok) return { ok, kept: op !== "remove" && had && readSetup(folder).text !== FIRST_SETUP };
+    if (ok) return { ok };
     const error = ran.timedOut ? "claude did not finish in time. Check again to see what is there." : (!ran.ok && clean(ran.err || ran.out, 300)) || "The change could not be confirmed. Check again.";
     return { ok, error: error + (left ? " Crosstalk's settings folder was made and left in place, with Stop near limit off." : "") };
   }
@@ -210,7 +212,7 @@ export function createCrosstalk(o: Options) {
     } catch (e) {
       job.error = "The change could not be confirmed. Check again.";
       throw e;
-    } finally { job.running = false; changing = false; stamp(a.id); }
+    } finally { job.running = false; changing = false; ended.set(a.id, Date.now()); stamp(a.id); }
   }
 
   // Throws at once for an unknown account or a running change. done: how it went; view() tells the same.
@@ -218,7 +220,7 @@ export function createCrosstalk(o: Options) {
     const a = accountOf(id);
     if (changing) throw fail("busy", "Another Crosstalk change is still running. Try again when it has finished.");
     changing = true; stopped = false; stamp(id);
-    const job: CrosstalkChange = { seq: ++seq, op, running: true, ok: false, error: "", already: false, kept: false };
+    const job: CrosstalkChange = { seq: ++seq, op, running: true, ok: false, error: "", already: false };
     jobs.set(id, job);
     return { seq: job.seq, done: follow(a, job) };
   }
@@ -228,7 +230,8 @@ export function createCrosstalk(o: Options) {
     async check() {
       checking ||= checkAll().finally(() => { checking = null; });
       await checking;
-      return view();
+      const v = view();
+      return { ...v, accounts: v.accounts.map((a) => (a.change && !a.change.running ? { ...a, change: null } : a)) };      // the one who pressed Check again sees the row, not an older result
     },
     start: begin,
     install: async (id: string) => begin("install", id).done,

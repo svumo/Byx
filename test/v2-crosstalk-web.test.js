@@ -113,7 +113,7 @@ test("the guard in words, and Not now is remembered", async () => {
 
 // ---- in the mini DOM: where the offer is shown, when it is not, and My setup's link
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
-const VIEW = { ok: true, accounts: [{ id: "default", label: "Personal", state: "unchecked", billed: false, version: "", enabled: false, guard: null, change: null }], checkedAt: 0, folder: "~/.claude-crosstalk", setup: "", envStop: null };
+const VIEW = { ok: true, accounts: [{ id: "default", label: "Personal", state: "unchecked", billed: false, version: "", enabled: false, guard: null, change: null }], checkedAt: 0, folder: "~/.claude-crosstalk", setup: "" };
 function page(t, crosstalk) {
   const restore = require("./helpers/mini-dom").install(), real = globalThis.fetch, had = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), m = new Map(), asked = [];
   const store = { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };

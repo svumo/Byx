@@ -149,7 +149,7 @@ test("install reads the account first: another copy is left alone and no folder 
 
 test("the note about the guard says only what can be known, also after a restart", async (t) => {
   const r = rig(t);
-  assert.equal((await r.engine.install("work")).kept, false);
+  assert.equal((await r.engine.install("work")).ok, true);
   assert.equal(r.engine.view().setup, "new");
   r.engine.guard("work", true);
   assert.equal(r.engine.view().setup, "");
@@ -157,7 +157,7 @@ test("the note about the guard says only what can be known, also after a restart
     env: { ...process.env, CLAUDE_CROSSTALK_DIR: r.shared, STANDIN_LOG: path.join(r.root, "log.jsonl"), STANDIN_DEFAULT: r.dirs.default }, find: () => "claude", spawn: (_bin, args, opts) => cp.spawn(process.execPath, [STAND_IN, ...args], opts) });
   t.after(() => again.stop());
   assert.equal((await again.check()).setup, "");
-  assert.equal((await again.install("home")).kept, true);      // the folder was there and nothing was written
+  assert.equal((await again.install("home")).ok, true);
   assert.equal(again.view().setup, "");
 });
 
@@ -293,6 +293,24 @@ test("switching on a guard that has a percentage of its own by now leaves it", (
   fs.writeFileSync(file, text);
   writeGuard(dir, "work", true); writeGuard(dir, "work", true, 60);
   assert.equal(fs.readFileSync(file, "utf8"), text);
+});
+
+test("a check by another page leaves a finished change readable for a short while, then drops it", async (t) => {
+  for (const keepMs of [10000, 0]) {
+    const r = rig(t, { limits: { keepMs } });
+    await r.engine.install("work");
+    assert.equal(rowOf(await r.engine.check(), "work").change, null, "the one who checks sees the row only");
+    const c = rowOf(r.engine.view(), "work").change;
+    assert.equal(c && c.ok, keepMs ? true : null);
+  }
+});
+
+test("a first setup that cannot be written leaves no folder behind", (t) => {
+  const { firstSetup } = require("../src/accounts/crosstalk-guard.ts"), dir = fs.mkdtempSync(path.join(os.tmpdir(), "ct-first-")), folder = path.join(dir, "shared"), real = fs.writeFileSync;
+  t.after(() => { fs.writeFileSync = real; fs.rmSync(dir, { recursive: true, force: true }); });
+  fs.writeFileSync = () => { throw Object.assign(new Error("no space"), { code: "ENOSPC" }); };
+  assert.throws(() => firstSetup(folder), /no space/);
+  assert.equal(fs.existsSync(folder), false);
 });
 
 test("a slow check does not put back what an install changed meanwhile", async (t) => {
