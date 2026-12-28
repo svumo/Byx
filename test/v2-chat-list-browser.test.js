@@ -170,19 +170,29 @@ test("pin a chat with the keyboard (1280 px): the focus stays on the chat's butt
   } finally { await p.close(); }
 });
 
-test("touch (390 px): no pin button; a long press offers Pin", { skip: SKIP, timeout: 60000 }, async () => {
+test("touch (390 px): every row shows its pin and a tap pins; a long press offers Unpin and Pin", { skip: SKIP, timeout: 60000 }, async () => {
   const p = await listPage(390, true, "t6", {}, touch);
   try {
-    assert.equal(await p.ev("getComputedStyle(document.querySelector('.sidebar .srow-pin')).display"), "none");
     await p.ev("document.querySelector('.app').classList.remove('app--drawer'), document.dispatchEvent(new CustomEvent('byx:sidebar')), true");      // the drawer opened the real way: listPage only sets its class, which leaves the sidebar inert to touches
     await p.until("!document.querySelector('.sidebar').inert && " + FIRST + ".getBoundingClientRect().left >= 0", "the drawer");
+    const pins = await p.ev("[...document.querySelectorAll('.sidebar .sb-block--recent .srow--two')].map((r) => { const b = r.querySelector('.srow-pin').getBoundingClientRect(), i = r.querySelector('.srow-pin svg').getBoundingClientRect(), t = r.querySelector('.srow-t').getBoundingClientRect(), m = r.querySelector('.srow-m').getBoundingClientRect(); return { w: b.width, h: b.height, clear: i.left >= t.right && i.right <= m.left, row: r.getBoundingClientRect().height }; })");
+    assert.ok(pins.length > 1 && pins.every((x) => x.w >= 44 && x.h >= 44 && x.clear && x.row <= 56), "a 44 px target on every row, the pin clear of the title and the time: " + JSON.stringify(pins));
+    const hash = await p.ev("location.hash"), pinFill = "getComputedStyle(" + FIRST + ".querySelector('.srow-pin svg')).fill";
+    assert.equal(await p.ev(pinFill), "none", "an outline while not pinned");
+    const tap = async () => { await p.S("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await at(p, ".srow-pin")] }); await p.S("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); };
+    await tap();
+    await p.until("document.querySelector('.sidebar .sb-ghead-t').textContent === 'Pinned'", "the Pinned group after a tap");
+    assert.notEqual(await p.ev(pinFill), "none", "filled once pinned");
+    assert.equal(await p.ev("location.hash"), hash, "the tap opens no chat");
+    await tap();
+    await p.until("document.querySelector('.sidebar .sb-ghead-t').textContent !== 'Pinned'", "unpinned by a second tap");
     await p.S("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await at(p, "")] });
     await p.until("!!document.querySelector('.menu')", "the long press menu");
     await p.S("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await p.ev("[...document.querySelectorAll('.menu button')].find((b) => b.querySelector('.menu-l').textContent === 'Pin').click(), true");
     await p.until("document.querySelector('.sidebar .sb-ghead-t').textContent === 'Pinned'", "the Pinned group");
     assert.deepEqual(await p.ev(sideways), { page: false, sidebar: false });
-    // a keyboard on a touch screen: the row's buttons are hidden, so the row keeps the focus after a pick in its menu
+    // a keyboard on a touch screen: the ... button is hidden, so the row keeps the focus after a pick in its menu
     const row = await p.ev(FIRST + ".getAttribute('data-chat')");
     await p.ev(FIRST + ".focus({ focusVisible: true }), " + FIRST + ".dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })), true");
     await p.until("!!document.querySelector('.menu')", "the menu from the keyboard");

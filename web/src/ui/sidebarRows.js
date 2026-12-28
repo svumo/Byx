@@ -93,7 +93,7 @@ export function createSidebarRows(sb) {
       onClick: (e) => { e.preventDefault(); e.stopPropagation(); const r = more.getBoundingClientRect(); more.setAttribute("aria-expanded", "true"); chatMenu(more, s, { x: r.left, y: r.bottom }, { loc, inSplit, st, onClose: () => more.setAttribute("aria-expanded", "false") }); } }, icon("dots", 16));      // shown while its menu is open (sidebar.css)
     const pinned = isPinned(sb.layout().pinned, chatKey(s)), pinWords = (pinned ? "Unpin " : "Pin ") + sessionTitle(s);
     const pin = h("button", { class: "srow-x srow-pin" + (pinned ? " on" : ""), type: "button", title: pinWords, "aria-label": pinWords,
-      onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.pinChat(s, !pinned, byKeyboard(pin) ? ".srow-pin" : ""); } }, icon("pin", 16));      // a mouse only (sidebar.css): touch pins from the long press menu
+      onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.pinChat(s, !pinned, byKeyboard(pin) ? ".srow-pin" : ""); } }, icon("pin", 16));      // with a mouse it shows on hover, on touch always (sidebar.css)
     const row = h("a", { "data-chat": chatKey(s), class: "srow srow--two" + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
       title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : null,
       onDragstart: (e) => { e.stopPropagation(); setDragChat(s.id); try { e.dataTransfer.setData("application/x-byx-chat", s.id); e.dataTransfer.effectAllowed = "copyMove"; } catch { /* ignore */ } },
