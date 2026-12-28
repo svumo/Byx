@@ -316,7 +316,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     if (sig === agentsSig) return;
     agentsSig = sig;
     const r = await net.getJson("/api/v2/term/" + encodeURIComponent(curId) + "/agents");
-    if (key !== keyNow()) return;
+    if (key !== keyNow() || sig !== agentsSig) return;      // another chat, or an older answer than the one asked for last
     if (!r || !r.ok) { setTimeout(() => { if (agentsSig === sig) { agentsSig = ""; if (curId && el.isConnected) draw(); } }, 5000); return; }      // a dropped link, or a locked device: asked again a little later
     agents = r.agents.filter((a) => a.kind === "agent" && a.canOpen); draw();
   }
