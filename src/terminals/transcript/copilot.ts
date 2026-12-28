@@ -2,7 +2,7 @@
 // so the chat page renders both CLIs with no Copilot-specific code. Plus usage(): context size, window and session cost.
 // Mapping and edge cases: research ticket #117 (branch research/copilot-items); cost fields: #115 (branch research/copilot-cost).
 // Observed with copilot 1.0.114. Never forwarded: model.*, instruction.*, system.message, session.usage_* bodies (up to ~17 KB a line).
-import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, first, lineCount, str, textBlocks, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
+import { MAX_COMPACT, strBase as base, cleanStr as clean, clip, createNormalizer as makeNormalizer, first, lineCount, resultClip, str, textBlocks, toolInput, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
 import type { Block, Hooks, J, Normalizer, ReaderOptions, Store } from "./base.ts";
 
 // A short label for a Copilot tool call. Copilot names its tools in lower case (view, create, edit, powershell, grep, glob, task ...).
@@ -41,7 +41,7 @@ function copilotHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   const touch = s.touch;
 
   function toolBlock(r: J): Block {
-    const { input, truncated } = clampInput(r.arguments);
+    const { input, truncated } = toolInput(r.arguments, str(r.toolCallId), opts.keep);
     const b: Block = { type: "tool_use", id: str(r.toolCallId), name: str(r.name), label: toolLabel(r), input, status: "running", result: null };
     if (truncated) b.truncated = true;
     if (r.mcpServerName && r.mcpToolName) b.mcp = { server: str(r.mcpServerName), tool: str(r.mcpToolName) };
@@ -77,8 +77,8 @@ function copilotHooks(s: Store, opts: ReaderOptions = {}): Hooks {
     const text = ok ? str(d.result && d.result.content) : str((d.error && d.error.message) || (d.result && d.result.content) || "failed");
     const named: J[] = d.result && Array.isArray(d.result.binaryResultsForLlm) ? d.result.binaryResultsForLlm.filter((b: J) => b && b.type === "image") : [];
     const pics = named.map((b: J) => assets.get(str(b.assetId)) || { data: null, mediaType: b.mimeType });      // a picture whose bytes were not kept is counted, not shown
-    const res: J = withImages({ text: clip(text, MAX_RESULT), isError: !ok, decision: decisions.get(id) || null }, pics, opts.image);      // its pictures by file name (base.ts resultImages)
-    if (text.length > MAX_RESULT) res.truncated = true;
+    const shown = resultClip(text, id, opts.keep), res: J = withImages({ text: shown, isError: !ok, decision: decisions.get(id) || null }, pics, opts.image);      // its pictures by file name (base.ts resultImages)
+    if (shown.length < text.length) res.truncated = true;
     s.setBlock(id, (b) => ({ ...b, status: ok ? "done" : "error", result: res, ...(endedAt ? { endedAt } : {}) }));
   }
 

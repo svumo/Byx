@@ -20,7 +20,7 @@ const ROUTES = [
   ["GET", "/api/v2/bypass", "same"], ["POST", "/api/v2/bypass"], ["GET", "/api/v2/flows", "less"], ["GET", "/api/v2/flows/run", "less"], ["POST", "/api/v2/flows"],
   ["GET", "/api/v2/term/t1/file", "less"], ["GET", "/api/v2/push/key", "same"], ["GET", "/api/v2/push/status", "same"], ["POST", "/api/v2/push/subscribe"],
   ["POST", "/api/v2/push/unsubscribe"], ["POST", "/api/v2/push/test"], ["GET", "/api/v2/term", "less"], ["GET", "/api/v2/term-images/t1-1700000000000-0a1b2c.png", "same"],
-  ["GET", "/api/v2/term/t1/transcript", "less"], ["POST", "/api/v2/term-files/remove"], ["POST", "/api/v2/term-files"], ["GET", "/api/v2/skills", "less"], ["GET", "/api/v2/setup", "view"],
+  ["GET", "/api/v2/term/t1/transcript", "less"], ["GET", "/api/v2/term/t1/call", "same"], ["POST", "/api/v2/term-files/remove"], ["POST", "/api/v2/term-files"], ["GET", "/api/v2/skills", "less"], ["GET", "/api/v2/setup", "view"],
   ["POST", "/api/v2/setup", "view"], ["GET", "/api/v2/server-usage", "same"], ["GET", "/api/v2/accounts", "view"], ["GET", "/api/v2/attachments", "less"], ["POST", "/api/v2/attachments"],
   ["GET", "/api/v2/credentials", "view"], ["GET", "/api/v2/credentials/status", "same"], ["POST", "/api/v2/credentials"], ["GET", "/api/v2/mcp", "view"], ["GET", "/api/v2/setup/mcp", "view"],
   ["POST", "/api/v2/setup/mcp"], ["GET", "/api/v2/custom-providers", "view"], ["POST", "/api/v2/custom-providers"], ["GET", "/api/v2/clis", "same"], ["GET", "/api/v2/logins", "view"],

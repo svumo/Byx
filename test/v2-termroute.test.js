@@ -10,9 +10,11 @@ async function boot(t) { const { port, data } = await startServer(t, { prefix: "
 
 test("HTTP: the term and push routes are behind the identity gate, POSTs need the write guard, and they answer", async (t) => {
   const { port, data } = await boot(t), same = (extra = {}) => ({ ...ID, "content-type": "application/json", "x-byx": "1", origin: "http://127.0.0.1:" + port, ...extra });
-  for (const p of ["/api/v2/term", "/api/v2/push/key", "/api/v2/term/t1/transcript"]) assert.equal((await req(port, "GET", p, { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.1.1.1" })).status, 403, p + " wrong login");
+  for (const p of ["/api/v2/term", "/api/v2/push/key", "/api/v2/term/t1/transcript", "/api/v2/term/t1/call?call=x"]) assert.equal((await req(port, "GET", p, { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.1.1.1" })).status, 403, p + " wrong login");
   const list = await req(port, "GET", "/api/v2/term"); assert.equal(list.status, 200); assert.equal(list.json.ok, true); assert.ok(Array.isArray(list.json.terminals)); assert.ok(Array.isArray(list.json.accounts));
   const tr = await req(port, "GET", "/api/v2/term/t1/transcript"); assert.equal(tr.status, 404); assert.equal(tr.json.code, "no_such_terminal");
+  const call = await req(port, "GET", "/api/v2/term/t1/call?call=x"); assert.equal(call.status, 404); assert.equal(call.json.code, "no_such_terminal"); assert.match(call.headers["cache-control"], /no-store/);
+  assert.equal((await req(port, "GET", "/api/v2/term/t1/call")).status, 400); assert.notEqual((await req(port, "GET", "/api/v2/term/..%2Ft1/call?call=x")).status, 200, "a chat id is all it takes");
   const sw = await req(port, "POST", "/api/v2/term/t1/swap", same(), JSON.stringify({ to: "work" })); assert.equal(sw.status, 404, "the swap route is gone"); assert.notEqual(sw.json && sw.json.code, "no_such_terminal");
   const key = await req(port, "GET", "/api/v2/push/key"); assert.equal(key.status, 200); assert.equal(Buffer.from(key.json.publicKey, "base64url").length, 65);
   assert.ok(fs.existsSync(path.join(data, "push-vapid.json")), "keys are kept under the data folder");

@@ -39,7 +39,7 @@ export function toolLabel(name: unknown, input: unknown): string {
   }
 }
 
-// What the activity card reads off a tool_use block, beside its fields above. Each is left out when the session file does not say it (v2/terminal-bridge.README.md).
+// What a chat's jobs read off a tool_use block, beside its fields above. Each is left out when the session file does not say it (v2/terminal-bridge.README.md).
 /** "mcp__<server>__<tool>" -> { server, tool }: split at the first double underscore after the prefix, so single underscores in the server's name survive. */
 export function mcpFromName(name: unknown): { server: string; tool: string } | null {
   const n = str(name); if (!n.startsWith("mcp__")) return null;
@@ -55,6 +55,7 @@ export function clampInput(input: unknown): { input: unknown; truncated: boolean
   let json = ""; try { json = JSON.stringify(input); } catch { return { input: {}, truncated: true }; }
   if (json.length > MAX_INPUT_JSON) {      // too large: the start of it as text, and the file it is about (the page counts and names files by these)
     const kept: J = {}; if (!Array.isArray(input)) for (const k of PATH_KEYS) { const v = (input as J)[k]; if (typeof v === "string" && v && v.length <= 1000) kept[k] = v; }
+    const about = (input as J).description; if (typeof about === "string" && about) kept.description = clip(about, 1000);      // and what Claude said a large script does: the job's title (web/src/lib/jobs.js)
     return { input: { ...kept, preview: clip(json, 2000) }, truncated: true };
   }
   let truncated = false; const out: J = Array.isArray(input) ? [...input] : { ...(input as J) };
@@ -106,7 +107,10 @@ export function textBlocks(text: unknown, cleanFn: (s: string) => string): Block
 /** saves one checked picture, returns the file name the page asks for, or null when it could not be saved */
 export type ImageSaver = (buf: Buffer, mediaType: string) => string | null;
 /** What a reader can be given: image, where a tool's pictures go (no image: they are not shown). */
-export interface ReaderOptions { image?: ImageSaver | null }
+export interface ReaderOptions { image?: ImageSaver | null; keep?: string }
+/** A call's input and result text as a reader keeps them: shortened, except for the one call named by keep (Show all, bridge/call-text.ts). */
+export const toolInput = (input: unknown, id: unknown, keep?: string): { input: unknown; truncated: boolean } => (keep && id === keep ? { input: input == null ? {} : input, truncated: false } : clampInput(input));
+export const resultClip = (text: string, id: unknown, keep?: string): string => (keep && id === keep ? text : clip(text, MAX_RESULT));
 export const MAX_RESULT_IMAGES = 4;
 /** One picture of a tool result as the page gets it: the saved file's name and its type, never the bytes. */
 export interface ResultImage { name: string; mediaType: string }

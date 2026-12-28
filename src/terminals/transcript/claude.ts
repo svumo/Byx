@@ -1,7 +1,7 @@
 // Claude Code transcript lines (the <session id>.jsonl a real terminal writes) -> the item stream (base.ts does the reading; this is what Claude Code's lines mean).
 // Built from one real capture (test/fixtures/v2-term/); compaction lines are handled from Claude Code's documented names and are not
 // covered by a live capture (their fixture is synthetic).
-import { MAX_COMPACT, MAX_RESULT, clampInput, clean, clip, createNormalizer as makeNormalizer, lineCount, mcpFromName, textBlocks, toolLabel, ts, withImages } from "./base.ts";
+import { MAX_COMPACT, clean, clip, createNormalizer as makeNormalizer, lineCount, mcpFromName, resultClip, textBlocks, toolInput, toolLabel, ts, withImages } from "./base.ts";
 import type { Block, Hooks, J, Normalizer, ReaderOptions, Store } from "./base.ts";
 
 export { mergeMarkers, snapshot, contextStats, contextWindowFor, toolLabel, clampInput, textBlocks } from "./base.ts";
@@ -112,8 +112,9 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
           blocks.push(blk);
         }
         else if (b.type === "tool_result") {
-          const res: J = withImages({ text: clip(resultText(b.content), MAX_RESULT), isError: !!b.is_error, decision: decisionOf(j.permissionDecision) }, resultPictures(b.content), opts.image);      // its pictures by file name (base.ts resultImages)
-          if (resultText(b.content).length > MAX_RESULT) res.truncated = true;
+          const whole = resultText(b.content), text = resultClip(whole, b.tool_use_id, opts.keep);
+          const res: J = withImages({ text, isError: !!b.is_error, decision: decisionOf(j.permissionDecision) }, resultPictures(b.content), opts.image);      // its pictures by file name (base.ts resultImages)
+          if (text.length < whole.length) res.truncated = true;
           const home = s.tools.get(b.tool_use_id), msg = home && s.byId.get(home);
           const blk = msg && msg.blocks && msg.blocks.find((x) => x.type === "tool_use" && x.id === b.tool_use_id);
           if (msg && msg.blocks && blk) {
@@ -154,7 +155,7 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
       else if (b.type === "redacted_thinking") { item.blocks.push({ type: "thinking", text: "", redacted: true }); added = true; }
       else if (b.type === "tool_use" || b.type === "server_tool_use") {
         if (item.blocks.some((x: Block) => x.type === "tool_use" && x.id === b.id)) continue;
-        const { input, truncated } = clampInput(b.input);
+        const { input, truncated } = toolInput(b.input, b.id, opts.keep);
         const blk: Block = { type: "tool_use", id: String(b.id || ""), name: String(b.name || ""), label: toolLabel(b.name, b.input), input, status: "running", result: null };
         if (truncated) blk.truncated = true;
         if (at && !inner) blk.startedAt = at;

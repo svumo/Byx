@@ -5,7 +5,8 @@
 //            the keys that changed, because the server merges per key and another device may have written one this page still holds an old copy of;
 //   heard    the server's copy (GET /api/v2/settings at the start, v2_settings on every connect) is cached and shown, and never sent back.
 // A value equal to the one showing does nothing, so the server's own copy coming back draws nothing and sends nothing.
-// The sidebar layout and the panel tabs are part of the app state (state.get().sidebar, .panelTabs: the views read them there); the accent and the theme are kept here.
+// Learning (the chats' plain sentences) is off until chosen: only a real true or false from the server changes it, so a server that could not save it undoes nothing.
+// The sidebar layout, Learning and the panel tabs are part of the app state (state.get().sidebar, .panelTabs: the views read them there); the accent and the theme are kept here.
 // The open chat tabs are shared too, by their own rules (lib/tabsSync.js: nothing is sent before the server's copy was heard).
 import { loadAccent, saveAccent, applyAccent } from "./accent.js";
 import * as Theme from "./theme.js";
@@ -13,6 +14,7 @@ import { readLayout, sectionOrder } from "./layout.js";
 import { readPanelTabs, savePanelTabs, CACHE_KEY as PANEL_TABS_KEY } from "./panelTabs.js";
 
 export const SIDEBAR_KEY = "byx.v2.sidebar";
+export const LEARNING_KEY = "byx.v2.learning";
 
 function readJson(s) { try { const v = JSON.parse(s); return v && typeof v === "object" ? v : {}; } catch { return {}; } }
 
@@ -67,18 +69,26 @@ export function createSyncedSettings({ storage, post, state, win = window, doc =
     state.set({ panelTabs: next });
     if (save) post({ panelTabs: { def: next.def, chats: next.chats } });
   }
+  function setLearning(on, save) {
+    if (!!on === !!state.get().learning) return;
+    cache.set(LEARNING_KEY, on ? "1" : "0");
+    state.set({ learning: !!on });
+    if (save) post({ learning: !!on });
+    onLook();
+  }
   /** The server's copy of the settings (or nothing, when it did not answer): what differs from what shows is cached and shown. */
   function heard(s) {
     const a = s && s.accent;
     if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false);
     if (s && s.theme && Theme.normalize(s.theme) !== theme) setTheme(s.theme, false);
     if (s && s.sidebar) setSidebar({ ...state.get().sidebar, ...s.sidebar }, false);
+    if (s && typeof s.learning === "boolean") setLearning(s.learning, false);
     if (s && s.panelTabs) setPanelTabs(readPanelTabs(s.panelTabs), false);
   }
   return {
     /** The browser's copies for the first paint: the app state starts from these. */
-    cached: () => ({ sidebar: readSidebar(cache.get(SIDEBAR_KEY)), panelTabs: readPanelTabs(cache.get(PANEL_TABS_KEY)) }),
+    cached: () => ({ learning: cache.get(LEARNING_KEY) === "1", sidebar: readSidebar(cache.get(SIDEBAR_KEY)), panelTabs: readPanelTabs(cache.get(PANEL_TABS_KEY)) }),
     accent: () => accent, theme: () => theme, resolved,
-    setAccent, setTheme, setSidebar, setPanelTabs, heard,
+    setAccent, setTheme, setSidebar, setPanelTabs, setLearning, heard,
   };
 }

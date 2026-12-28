@@ -38,6 +38,7 @@ const { createCreate, allowedFolder } = require("../src/terminals/bridge/create.
 const { createImages } = require("../src/terminals/bridge/images.ts");                      // chat images
 const { createFiles } = require("../src/terminals/bridge/files.ts");                        // files attached to a message (any type), uploaded first
 const { createHttp } = require("../src/terminals/bridge/http.ts");                          // /api/v2/term*
+const { readCall } = require("../src/terminals/bridge/call-text.ts");                        // Show all: one call in full
 
 const ID = /^t\d{1,8}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -283,7 +284,11 @@ function createBridge(o) {
   const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, opProject, bad, BridgeError, CODES, log });
 
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
-  const { routes } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), summaries, capacity, accountRows, modeList, snapshot, BridgeError });
+  async function callText(id, callId) {
+    const t = terms.get(id), w = t && watcherFor(id); if (!w) throw bad("no such terminal", "no_such_terminal");
+    return t.transcript ? readCall(w.agent, t.transcript, callId).catch((e) => { throw bad("could not read the call: " + e.message, "failed"); }) : null;
+  }
+  const { routes } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), callText, summaries, capacity, accountRows, modeList, snapshot, BridgeError });
 
   return { start, stop, tick, chats, attachmentsChanged, credentialsChanged: notes.credentialsChanged, projectFor: notes.projectFor, pendingNotes, handleWs, routes, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _parseDialog: parseDialog };
 }
