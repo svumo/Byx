@@ -475,9 +475,11 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .srow--two .srow-m { flex: none; font-size: 11.5px; }
 .srow--two .srow-more { width: 26px; height: 26px; margin: 0; }
 @media not ((hover: hover) and (pointer: fine)) {
-  /* touch: no hover, so every row shows its pin and its ... button (44 px targets side by side around 16 px icons); the time goes to the end of the second line. A long press opens the same menu */
-  .srow.srow--two { grid-template-columns: 10px minmax(0, 1fr) auto auto 30px 26px; grid-template-areas: "dot t t t p d" "dot s ic m p d"; }
-  .srow--two > .srow-m { justify-self: end; }
+  /* touch: no hover, so every row shows its pin and its ... button (44 px targets side by side around 16 px icons); the time follows the status on the second line ("Running · 8h"). A long press opens the same menu */
+  .srow.srow--two { grid-template-columns: 10px minmax(0, max-content) auto auto minmax(0, 1fr) 30px 26px; grid-template-areas: "dot t t t t p d" "dot s m ic . p d"; }
+  .srow--two > .srow-m { justify-self: start; margin-left: -6px; font-size: 12px; }
+  .srow--two > .srow-ic:empty + .srow-m { margin-right: -20px; }      /* no machine tag: the empty columns' gaps go to the status */
+  .srow--two > .srow-m::before { content: "\b7  "; }
   .srow-pinned { display: none; }
   .srow--two > .srow-pin, .srow--two > .srow-more { place-self: center end; width: 44px; height: 44px; margin: -2px 0; background: none; }
   .srow--two > .srow-pin { grid-area: p; color: var(--pin); }
