@@ -56,11 +56,14 @@ export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
   const rows = new Map();
   let tail = null, pinned = true, reading = false, away = false, timer = 0;      // reading: they opened something and have not gone back to the very end since. away: the log was off its end meanwhile
   const left = () => el.scrollHeight - el.scrollTop - el.clientHeight;
-  // One listener for every job's buttons. Opening something makes the log longer: the person reads there, so the log no longer follows its end until they go back to it.
+  // One listener for every job's buttons. A log at its very end keeps following it, also when a job's line or a step is pressed there. Elsewhere, and for Show all and
+  // the earlier steps, opening makes the log longer and the person reads there: it no longer follows its end until they go back to it.
   el.addEventListener("click", (e) => {
-    if (!e.target || !e.target.closest || !e.target.closest("[data-act]")) return;
-    const high = el.scrollHeight; onJobClick(e);
-    away = left() > 2; reading = away || el.scrollHeight > high; pinned = !reading; tick(); clock();
+    const button = e.target && e.target.closest ? e.target.closest("[data-act]") : null; if (!button) return;
+    const high = el.scrollHeight, atEnd = pinned && !(left() > 2) && /^(job|step)$/.test(button.getAttribute("data-act")); onJobClick(e);
+    away = left() > 2;
+    if (atEnd) reading = false; else if (el.scrollHeight > high) reading = true; else if (!away) reading = false;
+    pinned = !reading && (pinned || !away); tick(); clock();
   });
   el.addEventListener("scroll", () => { if (left() > 2) away = true; else if (away) reading = away = false; pinned = !reading && left() < 160; }, { passive: true });
   const stopClock = () => { if (timer) clearInterval(timer); timer = 0; };

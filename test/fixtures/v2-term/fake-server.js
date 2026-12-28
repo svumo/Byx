@@ -346,7 +346,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (t && u.searchParams.get("add")) {
       const last = t.items.find((x) => x.id === "t852"), n = last.blocks.length;
-      upsert(t, { ...last, blocks: [...last.blocks.map((b) => (b.status === "running" ? { ...b, status: "done", result: { text: "ok", isError: false }, endedAt: b.startedAt + 1000 } : b)), { ...last.blocks[0], id: "t85s" + n, input: { command: "cat log-" + n }, status: "running", result: null, endedAt: undefined }] });
+      upsert(t, { ...last, blocks: [...last.blocks.map((b) => (b.status === "running" ? { ...b, status: "done", result: { text: Array.from({ length: 60 }, (_x, k) => "line " + k).join("\n"), isError: false }, endedAt: b.startedAt + 1000 } : b)), { ...last.blocks[0], id: "t85s" + n, input: { command: "cat log-" + n }, status: "running", result: null, endedAt: undefined }] });
       return json(res, 200, { ok: true });
     }
     const it = t && t.items.find((x) => x.blocks && x.blocks.some((b) => b.id === step));

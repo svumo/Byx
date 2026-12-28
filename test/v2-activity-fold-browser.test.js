@@ -182,15 +182,15 @@ const SHOWN = "[..." + LOG + ".querySelectorAll('.jstep')].length", READ = LOG +
 const steps = () => "Number(" + LOG + ".querySelector('.job-n').textContent.split(' ')[0])";
 for (const [w, h, mobile] of [[390, 844, true], [1280, 900, false]]) for (const anchoring of [true, false]) {
   test(w + " px, scroll anchoring " + (anchoring ? "on" : "off") + ": a job at work shows five steps at the end of the log; the text being read stays put when a step arrives and when the job ends", { skip: SKIP, timeout: 90000 }, async () => {
-    for (const opened of [true, false]) {
-      const p = await page("#/sessions/t85", w, h, mobile), at = (opened ? "a step is opened" : "only scrolled up") + ": ";
+    for (const opened of ["Show all", "up", false]) {
+      const p = await page("#/sessions/t85", w, h, mobile), at = (opened === "up" ? "scrolled up, then a step is opened" : opened ? "a step is shown in full" : "only scrolled up") + ": ";
       const add = async () => { const n = await p.ev(steps()); assert.equal(await p.ev("fetch('/fake/cards-step?id=t85&add=1').then((r) => r.ok)"), true); assert.ok(await p.waitFor(steps() + " === " + (n + 1))); await p.ev(frames); await sleep(100); };
       try {
         await p.waitFor("!!(" + LOG + ") && " + SHOWN + " > 0");
         if (!anchoring) await p.ev("document.head.append(Object.assign(document.createElement('style'), { textContent: '.tlog { overflow-anchor: none; }' }))");
         await add(); await add();
         assert.equal(await p.ev(SHOWN), 5, at + "at its end the log shows five"); assert.ok(await p.ev(LEFT) <= 1, at + "and stays at its end");
-        await p.ev("(() => { const s = " + LOG + ".querySelectorAll('.jstep')[1]; s.setAttribute('data-read', ''); " + (opened ? "s.querySelector('.jstep-top').click(); const a = s.querySelector('.jall'); if (a) a.click();" : "const l = " + LOG + "; l.scrollTop -= 300;") + " })()");
+        await p.ev("(() => { const s = " + LOG + ".querySelectorAll('.jstep')[1]; s.setAttribute('data-read', ''); " + (opened === "up" ? "const l = " + LOG + "; l.scrollTop -= 300; s.querySelector('.jstep-top').click();" : opened ? "s.querySelector('.jstep-top').click(); const a = s.querySelector('.jall'); if (a) a.click();" : "const l = " + LOG + "; l.scrollTop -= 300;") + " })()");
         await p.ev(frames); await sleep(150);
         const was = await p.ev(READ_AT), shown = await p.ev(SHOWN);
         await add(); await add();
@@ -204,6 +204,24 @@ for (const [w, h, mobile] of [[390, 844, true], [1280, 900, false]]) for (const 
         assert.equal(await p.ev(SHOWN), await p.ev(steps()), at + "a finished job shows every step");
         assert.ok(Math.abs(await p.ev(READ_AT) - was) <= 1, at + "the job ended: " + was + " -> " + await p.ev(READ_AT));
         await p.ev("fetch('/fake/cards-step?id=t85&text=0').then((r) => r.ok)");
+      } finally { await p.close(); }
+    }
+  });
+}
+
+for (const [w, h, mobile] of [[390, 844, true], [1280, 900, false]]) for (const anchoring of [true, false]) {
+  test(w + " px, scroll anchoring " + (anchoring ? "on" : "off") + ": at the very end of the log, folding and opening the job at work again, or opening a step, keeps following new steps", { skip: SKIP, timeout: 90000 }, async () => {
+    for (const what of ["the job", "a step"]) {
+      const p = await page("#/sessions/t85", w, h, mobile);
+      const add = async () => { const n = await p.ev(steps()); await p.ev("fetch('/fake/cards-step?id=t85&add=1').then((r) => r.ok)"); assert.ok(await p.waitFor(steps() + " === " + (n + 1))); await p.ev(frames); await sleep(150); };
+      try {
+        await p.waitFor("!!(" + LOG + ") && " + SHOWN + " > 0");
+        if (!anchoring) await p.ev("document.head.append(Object.assign(document.createElement('style'), { textContent: '.tlog { overflow-anchor: none; }' }))");
+        await add(); assert.ok(await p.ev(LEFT) <= 1);
+        const press = async (sel) => { await p.ev(LOG + ".querySelector('" + sel + "').click()"); await p.ev(frames); await sleep(150); };
+        if (what === "the job") { await press(".job-top"); await press(".job-top"); } else await press(".jstep:last-of-type .jstep-top");
+        for (let i = 0; i < 3; i++) { await add(); assert.ok(await p.ev(LEFT) <= 1, what + ", step " + (i + 1) + ": " + await p.ev(LEFT) + " px behind"); }
+        if (what === "the job") assert.equal(await p.ev(SHOWN), 5);
       } finally { await p.close(); }
     }
   });
