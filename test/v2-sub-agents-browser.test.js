@@ -1,5 +1,5 @@
-// Sub-agents in a real browser (the fake server, BYX_FAKE_AGENTS): what only layout shows. The row above the message box keeps every chip inside it at a phone's
-// width and a desk's, and the list behind "+N more" opens at its full height and stays on screen. Needs Chrome or Edge and a built console; skipped without.
+// Sub-agents in a real browser (the fake server, BYX_FAKE_AGENTS): what only layout shows. The strip on the message box is joined to it and keeps both buttons inside it at a phone's
+// width and a desk's, and its list opens at its full height and stays on screen. Needs Chrome or Edge and a built console; skipped without.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -52,7 +52,7 @@ const LIST = "(() => { const p = document.querySelector('.agpop'); if (!p) retur
   " return { rows: rows.length, seen: rows.filter((x) => { const c = x.getBoundingClientRect(); return c.top >= b.top - 0.5 && c.bottom <= b.bottom + 0.5; }).length, inside: b.top >= 0 && b.left >= 0 && b.right <= innerWidth && b.bottom <= innerHeight, top: p.scrollTop }; })()";
 
 for (const [w, h] of [[390, 844], [1440, 900]]) {
-  test("at " + w + " px every chip of the row is inside it, with and without a sub-agent open", { skip: SKIP, timeout: 90000 }, async () => {
+  test("at " + w + " px both buttons of the strip are inside it, with and without a sub-agent open", { skip: SKIP, timeout: 90000 }, async () => {
     const p = await page(w, h);
     try {
       for (const hash of ["#/sessions/t90", "#/sessions/t90?agent=a5", "#/sessions/t90?agent=a1"]) {
@@ -60,7 +60,8 @@ for (const [w, h] of [[390, 844], [1440, 900]]) {
         const row = await p.ev(ROW);
         assert.deepEqual(row.out, [], hash + " " + JSON.stringify(row.shown));
         assert.ok(row.shown.includes("Main chat"));
-        assert.ok(row.shown.some((t) => /^\+\d+ more$/.test(t)) || row.shown.length === 10, "something folded has a way in: " + JSON.stringify(row.shown));
+        assert.equal(row.shown.length, 2, JSON.stringify(row.shown));
+        assert.ok(await p.ev("(() => { const r = document.querySelector('.agrow').getBoundingClientRect(), c = [...document.querySelectorAll('.agrow ~ .composer')].find((x) => !x.hidden).getBoundingClientRect(); return Math.abs(r.bottom - c.top) < 1 && Math.abs(r.width - c.width) < 1; })()"), "joined to the message box");
       }
     } finally { await p.close(); }
   });
@@ -68,7 +69,7 @@ for (const [w, h] of [[390, 844], [1440, 900]]) {
   test("at " + w + " px the list opens with several rows in view and on screen, and stays where it was scrolled", { skip: SKIP, timeout: 90000 }, async () => {
     const p = await page(w, h);
     try {
-      await p.ev("document.querySelector('.agrow .agmore').click()");
+      await p.ev("document.querySelector('.agrow .agwork').click()");
       await p.until("document.querySelectorAll('.agpop .agli').length === 10");
       await sleep(200);
       const list = await p.ev(LIST);

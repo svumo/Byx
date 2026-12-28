@@ -33,7 +33,7 @@ test("open a sub-agent from the row, read it, and go back: the message box is of
   const update = () => view.update({ route });
   update();
   const q = (s) => view.el.querySelector(s);
-  assert.match(q(".agrow").textContent, /Main chat.*Search the cart code.*1 background job/);
+  assert.match(q(".agrow").textContent, /^Main chat1 sub-agent · 1 job▾$/);
 
   route.agent = "a1"; update();
   const open = eng.sent.find((m) => m.type === "v2_term_agent_open");
@@ -101,14 +101,21 @@ test("Esc held in a sub-agent's view only goes back, also where a repeated key i
   up(); view.hide();
 });
 
-test("the one row: agent chips fold first, then the monitor and the job; the open chip stays", async () => {
-  const { fitChips } = await imp("lib/agents.js");
-  const widths = [190, 90, 90], extras = [135, 90], MAIN = 90 + 6, MORE = 85;
-  const fit = (screen, keep) => fitChips(widths, screen - 24 - MAIN, MORE, keep, extras);
-  assert.deepEqual(fitChips(widths, 2000, MORE, -1, extras), { shown: [0, 1, 2], extras: 2 });
-  assert.deepEqual(fit(700, -1), { shown: [0], extras: 2 }, "agents fold first");
-  assert.deepEqual(fit(390, 0), { shown: [0], extras: 0 }, "390 px: the open agent stays, the job and the monitor go into +N more");
-  assert.deepEqual(fit(280, 0), { shown: [0], extras: 0 }, "280 px: the same, and the open chip shrinks");
-  assert.deepEqual(fit(520, 0), { shown: [0, 1], extras: 0 }, "room the folded chips leave is used by agents");
-  assert.deepEqual(fitChips(widths, 390 - 24 - MAIN, MORE, -1, extras), { shown: [], extras: 1 }, "no agent open: the job chip stays when it fits");
+test("the strip has two buttons: what runs in few words, or the open sub-agent's name; they stay the same elements", async (t) => {
+  page(t);
+  const { createAgentRow } = await imp("ui/agentRow.js");
+  let listed = 0, back = 0;
+  const row = createAgentRow({ onBack: () => back++, list: () => listed++ }), buttons = () => [...row.el.querySelectorAll("button")], words = () => buttons().map((b) => b.textContent);
+  row.draw([], "", null); assert.equal(row.el.hidden, true); assert.equal(row.focus(), false);
+  const agent = (i) => ({ ...WORK[0], id: "a" + i, name: "Explore" });
+  row.draw([agent(1), agent(2), agent(3), WORK[1]], "", null);
+  assert.deepEqual(words(), ["Main chat", "3 sub-agents · 1 job▾"]);
+  const [main, work] = buttons();
+  main.click(); assert.equal(back, 0, "already on the main chat"); work.click(); assert.equal(listed, 1);
+  row.draw([agent(1)], "a1", null);
+  assert.deepEqual(words(), ["Main chat", "Explore▾"]); assert.equal(work.classList.contains("on"), true); assert.equal(main.classList.contains("on"), false);
+  main.click(); assert.equal(back, 1);
+  row.draw([], "a1", { name: "Explore", state: "failed" });
+  assert.match(work.getAttribute("aria-label"), /Explore, Failed/); assert.equal(row.el.hidden, false, "a finished one that is open keeps its way back");
+  assert.deepEqual(buttons(), [main, work]);
 });

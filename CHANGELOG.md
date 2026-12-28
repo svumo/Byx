@@ -5,7 +5,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
-- Claude Code chats: running sub-agents, background jobs and monitors show by name in a row above the message box, in the sidebar and in Details. Press a sub-agent to read its conversation in the same window, read only; Esc or **Back to main chat** returns.
+- Claude Code chats: running sub-agents, background jobs and monitors show in a strip on top of the message box, which opens the list of their names, in the sidebar and in Details. Press a sub-agent to read its conversation in the same window, read only; Esc or **Back to main chat** returns.
 - Chats: **Show all** on a step gives the whole input and output of a call, with credentials masked, up to 1,000,000 characters each.
 - Chats: a **Learning** switch (chat header, the ... menu on a phone, Settings → General) says in plain words what each step did, without showing the code (the step still opens to it). A chained command is read part by part. What is hard to undo (a delete, a force push, a change online) is named first, and what Byx cannot fully read is counted, not guessed. Off until you turn it on.
 

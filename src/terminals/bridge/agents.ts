@@ -70,29 +70,38 @@ const stepOf = (use: string, meta: Any): string => {
   const u = String((meta && meta.toolUseId) || use || "");
   return u.startsWith("repl_") && meta && meta.enclosingToolUseId ? String(meta.enclosingToolUseId) : u;
 };
-function entryOf(c: Call | null, d: Disk | null): WorkEntry {
+/** Agents of one chat can share a name: from the second on, in start order, it gets a number. -> agent id -> " 2" */
+function repeats(disk: Disk[]): Map<string, string> {
+  const seen = new Map<string, number>(), out = new Map<string, string>();
+  for (const d of [...disk].sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1))) {
+    const name = firstLine(d.meta.description || d.meta.agentType || ""), n = (seen.get(name) || 0) + 1;
+    if (name) { seen.set(name, n); if (n > 1) out.set(d.id, " " + n); }
+  }
+  return out;
+}
+function entryOf(c: Call | null, d: Disk | null, nth: Map<string, string>): WorkEntry {
   const meta = (d && d.meta) || {}, kind = c ? c.kind : "agent", id = (c && c.id) || (d && d.id) || (c ? c.use : ""), use = (c && c.use) || String(meta.toolUseId || "");
   const name = kind === "agent" ? meta.description || (c && c.name) || meta.agentType || "Sub-agent" : (c && c.name) || (kind === "job" ? "Background job" : "Monitor");
   const step = stepOf(use, meta);
-  return { id, use, kind, name: firstLine(name), state: "running", startedAt: (c && c.at) || (d && d.start) || 0, ...(meta.parentAgentId ? { parent: String(meta.parentAgentId) } : {}), ...(step ? { step } : {}), canOpen: kind === "agent" && !!d };
+  return { id, use, kind, name: firstLine(name) + ((d && nth.get(d.id)) || ""), state: "running", startedAt: (c && c.at) || (d && d.start) || 0, ...(meta.parentAgentId ? { parent: String(meta.parentAgentId) } : {}), ...(step ? { step } : {}), canOpen: kind === "agent" && !!d };
 }
 /** The folder's agent a call started. */
 const diskFor = (c: Call, disk: Disk[]) => (c.kind !== "agent" ? null : disk.find((d) => d.id === c.id) || disk.find((d) => !!d.meta.toolUseId && d.meta.toolUseId === c.use) || null);
 
 /** What runs now, oldest first. An agent the ledger does not know yet (its launch line is not written) counts only while the turn it started in runs. */
 export function buildWork(act: ActivityLedger | null, disk: Disk[], o: { now: number; since: number; turnStart: number; mainRunning: boolean }): WorkEntry[] {
-  const out: WorkEntry[] = [], used = new Set<string>(), ids = new Set<string>();
+  const nth = repeats(disk), out: WorkEntry[] = [], used = new Set<string>(), ids = new Set<string>();
   const add = (e: WorkEntry) => { out.push(e); ids.add(e.id); };
-  for (const c of act ? act.running({ now: o.now, since: o.since }) : []) { const d = diskFor(c, disk); if (d) used.add(d.id); add(entryOf(c, d)); }
+  for (const c of act ? act.running({ now: o.now, since: o.since }) : []) { const d = diskFor(c, disk); if (d) used.add(d.id); add(entryOf(c, d, nth)); }
   let rest = disk.filter((d) => !used.has(d.id) && d.meta.finished !== true && !(act && (act.outcome(d.id) || (d.meta.toolUseId && act.outcome(String(d.meta.toolUseId))))));
-  for (const d of rest) if (!d.meta.parentAgentId && o.mainRunning && d.start >= o.turnStart) add(entryOf(null, d));
-  for (let more = true; more;) { more = false; rest = rest.filter((d) => !ids.has(d.id)); for (const d of rest) if (d.meta.parentAgentId && ids.has(String(d.meta.parentAgentId)) && !ids.has(d.id)) { add(entryOf(null, d)); more = true; } }
+  for (const d of rest) if (!d.meta.parentAgentId && o.mainRunning && d.start >= o.turnStart) add(entryOf(null, d, nth));
+  for (let more = true; more;) { more = false; rest = rest.filter((d) => !ids.has(d.id)); for (const d of rest) if (d.meta.parentAgentId && ids.has(String(d.meta.parentAgentId)) && !ids.has(d.id)) { add(entryOf(null, d, nth)); more = true; } }
   return out.sort((a, b) => a.startedAt - b.startedAt).slice(0, WORK_MAX);
 }
 
 /** Running work first, then the newest finished. only: that entry alone (no other agent's file is looked at). */
 export function listEntries(act: ActivityLedger | null, disk: Disk[], work: WorkEntry[], only?: string): AgentEntry[] {
-  const running = new Set(work.map((w) => w.id)), done: AgentEntry[] = [], seen = new Set<string>();
+  const nth = repeats(disk), running = new Set(work.map((w) => w.id)), done: AgentEntry[] = [], seen = new Set<string>();
   const finished = (e: WorkEntry, d: Disk | null) => {
     if (running.has(e.id) || seen.has(e.id) || (only && e.id !== only)) return;
     seen.add(e.id);
@@ -102,8 +111,8 @@ export function listEntries(act: ActivityLedger | null, disk: Disk[], work: Work
     done.push({ ...e, state, ...(endedAt ? { endedAt } : {}) });
   };
   const used = new Set<string>();
-  for (const c of act ? act.calls() : []) { const d = diskFor(c, disk); if (d) used.add(d.id); if (d || c.id) finished(entryOf(c, d), d); }
-  for (const d of disk) if (!used.has(d.id)) finished(entryOf(null, d), d);
+  for (const c of act ? act.calls() : []) { const d = diskFor(c, disk); if (d) used.add(d.id); if (d || c.id) finished(entryOf(c, d, nth), d); }
+  for (const d of disk) if (!used.has(d.id)) finished(entryOf(null, d, nth), d);
   done.sort((a, b) => (b.endedAt || b.startedAt) - (a.endedAt || a.startedAt));
   return [...(only ? work.filter((w) => w.id === only) : work), ...done.slice(0, DONE_MAX)];
 }

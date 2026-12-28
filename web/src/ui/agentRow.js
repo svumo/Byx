@@ -1,63 +1,42 @@
-// The one row above the message box while something runs beside the main turn, or while a sub-agent is open: Main chat, a chip per sub-agent, "+N more", jobs, monitors.
-// openAgentList is the list behind "+N more", the job and monitor chips, and Details: it reads GET /api/v2/term/<id>/agents about every 3 s while it is open.
+// The strip joined to the top of the message box while something runs beside the main turn, or while a sub-agent is open. Two buttons: Main chat, and what runs ("3 sub-agents · 1 job",
+// or the open sub-agent's name), which opens the list. openAgentList is that list, also used by Details: it reads GET /api/v2/term/<id>/agents about every 3 s while it is open.
 import { h, clear } from "../lib/dom.js";
 import { popover } from "../components.js";
 import { duration } from "../lib/group.js";
-import { STATE_WORD, splitWork, jobsWord, monitorsWord, fitChips } from "../lib/agents.js";
+import { STATE_WORD, splitWork, workWord } from "../lib/agents.js";
 
-const dot = (state) => h("span", { class: "dot dot--" + (state === "running" ? "running" : state === "failed" ? "failed" : "stopped"), "aria-hidden": "true" });
-
-/** onOpen(agentId), onBack(), list(anchor) opens the list. */
-export function createAgentRow({ onOpen, onBack, list }) {
-  const el = h("div", { class: "agrow", role: "group", "aria-label": "Sub-agents and background work", hidden: true });
-  let sig = "", chips = [], extras = [], more = null, openAt = -1;
-  function fit() {
-    if (el.hidden || !el.clientWidth) return;
-    const all = chips.length + extras.reduce((n, x) => n + x.n, 0);
-    el.classList.add("agmeasure");      // the open chip at its own width, not shrunk (chat.css)
-    for (const c of chips) c.hidden = false;
-    for (const x of extras) x.el.hidden = false;
-    if (more) { more.hidden = false; more.textContent = "+" + all + " more"; }
-    const main = el.firstChild ? el.firstChild.offsetWidth + 6 : 0;
-    const f = fitChips(chips.map((c) => c.offsetWidth), el.clientWidth - main, more ? more.offsetWidth : 0, openAt, extras.map((x) => x.el.offsetWidth));
-    const shown = new Set(f.shown);
-    el.classList.remove("agmeasure");
-    chips.forEach((c, i) => { c.hidden = !shown.has(i); });
-    extras.forEach((x, i) => { x.el.hidden = i >= f.extras; });
-    const n = chips.length - shown.size + extras.slice(f.extras).reduce((t, x) => t + x.n, 0);
-    if (more) { more.hidden = !n; more.textContent = "+" + n + " more"; more.setAttribute("aria-label", n + " more, show the list"); }
-  }
-  if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(el);
-  const chip = (cls, attrs, ...kids) => h("button", { class: "agchip" + cls, type: "button", ...attrs }, ...kids);
-  return {
-    el,
-    /** work: the summary's; open: the open agent's id ("" for the main chat); info: its { name, state } once known. */
-    draw(work, open, info) {
-      const w = splitWork(work), agents = w.agents.map((a) => ({ id: a.id, name: a.name, state: "running", canOpen: a.canOpen }));
-      if (open && !agents.some((a) => a.id === open)) agents.push({ id: open, name: (info && info.name) || "Sub-agent", state: (info && info.state) || "stopped", canOpen: true });
-      const next = JSON.stringify([agents, open, w.jobs.length, w.monitors.length]);
-      el.hidden = !(agents.length || w.jobs.length || w.monitors.length || open);
-      if (next === sig) return;
-      sig = next;
-      const focused = el.contains(document.activeElement) ? document.activeElement.getAttribute("data-agent") : null;
-      clear(el);
-      el.append(chip(open ? "" : " on", { "data-agent": "", "aria-pressed": String(!open), onClick: () => { if (open) onBack(); } }, "Main chat"));
-      chips = agents.map((a) => chip(a.id === open ? " on agopen" : "", { "data-agent": a.id, title: a.name, "aria-pressed": String(a.id === open), "aria-label": "Sub-agent " + a.name + ", " + STATE_WORD[a.state], disabled: a.canOpen ? null : true, onClick: () => onOpen(a.id) }, dot(a.state), h("span", { class: "agchip-t" }, a.name)));
-      openAt = agents.findIndex((a) => a.id === open);
-      extras = [[w.jobs.length, jobsWord], [w.monitors.length, monitorsWord]].filter(([n]) => n).map(([n, word]) => ({ n, el: chip(" agjobs", { onClick: (e) => list(e.currentTarget) }, word(n)) }));
-      more = chips.length || extras.length ? chip(" agmore", { hidden: true, onClick: (e) => list(e.currentTarget) }, "+0 more") : null;
-      el.append(...chips, ...(more ? [more] : []), ...extras.map((x) => x.el));
-      fit();
-      if (focused !== null) this.focus(focused);
-    },
-    fit,
-    /** -> false when that chip is gone or not shown. */
-    focus(agent) { const c = [...el.querySelectorAll("[data-agent]")].find((x) => x.getAttribute("data-agent") === agent); if (!c || c.hidden || el.hidden) return false; c.focus(); return true; },
-    reset() { sig = ""; chips = []; extras = []; more = null; clear(el); el.hidden = true; },
-  };
-}
+const dotOf = (state) => (state === "running" ? "running" : state === "failed" ? "failed" : "stopped");
+const dot = (state) => h("span", { class: "dot dot--" + dotOf(state), "aria-hidden": "true" });
 
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+
+/** onBack(); list(anchor) opens the list. The two buttons stay the same elements, so an open list keeps its place when the work changes. */
+export function createAgentRow({ onBack, list }) {
+  let openNow = "";
+  const main = h("button", { class: "agchip", type: "button", onClick: () => { if (openNow) onBack(); } }, "Main chat");
+  const mark = h("span", { "aria-hidden": "true" }), text = h("span", { class: "agchip-t" });
+  const work = h("button", { class: "agchip agwork", type: "button", "aria-haspopup": "dialog", onClick: (e) => list(e.currentTarget) }, mark, text, h("span", { class: "agcaret", "aria-hidden": "true" }, "▾"));
+  const el = h("div", { class: "agrow", role: "group", "aria-label": "Sub-agents and background work", hidden: true }, main, work);
+  return {
+    el,
+    /** items: the summary's work; open: the open agent's id ("" for the main chat); info: its { name, state } once known. */
+    draw(items, open, info) {
+      const w = splitWork(items), own = w.agents.find((a) => a.id === open);
+      openNow = open;
+      el.hidden = !(w.agents.length || w.jobs.length || w.monitors.length || open);
+      const state = open && !own ? (info && info.state) || "stopped" : "running", name = open ? (own && own.name) || (info && info.name) || "Sub-agent" : "";
+      setText(text, name || workWord(w));
+      mark.className = "dot dot--" + dotOf(state);
+      main.classList.toggle("on", !open); work.classList.toggle("on", !!open);
+      main.setAttribute("aria-pressed", String(!open));
+      work.setAttribute("aria-label", (open ? "Sub-agent " + name + ", " + STATE_WORD[state] : workWord(w)) + ", show the list");
+      work.title = name;
+    },
+    /** Back from a sub-agent: the button that opens the list. -> false when it is not shown. */
+    focus() { if (el.hidden) return false; work.focus(); return true; },
+    reset() { openNow = ""; el.hidden = true; },
+  };
+}
 
 /** The list of a chat's running and finished work. net: the chat's (lib/net.js); id: its terminal id; onOpen(agentId). */
 export function openAgentList(anchor, { net, id, onOpen }) {

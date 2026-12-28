@@ -8,7 +8,6 @@ import { jobView } from "../lib/jobs.js";
 import { stepText, describeAll } from "../lib/stepWords.js";
 import { askJobSentences, clipSentence, hasJobSentences } from "../lib/jobSentences.js";
 import { stepDiff } from "../lib/diff.js";
-import { LINKS_MAX } from "../lib/agents.js";
 
 export function dur(ms) {
   if (ms < 10000) return (ms / 1000).toFixed(1) + "s";
@@ -128,14 +127,14 @@ export function createJob({ fullCall = null } = {}) {
   const top = h("button", { class: "job-top", type: "button", dataset: { act: "job" } }, h("span", { class: "job-dot", "aria-hidden": "true" }), title, count, h("span", { class: "job-chev", "aria-hidden": "true" }, icon("chevron", 14)), bad, note, side);
   const box = h("div", { class: "job-steps" }), links = h("div", { class: "job-agents", hidden: true }), el = h("div", { class: "job" }, top, box, links), steps = new Map();
   let onAgent = null, onAgents = null, linkSig = "";
-  // "Open sub-agent" under the job whose call started one, also after it finished; a script that started several: up to 3, then the list
+  // "Open sub-agent" under the job whose call started one, also after it finished; several: one button for the list
   function paintLinks(agents) {
     const ids = new Set(entry.steps.map((s) => s.id).concat(entry.script ? [entry.script.id] : [])), mine = agents.filter((a) => a.step && ids.has(a.step));
     const sig = mine.map((a) => a.id + ":" + a.name).join(",");
     if (sig === linkSig) return;
     linkSig = sig; clear(links); links.hidden = !mine.length;
-    links.append(...mine.slice(0, LINKS_MAX).map((a) => h("button", { class: "jall jagent", type: "button", title: a.name, dataset: { act: "agent", agent: a.id } }, "Open sub-agent" + (mine.length > 1 ? ": " + a.name : ""))),
-      ...(mine.length > LINKS_MAX ? [h("button", { class: "jall jagent", type: "button", dataset: { act: "agents" } }, "All " + mine.length + " sub-agents")] : []));
+    if (mine.length === 1) links.append(h("button", { class: "jall jagent", type: "button", title: mine[0].name, dataset: { act: "agent", agent: mine[0].id } }, "Open sub-agent"));
+    else if (mine.length) links.append(h("button", { class: "jall jagent", type: "button", dataset: { act: "agents" } }, "Show " + mine.length + " sub-agents"));
   }
   let learning = false, earlier = () => [], extra = null, asked = "";      // Learning, the titles above this job, and the sentences another source gave for the job as it is (asked: what it was asked for)
   // picked: the person's own open or closed. touched: they opened a step, so the job does not fold by itself when its work ends.

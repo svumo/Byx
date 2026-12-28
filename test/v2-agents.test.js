@@ -56,6 +56,17 @@ test("the summary's work names the 7 agents and the job, while activity keeps it
   assert.equal(r.bridge.agents.list("t1").find((a) => a.id === "a5").state, "failed");
 });
 
+test("agents with the same name get a number from the second on, in start order, and keep it when an earlier one ends", () => {
+  const r = rig(); r.add(...launch(1, "a1"), ...launch(2, "a2"), ...launch(3, "a3"));
+  for (const n of [1, 2, 3]) agentFile(r.sub, "a" + n, { agentType: "Explore", description: n === 3 ? "Other" : "Explore project area", toolUseId: "toolu_" + n });
+  r.bridge.tick();
+  const names = (list) => Object.fromEntries(list.map((a) => [a.id, a.name])), want = { a1: "Explore project area", a2: "Explore project area 2", a3: "Other" };
+  assert.deepEqual(names(r.sum().work), want);
+  r.add(note("a1", "toolu_1", "completed")); r.bridge.tick();
+  assert.equal(names(r.sum().work).a2, "Explore project area 2");
+  assert.deepEqual(names(r.bridge.agents.list("t1")), want);
+});
+
 test("an agent known only from its folder stops counting when the turn ends; a chat with no process reads stopped", () => {
   const r = rig(); agentFile(r.sub, "a9", { description: "Early", toolUseId: "repl_y" }); r.bridge.tick();
   assert.deepEqual(r.sum().work.map((w) => w.id), ["a9"]);

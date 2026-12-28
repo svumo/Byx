@@ -110,7 +110,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   const listAgents = (anchor) => openAgentList(anchor, { net, id: curId, onOpen: openAgent });
   let agentView = null;
   const viewOfAgent = () => { if (!agentView) { agentView = createAgentView({ media: net.mediaSrc, fullCall, onBack: backToMain }); body.insertBefore(agentView.el, rawPane); } return agentView; };
-  const agentRow = createAgentRow({ onOpen: openAgent, onBack: backToMain, list: listAgents });
+  const agentRow = createAgentRow({ onBack: backToMain, list: listAgents });
   const offBox = h("div", { class: "composer rchat-composer off agoff", "aria-disabled": "true", hidden: true }, h("span", { class: "rchat-ph" }, "You are reading a sub-agent. Go back to write to Claude."));
   const body = h("div", { class: "chat-body tbody" }, chatPane, rawPane);
   const flashEl = h("div", { class: "tflash", role: "status", hidden: true });
@@ -334,7 +334,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     if (!next && was) {
       if (kept) { if (kept.end) log.scrollEnd(); else l.scrollTop = kept.top; }
       kept = null;
-      if (focused && !agentRow.focus(was)) composer.focus();
+      if (focused && !agentRow.focus()) composer.focus();
     } else if (next && focused) viewOfAgent().back.focus();
   }
   function drawAgent(s) {
