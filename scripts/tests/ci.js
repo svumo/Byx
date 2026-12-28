@@ -112,7 +112,9 @@ async function main(argv, root = ROOT, env = process.env) {
     const result = (t) => {
       if (!second) return null;
       const inFile = second.tests.filter((s) => s.file === t.file);
-      if (t.suite) return !inFile.length ? "not run" : inFile.every((s) => s.ok || s.todo) ? "passed" : "failed";      // a suite that passed has no line of its own
+      // a suite that passed has no line of its own, and neither has a file that failed by itself (a crash while loading, its exit code, a root-level
+      // after hook: named by its path, relative or absolute): judged by the whole file
+      if (t.suite || rel(path.resolve(root, t.name)) === t.file) return !inFile.length ? "not run" : inFile.every((s) => s.ok || s.todo) ? "passed" : "failed";
       const again = inFile.filter((s) => s.name === t.name);
       return !again.length ? "not run" : again.every((s) => s.ok) ? "passed" : "failed";
     };
