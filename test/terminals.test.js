@@ -364,7 +364,7 @@ test("permission hook: the overlay registers it with a long timeout; a held requ
 test("permission hook: stopping or a process exit hands every waiting hook back to Claude Code; permHook:false registers nothing", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm2" }); await ready(S, t);
   const dir = path.join(S.dir, t.id + ".perm");
-  fs.writeFileSync(path.join(dir, "cccccc.req.json"), JSON.stringify({ rid: "cccccc", pid: process.pid, at: Date.now(), tool: "Bash", label: "x", preview: "", canAlways: false })); await sleep(100);
+  fs.writeFileSync(path.join(dir, "cccccc.req.json"), JSON.stringify({ rid: "cccccc", pid: process.pid, at: Date.now(), tool: "Bash", label: "x", preview: "", canAlways: false })); await until(() => S.m.permRequest(t.id)?.rid === "cccccc"); assert.equal(S.m.permRequest(t.id)?.rid, "cccccc");
   S.m.stop();
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "cccccc.res.json"), "utf8")).behavior, "defer");
   const S2 = setup({ permHook: false }); S2.m.create({ cwd: S2.cwd, name: "off" });
@@ -374,8 +374,8 @@ test("permission hook: stopping or a process exit hands every waiting hook back 
 test("permission hook: an answered request is not shown again while the hook is still picking it up; typing in the raw tab does not lose the card", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm3" }); await ready(S, t);
   const dir = path.join(S.dir, t.id + ".perm");
-  fs.writeFileSync(path.join(dir, "dddddd.req.json"), JSON.stringify({ rid: "dddddd", pid: process.pid, at: Date.now(), tool: "Bash", label: "x", preview: "", canAlways: false })); await sleep(100);
-  S.m.write(t.id, "x"); assert.equal(S.m.get(t.id).needsInput, null, "typing clears the flag"); await sleep(100);
+  fs.writeFileSync(path.join(dir, "dddddd.req.json"), JSON.stringify({ rid: "dddddd", pid: process.pid, at: Date.now(), tool: "Bash", label: "x", preview: "", canAlways: false })); await until(() => S.m.permRequest(t.id)?.rid === "dddddd"); assert.equal(S.m.get(t.id).needsInput.type, "permission_hook");
+  S.m.write(t.id, "x"); assert.equal(S.m.get(t.id).needsInput, null, "typing clears the flag"); await until(() => S.m.get(t.id).needsInput);
   assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", "the hook is still holding, so the card comes back");
   assert.equal(S.m.answerPermission(t.id, { via: "allow" }), true); await sleep(100);      // the request file is still there (the hook has not run in this test)
   assert.equal(S.m.get(t.id).needsInput, null, "the answered request does not come back"); assert.equal(S.m.permRequest(t.id), null);
@@ -385,9 +385,9 @@ test("permission hook: an answered request is not shown again while the hook is 
 test("permission hook: the screen's own Notification does not replace a held request's card; an answer clears whatever flagged the wait", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm4" }); await ready(S, t);
   const dir = path.join(S.dir, t.id + ".perm");
-  S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Write" }); await sleep(80);
+  S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Write" }); await until(() => S.m.get(t.id).needsInput);
   assert.equal(S.m.get(t.id).needsInput.type, "permission_prompt", "no hook request yet: the screen path as before");
-  fs.writeFileSync(path.join(dir, "eeeeee.req.json"), JSON.stringify({ rid: "eeeeee", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await sleep(100);
+  fs.writeFileSync(path.join(dir, "eeeeee.req.json"), JSON.stringify({ rid: "eeeeee", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await until(() => S.m.permRequest(t.id)?.rid === "eeeeee" && S.m.get(t.id).needsInput?.type === "permission_hook");
   assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", "the held request takes over the flag, so the card and the answer agree");
   S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "again" }); await sleep(80);
   assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", "a late Notification does not put the screen's flag back");
@@ -400,11 +400,11 @@ test("permission hook: a question answered in the raw Terminal tab (the dialog w
   const screen = () => ({ write() {}, lines: () => rows, resize() {}, dispose() {} });
   const S = setup({ screen }); const t = S.m.create({ cwd: S.cwd, name: "perm5" }); await ready(S, t);
   const dir = path.join(S.dir, t.id + ".perm");
-  fs.writeFileSync(path.join(dir, "ffffff.req.json"), JSON.stringify({ rid: "ffffff", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await sleep(120);
+  fs.writeFileSync(path.join(dir, "ffffff.req.json"), JSON.stringify({ rid: "ffffff", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await until(() => S.m.permRequest(t.id)?.rid === "ffffff" && S.m.permRequest(t.id).seen);
   assert.equal(S.m.get(t.id).needsInput.type, "permission_hook"); assert.equal(S.m.permRequest(t.id).seen, true, "the dialog was seen beside the hook");
   rows = ["", "", " ● Wrote a.txt", "", ""]; await sleep(150);
   assert.ok(S.m.get(t.id).needsInput, "a screen that only misses the dialog proves nothing");
-  rows = [" ● Wrote a.txt", "─".repeat(40), "❯ ", "─".repeat(40), "  ? for shortcuts"]; await sleep(1600);
+  rows = [" ● Wrote a.txt", "─".repeat(40), "❯ ", "─".repeat(40), "  ? for shortcuts"]; await until(() => !S.m.get(t.id).needsInput && fs.existsSync(path.join(dir, "ffffff.res.json")));
   assert.equal(S.m.get(t.id).needsInput, null, "answered in the terminal: the input box is back, the card is gone"); assert.equal(S.m.permRequest(t.id), null);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "ffffff.res.json"), "utf8")).behavior, "defer", "the hook was handed back, not left waiting");
   S.m.stop();
@@ -413,7 +413,7 @@ test("permission hook: a request whose dialog never shows on the screen is kept 
   const screen = () => ({ write() {}, lines: () => ["", "", " working...", ""], resize() {}, dispose() {} });
   const S = setup({ screen }); const t = S.m.create({ cwd: S.cwd, name: "perm6" }); await ready(S, t);
   const dir = path.join(S.dir, t.id + ".perm");
-  fs.writeFileSync(path.join(dir, "gggggg.req.json"), JSON.stringify({ rid: "gggggg", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await sleep(300);
+  fs.writeFileSync(path.join(dir, "gggggg.req.json"), JSON.stringify({ rid: "gggggg", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await until(() => S.m.permRequest(t.id)?.rid === "gggggg"); await sleep(300);
   assert.equal(S.m.get(t.id).needsInput.type, "permission_hook"); assert.ok(S.m.permRequest(t.id));
   S.m.stop();
 });
@@ -422,14 +422,14 @@ test("permission hook: the turn moving on (Stop, StopFailure, a new prompt, Esc)
   for (const k of ["Stop", "StopFailure", "UserPromptSubmit", "Abort"]) {
     const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm-" + k }); await ready(S, t);
     const dir = path.join(S.dir, t.id + ".perm"), at = Date.now() - 50;
-    fs.writeFileSync(path.join(dir, "hhhhhh.req.json"), JSON.stringify({ rid: "hhhhhh", pid: process.pid, at, tool: "Bash", label: "git checkout --theirs a.txt", preview: "", canAlways: false })); await sleep(120);
+    fs.writeFileSync(path.join(dir, "hhhhhh.req.json"), JSON.stringify({ rid: "hhhhhh", pid: process.pid, at, tool: "Bash", label: "git checkout --theirs a.txt", preview: "", canAlways: false })); await until(() => S.m.permRequest(t.id)?.rid === "hhhhhh");
     assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", k + ": held");
-    S.ev(t, { hook_event_name: k }); await sleep(150);
+    S.ev(t, { hook_event_name: k }); await until(() => !S.m.get(t.id).needsInput && fs.existsSync(path.join(dir, "hhhhhh.res.json")));
     assert.equal(S.m.get(t.id).needsInput, null, k + ": the card is gone"); assert.equal(S.m.permRequest(t.id), null, k);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "hhhhhh.res.json"), "utf8")).behavior, "defer", k + ": the hook prints nothing (Claude Code's own dialog, if it were still asking)");
     await sleep(120); assert.equal(S.m.get(t.id).needsInput, null, k + ": the still-running hook does not bring the card back");
     // a request made after that is a new question, shown as usual
-    fs.writeFileSync(path.join(dir, "iiiiii.req.json"), JSON.stringify({ rid: "iiiiii", pid: process.pid, at: Date.now() + 1000, tool: "Write", label: "b.txt", preview: "", canAlways: false })); await sleep(120);
+    fs.writeFileSync(path.join(dir, "iiiiii.req.json"), JSON.stringify({ rid: "iiiiii", pid: process.pid, at: Date.now() + 1000, tool: "Write", label: "b.txt", preview: "", canAlways: false })); await until(() => S.m.permRequest(t.id)?.rid === "iiiiii");
     assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", k + ": a later request shows"); assert.equal(S.m.permRequest(t.id).rid, "iiiiii");
     S.m.stop();
   }
@@ -437,7 +437,7 @@ test("permission hook: the turn moving on (Stop, StopFailure, a new prompt, Esc)
 test("permission hook: a subagent's request (agent_id) is kept when the main thread's turn ends: a background agent may still be waiting on it", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm-agent" }); await ready(S, t);
   const dir = path.join(S.dir, t.id + ".perm");
-  fs.writeFileSync(path.join(dir, "jjjjjj.req.json"), JSON.stringify({ rid: "jjjjjj", pid: process.pid, at: Date.now() - 50, tool: "Bash", label: "x", preview: "", canAlways: false, agent: "agent-1" })); await sleep(120);
+  fs.writeFileSync(path.join(dir, "jjjjjj.req.json"), JSON.stringify({ rid: "jjjjjj", pid: process.pid, at: Date.now() - 50, tool: "Bash", label: "x", preview: "", canAlways: false, agent: "agent-1" })); await until(() => S.m.permRequest(t.id)?.rid === "jjjjjj"); assert.equal(S.m.permRequest(t.id)?.rid, "jjjjjj");
   S.ev(t, { hook_event_name: "Stop" }); await sleep(150);
   assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", "still held for the chat"); assert.equal(S.m.permRequest(t.id).agent, "agent-1");
   assert.equal(S.m.settleNeeds(t.id, Date.now() + 5000), false, "nor does a later transcript entry settle it");
