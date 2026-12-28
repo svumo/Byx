@@ -32,7 +32,7 @@ function setup(extra = {}) {
   return { dir, cwd, pty, m, mk, ev, h: (i = 0) => pty.spawned[i] };
 }
 const RULE = "\u2500".repeat(40), inBox = (x) => "\x1b[2J\x1b[H" + RULE + "\r\n\u276f " + x + "\r\n" + RULE;      // Claude Code's input box, holding x
-const ready = async (S, t) => { S.h().dataCb(inBox("")); S.ev(t, { hook_event_name: "SessionStart", source: "startup" }); await sleep(120); };
+const ready = async (S, t) => { S.h().dataCb(inBox("")); S.ev(t, { hook_event_name: "SessionStart", source: "startup" }); await until(() => S.m.info(t).status === "idle"); assert.equal(S.m.info(t).status, "idle"); };
 
 test("launch: claude args, hooks overlay and a cleaned environment", () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "x", model: "sonnet", permissionMode: "acceptEdits", allowedTools: ["Bash(git:*)", "Read"], account: "default" });
@@ -87,7 +87,7 @@ test("cleanEnv / cleanInput", () => {
 
 test("permission prompts surface as needsInput until answered", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd });
-  S.h().dataCb(inBox("")); S.ev(t, { hook_event_name: "SessionStart", source: "startup" }); await until(() => S.m.info(t).status === "idle"); assert.equal(S.m.info(t).status, "idle");
+  await ready(S, t);
   S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Bash" }); await until(() => S.m.info(t).needsInput);
   assert.ok(S.m.info(t).needsInput && /permission/.test(S.m.info(t).needsInput.message));
   S.m.write(t.id, "1"); assert.equal(S.m.info(t).needsInput, null, "answering clears it");
@@ -248,18 +248,17 @@ const PLACEHOLDER = (t) => inBox("[Pasted text #1 +" + (t.split("\n").length - 1
 test("a long prompt: Enter is pressed only after the paste placeholder is on screen", async () => {
   const S = setup({ echo: { ms: 500, fn: PLACEHOLDER }, pasteWaitMs: 5000 }); const t = S.m.create({ cwd: S.cwd, name: "long" }); await ready(S, t);
   const text = "Context line about the ticket.\n".repeat(60) + "Reply with exactly: ok";
-  const p = S.m.submit(t.id, text); p.catch(() => {});
-  await sleep(1000);                                    // it must not press Enter while the paste is still being absorbed
+  await S.m.submit(t.id, text);                         // it must not press Enter while the paste is still being absorbed: the times below show that
   const h = S.h(); assert.equal(h.written.length, 2, "paste then ONE Enter: " + JSON.stringify(h.written.map((x) => x.slice(0, 12))));
   assert.ok(h.written[0].startsWith("\x1b[200~") && h.written[0].endsWith("\x1b[201~") && h.written[0].length > 1800, "the whole prompt goes in one bracketed paste");
   assert.equal(h.written[1], "\r"); assert.ok(h.echoedAt, "the fake TUI showed the placeholder");
   assert.ok(h.times[1] >= h.echoedAt, "Enter came after the placeholder, not on a timer: " + (h.times[1] - h.echoedAt) + " ms after it"); assert.ok(h.times[1] - h.times[0] >= 500, "not the old 450 ms");
-  await p; S.m.stop();
+  S.m.stop();
 });
 test("a short prompt is recognised by its own text on screen, so Enter is not held up", async () => {
   const S = setup({ echo: { ms: 30, fn: inBox }, pasteWaitMs: 5000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
-  const p = S.m.submit(t.id, "Reply with exactly: ok"); p.catch(() => {}); await sleep(500);
-  const h = S.h(); assert.equal(h.written[1], "\r"); assert.ok(h.times[1] - h.times[0] < 400, "Enter " + (h.times[1] - h.times[0]) + " ms after the paste");
+  const p = S.m.submit(t.id, "Reply with exactly: ok"); p.catch(() => {}); const h = S.h(); await until(() => h.written.length > 1);
+  assert.equal(h.written[1], "\r"); assert.ok(h.times[1] - h.times[0] < 400, "Enter " + (h.times[1] - h.times[0]) + " ms after the paste");
   S.m.stop();
 });
 test("a paste that never shows up in the input box: no Enter after pasteWaitMs, the message is handed back as busy", async () => {
@@ -344,7 +343,7 @@ test("permission hook: the overlay registers it with a long timeout; a held requ
   const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm" });
   const s = JSON.parse(S.h().args[S.h().args.indexOf("--settings") + 1]);
   assert.match(s.hooks.PermissionRequest[0].hooks[0].command, /terminal-perm-hook\.js" ".*\.perm"$/); assert.equal(s.hooks.PermissionRequest[0].hooks[0].timeout, 330);
-  S.h().dataCb(inBox("")); S.ev(t, { hook_event_name: "SessionStart", source: "startup" }); await until(() => S.m.info(t).status === "idle"); assert.equal(S.m.info(t).status, "idle");
+  await ready(S, t);
   const dir = path.join(S.dir, t.id + ".perm"); assert.ok(fs.existsSync(path.join(dir, "alive")), "heartbeat folder exists from launch");
   fs.writeFileSync(path.join(dir, "aaaaaa.req.json"), JSON.stringify({ rid: "aaaaaa", pid: process.pid, at: Date.now(), tool: "Bash", label: "npm test", preview: "{}", canAlways: true }));
   await until(() => S.m.permRequest(t.id)?.rid === "aaaaaa");
