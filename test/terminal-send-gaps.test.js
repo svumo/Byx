@@ -769,3 +769,63 @@ test("a paste that was given up on and shows late in a scrolled box: Byx's own w
   N.term.left = null; N.term.late = late(0);
   assert.match(N.m.blocked(N.term.id), /unsent text/, "no time known: in doubt it is not Byx's to clear");
 });
+
+// Stop with Claude Code's queue, through the real input code and the real bridge. The fake TUI shows its queue as Claude Code does: the dim hint in an empty box,
+// and Up takes the queued texts back into the box.
+async function withQueue(t) {
+  const B = require("../v2/terminal-bridge"), A = require("../v2/attachments");
+  const S = setup(t, { spin: true }, { pasteWaitMs: 5000 }), { h, term, ev, m } = S;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-q-")), transcript = path.join(dir, "session.jsonl");
+  fs.writeFileSync(transcript, "");
+  const line = (o) => fs.appendFileSync(transcript, JSON.stringify({ timestamp: new Date().toISOString(), ...o }) + "\n");
+  h.draw(); ev({ hook_event_name: "SessionStart", transcript_path: transcript }); await sleep(200);
+  const queued = [];
+  h.onSubmit = (p) => { queued.push(p); h.hint = "\x1b[2mPress up to edit queued messages\x1b[0m"; h.draw(); line({ type: "queue-operation", operation: "enqueue", content: p }); };
+  const write = h.p.write;
+  h.p.write = (d) => { write(d); if (d === "\x1b[A" && queued.length) { h.box = queued.splice(0).join("\n"); h.hint = ""; h.draw(); line({ type: "queue-operation", operation: "popAll" }); } };
+  ev({ hook_event_name: "UserPromptSubmit", prompt: "start the work", transcript_path: transcript }); await sleep(100);
+  const store = A.createStore({ file: path.join(dir, "attachments.json") });
+  const bridge = B.createBridge({ terms: m, dataDir: dir, home: dir, projScan: () => [], attachments: store, accounts: ["spare"], pollMs: 30, interruptMs: 50, noteDelayMs: 1, typingQuietMs: 1, log: () => {} });
+  t.after(() => bridge.stop());
+  const got = []; let seq = 0;
+  const call = (msg) => new Promise((ok) => { const rid = "r" + ++seq; bridge.handleWs({ ...msg, rid }, { reply: (a) => { got.push(a); if (a.rid === rid) ok(a); } }); });
+  bridge.start(); bridge.handleWs({ type: "v2_term_open", id: term.id }, { reply: (a) => got.push(a) });
+  const queue = () => got.filter((x) => x.queue).at(-1)?.queue || { waiting: [], returned: 0 };
+  const attach = () => { const r = store.setItem("chat:" + term.id, "skill", "ui-check", "on"); bridge.attachmentsChanged(r.before, r.after); };
+  return { ...S, call, queue, attach, send: (text) => call({ type: "v2_term_send", id: term.id, mid: "m-" + ++seq, text }) };
+}
+const soon = async (cond, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await sleep(20); } return cond(); };
+
+test("Stop while a message is being typed: Enter is never pressed, the pasted text is taken out, and it is not sent and returned both", async (t) => {
+  const S = await withQueue(t);
+  const sending = S.send("do not send this one");
+  assert.ok(await soon(() => S.h.box === "do not send this one"));
+  await S.call({ type: "v2_term_interrupt", id: S.term.id });
+  const a = await sending;
+  assert.equal(a.type, "v2_term_error"); assert.equal(a.code, "failed");
+  assert.equal(enters(S.h), 0); assert.ok(await soon(() => S.h.box === ""), "cleared: " + S.h.box);
+  await sleep(200); assert.deepEqual(S.queue(), { waiting: [], returned: 0 });
+});
+
+test("Stop takes the queue out with Up before Esc, returns it, and no attachment note starts a turn until the person sends", async (t) => {
+  const S = await withQueue(t);
+  await S.send("first queued message"); await S.send("second queued message");
+  assert.ok(await soon(() => S.queue().waiting.length === 2));
+  S.attach();
+  await S.call({ type: "v2_term_interrupt", id: S.term.id });
+  assert.ok(await soon(() => S.queue().returned === 2), JSON.stringify(S.queue()));
+  const esc = S.h.written.indexOf("\x1b");
+  assert.ok(S.h.written.indexOf("\x1b[A") >= 0 && S.h.written.indexOf("\x1b[A") < esc, "Up first");
+  await sleep(500);      // idle, the note owed
+  assert.deepEqual(S.h.written.slice(esc + 1), [], "nothing is written after the Esc");
+  const sent = await S.send("now go on");
+  const later = S.h.written.slice(esc + 1);
+  assert.ok(later.includes("\x15"), "Byx's own text is cleared");
+  assert.match(later.find((w) => w.startsWith("\x1b[200~")), /\[Byx note\][^]*now go on/);
+});
+
+test("Up is pressed only when the box itself says there is a queue: the same words in the chat above do not count", async (t) => {
+  const S = await withQueue(t);
+  S.h.screen = "Press up to edit queued messages\r\n\r\n" + RULE + "\r\n\u276f \r\n" + RULE; S.h.draw(); await sleep(150);
+  assert.equal(S.m.takeQueue(S.term.id), null);
+});

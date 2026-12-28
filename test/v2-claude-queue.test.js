@@ -33,6 +33,7 @@ function rig({ dir = fs.mkdtempSync(path.join(os.tmpdir(), "cq-")), status = "bu
   const users = () => items().filter((i) => i.role === "user").map((i) => i.blocks.filter((b) => b.type === "text").map((b) => b.text).join(""));
   return { dir, t, terms, bridge, writes, got, call, open, queue, items, users, append: (s) => fs.appendFileSync(transcript, s), tick: () => bridge.tick(), file: path.join(dir, "term-queue.json") };
 }
+const stored = (r) => (fs.existsSync(r.file) ? fs.readFileSync(r.file, "utf8") : "");
 const send = (r, text, mid = "m" + Math.random()) => r.call({ type: "v2_term_send", id: "t1", mid, text });
 
 test("a message sent while Claude works goes in at once, shows as waiting, and becomes one chat message when Claude takes it", async () => {
@@ -50,7 +51,7 @@ test("a message sent while Claude works goes in at once, shows as waiting, and b
   assert.deepEqual(r.queue().waiting, []);
   assert.deepEqual(r.users(), ["start the work", "also check the README"]);
   assert.equal(r.items().at(-1).midTurn, true);
-  assert.equal(fs.existsSync(r.file), false, "nothing left to keep");
+  assert.ok(await until(() => !/README/.test(stored(r))), "no text is kept of a message Claude took");
 });
 
 test("the same text twice is two entries; lines without text are named from what Byx typed; hidden notifications stay hidden", async () => {
@@ -84,7 +85,7 @@ test("the terminal ended with Byx: what Claude took is dropped, the rest comes b
   assert.deepEqual(a.returned.map((x) => x.text), ["second one"]);
   assert.deepEqual((await two.call({ type: "v2_term_returned", id: "t1" })).returned, [], "claimed: a second view gets nothing");
   await two.call({ type: "v2_term_returned", id: "t1", done: [a.returned[0].key] });
-  assert.equal(fs.existsSync(two.file), false);
+  assert.ok(await until(() => !/ one/.test(stored(two))), "picked up: no text is kept");
   assert.deepEqual(two.writes, []);
 });
 
@@ -92,7 +93,8 @@ test("Stop brings the waiting messages back; a claim that was not confirmed is o
   let now = 1_000_000;
   const r = rig({ bridge: { now: () => now, stopReturnMs: 5 } }); r.open(); await send(r, "one"); await send(r, "two"); r.append(op("enqueue", "one") + op("enqueue", "two")); r.tick();
   await r.call({ type: "v2_term_interrupt", id: "t1" });
-  assert.ok(await until(() => r.queue().returned === 2));
+  r.append(op("popAll")); r.tick();      // Claude Code says it took them out of its queue
+  assert.equal(r.queue().returned, 2);
   assert.deepEqual(r.queue().waiting, []);
   assert.equal((await r.call({ type: "v2_term_returned", id: "t1" })).returned.length, 2);
   now += 31000;
@@ -112,7 +114,7 @@ test("a damaged file and a reused chat id", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cq-")); fs.writeFileSync(path.join(dir, "term-queue.json"), "{nope");
   const r = rig({ dir }); r.tick(); await send(r, "old chat");
   const later = rig({ dir }); later.t.createdAt = 2000; later.open(); later.tick();
-  assert.deepEqual(later.queue().waiting, []); assert.equal(fs.existsSync(later.file), false);
+  assert.deepEqual(later.queue().waiting, []); assert.ok(await until(() => !fs.existsSync(later.file)));
 });
 
 test("a slash command waits while Claude has queued messages, and a model change waits with it", async () => {
@@ -145,9 +147,11 @@ test("the send rules of a direct chat: a command, a hold and waiting messages ke
 test("a message sent right after Stop is not returned with the ones Stop brought back", async () => {
   const r = rig({ bridge: { stopReturnMs: 40 } }); r.open(); await send(r, "before stop"); r.append(op("enqueue", "before stop")); r.tick();
   await r.call({ type: "v2_term_interrupt", id: "t1" });
+  r.append(op("popAll")); r.tick();
   await send(r, "right after");
-  assert.ok(await until(() => r.queue().returned === 1));
-  await new Promise((f) => setTimeout(f, 80));
+  r.append(op("enqueue", "right after")); r.tick();
+  assert.equal(r.queue().returned, 1);
+  await new Promise((f) => setTimeout(f, 80)); r.tick();
   assert.deepEqual((await r.call({ type: "v2_term_returned", id: "t1" })).returned.map((x) => x.text), ["before stop"]);
 });
 
@@ -156,4 +160,97 @@ test("a chat opened while a message waits hears that it was taken", async () => 
   assert.equal(r.queue().waiting.length, 1);
   r.append(fx("taken-mid-turn")); r.tick();
   assert.deepEqual(r.queue().waiting, []);
+});
+
+test("Stop without proof: nothing is returned until it can only say that it cannot tell, never that nothing was sent", async () => {
+  let now = 1_000_000;
+  const r = rig({ bridge: { now: () => now } }); r.open(); await send(r, "run this later"); r.append(op("enqueue", "run this later")); r.tick();
+  await r.call({ type: "v2_term_interrupt", id: "t1" });
+  now += 900; r.tick(); assert.equal(r.queue().returned, 0, "a delay proves nothing");
+  assert.equal(r.queue().waiting.length, 1);
+  now += 8000; r.tick(); assert.equal(r.queue().returned, 1);
+  assert.match((await r.call({ type: "v2_term_returned", id: "t1" })).returned[0].note, /cannot tell/);
+});
+
+test("Claude Code runs its queue after Esc: what it takes is never returned", async () => {
+  let now = 1_000_000;
+  const r = rig({ bridge: { now: () => now } }); r.open(); await send(r, "first"); await send(r, "second"); r.append(op("enqueue", "first") + op("enqueue", "second")); r.tick();
+  await r.call({ type: "v2_term_interrupt", id: "t1" });
+  now += 2000; r.tick();
+  r.append(op("dequeue") + human("first", "u-3") + op("dequeue") + human("second", "u-4")); r.tick();
+  now += 20000; r.tick();
+  assert.deepEqual(r.queue(), { waiting: [], returned: 0 });
+});
+
+test("the texts seen back in the input box are proof; the Stop is finished after a restart, and the box's text is Byx's own again", async () => {
+  const one = rig(); await send(one, "please also check the notes"); one.append(op("enqueue", "please also check the notes")); one.tick();
+  await one.call({ type: "v2_term_interrupt", id: "t1" });
+  await one.bridge._queues.flushed();
+  // Byx restarted before anything proved it; the terminal (tmux) kept running and shows the text in its box
+  const two = rig({ dir: one.dir, status: "idle" }), restored = [];
+  two.terms.boxText = () => "pleasealsocheckthenotes"; two.terms.restored = (id, text) => restored.push(text);
+  two.open(); two.tick(); two.tick();
+  assert.equal(two.queue().returned, 1);
+  assert.deepEqual(restored, ["please also check the notes"]);
+  await two.bridge._queues.flushed();
+  // and again after a second restart, when it was already returned
+  const three = rig({ dir: one.dir, status: "idle" }), again = [];
+  three.terms.boxText = () => "pleasealsocheckthenotes"; three.terms.restored = (id, text) => again.push(text);
+  three.tick(); three.tick();
+  assert.deepEqual(again, ["please also check the notes"]);
+  assert.deepEqual([two.writes, three.writes], [[], []]);
+});
+
+test("the same message again after a restart or after Claude took it is never typed twice", async () => {
+  const one = rig(); await send(one, "do it once", "m-1");      // typed, but the answer got lost and Byx restarted
+  const two = rig({ dir: one.dir }); two.open();
+  const a = await send(two, "do it once", "m-1");
+  assert.equal(a.type, "v2_term_ack"); assert.deepEqual(two.writes, []);
+  const back = await two.call({ type: "v2_term_returned", id: "t1" });
+  assert.match(back.returned[0].note, /cannot tell/);
+
+  const r = rig(); r.open(); await send(r, "also check the README", "m-2"); r.append(fx("enqueue") + fx("taken-mid-turn")); r.tick();
+  assert.equal((await send(r, "also check the README", "m-2")).type, "v2_term_ack");
+  assert.deepEqual(r.writes, ["also check the README"]); assert.deepEqual(r.queue().waiting, []);
+  await r.bridge._queues.flushed();
+  const later = rig({ dir: r.dir }); await send(later, "also check the README", "m-2");
+  assert.deepEqual(later.writes, [], "remembered on disk, too");
+});
+
+test("short messages sent from the input box are recognised: joined, or each as a whole line", async () => {
+  for (const sent of ["fix it\ngo on", "fix it\ngo on\nand tell me"]) {
+    const r = rig(); r.open(); await send(r, "fix it"); await send(r, "go on");
+    r.append(op("enqueue", "fix it") + op("enqueue", "go on") + op("popAll")); r.tick();
+    r.append(human(sent, "u-5")); r.tick();
+    r.t.p = null; r.tick();
+    assert.deepEqual(r.queue(), { waiting: [], returned: 0 }, JSON.stringify(sent));
+  }
+});
+
+test("a Stop while a message is still being typed: it is not returned meanwhile, and not at all when it was not sent", async () => {
+  for (const outcome of ["typed", "busy"]) {
+    let now = 1_000_000, finish;
+    const r = rig({ bridge: { now: () => now } }); r.open();
+    r.terms.stopping = () => { r.t.stops = (r.t.stops || 0) + 1; };
+    r.terms.submit = () => new Promise((ok, no) => { finish = () => (outcome === "typed" ? ok() : no(Object.assign(new Error("a question"), { code: "busy", hold: true }))); });
+    const sending = send(r, "slow one");
+    assert.ok(await until(() => !!finish));
+    await r.call({ type: "v2_term_interrupt", id: "t1" });
+    now += 20000; r.tick(); assert.equal(r.queue().returned, 0, outcome + ": in flight");
+    finish();
+    const a = await sending;
+    if (outcome === "busy") { assert.equal(a.code, "failed"); assert.match(a.message || a.error, /Stop was pressed/); r.tick(); assert.deepEqual(r.queue(), { waiting: [], returned: 0 }); }
+    else assert.equal(a.type, "v2_term_ack");
+  }
+});
+
+test("the queue file's write keeps off the event loop and tries a held rename again", async () => {
+  const SECURE = require("../server/secure-file"), dir = fs.mkdtempSync(path.join(os.tmpdir(), "cq-")), file = path.join(dir, "f.json");
+  let held = 2;
+  let tmp = "";
+  const rename = async (a, b) => { tmp = a; if (held-- > 0) throw Object.assign(new Error("held"), { code: "EPERM" }); return fs.promises.rename(a, b); };
+  const runs = [], execFile = async (f) => { runs.push(path.basename(f)); return ""; };
+  await SECURE.writeSecretFileAsync(file, "{}", { platform: "win32", sid: "S-1-5-21-1", execFile, rename });
+  assert.equal(fs.readFileSync(file, "utf8"), "{}"); assert.equal(runs.length, 1); assert.match(runs[0], /icacls\.exe$/);
+  assert.equal(fs.existsSync(tmp), false, "no temp file is left");
 });

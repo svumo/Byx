@@ -316,7 +316,8 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
       if (fresh.length) {
         composer.putBack({ text: fresh.map((x) => x.text).filter(Boolean).join("\n\n"), images: fresh.flatMap((x) => x.images || []), files: fresh.flatMap((x) => x.files || []) });
         for (const x of fresh) putIn.add(key + " " + x.key);
-        flash("", ["Your waiting messages are back in the message box. Nothing was sent.", ...new Set(fresh.map((x) => x.note).filter(Boolean))].join(" "));
+        const notes = [...new Set(fresh.map((x) => x.note).filter(Boolean))];      // a note may say Byx cannot tell: then "Nothing was sent" is not claimed
+        flash("", ["Your waiting messages are back in the message box.", ...(notes.length ? notes : ["Nothing was sent."])].join(" "));
       }
       await session.call({ type: "v2_term_returned", id, done: got.map((x) => x.key) });
     } finally { claiming = false; }

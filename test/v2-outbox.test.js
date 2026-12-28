@@ -250,3 +250,15 @@ test("chat view: a note parked for a chat that is not on screen is dropped only 
   s.show("t2"); assert.equal(s.flash(), "Started in t2.", "kept through the time without a list");
   s.list = [...all, term("t9", "idle")]; s.show("t9"); assert.equal(s.flash(), "", "the note of a chat the list did not have was dropped");
 });
+
+test("outbox: a message held back while Claude works is tried less and less often, and at once when the turn ends", async () => {
+  const s = await make();
+  s.list[0].directSend = true;
+  s.reply = () => ({ type: "v2_term_error", code: "busy", hold: true, message: "there is unsent text" });
+  s.box.queue.add("t1", { text: "held" }); s.box.arm();
+  for (let i = 0; i < 60; i++) { s.t += 1000; await s.tick(); }
+  assert.ok(s.sent.length <= 4, "sends in a minute: " + s.sent.length);
+  const n = s.sent.length;
+  s.list[0].status = "idle"; for (let i = 0; i < 4; i++) { s.t += 1000; await s.tick(); }
+  assert.ok(s.sent.length > n, "the turn ended");
+});

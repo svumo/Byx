@@ -20,6 +20,15 @@ const matches = (item: QueueItem, text: string): boolean => {
   const a = norm(item.typed), b = norm(text);
   return a === b || (a.length >= 12 && b.includes(a)) || (b.length >= 12 && a.includes(b));
 };
+const linesOf = (s: string): string => "\n" + unwrapPasted(String(s || "")).split("\n").map(norm).filter(Boolean).join("\n") + "\n";
+const wholeLines = (prompt: string, typed: string): boolean => linesOf(typed).length > 2 && linesOf(prompt).includes(linesOf(typed));
+// As the input box shows a text (spaces gone, so picture and file lines are cut out wherever they stand).
+const squash = (s: string): string => unwrapPasted(String(s || "")).replace(/\[(?:image|file): ?[^\]\n]*\]|\[Image ?#\d+\]/g, "").replace(/\s+/g, "");
+/** Does the input box hold these entries' texts, joined in order? Short ones only when the box holds nothing else (a few letters could be part of the person's own words). */
+export function inBox(box: string | null, items: readonly QueueItem[]): boolean {
+  const b = squash(box || ""), all = items.map((i) => squash(i.typed)).join("");
+  return !!b && !!all && (b === all || (all.length >= 12 && b.includes(all)));
+}
 // Not a person's message: a task notification, another agent's message, Byx's own attachment note.
 const HIDDEN = (s: string): boolean => /^\s*<(?!pasted_content)[a-z][\w-]*[\s>]/.test(s) || /^\s*(?:\[Byx note\]|Another Claude session sent a message)/.test(s);
 
@@ -78,7 +87,11 @@ export function apply(q: QueueState, j: any): boolean {
   if (j.promptSource === "queued") return arrived(q, text);
   // typed as an ordinary prompt: the turn had ended when it arrived, or the person sent what was in the input box (several messages at once, too)
   // (only lines written after an entry was saved are read, so an older prompt with the same words is never seen here)
-  const got = q.items.filter((i) => i.state !== "waiting" && open(i) && matches(i, text));
+  // what Claude Code put back into its box goes as one prompt, the texts joined: however short they are
+  const back = q.items.filter((i) => (i.state === "inbox" || i.state === "returned") && open(i));
+  if (back.length && back.map((i) => norm(i.typed)).join("") === norm(text)) { for (const i of back) drop(q, i); return true; }
+  // a part of it, or edited: a short one counts when it stands as whole lines of the prompt
+  const got = q.items.filter((i) => i.state !== "waiting" && open(i) && (matches(i, text) || (i.state !== "sent" && wholeLines(text, i.typed))));
   if (!got.length) return false;
   for (const i of got[0]!.state === "sent" ? got.slice(0, 1) : got) drop(q, i);
   return true;
@@ -91,7 +104,7 @@ export const view = (q: QueueState): QueueView => ({ waiting: waiting(q).map((i)
 export function returnAll(q: QueueState, note = "", only?: ReadonlySet<string>): QueueItem[] {
   const out = q.items.filter((i) => i.state !== "returned" && (!only || only.has(i.key)));
   for (const i of out) { i.state = "returned"; i.note = note; i.claimed = 0; }
-  q.mirror = []; q.gone = [];
+  if (!only) { q.mirror = []; q.gone = []; }      // some only: the others keep their place in the order
   return out;
 }
 

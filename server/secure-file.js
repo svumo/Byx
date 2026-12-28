@@ -13,6 +13,7 @@
 //   lockDownFile(file)            restrict an existing file (throws)
 //   lockDownDir(dir)              restrict a folder and everything created in it later (children inherit), and what is in it now (throws; EOWNER: another user's folder)
 //   writeSecretFile(file, data)   write atomically: an empty file is created, locked, THEN filled, then renamed over the target (no moment where the secret is readable)
+//   writeSecretFileAsync(file, data)  the same without blocking the event loop, the rename retried when the file is briefly held (Windows)
 //   createLockedFile(file)        make an empty locked file if there is none (for logs that are appended to)
 // Every function takes an optional last argument { platform, execFileSync, chmodSync, sid } so a test can see exactly what would be run.
 const fs = require("fs"), path = require("path"), cp = require("child_process");
@@ -35,10 +36,11 @@ function userSid(o = {}) {
   if (!o.execFileSync) sidCache = sid;
   return sid;
 }
+const aclArgs = (target, sid, full) => [target, "/inheritance:r", "/grant:r", sid + ":" + full, SYSTEM_SID + ":" + full, "/remove:g", ...OTHERS];
 function acl(target, inherit, o) {
   const run = (o && o.execFileSync) || cp.execFileSync, sid = "*" + userSid(o || {}), icacls = sysTool("icacls.exe");
   const full = inherit ? "(OI)(CI)F" : "F";
-  run(icacls, [target, "/inheritance:r", "/grant:r", sid + ":" + full, SYSTEM_SID + ":" + full, "/remove:g", ...OTHERS], { stdio: "ignore", windowsHide: true });
+  run(icacls, aclArgs(target, sid, full), { stdio: "ignore", windowsHide: true });
   // What is already inside: put it back to "inherit from the folder" (a reset), so it takes the owner-only rule too. (Never "/inheritance:r /T": that strips the children bare.)
   if (inherit) { let n = 0; try { n = fs.readdirSync(target).length; } catch { /* no folder */ } if (n) run(icacls, [path.join(target, "*"), "/reset", "/T", "/C", "/Q"], { stdio: "ignore", windowsHide: true }); }
 }
@@ -135,8 +137,41 @@ function writeSecretFile(file, data, o) {
     fs.renameSync(tmp, file);
   } catch (e) {
     try { fs.unlinkSync(tmp); } catch { /* nothing was written */ }
-    throw new Error("could not save a secret file safely (" + path.basename(file) + "): " + String((e && (e.code || e.message)) || e).replace(/[A-Za-z]:\\[^\s]*|\/[^\s]*/g, "<path>").slice(0, 120));
+    throw unsafe(file, e);
+  }
+}
+const unsafe = (file, e) => new Error("could not save a secret file safely (" + path.basename(file) + "): " + String((e && (e.code || e.message)) || e).replace(/[A-Za-z]:\\[^\s]*|\/[^\s]*/g, "<path>").slice(0, 120));
+
+// The same write off the event loop, for a file that is saved while terminals are streaming (on Windows icacls is a process of its own each time). A Windows rename
+// over a file an antivirus or indexer holds fails for a moment (EPERM, EBUSY, EACCES), so it is tried again a few times.
+let tmpSeq = 0;
+const runAsync = (file, args, options) => new Promise((ok, no) => cp.execFile(file, args, options, (e, out) => (e ? no(e) : ok(out))));
+async function lockDownFileAsync(file, o) {
+  if (!isWin(o)) return lockDownFile(file, o);
+  const run = (o && o.execFile) || runAsync;
+  let sid = (o && o.sid) || sidCache;
+  if (!sid) {
+    sid = (/(S-1-\d+(?:-\d+)+)/.exec(String(await run(sysTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true }))) || [])[1];
+    if (!sid) throw new Error("could not determine your SID, so the secret was not saved");
+    if (!(o && o.execFile)) sidCache = sid;
+  }
+  await run(sysTool("icacls.exe"), aclArgs(file, "*" + sid, "F"), { windowsHide: true });
+}
+async function writeSecretFileAsync(file, data, o) {
+  const tmp = file + "." + process.pid + "." + ++tmpSeq + ".tmp", rename = (o && o.rename) || fs.promises.rename;
+  try {
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    await fs.promises.writeFile(tmp, "", { mode: 0o600 });
+    await lockDownFileAsync(tmp, o);
+    await fs.promises.writeFile(tmp, data);
+    for (let i = 0; ; i++) {
+      try { await rename(tmp, file); return; }
+      catch (e) { if (i >= 5 || !["EPERM", "EBUSY", "EACCES"].includes(e.code)) throw e; await new Promise((r) => setTimeout(r, 40 * (i + 1))); }
+    }
+  } catch (e) {
+    await fs.promises.unlink(tmp).catch(() => {});
+    throw unsafe(file, e);
   }
 }
 
-module.exports = { lockDownFile, lockDownDir, writeSecretFile, createLockedFile, ownerOnlyProcess };
+module.exports = { lockDownFile, lockDownDir, writeSecretFile, writeSecretFileAsync, createLockedFile, ownerOnlyProcess };

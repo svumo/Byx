@@ -45,6 +45,8 @@ export interface Term {
   chromeAsk?: { rid: string; at: number; since: number; agent: string; prompted?: boolean; allowed?: boolean };
   /** the last Stop or interrupt (status.ts). Unlike interruptedAt it is never cleared */
   stoppedAt?: number;
+  /** counts the person's Stops: a message asked for before one is not typed after it (input.ts) */
+  stops?: number;
   allowedTools: string[]; disallowedTools: string[]; addDirs: string[]; source: string; createdAt: number; lastActiveAt: number | null; turns: number;
   /** when a sign-in terminal's login was found and the same chat went on as a normal chat on that account (index.ts loginDone): the web shows "You're set up" over it */
   signedInAt?: number | null;

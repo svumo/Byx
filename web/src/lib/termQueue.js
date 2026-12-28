@@ -64,6 +64,7 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
       if (!READY.includes(status) && !(direct && status === "running" && !isCommand(x.items[0].text))) return null;
       if (x.items.some((it) => it.sending)) return null;
       const s = S.get(id); if (s && !s.saw && now() - s.at < settleMs) return null;
+      if (s && status === "running" && s.until > now()) return null;      // handed back while Claude works (direct): seeing it work does not end this wait, the turn's end does
       const it = x.items[0]; return it.error ? null : it;
     },
     /**
@@ -82,7 +83,7 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
     /** The server acknowledged it: gone for good (it can never be sent again). */
     done(id, qid) { const x = Q.get(id); if (!x) return false; const i = x.items.findIndex((it) => it.qid === qid); if (i < 0) return false; x.items.splice(i, 1); drop(id); return true; },
     /** The server said "busy" (something like a restart is working on the terminal): keep the item, no error, and try again after the settle time. */
-    defer(id, qid, note = "") { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it) return false; it.sending = false; it.note = note; S.set(id, { at: now(), saw: false }); return true; },
+    defer(id, qid, note = "") { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it) return false; it.sending = false; it.note = note; it.holds = (it.holds || 0) + 1; S.set(id, { at: now(), saw: false, until: now() + Math.min(60000, 5000 * 2 ** (it.holds - 1)) }); return true; },      // (longer each time: a retry uploads the message and its pictures again)
     /** The send failed: keep it, say why, and stop the queue behind it. */
     fail(id, qid, error) { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it) return false; it.sending = false; it.error = String(error || "the message was not sent").slice(0, 200); S.delete(id); return true; },
     /** Forget the queues of terminals that no longer exist. */

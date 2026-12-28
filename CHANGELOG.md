@@ -6,7 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Changed
 - Claude Code chats: a message you send while Claude works goes straight into Claude Code's own queue. The chat shows it as waiting until Claude takes it, and it no longer depends on the page staying open. A slash command still waits in Byx until the turn ends.
-- If you press Stop, or the terminal ends (a restart of Byx on Windows), messages Claude had not taken come back into the message box as a draft. Nothing is sent until you press Send.
+- If you press Stop, or the terminal ends (a restart of Byx on Windows), messages Claude had not taken come back into the message box as a draft. Nothing is sent until you press Send. If Byx cannot tell whether Claude got one, it says so.
 
 ## [2.10.0] - 2026-12-27
 
