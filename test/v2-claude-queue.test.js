@@ -254,3 +254,100 @@ test("the queue file's write keeps off the event loop and tries a held rename ag
   assert.equal(fs.readFileSync(file, "utf8"), "{}"); assert.equal(runs.length, 1); assert.match(runs[0], /icacls\.exe$/);
   assert.equal(fs.existsSync(tmp), false, "no temp file is left");
 });
+
+test("Stop after Claude took a message and before it answered: Claude Code runs it again, and the chat shows it once, where it runs", async () => {
+  const r = rig(); r.open(); await send(r, "also check the README");
+  const lines = fx("stop-after-taken").trimEnd().split("\n").map((l) => l + "\n");
+  let shown = 0;
+  for (const l of lines) {      // read line by line, as the file grows
+    r.append(l); r.tick();
+    const n = r.users().filter((x) => x === "also check the README").length + r.queue().waiting.length;
+    assert.ok(n <= 1, "never twice, also for a moment: " + l.slice(0, 120)); shown = n;
+  }
+  assert.equal(shown, 1); assert.deepEqual(r.queue(), { waiting: [], returned: 0 });
+  assert.deepEqual(r.users().filter(Boolean), ["start the work", "[Request interrupted by user]", "also check the README"], "after the interruption, where Claude Code runs it");
+  assert.ok(!r.items().at(-1).midTurn, "it starts a turn of its own");
+  const { buildTimeline, runningSince } = await imp("lib/termData.js");
+  assert.deepEqual(buildTimeline(r.items()).filter((e) => e.kind === "user").map((e) => e.text), ["start the work", "also check the README"]);
+  assert.equal(runningSince(r.items()), Date.parse("2026-01-01T10:00:04.500Z"));
+  // opened afresh: the whole file read at once
+  const again = rig({ dir: r.dir }); again.open();
+  assert.deepEqual(again.users().filter(Boolean), r.users().filter(Boolean)); assert.deepEqual(again.writes, []);
+});
+
+test("the same words really sent again after such a Stop are a second message", async () => {
+  const X = "also check the README", r = rig(); r.open(); await send(r, X); r.append(fx("stop-after-taken")); r.tick();
+  await send(r, X);
+  assert.equal(r.queue().waiting.length, 1, "the second one waits");
+  r.append(op("enqueue", X)); r.tick(); assert.equal(r.queue().waiting.length, 1);
+  r.append(op("dequeue") + JSON.stringify({ type: "user", uuid: "u-9", promptSource: "queued", timestamp: "2026-01-01T10:00:20.000Z", message: { role: "user", content: X } }) + "\n"); r.tick();
+  assert.deepEqual(r.queue(), { waiting: [], returned: 0 });
+  assert.equal(r.users().filter((x) => x === X).length, 2);
+  // typed twice in the Terminal tab, both taken while Claude works: two messages as well
+  const two = rig(); two.open(); two.append(fx("enqueue") + fx("taken-mid-turn")); two.tick();
+  two.append(JSON.stringify({ type: "assistant", uuid: "a-1", timestamp: "2026-01-01T10:00:05.000Z", message: { id: "m-1", role: "assistant", content: [{ type: "text", text: "Checked." }] } }) + "\n" + op("enqueue", X)); two.tick();
+  assert.equal(two.queue().waiting.length, 1, "Claude answered the first, so this is a new one");
+  two.append(JSON.stringify({ type: "attachment", uuid: "at-2", timestamp: "2026-01-01T10:00:07.000Z", attachment: { type: "queued_command", prompt: X, source_uuid: "s-2", commandMode: "prompt", origin: { kind: "human" } } }) + "\n"); two.tick();
+  assert.equal(two.users().filter((x) => x === X).length, 2);
+});
+
+test("a taken message's own remove line never takes a notification's place in the order, so a later message is not dropped as taken", async () => {
+  const note = (n) => "<task-notification>" + n + "</task-notification>";
+  const r = rig(); r.open(); await send(r, "also check the README"); await send(r, "still to come");
+  r.append(op("enqueue", "also check the README") + op("enqueue", note(1)) + op("enqueue", note(2)) + op("enqueue", "still to come") + fx("taken-mid-turn") + op("remove", note(1)) + op("dequeue")); r.tick();
+  assert.deepEqual(r.queue().waiting.map((w) => w.text), ["still to come"], "the dequeue was the second notification");
+});
+
+test("the reader: only a person's queued message is shown; it ends no running script, no turn clock and no open permission card", async () => {
+  const { createNormalizer } = require("../src/terminals/transcript/claude.ts"), { movedOnAt, interruptedAt } = require("../src/terminals/bridge/transcript-tail.ts");
+  const { runningSince, runningStep, withoutStaleNeeds } = await imp("lib/termData.js");
+  const at = (s) => "2026-01-01T10:00:" + s + ".000Z", line = (o) => JSON.stringify(o) + "\n", n = createNormalizer();
+  const queued = (uuid, more) => line({ type: "attachment", uuid, timestamp: at("05"), attachment: { type: "queued_command", prompt: "words " + uuid, commandMode: "prompt", ...more } });
+  n.push(human("start", "u-0") + line({ type: "assistant", uuid: "a-1", timestamp: at("10"), message: { id: "m-1", role: "assistant", content: [{ type: "tool_use", id: "r-1", name: "REPL", input: { code: "1" } }] } }) +
+    line({ type: "user", uuid: "u-r", timestamp: at("11"), toolUseResult: { asyncDispatched: true, evalId: 1 }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r-1", content: "started" }] } }));
+  const step = () => n.items().flatMap((i) => i.blocks || []).find((b) => b.id === "r-1"), before = [runningSince(n.items()), JSON.stringify(runningStep(n.items()))];
+  n.push(queued("x1", {}) + queued("x2", { origin: { kind: "agent" } }) + queued("x3", { origin: { kind: "human" }, commandMode: "task-notification" }));
+  assert.equal(n.items().filter((i) => i.midTurn).length, 0, "no human origin, or not a prompt: hidden");
+  n.push(line({ type: "attachment", uuid: "x4", timestamp: at("12"), attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "human" }, prompt: [{ type: "text", text: '<pasted_content id="ab">\nlook at this\n</pasted_content id="ab">' }, { type: "image", source: { type: "base64", media_type: "image/png", data: "" } }] } }));
+  const mid = n.items().at(-1); assert.equal(mid.midTurn, true); assert.deepEqual(mid.blocks, [{ type: "text", text: "look at this" }, { type: "image", mediaType: "image/png" }]);
+  assert.equal(step().script.state, "running", "the script goes on");
+  assert.deepEqual([runningSince(n.items()), JSON.stringify(runningStep(n.items()))], before);
+  const asked = Date.parse(at("11")) + 500, card = { id: "t1", status: "needs_you", needs: { kind: "permission", tool: "REPL", at: asked } };
+  assert.equal(movedOnAt([mid], asked), 0); assert.equal(withoutStaleNeeds(card, [mid]), card); assert.equal(interruptedAt(n.items()), 0);
+});
+
+test("a chat with waiting messages counts as queued, so it is not closed for being idle; its record goes when the chat is removed", async () => {
+  const r = rig(); let queued = null; r.terms.setQueued = (fn) => { queued = fn; };
+  const bridge = B.createBridge({ terms: r.terms, dataDir: r.dir, home: r.dir, accounts: ["spare"], projScan: () => [], pollMs: 20 });
+  assert.equal(queued("t1"), false);
+  const answer = await new Promise((ok) => bridge.handleWs({ type: "v2_term_send", id: "t1", mid: "m-1", text: "wait here", rid: "x" }, { reply: ok })); assert.equal(answer.type, "v2_term_ack");
+  assert.equal(queued("t1"), true); bridge.tick();
+  for (const f of [...r.t.subs]) f({ type: "gone" });
+  assert.equal(queued("t1"), false);
+  assert.ok(await until(() => !fs.existsSync(r.file)), "an empty file is deleted");
+});
+
+test("a message sent after a model change that still waits is held back with the reason, and nothing is typed", async () => {
+  const r = rig();
+  assert.equal((await r.call({ type: "v2_term_model", id: "t1", model: "sonnet" })).queued, true);
+  const a = await send(r, "after the change");
+  assert.equal(a.code, "busy"); assert.equal(a.hold, true); assert.match(a.message || a.error, /model or mode change/); assert.deepEqual(r.writes, []); assert.doesNotMatch(stored(r), /after the change/);
+});
+
+test("returned messages: only as many as the box has room for, in order; a file that is gone is named", async () => {
+  const Q = require("../src/terminals/bridge/claude-queue.ts"), q = Q.emptyState();
+  const add = (text, images, files) => Q.add(q, { mid: "", text, typed: text, images, files, at: 1 });
+  add("one", ["a.png", "b.png"], []); add("two", ["c.png", "d.png", "e.png"], []); add("three", [], ["f-1"]); Q.returnAll(q);
+  assert.deepEqual(Q.claim(q, 1000, { images: 4, files: 10 }).map((i) => i.text), ["one"], "the second does not fit, and the third does not overtake it");
+  assert.equal(Q.view(q).returned, 3, "they stay saved");
+  Q.confirm(q, [q.items[0].key]); assert.deepEqual(Q.claim(q, 2000, { images: 4, files: 10 }).map((i) => i.text), ["two", "three"]);
+
+  const r = rig(), png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  await r.call({ type: "v2_term_send", id: "t1", mid: "m-1", text: "with a picture", images: [{ data: png, mimeType: "image/png" }] });
+  await r.call({ type: "v2_term_send", id: "t1", mid: "m-2", text: "its picture is gone", images: [{ data: png, mimeType: "image/png" }] });
+  const saved = JSON.parse(stored(r)).chats.t1.items.map((i) => i.images[0]); fs.unlinkSync(saved[1]);
+  r.t.p = null; r.tick();
+  const { returned } = await r.call({ type: "v2_term_returned", id: "t1" });
+  assert.equal(returned[0].text, "with a picture", "the person's words, not the line with the path"); assert.equal(returned[0].images[0].data, png);
+  assert.deepEqual(returned[1].images, []); assert.match(returned[1].note, /Could not bring back a picture/);
+});

@@ -1,18 +1,19 @@
 // Claude Code's own queue of one chat, worked out from its session file lines (pure: no files, no clock of its own). A message typed while Claude works is written as
-// "queue-operation" enqueue; it is taken by "remove" (mid-turn, followed by a queued_command attachment) or "dequeue" (after the turn, followed by a user line), and
-// "popAll" puts the queue back into the input box. Lines have no id, so order, then text, tells entries apart. Docs: docs/adr/0009-claude-queue.md.
+// "queue-operation" enqueue; it is taken by "remove" (mid-turn, with a queued_command attachment just before or after it) or "dequeue" (after the turn, followed by a user
+// line), and "popAll" puts the queue back into the input box. Stop pressed before Claude answered a message it took mid-turn: Claude Code enqueues that one again by itself. Lines have no id, so order, then text, tells entries apart. Docs: docs/adr/0009-claude-queue.md.
 import { unwrapPasted } from "../transcript/claude.ts";
 
-/** sent: Byx typed it, no line for it yet. waiting: in Claude's queue. inbox: Claude Code put it back into its input box. returned: to become a draft again. */
-export interface QueueItem { key: string; mid: string; text: string; typed: string; images: string[]; files: string[]; at: number; state: "sent" | "waiting" | "inbox" | "returned"; note: string; claimed: number }
+/** again: Claude Code queued it a second time by itself; the chat shows it already, so it is not shown as waiting. sent: Byx typed it, no line for it yet. waiting: in Claude's queue. inbox: Claude Code put it back into its input box. returned: to become a draft again. */
+export interface QueueItem { key: string; mid: string; text: string; typed: string; images: string[]; files: string[]; at: number; state: "sent" | "waiting" | "inbox" | "returned"; note: string; claimed: number; again?: boolean }
 export interface MirrorEntry { key: string | null; text?: string }
-/** mirror: every entry of Claude's queue in order, hidden ones too (a dequeue line has neither text nor id). gone: taken by "remove" or "dequeue", whose second line is still to come. */
-export interface QueueState { items: QueueItem[]; mirror: MirrorEntry[]; gone: string[]; seq: number }
+/** mirror: every entry of Claude's queue in order, hidden ones too (a dequeue line has neither text nor id). gone: taken by "remove" or "dequeue", whose second line is still to come.
+ *  unanswered: taken mid-turn and nothing from Claude since (not kept on disk). */
+export interface QueueState { items: QueueItem[]; mirror: MirrorEntry[]; gone: string[]; unanswered: string[]; seq: number }
 export interface QueueView { waiting: { key: string; text: string; images: number; files: number }[]; returned: number }
 
 export const LOST_NOTE = "Byx cannot tell whether Claude got this message. Check the chat before you send it again.";
 export const RECLAIM_MS = 30000;
-export const emptyState = (): QueueState => ({ items: [], mirror: [], gone: [], seq: 0 });
+export const emptyState = (): QueueState => ({ items: [], mirror: [], gone: [], unanswered: [], seq: 0 });
 
 // Text as it can be compared: Claude Code may turn a picture's path into "[Image #1]", and wraps a paste.
 export const norm = (s: string): string => unwrapPasted(String(s || "")).replace(/\[Image #\d+\]/g, "").replace(/^\[(?:image|file): [^\n]*\]$/gm, "").replace(/\s+/g, "");
@@ -40,11 +41,12 @@ export function add(q: QueueState, m: { mid: string; text: string; typed: string
 const textOf = (c: unknown): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b: any) => (b && b.type === "text" ? String(b.text || "") : "")).filter(Boolean).join("\n") : "");
 const open = (i: QueueItem): boolean => i.state !== "returned" || !i.claimed;      // one a page already has is the page's
 function drop(q: QueueState, item: QueueItem): void { q.items.splice(q.items.indexOf(item), 1); }
-/** The line that says Claude has it (the attachment, or a user line marked queued): consumed by the "remove" or "dequeue" before it, else it takes the entry itself. */
-function arrived(q: QueueState, text: string): boolean {
+/** The line that says Claude has it (the attachment, or a user line marked queued): consumed by the "remove" or "dequeue" before it, else it takes the entry itself.
+ *  removeToCome: the entry keeps its place in the order, by its text, for the "remove" line that follows. */
+function arrived(q: QueueState, text: string, removeToCome = false): boolean {
   const n = norm(text), g = q.gone.indexOf(n); if (g >= 0) { q.gone.splice(g, 1); return true; }
   const item = q.items.find((i) => open(i) && matches(i, text)); if (!item) return false;
-  drop(q, item); q.mirror = q.mirror.filter((e) => e.key !== item.key); return true;
+  drop(q, item); q.mirror = removeToCome ? q.mirror.map((e) => (e.key === item.key ? { key: null, text: n } : e)) : q.mirror.filter((e) => e.key !== item.key); return true;
 }
 function taken(q: QueueState, e: MirrorEntry): void {
   const item = e.key ? q.items.find((i) => i.key === e.key) : undefined; if (!item || !open(item)) return;
@@ -54,13 +56,16 @@ function taken(q: QueueState, e: MirrorEntry): void {
 /** One session file line, parsed. true: the state changed. */
 export function apply(q: QueueState, j: any): boolean {
   if (!j || typeof j !== "object" || j.isSidechain) return false;
+  if (j.type === "assistant") { q.unanswered = []; return false; }      // Claude went on: what it took is not queued again
   if (j.type === "queue-operation") {
     const content: string | null = typeof j.content === "string" ? j.content : null;
     if (j.operation === "enqueue") {
       if (content !== null && HIDDEN(content)) { q.mirror.push({ key: null, text: norm(content) }); return true; }
       // a line without text is named from what Byx typed; one Byx did not send is not shown
       let item = q.items.find((i) => i.state === "sent" && (content === null || matches(i, content)));
+      const again = !item && content !== null ? q.unanswered.indexOf(norm(content)) : -1;
       if (!item && content !== null && norm(content)) item = add(q, { mid: "", text: unwrapPasted(content), typed: content, images: [], files: [], at: Date.parse(j.timestamp) || 0 });
+      if (item && again >= 0) { q.unanswered.splice(again, 1); item.again = true; }
       if (item) item.state = "waiting";
       q.mirror.push({ key: item ? item.key : null }); return true;
     }
@@ -68,7 +73,7 @@ export function apply(q: QueueState, j: any): boolean {
     if (j.operation === "remove") {
       const n = content === null ? null : norm(content);
       const i = q.mirror.findIndex((e) => { if (n === null) return false; const item = e.key ? q.items.find((x) => x.key === e.key) : undefined; return item ? matches(item, content!) : e.text === n; });
-      const at = i >= 0 ? i : q.mirror.findIndex((e) => !e.key);
+      const at = i >= 0 ? i : q.mirror.findIndex((e) => !e.key && (n === null || e.text === undefined));      // no such text: only an entry whose text is not known can be meant
       if (at < 0) return false;
       taken(q, q.mirror.splice(at, 1)[0]!); return true;
     }
@@ -80,7 +85,9 @@ export function apply(q: QueueState, j: any): boolean {
   }
   if (j.type === "attachment") {
     const a = j.attachment || {};
-    return a.type === "queued_command" && a.commandMode === "prompt" && !!a.origin && a.origin.kind === "human" ? arrived(q, textOf(a.prompt)) : false;
+    if (a.type !== "queued_command" || a.commandMode !== "prompt" || !a.origin || a.origin.kind !== "human") return false;
+    const text = textOf(a.prompt); if (norm(text)) q.unanswered = [...q.unanswered, norm(text)].slice(-20);
+    return arrived(q, text, true);
   }
   if (j.type !== "user" || j.isMeta) return false;
   const text = textOf(j.message && j.message.content); if (!norm(text)) return false;
@@ -98,7 +105,7 @@ export function apply(q: QueueState, j: any): boolean {
 }
 
 export const waiting = (q: QueueState): QueueItem[] => q.items.filter((i) => i.state === "sent" || i.state === "waiting");
-export const view = (q: QueueState): QueueView => ({ waiting: waiting(q).map((i) => ({ key: i.key, text: i.text, images: i.images.length, files: i.files.length })), returned: q.items.filter((i) => i.state === "returned").length });
+export const view = (q: QueueState): QueueView => ({ waiting: waiting(q).filter((i) => !i.again).map((i) => ({ key: i.key, text: i.text, images: i.images.length, files: i.files.length })), returned: q.items.filter((i) => i.state === "returned").length });
 
 /** What Claude has not taken goes back to the person. -> the entries that just did. */
 export function returnAll(q: QueueState, note = "", only?: ReadonlySet<string>): QueueItem[] {

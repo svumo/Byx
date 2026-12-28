@@ -25,7 +25,7 @@ export function createQueueStore({ dataDir, log = () => {}, now = Date.now }: { 
   try {
     const j = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
     for (const [id, c] of Object.entries<any>((j && j.chats) || {})) {
-      if (c && Array.isArray(c.items) && Array.isArray(c.mirror)) chats.set(id, { ...c, gone: Array.isArray(c.gone) ? c.gone : [], taken: Array.isArray(c.taken) ? c.taken : [], seq: Number(c.seq) || 0, off: Number(c.off) || 0, items: c.items.map((i: any) => ({ ...i, claimed: 0 })) });
+      if (c && Array.isArray(c.items) && Array.isArray(c.mirror)) chats.set(id, { ...c, unanswered: [], gone: Array.isArray(c.gone) ? c.gone : [], taken: Array.isArray(c.taken) ? c.taken : [], seq: Number(c.seq) || 0, off: Number(c.off) || 0, items: c.items.map((i: any) => ({ ...i, claimed: 0 })) });
     }
   } catch { log("terminal bridge: " + QUEUE_FILE + " cannot be read; it is ignored"); }
 
@@ -33,7 +33,7 @@ export function createQueueStore({ dataDir, log = () => {}, now = Date.now }: { 
   async function writeNow(): Promise<void> {
     const keep = [...chats].filter(([, c]) => { c.taken = recent(c); return c.items.length || c.taken.length || c.stop; });
     if (!keep.length) { await fs.promises.unlink(file).catch((e) => { if (e.code !== "ENOENT") throw e; }); return; }
-    await SECURE.writeSecretFileAsync(file, JSON.stringify({ version: 1, chats: Object.fromEntries(keep.map(([id, c]) => [id, { ...c, mirror: c.mirror.map((e) => ({ key: e.key })) }])) }));
+    await SECURE.writeSecretFileAsync(file, JSON.stringify({ version: 1, chats: Object.fromEntries(keep.map(([id, c]) => [id, { ...c, unanswered: undefined, mirror: c.mirror.map((e) => ({ key: e.key })) }])) }));
   }
   let tail: Promise<void> = Promise.resolve(), pending: Promise<void> | null = null;
   /** Resolves once the state as it is now is on disk. */
@@ -66,7 +66,7 @@ export function createQueueStore({ dataDir, log = () => {}, now = Date.now }: { 
         const b = Buffer.alloc(Math.min(end - c.off, READ_MAX)), n = fs.readSync(fd, b, 0, b.length, c.off), nl = b.subarray(0, n).lastIndexOf(10);
         if (nl < 0) { if (n === READ_MAX) { c.off += n; continue; } break; }
         for (const line of b.toString("utf8", 0, nl).split("\n")) {
-          if (!line.includes('"queue-operation"') && !line.includes('"queued_command"') && !line.includes('"user"')) continue;
+          if (!line.includes('"queue-operation"') && !line.includes('"queued_command"') && !line.includes('"user"') && !line.includes('"assistant"')) continue;
           let j; try { j = JSON.parse(line); } catch { continue; }
           Q.apply(c, j);
         }
