@@ -1,9 +1,9 @@
 // End-to-end: boots the real server.js on a free port with a temp HOME and drives the second factor over HTTP + WebSocket.
 const test = require("node:test");
 const assert = require("node:assert");
-const fs = require("fs"), path = require("path");
+const fs = require("fs"), os = require("os"), path = require("path");
 const { hotp, b32encode } = require("../server/stepup");
-const { startServer, request, wsConnect, ID } = require("./helpers/server");
+const { startServer, removeHome, request, wsConnect, ID } = require("./helpers/server");
 
 const SECRET = Buffer.from("e2e-secret-0123456789");
 const req = (port, method, p, headers = {}, body) => request(port, method, p, { ...ID, ...headers }, body);
@@ -104,4 +104,86 @@ test("second factor end to end", async (t) => {
   assert.equal((await req(port, "GET", "/2fa", { accept: "text/html" })).status, 303, "the Security page is closed too");
   assert.equal((await req(port, "POST", "/2fa", { "content-type": "application/x-www-form-urlencoded" }, "action=create")).status, 401, "nobody can create a secret from the tailnet");
   assert.equal(fs.existsSync(totp + ".pending"), false);
+});
+
+// Browsers keep cookies per host name, not per port: two installs on one host share one cookie jar.
+async function twoInstalls(t, { sharedFactor }) {
+  const dirs = [0, 1].map(() => fs.mkdtempSync(path.join(os.tmpdir(), "byx-two-")));
+  t.after(() => { for (const d of dirs) removeHome(d); });
+  const secrets = [SECRET, sharedFactor ? SECRET : Buffer.from("e2e-other-secret-012345")];
+  const boot = async (i) => {
+    const dir = dirs[sharedFactor ? 0 : i];
+    fs.writeFileSync(path.join(dir, "totp"), b32encode(secrets[i]) + "\n");
+    return startServer(t, { prefix: "byx-twoi-", session: false, env: { BYX_TOTP: path.join(dir, "totp"), BYX_PASSKEYS: path.join(dir, "passkeys.json") } });
+  };
+  const A = await boot(0), B = await boot(1);      // both up before either unlock: the last used code is read from its file at start
+  const jar = new Map(), cookie = () => [...jar].map(([k, v]) => k + "=" + v).join("; ");
+  const step = Math.floor(Date.now() / 30000);
+  for (const [i, s] of [A, B].entries()) {
+    const f = form(hotp(secrets[i], step));      // B read the shared last-used file before A unlocked, so it takes the same code
+    const r = await req(s.port, "POST", "/unlock", f.headers, f.body); assert.equal(r.status, 303, r.body.slice(0, 200));
+    const [name, value] = String(r.headers["set-cookie"]).split(";")[0].split("="); jar.set(name, value);
+  }
+  return { A, B, jar, cookie, secrets, step };
+}
+
+for (const sharedFactor of [true, false]) {
+  test("two installs on one host name keep their own unlock (" + (sharedFactor ? "same" : "different") + " authenticator files)", async (t) => {
+    const { A, B, jar, cookie } = await twoInstalls(t, { sharedFactor });
+    for (const s of [A, B]) {
+      assert.equal((await req(s.port, "GET", "/api/servers", { cookie: cookie() })).status, 200, (s === A ? "A" : "B") + " is still unlocked");
+      const csrf = JSON.parse((await req(s.port, "GET", "/api/stepup", { cookie: cookie() })).body).csrf;
+      const w = await req(s.port, "POST", "/api/servers/check", { "content-type": "application/json", "x-byx": "1", "x-csrf-token": csrf, cookie: cookie() }, "{}");
+      assert.notEqual(w.status, 401); assert.notEqual(w.status, 403, "a write with its own CSRF token: " + w.body.slice(0, 200));
+      assert.equal(await wsOpen(s.port, cookie()), true, "/ws");
+    }
+    assert.equal(jar.size, 2, "two different cookie names: " + [...jar.keys()].join(", "));
+    const [[nameA, valueA], [nameB]] = [...jar];
+    assert.match(nameA, /^byx_step_[0-9a-f]{12}$/); assert.match(nameB, /^byx_step_[0-9a-f]{12}$/);
+    assert.equal((await req(B.port, "GET", "/api/servers", { cookie: nameB + "=" + valueA })).status, 401, "A's value under B's name");
+    assert.equal((await req(B.port, "GET", "/api/servers", { cookie: "byx_step=" + valueA })).status, 401, "the old name is not accepted");
+  });
+}
+
+test("two installs on one host name: Lock now and Cut off access in one leave the other unlocked, also after a restart on another port", async (t) => {
+  const { A, B, jar, cookie, secrets, step } = await twoInstalls(t, { sharedFactor: false }), [nameA, nameB] = [...jar.keys()], before = cookie();
+  const open = async (s, c = cookie()) => (await req(s.port, "GET", "/api/servers", { cookie: c })).status;
+  const write = async (s, p, body = {}, extra = {}) => {
+    const csrf = JSON.parse((await req(s.port, "GET", "/api/stepup", { cookie: cookie() })).body).csrf;
+    return req(s.port, "POST", p, { "content-type": "application/json", "x-byx": "1", "x-csrf-token": csrf, cookie: cookie(), ...extra }, JSON.stringify(body));
+  };
+  const setCookies = (r) => [].concat(r.headers["set-cookie"] || []);
+  // the same data folder again on a new port: the cookie from before still opens it
+  const restart = async (s) => {
+    const gone = new Promise((r) => s.proc.once("exit", r)); s.proc.kill(); await gone;
+    return startServer(t, { prefix: "byx-twoi-", session: false, env: { BYX_DATA: s.data, BYX_TOTP: s.env.BYX_TOTP, BYX_PASSKEYS: s.env.BYX_PASSKEYS } });
+  };
+
+  const A2 = await restart(A); assert.notEqual(A2.port, A.port); assert.equal(await open(A2), 200, "the name survives a restart and a new port");
+
+  // Lock now: A's name only, with and without https in front
+  const lock = await write(A2, "/api/v2/security/lock"); assert.equal(lock.status, 200, lock.body);
+  assert.deepEqual(setCookies(lock), [nameA + "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"]);
+  assert.deepEqual(setCookies(await write(A2, "/api/v2/security/lock", {}, { "x-forwarded-proto": "https" })), [nameA + "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure"]);
+  const valueA = jar.get(nameA); jar.delete(nameA);      // what the browser does with that header
+  assert.equal(await open(A2), 401, "A is locked"); assert.equal(await open(B), 200, "B is not");
+
+  // Cut off access: A's name only, and every cookie A gave out is dead, also after another restart
+  jar.set(nameA, valueA);
+  const cut = await write(A2, "/api/v2/security/panic", { confirm: "cut off access", code: hotp(secrets[0], step + 1) }); assert.equal(cut.status, 200, cut.body);
+  assert.deepEqual(setCookies(cut).map((c) => c.split(";")[0]), [nameA + "="]);
+  assert.equal(await open(A2, before), 401); assert.equal(await open(B, before), 200, "B is still unlocked");
+  assert.equal(await open(await restart(A2), before), 401, "still refused after a restart");
+  assert.ok(jar.has(nameB));
+});
+
+test("the old byx_step cookie: refused, never cleared, and one unlock is enough", async (t) => {
+  const s = await startServer(t, { prefix: "byx-oldc-", session: false }), old = "byx_step=" + (Date.now() + 3600e3) + "." + "A".repeat(43);
+  const page = await req(s.port, "GET", "/", { accept: "text/html", cookie: old });
+  assert.equal(page.status, 303); assert.equal(page.headers.location, "/unlock"); assert.equal(page.headers["set-cookie"], undefined);
+  const ask = await req(s.port, "GET", "/unlock", { accept: "text/html", cookie: old }); assert.equal(ask.status, 200, "no redirect loop"); assert.equal(ask.headers["set-cookie"], undefined);
+  const f = form(s.code()), un = await req(s.port, "POST", "/unlock", { ...f.headers, "x-forwarded-proto": "https", cookie: old }, f.body); assert.equal(un.status, 303, un.body.slice(0, 200));
+  const set = [].concat(un.headers["set-cookie"]); assert.equal(set.length, 1, "only the new cookie is touched");
+  assert.match(set[0], /^byx_step_[0-9a-f]{12}=\d+\.[\w-]+; Path=\/; HttpOnly; SameSite=Strict; Max-Age=86400; Secure$/);
+  const next = await req(s.port, "GET", "/", { accept: "text/html", cookie: old + "; " + set[0].split(";")[0] }); assert.equal(next.status, 200); assert.equal(next.headers["set-cookie"], undefined);
 });
