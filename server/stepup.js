@@ -9,6 +9,8 @@
 // device, and replacing the secret invalidates every cookie. Wrong codes are rate-limited; a code can be used once.
 const crypto = require("crypto");
 const fs = require("fs");
+const path = require("path");
+const { pathKey } = require("../src/platform/index.ts");
 const { writeSecretFile } = require("./secure-file");
 
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -49,23 +51,28 @@ function totpMatch(key, code, nowMs, { window = 1, period = 30, digits = 6 } = {
 }
 const b64u = (b) => Buffer.from(b).toString("base64url");
 
-// The unlock cookie: its name, and the header that clears it (lock now, the panic switch). One place, so a flag change cannot miss one of them.
-const COOKIE = "byx_step";
+// Browsers keep cookies per host name, not per port, so each install names its unlock cookie after its data folder: two Byx on one host do not overwrite each other's.
+// The folder's real path, so a link to it gives the same name and a copy of it another one; pathKey evens out spellings that differ only in case (Windows, macOS).
+function cookieNameFor(dataDir) {
+  let dir = path.resolve(dataDir);
+  try { dir = fs.realpathSync.native(dir); } catch { /* not there yet: the resolved path */ }
+  return "byx_step_" + crypto.createHash("sha256").update(pathKey(dir)).digest("hex").slice(0, 12);
+}
 const LAST_AHEAD = 20;                                          // time-steps (10 minutes) a saved last-used step may lie in the future and still count
-const clearCookie = (secure) => COOKIE + "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + (secure ? "; Secure" : "");
 
 // `onEvent` (optional) receives the typed audit events: { type: "unlocked"|"lockout"|"global_lockout"|"revoke_all"|"totp_enrolled", ident, ... }.
 // They are what the Security screen's audit log is built from; `log` stays free text for server.log and nothing parses it.
 // `passkeys` (optional) is a second way to pass the gate: { enabled(): bool, material(): string }. material() changes whenever a passkey is
 // added/removed so existing cookies stop working; see passkeys.js. Either factor on its own switches step-up on.
 //
+// `cookieName` is cookieNameFor(the data folder) on a Server (gate.js); the default is for tests that use this module on its own.
 // SG-2: the second factor is MANDATORY. With no factor configured, valid() is false for everyone (nobody is "unlocked by default"); gate.js then serves only the
 // loopback /setup page. `allowOff: true` exists for unit tests of this module only and server.js never passes it.
 // SG-4: `identOf(req)` -> { key, bind } | null is the VERIFIED identity (gate.js: tailscale whois, see auth.js). Failed-code lockouts are counted per key (login + device), the unlock cookie
 // is bound to `bind` (login + device + ip), and a request with no verified identity can neither get a cookie nor pass one. Without `identOf` (this module on its own, in unit tests) the old
 // header-derived identity is used.
 // SG-3: csrfToken(req) is a per-session token derived from the unlock cookie (HMAC with the same key family); it is handed only to the unlocked page and has to come back on every state-changing call.
-function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = () => {}, onEvent = () => {}, maxFails = 5, lockMs = 5 * 60 * 1000, globalFails = 20, globalLockMs = 15 * 60 * 1000, passkeys = { enabled: () => false, material: () => "" }, identOf = null, allowOff = false, pkCtx = () => null }) {
+function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = () => {}, onEvent = () => {}, maxFails = 5, lockMs = 5 * 60 * 1000, globalFails = 20, globalLockMs = 15 * 60 * 1000, passkeys = { enabled: () => false, material: () => "" }, identOf = null, allowOff = false, pkCtx = () => null, cookieName = "byx_step" }) {
   const pendingFile = file + ".pending";
   const emit = (e) => { try { onEvent(e); } catch { /* the audit tap must never break sign-in */ } };
   let cache = { at: -1e12, active: null, pending: null };
@@ -86,24 +93,35 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   // Cookie key material = the TOTP secret (if any) + the passkey store's current material (if any). Changing either invalidates every cookie.
   const material = () => { const { active } = load(); if (active === null) return null; if (!active && !passkeys.enabled()) return null; return Buffer.concat([active || Buffer.alloc(0), Buffer.from(String(passkeys.material()))]); };
   const cookieKey = (secret) => crypto.createHmac("sha256", secret).update("byx step-up cookie v1").digest();
-  const sign = (secret, exp, id) => b64u(crypto.createHmac("sha256", cookieKey(secret)).update(exp + "|" + id).digest());
+  // The name is signed too: installs that share the second-factor files share the key, and one's cookie value must not work under the other's name.
+  const sign = (secret, exp, id) => b64u(crypto.createHmac("sha256", cookieKey(secret)).update(cookieName + "|" + exp + "|" + id).digest());
+  // This install's cookie, found by its exact name: { exp, sig } (as sent) or null.
+  function readCookie(req) {
+    for (const part of String(req.headers.cookie || "").split(";")) {
+      const eq = part.indexOf("="); if (eq < 0 || part.slice(0, eq).trim() !== cookieName) continue;
+      const m = /^(\d+)\.([\w-]+)$/.exec(part.slice(eq + 1).trim()); if (m) return { exp: m[1], sig: m[2] };
+    }
+    return null;
+  }
+  // The header that clears it (lock now, the panic switch).
+  const clearCookie = (secure) => cookieName + "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + (secure ? "; Secure" : "");
   function issue(req, secure) {
     const mat = material(), bind = bindOf(req); if (!mat || !bind) return null;
     const exp = now() + ttlMs;
-    return COOKIE + "=" + exp + "." + sign(mat, exp, bind) + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + Math.floor(ttlMs / 1000) + (secure ? "; Secure" : "");
+    return cookieName + "=" + exp + "." + sign(mat, exp, bind) + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + Math.floor(ttlMs / 1000) + (secure ? "; Secure" : "");
   }
   // Panic switch: every cookie issued up to now stops working (a cookie's issue time is its expiry minus the lifetime). Kept in a file so a restart does not undo it.
   const revFile = file + ".revoked";
   let revokedAt = 0; try { revokedAt = Number(fs.readFileSync(revFile, "utf8")) || 0; } catch { /* never revoked */ }
   function revokeAll() { revokedAt = now(); try { writeSecretFile(revFile, String(revokedAt)); } catch (e) { log("step-up: could not save the revocation time: " + e.message); } log("step-up: every unlocked device was locked (revoke all)"); emit({ type: "revoke_all" }); return revokedAt; }
-  const expiryOf = (req) => { const m = /(?:^|;\s*)byx_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); return m ? Number(m[1]) : 0; };
+  const expiryOf = (req) => { const c = readCookie(req); return c ? Number(c.exp) : 0; };
   function valid(req) {
     const { active } = load(); if (active === undefined && !passkeys.enabled()) return allowOff; // no factor configured: nobody is unlocked (SG-2); only a unit test may say otherwise
     const mat = material(), bind = bindOf(req); if (!mat || !bind) return false;               // secret file present but unusable, or no verified identity: locked
-    const m = /(?:^|;\s*)byx_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); if (!m) return false;
-    const exp = Number(m[1]); if (!(exp > now()) || exp - now() > ttlMs + 60000) return false;
+    const c = readCookie(req); if (!c) return false;
+    const exp = Number(c.exp); if (!(exp > now()) || exp - now() > ttlMs + 60000) return false;
     if (exp - ttlMs <= revokedAt) return false;                                               // issued before the last revoke-all
-    const want = Buffer.from(sign(mat, exp, bind)), got = Buffer.from(m[2]);
+    const want = Buffer.from(sign(mat, exp, bind)), got = Buffer.from(c.sig);
     return want.length === got.length && crypto.timingSafeEqual(want, got);
   }
   const fails = new Map(); let g = { n: 0, until: 0, start: 0 };
@@ -184,8 +202,8 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   const csrfKey = (mat) => crypto.createHmac("sha256", mat).update("byx csrf token v1").digest();
   function csrfToken(req) {
     if (!valid(req)) return null;
-    const m = /(?:^|;\s*)byx_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); const mat = material(); if (!m || !mat) return null;
-    return b64u(crypto.createHmac("sha256", csrfKey(mat)).update(m[1] + "." + m[2]).digest());
+    const c = readCookie(req), mat = material(); if (!c || !mat) return null;
+    return b64u(crypto.createHmac("sha256", csrfKey(mat)).update(c.exp + "." + c.sig).digest());
   }
   function csrfOk(req, token) {
     const want = csrfToken(req); if (!want || typeof token !== "string") return false;
@@ -206,4 +224,4 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   return { enabled, broken, ident, lockedFor, noteFailure, noteSuccess, methods, pending: () => !!load().pending && load().active === undefined, hasPending: () => !!load().pending, createPending, cancelPending, pendingSeed, issue, valid, attempt, revokeAll, expiryOf, refresh, needsFreshCode, clearCookie, confirm, confirmPasskeyOptions, confirmPasskey, csrfToken, csrfOk };
 }
 
-module.exports = { createStepUp, clearCookie, COOKIE, b32encode, b32decode, hotp, totpMatch };
+module.exports = { createStepUp, cookieNameFor, b32encode, b32decode, hotp, totpMatch };

@@ -112,7 +112,7 @@ async function login() {
   const nowStep = Math.floor(Date.now() / 30000), step = prev.step && prev.step >= nowStep ? prev.step + 1 : nowStep;
   if (step - nowStep > 1) { await sleep((nowStep + 1) * 30000 - Date.now() + 200); return login(); }
   const r = await req("POST", "/unlock", "code=" + hotp(key, step), { raw: true, form: true, headers: { "x-forwarded-proto": "https" } });
-  const m = /byx_step=[^;]+/.exec([].concat(r.headers["set-cookie"] || []).join(";")); if (!m) throw new Error("unlock failed: " + r.status + " " + r.body.slice(0, 200));
+  const m = /byx_step_[0-9a-f]+=[^;]+/.exec([].concat(r.headers["set-cookie"] || []).join(";")); if (!m) throw new Error("unlock failed: " + r.status + " " + r.body.slice(0, 200));
   const st = await req("GET", "/api/stepup", null, { raw: true, headers: { cookie: m[0], "x-forwarded-proto": "https" } });
   const ses = { cookie: m[0], csrf: (st.json && st.json.csrf) || "", step, at: Date.now(), port: Number(readEnv().PORT) };
   SF.writeSecretFile(SES, JSON.stringify(ses)); console.log(JSON.stringify({ ok: true, csrf: !!ses.csrf }));
