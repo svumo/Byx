@@ -124,18 +124,66 @@ test("Show all gives the whole of a long edit, held by the page or fetched", asy
   assert.deepEqual(asked, ["2"]);
 });
 
-test("a running job shows its newest five steps with the earlier ones behind a button; an opened step stays; a finished one shows all", async (t) => {
+test("a running job shows its newest five steps with the earlier ones behind a button; once a step was opened nothing leaves the list; a finished one shows all", async (t) => {
   const { log, q, all } = await setup(t);
   const many = (n) => Array.from({ length: n }, (_, i) => use("s" + i, "Bash", { command: "run " + i }, failed));
-  log.sync([entry(...many(3), running("r", "Bash", { command: "x" }))], null, { live: true });
+  const ids = () => all(".jstep").map((e) => e.dataset.id).join();
+  log.sync([entry(...many(3))], null, { live: true });
+  log.sync([entry(...many(28))], null, { live: true });
+  assert.equal(ids(), "s23,s24,s25,s26,s27"); assert.equal(q(".jearlier").textContent, "Show 23 earlier steps");
   q(".jstep-top").click();
   log.sync([entry(...many(30))], null, { live: true });
-  assert.equal(all(".jstep").length, 6, "the opened first step and the newest five");
-  assert.equal(q(".jearlier").textContent, "Show 24 earlier steps");
+  assert.equal(ids(), "s23,s24,s25,s26,s27,s28,s29", "a step was opened: the list only grows");
+  assert.equal(q(".jearlier").textContent, "Show 23 earlier steps");
   q(".jearlier").click();
   assert.equal(all(".jstep").length, 30); assert.equal(q(".jearlier"), null);
   assert.deepEqual(all(".jstep").map((e) => e.dataset.id), many(30).map((s) => s.id), "in order");
   log.reset(); log.sync([entry(...many(30))], null);
   q(".job-top").click();
   assert.equal(all(".jstep").length, 30); assert.equal(q(".jearlier"), null);
+});
+
+test("a log that is not at its end keeps the steps it shows, and trims again once it is", async (t) => {
+  const { log, all } = await setup(t);
+  const many = (n) => Array.from({ length: n }, (_, i) => use("s" + i, "Bash", { command: "run " + i }));
+  const at = (left) => { Object.assign(log.el, { scrollHeight: 1000 + left, scrollTop: 600, clientHeight: 400 }); log.el.dispatchEvent({ type: "scroll" }); };
+  log.sync([entry(...many(9))], null, { live: true });
+  assert.equal(all(".jstep").length, 5);
+  at(500); log.sync([entry(...many(12))], null, { live: true });
+  assert.deepEqual(all(".jstep").map((e) => e.dataset.id), ["s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11"]);
+  at(0); log.sync([entry(...many(13))], null, { live: true });
+  assert.equal(all(".jstep").length, 5);
+});
+
+test("a job folded and opened again while its step runs has a running clock and the time of now", async (t) => {
+  const { log, q } = await setup(t);
+  let fn = null; const si = globalThis.setInterval, ci = globalThis.clearInterval, now = Date.now; let clock = now();
+  globalThis.setInterval = (f) => { fn = f; return 1; }; globalThis.clearInterval = () => { fn = null; }; Date.now = () => clock;
+  t.after(() => { globalThis.setInterval = si; globalThis.clearInterval = ci; Date.now = now; });
+  log.sync([entry(running("1", "Bash", { command: "sleep 99" }, { startedAt: clock - 5000 }))], null, { live: true });
+  assert.equal(q(".jstep .jt").textContent, "5s"); assert.ok(fn);
+  q(".job-top").click(); assert.equal(fn, null, "nothing to count while it is folded");
+  clock += 60000; q(".job-top").click();
+  assert.equal(q(".jstep .jt").textContent, "1m 05s"); assert.ok(fn, "the clock runs again");
+  clock += 1000; fn(); assert.equal(q(".jstep .jt").textContent, "1m 06s");
+});
+
+test("Show all survives an update to another call, also while it is on its way; a call that changed is asked for again", async (t) => {
+  const restore = dom.install(); t.after(restore);
+  const { createTermLog } = await imp("ui/termChat.js");
+  const asked = []; let answer;
+  const log = createTermLog({ media: () => {}, fullCall: (id) => { asked.push(id); return new Promise((r) => { answer = (output) => r({ ok: true, input: { command: "cat x" }, output, cut: false }); }); } });
+  log.el.isConnected = true;
+  const q = (s) => log.el.querySelector(s), tick = () => new Promise((r) => setTimeout(r, 0));
+  const a = (text = "start") => use("1", "Bash", { command: "cat x" }, { result: { text, isError: false, truncated: true } });      // a new object each time, as the Server sends the whole message again
+  log.sync([entry(a(), running("2", "Bash", { command: "y" }))], null, { live: true });
+  q(".jstep-top").click(); q(".jall").click();
+  log.sync([entry(a(), use("2", "Bash", { command: "y" }))], null, { live: true });
+  answer("start and the end"); await tick();
+  assert.match(q(".jbody").textContent, /and the end/);
+  log.sync([entry(a(), use("2", "Bash", { command: "y" }), use("3", "Bash", { command: "z" }))], null, { live: true });
+  assert.match(q(".jbody").textContent, /and the end/); assert.deepEqual(asked, ["1"]);
+  log.sync([entry(a("other"), use("2", "Bash", { command: "y" }))], null, { live: true });
+  assert.deepEqual(asked, ["1", "1"]); answer("other and more"); await tick();
+  assert.match(q(".jbody").textContent, /other and more/);
 });

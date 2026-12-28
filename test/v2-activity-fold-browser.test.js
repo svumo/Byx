@@ -176,3 +176,35 @@ test("Learning: off at first; the header's button left of zoom, the phone's ... 
     await open(); await p.waitFor("!!" + ITEM); assert.equal(await p.ev(ITEM + ".getAttribute('aria-checked')"), "true", "a ticked line");
   } finally { await p.close(); }
 });
+
+// A job with many calls: the steps that show, and where the step being read is, from the log's top
+const SHOWN = "[..." + LOG + ".querySelectorAll('.jstep')].length", READ = LOG + ".querySelector('.jstep[data-read]')", READ_AT = "(" + READ + ".getBoundingClientRect().top - " + LOG + ".getBoundingClientRect().top)", LEFT = "(() => { const l = " + LOG + "; return l.scrollHeight - l.scrollTop - l.clientHeight; })()";
+const steps = () => "Number(" + LOG + ".querySelector('.job-n').textContent.split(' ')[0])";
+for (const [w, h, mobile] of [[390, 844, true], [1280, 900, false]]) for (const anchoring of [true, false]) {
+  test(w + " px, scroll anchoring " + (anchoring ? "on" : "off") + ": a job at work shows five steps at the end of the log; the text being read stays put when a step arrives and when the job ends", { skip: SKIP, timeout: 90000 }, async () => {
+    for (const opened of [true, false]) {
+      const p = await page("#/sessions/t85", w, h, mobile), at = (opened ? "a step is opened" : "only scrolled up") + ": ";
+      const add = async () => { const n = await p.ev(steps()); assert.equal(await p.ev("fetch('/fake/cards-step?id=t85&add=1').then((r) => r.ok)"), true); assert.ok(await p.waitFor(steps() + " === " + (n + 1))); await p.ev(frames); await sleep(100); };
+      try {
+        await p.waitFor("!!(" + LOG + ") && " + SHOWN + " > 0");
+        if (!anchoring) await p.ev("document.head.append(Object.assign(document.createElement('style'), { textContent: '.tlog { overflow-anchor: none; }' }))");
+        await add(); await add();
+        assert.equal(await p.ev(SHOWN), 5, at + "at its end the log shows five"); assert.ok(await p.ev(LEFT) <= 1, at + "and stays at its end");
+        await p.ev("(() => { const s = " + LOG + ".querySelectorAll('.jstep')[1]; s.setAttribute('data-read', ''); " + (opened ? "s.querySelector('.jstep-top').click(); const a = s.querySelector('.jall'); if (a) a.click();" : "const l = " + LOG + "; l.scrollTop -= 300;") + " })()");
+        await p.ev(frames); await sleep(150);
+        const was = await p.ev(READ_AT), shown = await p.ev(SHOWN);
+        await add(); await add();
+        assert.ok(Math.abs(await p.ev(READ_AT) - was) <= 1, at + "steps arrived: " + was + " -> " + await p.ev(READ_AT)); assert.equal(await p.ev(SHOWN), shown + 2, at + "nothing leaves the list");
+        if (!opened) continue;      // it folds when it ends: the tests above
+        const last = await p.ev("[..." + LOG + ".querySelectorAll('.jstep')].pop().dataset.id");
+        await p.ev("fetch('/fake/cards-step?id=t85&step=" + last + "&status=done').then((r) => r.ok)");
+        // the chat still runs and this is the job it works in, so it is over when a new one is not: a text after it ends it
+        assert.equal(await p.ev("fetch('/fake/cards-step?id=t85&text=1').then((r) => r.ok)"), true);
+        assert.ok(await p.waitFor(LOG + ".querySelector('.job').dataset.state === 'done'")); await p.ev(frames); await sleep(150);
+        assert.equal(await p.ev(SHOWN), await p.ev(steps()), at + "a finished job shows every step");
+        assert.ok(Math.abs(await p.ev(READ_AT) - was) <= 1, at + "the job ended: " + was + " -> " + await p.ev(READ_AT));
+        await p.ev("fetch('/fake/cards-step?id=t85&text=0').then((r) => r.ok)");
+      } finally { await p.close(); }
+    }
+  });
+}

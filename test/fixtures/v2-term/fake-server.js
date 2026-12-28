@@ -95,6 +95,9 @@ if (process.env.BYX_FAKE_CARDS === "1") {      // activity cards: finished, fail
     asst("t835", at(5), [timed(tk("c", "mcp__github__list_issues", {}), 4, 5), timed(tk("d", "Grep", { pattern: "total" }), 5, 6), timed(tk("e", "Read", { file_path: "/demo/cart.test.js" }), 6, 7), timed(tk("f", "Edit", { file_path: "/demo/cart.js", old_string: "a", new_string: "b" }), 7, 8), timed(tk("g", "Bash", { command: "npm test" }, "running"), 9, null)]),
     asst("t836", at(10), [{ type: "text", text: para("Between", 8) }]), asst("t837", at(11), [{ type: "text", text: "MARK-BELOW the card" }]), asst("t838", at(12), [{ type: "text", text: para("After", 40) }]),
     asst("t839", at(13), [timed(tk("h", "Bash", { command: "npm run build" }, "running"), 14, null)])] };
+  // t85: one job at work with many calls (its newest five show). GET /fake/cards-step?id=t85&add=1 ends its last call and starts another.
+  T_.t85 = { ...T_.t6, id: "t85", name: "Many steps", title: "Many steps", pid: 4185, sid: "act-many", items: [user("t85p1", at(0), "Read the logs."), asst("t851", at(1), [{ type: "text", text: para("Before", 24) }]),
+    asst("t852", at(2), Array.from({ length: 20 }, (_, i) => timed(tool("t85s" + i, "Bash", "", { command: "cat log-" + i }, i === 19 ? "running" : "done", Array.from({ length: 60 }, (_x, n) => "line " + n).join("\n")), i, i === 19 ? null : i + 1)))] };
 }
 if (process.env.BYX_FAKE_FULL === "1") Object.assign(T_.t4, { status: "running", stats: { ...T_.t4.stats, tokens: 188000, pct: 94 }, activity: { subagents: 1, background: 2, monitors: 1 } });
 // BYX_FAKE_ACTIVITY=1: chats whose main turn ended but whose background work still runs (src/terminals/bridge/activity.ts), for the chat list pictures
@@ -337,7 +340,16 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true });
   }
   if (process.env.BYX_FAKE_CARDS === "1" && p === "/fake/cards-step") {
-    const t = T_[u.searchParams.get("id")], step = u.searchParams.get("step"), run = u.searchParams.get("status") === "running", it = t && t.items.find((x) => x.blocks && x.blocks.some((b) => b.id === step));
+    const t = T_[u.searchParams.get("id")], step = u.searchParams.get("step"), run = u.searchParams.get("status") === "running";
+    if (t && u.searchParams.get("text")) {      // a text after the job (its work is over), or that text emptied again
+      upsert(t, asst("t859", now, [{ type: "text", text: u.searchParams.get("text") === "1" ? "Done." : "" }])); return json(res, 200, { ok: true });
+    }
+    if (t && u.searchParams.get("add")) {
+      const last = t.items.find((x) => x.id === "t852"), n = last.blocks.length;
+      upsert(t, { ...last, blocks: [...last.blocks.map((b) => (b.status === "running" ? { ...b, status: "done", result: { text: "ok", isError: false }, endedAt: b.startedAt + 1000 } : b)), { ...last.blocks[0], id: "t85s" + n, input: { command: "cat log-" + n }, status: "running", result: null, endedAt: undefined }] });
+      return json(res, 200, { ok: true });
+    }
+    const it = t && t.items.find((x) => x.blocks && x.blocks.some((b) => b.id === step));
     if (!it) return json(res, 404, { ok: false, error: "no such step" });
     upsert(t, { ...it, blocks: it.blocks.map((b) => (b.id !== step ? b : { ...b, status: run ? "running" : "done", result: run ? null : { text: "ok", isError: false, decision: "once" }, endedAt: run ? undefined : b.startedAt + 4000 })) });
     return json(res, 200, { ok: true });

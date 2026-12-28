@@ -54,16 +54,33 @@ function build(e, media = mediaSrc) {
 export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
   const el = h("div", { class: "log tlog", role: "log", "aria-label": "Transcript", "aria-live": "polite" });
   const rows = new Map();
-  let tail = null, pinned = true, timer = 0;
-  el.addEventListener("click", onJobClick);      // one listener for every job's buttons
-  el.addEventListener("scroll", () => { pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 160; }, { passive: true });
+  let tail = null, pinned = true, reading = false, away = false, timer = 0;      // reading: they opened something and have not gone back to the very end since. away: the log was off its end meanwhile
+  const left = () => el.scrollHeight - el.scrollTop - el.clientHeight;
+  // One listener for every job's buttons. Opening something makes the log longer: the person reads there, so the log no longer follows its end until they go back to it.
+  el.addEventListener("click", (e) => {
+    if (!e.target || !e.target.closest || !e.target.closest("[data-act]")) return;
+    const high = el.scrollHeight; onJobClick(e);
+    away = left() > 2; reading = away || el.scrollHeight > high; pinned = !reading; tick(); clock();
+  });
+  el.addEventListener("scroll", () => { if (left() > 2) away = true; else if (away) reading = away = false; pinned = !reading && left() < 160; }, { passive: true });
   const stopClock = () => { if (timer) clearInterval(timer); timer = 0; };
   // One clock per log for the steps' live times: it runs only while something runs, and stops when the log leaves the page.
   function tick() {
     if (!el.isConnected) return stopClock();
     let any = false;
-    for (const r of rows.values()) if (r.job && r.job.ticking) { r.job.update(r.e, r.at); any = true; }
+    for (const r of rows.values()) if (r.job && r.job.ticking) { r.job.update(r.e, { ...r.at, follow: false }); any = true; }      // only the times move
     if (!any) stopClock();
+  }
+  const clock = () => { const any = [...rows.values()].some((r) => r.job && r.job.ticking); if (any && !timer) timer = setInterval(tick, 1000); else if (!any) stopClock(); };
+  // The first step of a job that is in view: what the person reads. -> how to put it back where it was after the job was drawn again.
+  function hold(jobEl) {
+    const top = el.getBoundingClientRect().top, step = [...jobEl.querySelectorAll(".jstep")].find((x) => x.getBoundingClientRect().bottom > top);
+    if (!step) return null;
+    const id = step.getAttribute("data-id"), was = step.getBoundingClientRect().top;
+    return () => {
+      const now = [...jobEl.querySelectorAll(".jstep")].find((x) => x.getAttribute("data-id") === id);
+      if (now) el.scrollTop += now.getBoundingClientRect().top - was;
+    };
   }
 
   return {
@@ -79,15 +96,17 @@ export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
         let r = rows.get(e.key);
         if (e.kind === "tools") {
           const above = titles.length;
-          const at = { live: live && i >= turn, current: e.key === current, learning, earlier: () => titles.slice(0, above) };
+          const at = { live: live && i >= turn, current: e.key === current, learning, follow: stick, earlier: () => titles.slice(0, above) };
           if (!r) { r = { e, at, job: createJob({ fullCall }) }; r.el = r.job.el; r.job.update(e, at); rows.set(e.key, r); dirty = true; }
           else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current || r.at.learning !== learning) {
             // A job above what the person reads folds by itself (its work ended): the rows under it would jump up. The view keeps its place: the scroll moves by how far the
             // job's bottom edge really moved. Measured, not worked out from the heights: a browser with scroll anchoring (Chrome) has already kept the place for a job that
             // is wholly above the view, so the edge did not move and nothing is added a second time; one without it (Safari) gets the whole height.
             const box = !stick && !r.job.shut ? r.el.getBoundingClientRect() : null, above = box && box.top < el.getBoundingClientRect().top;
+            const back = box ? hold(r.el) : null;
             r.e = e; r.at = at; r.job.update(e, at); dirty = true;
             if (above && r.job.shut) el.scrollTop += r.el.getBoundingClientRect().bottom - box.bottom;
+            else if (back && !r.job.shut) back();      // it stays open: what is read stays where it is, also when the earlier steps come back above it
           }
           else r.e = e;
           titles.push(r.job.title);
@@ -104,12 +123,12 @@ export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
       if (tail && tail !== tailEl) { tail.remove(); dirty = true; }
       tail = tailEl || null;
       if (tail && el.lastChild !== tail) { el.append(tail); dirty = true; }
-      if (!timer && [...rows.values()].some((r) => r.job && r.job.ticking)) timer = setInterval(tick, 1000);
-      else if (timer && ![...rows.values()].some((r) => r.job && r.job.ticking)) stopClock();
+      clock();
+      if (reading && left() > 2) away = true;
       if (stick && dirty) el.scrollTop = el.scrollHeight;      // only when something changed: setting scrollTop forces a layout of the whole transcript
     },
-    reset() { stopClock(); el.textContent = ""; rows.clear(); tail = null; pinned = true; },
-    scrollEnd() { el.scrollTop = el.scrollHeight; pinned = true; },
+    reset() { stopClock(); el.textContent = ""; rows.clear(); tail = null; pinned = true; reading = false; },
+    scrollEnd() { el.scrollTop = el.scrollHeight; pinned = true; reading = false; },
   };
 }
 

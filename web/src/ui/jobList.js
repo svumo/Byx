@@ -31,7 +31,7 @@ function diffEl(d, shortened) {
 }
 const linesEl = (l) => h("span", { class: "jlines" }, h("span", { class: "jadd" }, "+" + l.add), " ", h("span", { class: "jdel" }, "−" + l.del));
 const pre = (cls, text) => h("pre", { class: cls }, h("code", null, text));
-const LIVE_STEPS = 5;      // a job at work shows its newest steps; the ones before them are behind a button, so a job of many calls does not fill the chat
+const LIVE_STEPS = 5;      // a job at work shows its newest steps; the ones before them are behind a button, so a job of many calls does not fill the chat. Only while nobody reads it (follow)
 const LONG_MS = 5000;      // a step that took longer shows its time without being pointed at
 
 // What was put in: the script's code, a command, else the input as JSON.
@@ -104,6 +104,10 @@ function makeStep(item) {
   return rec;
 }
 
+// Is this the same call saying the same thing? The Server sends a whole message again when one call of it changes, so the others come as new objects with the same content.
+const content = (item) => { const s = item.step; return JSON.stringify([item.state, item.lines, item.note, s.name, s.input, s.truncated, s.result]); };
+const sameCall = (a, b) => a.step === b.step ? a.state === b.state : a.state === b.state && content(a) === content(b);
+
 // words: { learning, extra (a sentence from lib/jobSentences.js) }
 function paintStep(rec, item, { learning = false, extra = "" } = {}) {
   rec.item = item;
@@ -116,7 +120,7 @@ function openStep(rec, open) {
   if (open && !rec.box.firstChild) fillBody(rec);
 }
 
-/** One job. update(entry, { live, current, learning, earlier, now }) draws it; el._job.act(act, button) is what the log calls on a press. fullCall(callId): one call in full from the server
+/** One job. update(entry, { live, current, learning, earlier, follow, now }) draws it (follow: the log is at its end, so the steps before the newest five may go); el._job.act(act, button) is what the log calls on a press. fullCall(callId): one call in full from the server
  *  (-> { ok, input, output, cut }, { gone: true } when it can't say, null when the request failed). */
 export function createJob({ fullCall = null } = {}) {
   const title = h("span", { class: "job-t" }), count = h("span", { class: "job-n" }), bad = h("span", { class: "job-bad" }), note = h("span", { class: "job-n" }), side = h("span", { class: "job-n" });
@@ -124,9 +128,10 @@ export function createJob({ fullCall = null } = {}) {
   const box = h("div", { class: "job-steps" }), el = h("div", { class: "job" }, top, box), steps = new Map();
   let learning = false, earlier = () => [], extra = null, asked = "";      // Learning, the titles above this job, and the sentences another source gave for the job as it is (asked: what it was asked for)
   // picked: the person's own open or closed. touched: they opened a step, so the job does not fold by itself when its work ends.
-  // allSteps: they asked for the earlier steps of a job at work.
+  // allSteps: they asked for the earlier steps of a job at work. cut: the first of the newest steps as last trimmed (its id); it moves on only while the log follows its end and
+  // no step was opened, so nothing leaves the list above what the person reads.
   const before = h("button", { class: "jall jearlier", type: "button", dataset: { act: "earlier" } });
-  let picked = null, touched = false, allSteps = false, shut = true, view = null, entry = null, ticking = false;
+  let picked = null, touched = false, allSteps = false, cut = null, follow = true, shut = true, view = null, entry = null, ticking = false;
 
   // The job's line: Claude's description, else words built from the steps. In Learning: another source's sentence first, and the built words are the steps' own.
   function builtTitle() {
@@ -151,7 +156,9 @@ export function createJob({ fullCall = null } = {}) {
   }
 
   function paintSteps() {
-    let prev = null; const keep = new Set(), from = view.state === "running" && !allSteps ? view.items.length - LIVE_STEPS : 0;
+    let prev = null; const keep = new Set(), newest = Math.max(0, view.items.length - LIVE_STEPS), at = cut == null ? -1 : view.items.findIndex((i) => i.id === cut);
+    const from = view.state !== "running" || allSteps ? 0 : at < 0 || (follow && !touched) ? newest : Math.min(at, newest);
+    cut = view.items[from] ? view.items[from].id : null;
     const stays = (i) => { const r = steps.get(i.id); return i.state === "running" || !!r && (r.open || r.el.contains(document.activeElement)); };      // at work, opened or focused: it does not leave the list
     const shown = view.items.filter((i, n) => n >= from || stays(i)), hiddenN = view.items.length - shown.length;
     if (hiddenN) { setText(before, "Show " + hiddenN + " earlier step" + (hiddenN > 1 ? "s" : "")); if (box.firstChild !== before) box.insertBefore(before, box.firstChild); prev = before; }
@@ -159,12 +166,13 @@ export function createJob({ fullCall = null } = {}) {
     for (const item of shown) {
       keep.add(item.id);
       let rec = steps.get(item.id);
-      if (!rec || rec.item.step !== item.step || rec.item.state !== item.state) {
+      if (!rec || !sameCall(rec.item, item)) {
         const next = makeStep(item);
         if (rec) {      // what was open and focused in the old one carries over
           const focused = rec.el.contains(document.activeElement);
-          next.all = rec.all; paintStep(next, item, { learning }); openStep(next, rec.open);
+          next.all = rec.all; next.gone = rec.gone; paintStep(next, item, { learning }); openStep(next, rec.open);
           rec.el.replaceWith(next.el);
+          if (rec.open && rec.all && !rec.gone && isShort(item.step)) showAll(next, fullCall);      // the whole of it was asked for, and it has changed since
           if (focused) next.top.focus();
         }
         rec = next; steps.set(item.id, rec);
@@ -185,8 +193,8 @@ export function createJob({ fullCall = null } = {}) {
     if (!shut) paintSteps();      // steps are built when the job is first open
   }
 
-  function update(e, { live = false, current = false, learning: on = false, earlier: above = () => [], now = Date.now() } = {}) {
-    entry = e; view = jobView(e, { live, current, now }); ticking = view.ticking; learning = on; earlier = above; ask();
+  function update(e, { live = false, current = false, learning: on = false, earlier: above = () => [], follow: end = true, now = Date.now() } = {}) {
+    follow = end; entry = e; view = jobView(e, { live, current, now }); ticking = view.ticking; learning = on; earlier = above; ask();
     if (el.getAttribute("data-state") !== view.state) { el.setAttribute("data-state", view.state); el.className = "job job--" + view.state + (shut ? " job--shut" : ""); }
     paintTitle();
     const n = view.items.length;
