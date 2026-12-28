@@ -76,6 +76,21 @@ test("a registered sentence source: its sentences come first; nothing, a throw, 
   assert.equal(q(".job-t").textContent, "Checked which files changed, then looked at the lines that changed");
 });
 
+test("a returned sentence may be up to 300 characters and is never cut inside a word", async (t) => {
+  const { log, q } = await setup(t);
+  const { registerJobSentences, clipSentence } = await imp("lib/jobSentences.js"); t.after(() => registerJobSentences(null));
+  const exact = "word ".repeat(59) + "words", long = "sentence ".repeat(60).trim();
+  assert.equal(exact.length, 300); assert.equal(clipSentence(exact), exact);
+  const cut = clipSentence(long);
+  assert.ok(cut.length <= 300 && cut.length > 280, String(cut.length)); assert.match(cut, /^(sentence )+sentence…$/);
+  assert.equal(clipSentence("a".repeat(299) + " b"), "a".repeat(299) + "…");
+  for (const v of ["x".repeat(301), "", "  ", null, 5, {}]) assert.equal(clipSentence(v), "");
+  registerJobSentences(() => ({ title: long, steps: { 1: "y".repeat(400) } }));
+  log.sync([entry(use("1", "Bash", { command: "git status" }))], null, { learning: true }); await tick();
+  assert.equal(q(".job-t").textContent, cut);
+  q(".job-top").click(); assert.equal(q(".jstep-w").textContent, "Checked which files changed", "one word too long to show: the built-in words");
+});
+
 test("a sentence source gets the titles shown earlier in the chat", async (t) => {
   const { log } = await setup(t);
   const { registerJobSentences } = await imp("lib/jobSentences.js"); t.after(() => registerJobSentences(null));

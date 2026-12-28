@@ -1,5 +1,5 @@
-// The bridge's HTTP side (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): the list of chats, one chat's transcript, and a chat
-// one call in full (Show all), image the person attached (only a name saveImages could have made, from the one term-images folder).
+// The bridge's HTTP side (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): the list of chats, one chat's transcript, one call in
+// full (Show all), and a chat image the person attached (only a name saveImages could have made, from the one term-images folder).
 import fs from "node:fs";
 import path from "node:path";
 import { IMAGE_TYPES } from "./images.ts";

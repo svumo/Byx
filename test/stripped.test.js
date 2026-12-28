@@ -60,9 +60,7 @@ const OWN_WORKFLOWS = new Set(["features.js", "flowsView.js", "settingsNav.js"].
 const TEXT_RULES = [
   // the console: no private copy, and no kind of thing named after a private feature (lib/features.js alone knows the capability names)
   ["private copy in the console", (f) => /^web\/src\//.test(f), /Workflow memory|workflows have learned|task is ready for review/i],
-  ["a private-named kind in the console", (f) => /^web\/src\//.test(f) && !OWN_WORKFLOWS.has(f) && f !== "web/src/lib/changelog.js" && f !== "web/src/lib/commandWords.js", /workflow/i],
-  // reading a chat's shell commands knows GitHub's own `gh workflow` subcommand: that one table row, and nowhere else in the file
-  ["a private-named kind in the command words", (f) => f === "web/src/lib/commandWords.js", /^(?!  workflow: \{ view: ).*workflow/i],
+  ["a private-named kind in the console", (f) => /^web\/src\//.test(f) && !OWN_WORKFLOWS.has(f) && f !== "web/src/lib/changelog.js", /workflow/i],
   // the changelog may name this computer's own Workflows in the line of the version that brought them, and nowhere else
   ["a private-named kind in the changelog", (f) => f === "web/src/lib/changelog.js", /^(?!.*"Version 2\.6\.0: Workflows,).*workflow/i],
   ["an account usage card in the console", (f) => /^web\/src\//.test(f), /["'`] usage["'`]|key: "usage"/],

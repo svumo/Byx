@@ -44,7 +44,7 @@ const P = {
   grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>',
   swap: '<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   refresh: '<path d="M20 11a8 8 0 00-14.9-3M4 5v4h4M4 13a8 8 0 0014.9 3M20 19v-4h-4"/>',
-  // the activity card's rows, one per kind of work (lib/activityRows.js): thinner lines
+  // the steps of a chat's jobs, one per kind of work (lib/activityRows.js): thinner lines
   'act-edit': '<g stroke-width="1.35"><path d="M4 20l1-4L16 5l3 3L8 19z"/></g>',
   'act-read': '<g stroke-width="1.35"><path d="M2.5 12C4.8 7.9 8.1 5.8 12 5.8s7.2 2.1 9.5 6.2c-2.3 4.1-5.6 6.2-9.5 6.2S4.8 16.1 2.5 12z"/><circle cx="12" cy="12" r="2.9"/></g>',
   'act-find': '<g stroke-width="1.35"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></g>',

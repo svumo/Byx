@@ -6,7 +6,7 @@ import { decisionLabel, askView } from "../lib/termData.js";
 import { kindOf, isScript } from "../lib/activityRows.js";
 import { jobView } from "../lib/jobs.js";
 import { stepText, describeAll } from "../lib/stepWords.js";
-import { askJobSentences, hasJobSentences } from "../lib/jobSentences.js";
+import { askJobSentences, clipSentence, hasJobSentences } from "../lib/jobSentences.js";
 import { stepDiff } from "../lib/diff.js";
 
 export function dur(ms) {
@@ -125,7 +125,6 @@ export function createJob({ fullCall = null } = {}) {
   // picked: the person's own open or closed. touched: they opened a step, so the job does not fold by itself when its work ends.
   let picked = null, touched = false, shut = true, view = null, entry = null, ticking = false;
 
-  const sentence = (v) => (typeof v === "string" ? v.trim().slice(0, 300) : "");
   // The job's line: Claude's description, else words built from the steps. In Learning: another source's sentence first, and the built words are the steps' own.
   function builtTitle() {
     if (view.described) return view.title;
@@ -133,7 +132,7 @@ export function createJob({ fullCall = null } = {}) {
     return describeAll(view.state === "running" && busy.length ? busy : calls.length ? calls : view.items) || (view.state === "running" ? "Working" : view.title);
   }
   function paintTitle() {
-    const text = learning ? sentence(extra && extra.title) || builtTitle() : view.title;
+    const text = learning ? clipSentence(extra && extra.title) || builtTitle() : view.title;
     setText(title, text); title.setAttribute("title", text);
   }
   function ask() {
@@ -163,7 +162,7 @@ export function createJob({ fullCall = null } = {}) {
         }
         rec = next; steps.set(item.id, rec);
       }
-      paintStep(rec, item, { learning, extra: sentence(extra && extra.steps && extra.steps[item.id]) });
+      paintStep(rec, item, { learning, extra: clipSentence(extra && extra.steps && extra.steps[item.id]) });
       const want = prev ? prev.nextSibling : box.firstChild;
       if (rec.el !== want) box.insertBefore(rec.el, want);
       prev = rec.el;

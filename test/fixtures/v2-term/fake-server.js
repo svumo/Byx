@@ -78,6 +78,13 @@ if (process.env.BYX_FAKE_CARDS === "1") {      // activity cards: finished, fail
   };
   const chats = { claude: { run: "Bash", read: "Read", edit: "Edit", grep: "Grep" }, copilot: { run: "powershell", read: "view", edit: "edit" }, codex: { run: "shell", read: "read_file", edit: "apply_patch", grep: "rg" } };
   Object.entries(chats).forEach(([cli, names], i) => { const id = "t" + (80 + i); T_[id] = { ...T_.t6, id, name: "Activity " + cli, title: "Activity card (" + cli + ")", pid: 4180 + i, sid: "act-" + cli, items: cards(id, cli, names) }; });
+  // t84: a finished job whose title and steps are longer than a line (test/v2-activity-fold-browser.test.js), and a job nobody described
+  const wordy = "Check that the cart total leaves out hidden items on every page that shows it, also when a coupon was used and the page was opened from an old link";
+  const inJob = (i, name, input, status, extra) => timed({ ...tool("t84" + i, name, "", input, status), inner: true, scriptId: "t84s" }, 1, 9, extra);
+  T_.t84 = { ...T_.t1, id: "t84", name: "Long lines", title: "Long lines", pid: 4184, sid: "act-long", items: [user("t84p1", at(0), "Check the cart."),
+    asst("t841", at(1), [timed({ ...tool("t84s", "REPL", "", { code: "x", description: wordy }), script: { state: "ended" } }, 1, 20), inJob("a", "Edit", { file_path: "/demo/" + "cart-total-without-hidden-items-".repeat(5) + ".js", old_string: "a", new_string: "b", description: wordy }, "done", { lines: { add: 120, del: 34 } }),
+      inJob("b", "Bash", { command: "npm test", description: "Run the tests of " + "averyveryverylongfilenamewithoutanyspaces".repeat(4) + ".test.js" }, "error")]),
+    asst("t842", at(30), [{ type: "text", text: "Done." }]), asst("t843", at(31), [timed(tool("t84c", "Bash", "", { command: "git status" }), 31, 32), timed(tool("t84d", "Bash", "", { command: "git diff" }), 32, 33)])] };
   // t83: a long running chat for the fold (test/v2-activity-fold-browser.test.js): two finished cards, then an open card whose last call still runs, a marker line, a long text
   // and the card the chat works in. GET /fake/cards-step?id=&step=&status= ends that call (the card folds) or starts it again (it opens).
   const para = (w, n) => Array.from({ length: n }, (_, i) => w + " paragraph " + (i + 1) + ": the total is summed per line, and a hidden line counts for nothing.").join("\n\n");

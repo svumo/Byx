@@ -4,6 +4,15 @@
 // The calls are the ones the page holds, which the Server has already masked (server/credential-mask.js): a value Byx loaded reads "[credential <name>]".
 let source = null;
 
+export const MAX_SENTENCE = 300;
+/** A returned sentence as it is shown: at most 300 characters, cut between words with "…" for the rest. "" (the built-in words stay) when it is no text, or one word that is too long. */
+export function clipSentence(v) {
+  const s = typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "";
+  if (s.length <= MAX_SENTENCE) return s;
+  const at = s.lastIndexOf(" ", MAX_SENTENCE - 1);
+  return at > 0 ? s.slice(0, at) + "…" : "";
+}
+
 export const hasJobSentences = () => !!source;
 export function registerJobSentences(fn) { source = typeof fn === "function" ? fn : null; }
 

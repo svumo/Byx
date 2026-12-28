@@ -221,19 +221,21 @@ const GH = {
     reopen: [0, "open", "# again"], ready: [0, "mark", "# as ready"], checkout: [0, "switch", "to the code of #"], "update-branch": [0, "change", "# with the newest code"] },
   issue: { view: [2, "look", "#"], list: [2, "list", "issues"], status: [2, "check", "issues"], create: [0, "open", "an issue"], comment: [0, "write", "a comment on #"], close: [0, "close", "#"], edit: [0, "change", "#"], reopen: [0, "open", "# again"] },
   run: { view: [2, "look", "a test run"], list: [2, "list", "test runs"], watch: [2, "wait", "for a test run to finish"], rerun: [0, "rerun", "a test run"], cancel: [0, "stop", "a test run"], download: [0, "get", "the files of a test run"], delete: [0, "del", "a test run"] },
-  workflow: { view: [2, "look", "an automation"], list: [2, "list", "automations"], run: [0, "start", "an automation"], enable: [0, "change", "an automation"], disable: [0, "change", "an automation"] },
   release: { view: [2, "look", "a release"], list: [2, "list", "releases"], create: [0, "make", "a release"], edit: [0, "change", "a release"], delete: [0, "del", "a release"], upload: [0, "upload", "files to a release"], download: [0, "get", "files of a release"] },
   repo: { view: [2, "look", "the project on GitHub"], list: [2, "list", "projects on GitHub"], clone: [0, "copy", "a project to this computer"], create: [0, "make", "a project on GitHub"], edit: [0, "change", "the project's settings on GitHub"], delete: [0, "del", "a project on GitHub"] },
   auth: { status: [2, "check", "the GitHub sign-in"] },
   label: { list: [2, "list", "labels"] },
 };
+// gh's other groups share these words, so what was done is known and only the thing is not: "something on GitHub". The groups that work on this computer are left out.
+const GH_OTHER = { view: [2, "look", "something on GitHub"], list: [2, "list", "things on GitHub"], run: [0, "start", "something on GitHub"], enable: [0, "change", "something on GitHub"], disable: [0, "change", "something on GitHub"] };
+const GH_LOCAL = new Set(["alias", "config", "extension", "extensions", "ext", "skill", "auth"]);
 function gh(args) {
   const r = [];
   for (let i = 0; i < args.length; i++) { if (args[i] === "-R" || args[i] === "--repo") i++; else if (!/^(--repo=|-R.)/.test(args[i])) r.push(args[i]); }
   const [group, sub] = r, rest = r.slice(2);
   if (group === "api") return ghApi(r.slice(1));
   if (group === "search") return reads("search", "GitHub");
-  const row = Object.hasOwn(GH, group) && Object.hasOwn(GH[group], sub) ? GH[group][sub] : null;
+  const known = Object.hasOwn(GH, group) ? GH[group] : GH_LOCAL.has(group) ? {} : GH_OTHER, row = Object.hasOwn(known, sub) ? known[sub] : null;
   if (!row) return null;
   const num = (plain(rest)[0] || "").match(/^#?(\d+)$|\/(?:pull|issues)\/(\d+)\/?$/), thing = group === "issue" ? "issue" : "pull request";
   const what = group === "pr" && sub === "ready" && rest.includes("--undo") ? "# back to draft" : row[2];

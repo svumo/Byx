@@ -39,7 +39,7 @@ export function toolLabel(name: unknown, input: unknown): string {
   }
 }
 
-// What the activity card reads off a tool_use block, beside its fields above. Each is left out when the session file does not say it (v2/terminal-bridge.README.md).
+// What a chat's jobs read off a tool_use block, beside its fields above. Each is left out when the session file does not say it (v2/terminal-bridge.README.md).
 /** "mcp__<server>__<tool>" -> { server, tool }: split at the first double underscore after the prefix, so single underscores in the server's name survive. */
 export function mcpFromName(name: unknown): { server: string; tool: string } | null {
   const n = str(name); if (!n.startsWith("mcp__")) return null;
