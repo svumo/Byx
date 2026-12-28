@@ -6,6 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
+  { date: "2026-12-28", kind: "new", text: "Version 2.12.0: see the sub-agents and background jobs a Claude Code chat is running, and open a sub-agent to read what it does. Two Byx Servers under one host name no longer lock each other out; after updating a Server, unlock it once more in each browser." },
   { date: "2026-12-28", kind: "new", text: "Version 2.11.0: pin chats to the top of the sidebar. Chats show one plain line per job, and Learning says in plain words what each step did. Messages you send while Claude works go into Claude Code's own queue. The iPhone keyboard no longer covers the message box. Also new: Settings > Crosstalk (2.10.0)." },
   { date: "2026-12-27", kind: "new", text: "Version 2.10.0: Settings > Crosstalk installs the optional Crosstalk plugin in your Claude accounts, so one chat can message another. It works with normal Claude plans and API accounts, is off until you install it, and each account can stop near its limit." },
   { date: "2026-12-26", kind: "fix", text: "Version 2.9.1: the card that asks for permission is tidier in a narrow window, with its answers on one line and shorter wording. The terminal keeps its spacing when the font arrives late, and the filled rows in Fleet have a gap between them." },
