@@ -182,6 +182,15 @@ test("touch (390 px): no pin button; a long press offers Pin", { skip: SKIP, tim
     await p.ev("[...document.querySelectorAll('.menu button')].find((b) => b.querySelector('.menu-l').textContent === 'Pin').click(), true");
     await p.until("document.querySelector('.sidebar .sb-ghead-t').textContent === 'Pinned'", "the Pinned group");
     assert.deepEqual(await p.ev(sideways), { page: false, sidebar: false });
+    // a keyboard on a touch screen: the row's buttons are hidden, so the row keeps the focus after a pick in its menu
+    const row = await p.ev(FIRST + ".getAttribute('data-chat')");
+    await p.ev(FIRST + ".focus({ focusVisible: true }), " + FIRST + ".dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })), true");
+    await p.until("!!document.querySelector('.menu')", "the menu from the keyboard");
+    for (let i = 0; i < 12 && !(await p.ev("/^Unpin/.test(document.activeElement.textContent)")); i++) await press(p, "ArrowDown");
+    await press(p, "Enter");
+    await p.until("document.querySelector('.sidebar .sb-ghead-t').textContent !== 'Pinned'", "no Pinned group");
+    assert.equal(await p.ev("document.activeElement.getAttribute('data-chat')"), row, "the focus stays on the chat");
+    assert.deepEqual(p.errors, []);
   } finally { await p.close(); }
 });
 

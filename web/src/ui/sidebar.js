@@ -309,6 +309,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
       const row = [...scroll.querySelectorAll(".srow--two")].find((r) => r.getAttribute("data-chat") === key);
       const to = (row && row.querySelector(cls)) || scroll.querySelector(".sb-ghead--" + group);
       if (to) to.focus({ preventScroll: true });
+      if (row && document.activeElement !== to) row.focus({ preventScroll: true });      // a touch screen with a keyboard: the row's buttons are hidden there (sidebar.css), the row itself takes it
     }
     if (emptyText && !saidNone) (!q && blocks.recent.parentNode ? blocks.recent : scroll).append(h("p", { class: "empty-note sbe" }, emptyText));      // no chats yet: the note sits in the Chats section (concept #states)
     if (noneLive) scroll.append(h("div", { class: "empty-note empty-note--live", role: "status" }, h("span", null, q ? "No live chats match " + q : "No chats are live right now."), h("button", { class: "sb-more sb-showall", type: "button", onClick: () => toggles.setLiveOnly(false) }, "Show all")));
