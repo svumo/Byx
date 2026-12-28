@@ -158,3 +158,11 @@ test("this computer's /ws as a session: the list rules run before onMessage, an 
   made[0].close(); assert.equal(session.open(), false); assert.equal(session.listed(), true, "the last list stays while it reconnects");
   sock.close();
 });
+
+test("the named work of a chat goes when a message leaves it out, as the counts do", async () => {
+  const { session, link } = await wired(), work = [{ id: "a1", kind: "agent", name: "One" }];
+  link.read({ type: "v2_term_list", terminals: [{ ...T1, work }] });
+  link.read({ type: "v2_term_state", id: "t1", status: "idle", work: [] }); assert.deepEqual(session.terms()[0].work, []);
+  link.read({ type: "v2_term_status", id: "t1", summary: { ...T1, work } }); assert.deepEqual(session.terms()[0].work, work);
+  link.read({ type: "v2_term_state", id: "t1", status: "idle" }); assert.equal("work" in session.terms()[0], false);
+});

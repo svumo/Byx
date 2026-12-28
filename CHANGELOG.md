@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Claude Code chats: running sub-agents, background jobs and monitors show in a strip on top of the message box, which opens the list of their names, in the sidebar and in Details. Press a sub-agent to read its conversation in the same window, read only; Esc or **Back to main chat** returns.
+
 ## [2.11.0] - 2026-12-28
 
 Version 2.10.0 was built but not published, so this version also brings its changes (listed under 2.10.0 below).

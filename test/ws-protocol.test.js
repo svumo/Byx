@@ -33,7 +33,7 @@ test("the client types are the ones the server handles: the bridge's handler map
 
 // SG-3: the /ws types approved to go without the CSRF token, and from a Read only device. The gate reads its list from src/protocol.ts, so this one is written out on purpose:
 // a type marked readOnly there fails the tests below until somebody adds it here too. Add one only when it changes nothing on the Server.
-const APPROVED = ["hello", "v2_models", "v2_server_usage_sub", "v2_sync", "v2_term_close", "v2_term_list", "v2_term_open", "v2_web_sub"];
+const APPROVED = ["hello", "v2_models", "v2_server_usage_sub", "v2_sync", "v2_term_agent_close", "v2_term_agent_open", "v2_term_close", "v2_term_list", "v2_term_open", "v2_web_sub"];
 const EVERY = [...P.WS_CLIENT_TYPES, "v2_anything_new"];      // and a v2_ type nobody knows yet
 
 // A Server's gate with an unlocked browser's /ws and one paired device's sockets, and Byx Desktop's gate.
