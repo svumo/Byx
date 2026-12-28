@@ -57,9 +57,7 @@ jobs:
         run: command -v tmux || brew install tmux
       - run: npm ci
       # npm test, and a few failed test files once more (docs/agents/tests.md). "--" is quoted so that PowerShell on Windows passes it on to npm.
-      - run: |
-          npm run test:ci "--" --record "${{ runner.temp }}/first-try.json"
-          node -p "'TRIAL SUMMARY ' + require('fs').readFileSync(process.env.GITHUB_STEP_SUMMARY, 'utf8')"
+      - run: npm run test:ci "--" --record "${{ runner.temp }}/first-try.json"
         if: matrix.shard != 0
         env:
           NODE_OPTIONS: ${{ matrix.shards > 1 && format('--test-shard={0}/{1}', matrix.shard, matrix.shards) || '' }}
