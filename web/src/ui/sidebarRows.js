@@ -7,7 +7,7 @@ import { icon } from "../lib/icons.js";
 import { isMulti, allIds as muxAll, previewOf, chatOf } from "../lib/mux.js";
 import { rowSub } from "../lib/chatList.js";
 import { termKey, setArchived } from "../lib/archive.js";
-import { isPinned, setPinned } from "../lib/pins.js";
+import { isPinned } from "../lib/pins.js";
 import { statusOf, sessionTitle, relTime, statusWord, chatName, renameChat, sessionProject } from "../lib/group.js";
 import { menu, modal, button } from "../components.js";
 import { markPreview, dropPreview } from "../lib/preview.js";
