@@ -46,6 +46,8 @@ export function named(files, one = "a file") {
   if (files.length === 1) return nameOfPath(files[0], one);
   return files.length + (files.every(hasExt) ? " files" : " places");
 }
+/** What a delete takes away: a whole disk says so, and a name that cannot be read is "something", not "a file" (it may be a folder with everything in it). */
+const gone = (files) => (files.some((f) => /^(\/|[a-z]:[\\/]?)\*?$/i.test(String(f))) ? "everything on a disk" : named(files, "something"));
 const onFiles = (rank, v, key, files, say) => ({ rank, v: V[v], key, files: [...files], say });
 const partOf = (files) => onFiles(2, "look", "part", files, (f) => (f.length === 1 ? "part of " + named(f) : "parts of " + named(f)));
 const contents = (files) => onFiles(2, "look", "cat", files, (f) => (f.length > 1 ? f.length + " files" : named(f)));
@@ -397,7 +399,7 @@ const POWERSHELL = {
   },
   "test-path": psFiles(2, "check", (p) => "whether " + nameOfPath(p.files[0]) + " exists"),
   "clear-content"(args) { const p = powershell(args, PS_OWN["clear-content"]); return p && p.files.length ? changes("del", "what is in " + named(p.files)) : null; },
-  "remove-item"(args, o) { const p = powershell(args, PS_OWN["remove-item"]); return !p ? null : p.files.length ? changes("del", named(p.files)) : o.piped ? changes("del", "the files it was given") : null; },
+  "remove-item"(args, o) { const p = powershell(args, PS_OWN["remove-item"]); return !p ? null : p.files.length ? changes("del", gone(p.files)) : o.piped ? changes("del", "the files it was given") : null; },
   "copy-item": psFiles(0, "copy", (p) => nameOfPath(p.files[0])),
   "move-item": psFiles(0, "move", (p) => nameOfPath(p.files[0])),
   "new-item": psFiles(0, "make", (p) => nameOfPath(p.files[0])),
@@ -632,8 +634,8 @@ const COMMANDS = {
   cmp: (args) => COMMANDS.diff(args),
   cp: (args) => { const f = plain(args); return f.length > 1 ? changes("copy", f.length === 2 ? nameOfPath(f[0]) : f.length - 1 + " files") : null; },
   mv: (args) => { const f = plain(args); return f.length > 1 ? changes("move", f.length === 2 ? nameOfPath(f[0]) : f.length - 1 + " files") : null; },
-  rm: onFileArgs(0, "del", "rm", (f) => named(f)),
-  rmdir: onFileArgs(0, "del", "rm", (f) => named(f)),
+  rm: onFileArgs(0, "del", "rm", (f) => gone(f)),
+  rmdir: onFileArgs(0, "del", "rm", (f) => gone(f)),
   mkdir: (args) => { const f = plain(args, ["-m"]); return f.length ? { ...onFiles(0, "make", "mkdir", f, (x) => (x.length > 1 ? x.length + " folders" : "the folder " + nameOfPath(x[0], "it needs"))), easy: true } : null; },
   touch: onFileArgs(0, "change", "touch", (f) => "the date of " + named(f) + ", or made it", ["-d", "-t"]),
   chmod: (args) => { const f = args.filter((x) => !x.startsWith("-")).slice(1); return f.length ? changes("change", "who may use " + named(f)) : null; },

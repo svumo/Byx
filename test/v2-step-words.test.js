@@ -109,7 +109,7 @@ test("Bash and PowerShell commands and Windows paths", async () => {
     ["get-content -TotalCount 5 C:\\w\\log.txt", "Looked at the start of log.txt"],
     ["Get-ChildItem -Path C:\\w -Recurse -Filter *.js | Select-Object -First 3", "Listed the files in w"],
     ["$env:A = '1'; Set-Location C:\\w; Remove-Item -Recurse -Force C:\\w\\out", "Deleted out"],
-    ["gci | Where-Object { $_.Name -like 'a*' } | ForEach-Object { Remove-Item $_ }", "Deleted a file, and listed the files in this folder"],
+    ["gci | Where-Object { $_.Name -like 'a*' } | ForEach-Object { Remove-Item $_ }", "Deleted something, and listed the files in this folder"],
     ["Invoke-RestMethod -Uri https://example.com/a -Method Post -Body $b", "Sent data to example.com"],
     ["Get-Content a.txt -Wait", "Ran a command with get-content"],
   ], "PowerShell");
@@ -462,4 +462,13 @@ test("a part that is not known is never hidden: the line names it or says that m
     assert.match(text, runs, command);
     assert.match(describeAll(list.map((x, n) => ({ step: { ...bash(x), id: String(n) }, state: "done" }))), runs, command + " (as steps)");
   }
+});
+
+test("a delete never sounds smaller than it is: a whole disk says so, a name that cannot be read is not called a file", async () => {
+  const { stepText } = await import(require("url").pathToFileURL(require("path").join(__dirname, "..", "web", "src", "lib", "stepWords.js")).href);
+  const say = (command, name = "Bash") => stepText({ id: "1", state: "done", step: { type: "tool_use", id: "1", name, input: { command }, label: "", status: "done", result: { text: "", isError: false } } }, { learning: true });
+  for (const c of ["sudo rm -rf /", "rm -rf /*", "rm -rf a /"]) assert.equal(say(c), "Deleted everything on a disk", c);
+  assert.equal(say("Remove-Item -Recurse -Force C:\\", "PowerShell"), "Deleted everything on a disk");
+  assert.equal(say('rm -rf "$DIR"'), "Deleted something");
+  assert.equal(say("rm old.txt"), "Deleted old.txt");
 });
