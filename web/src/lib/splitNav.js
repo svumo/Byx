@@ -64,6 +64,8 @@ export function createSplitNav({ state, storage, location, onShared = () => {}, 
     openHere(id, into) { go(hashOf(id), openTab(mux(), id, curChat(), into)); },
     /** Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens). */
     besideLast(id) { const last = read(storage, LAST_KEY), cur = curChat() || (isTermId(last) && state.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) location.hash = hashOf(id); else go(hashOf(id), open(mux(), id, cur)); },
+    /** A sub-agent's address (#/sessions/<chat>?agent=<id>): its chat comes in front, on its Chat tab, also when it stood behind another tab or its window showed another panel. */
+    openAgent(hash) { const r = parseRoute(hash), m = mux(); if (!isMulti(m) || !r.agent) location.hash = hash; else go(hash, setTab(addTab(m, r.id, m.focus), r.id, "chat")); },
     /** Keep the chat in preview (double click, typing in it, or Keep in its menu). */
     keepChat(id) { const m = mux(), next = keep(m, id); if (next !== m) setMux(next); },
     /** A panel tab of a chat was just hidden: a split window that was showing it shows Chat from now on (and stays there when the tab comes back). */

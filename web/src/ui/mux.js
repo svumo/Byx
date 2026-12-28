@@ -23,7 +23,7 @@ import { perFrame, layoutDrag } from "../lib/frame.js";
 
 /**
  * deps: the same ones createTermView takes (session: this computer's engine session, getState, nav, refreshTerms), plus openAttach and web ({ send, on }) for the tabs.
- * cb: { onFocus(id), onClose(id), onWinMove(id, toId, side), onTab(id, tab), onExit(), onTabSelect(id), onTabClose(id), onTabAdd(anchor, id),
+ * cb: { onAgent(hash), onFocus(id), onClose(id), onWinMove(id, toId, side), onTab(id, tab), onExit(), onTabSelect(id), onTabClose(id), onTabAdd(anchor, id),
  *       onTabMove(id, toId, beforeId), onTabSplit(id, nearId, side), onMerge(id, toId), onLayout(tree), onChatDrop(id, toId, side | "" for the tab row),
  *       onPanel(id, tab, toId, side | "" for the tab row, beforeId) }.   side: "l" | "r" | "t" | "b"
  * A panel tab (Context, Browser, Terminals, Files, Process) of the panel tab row drags too: onto a side of any window it opens in a window of its own there (a
@@ -56,8 +56,7 @@ export function createMux({ session, getState, nav, refreshTerms, openAttach, we
     w.view = createTermView({ session, getState: () => scoped(w.id), nav, refreshTerms, compact: true, outbox, setLearning, setStats: (id, stats) => { statsById.set(id, stats); } });
     // Files' "use in chat": the chat's own window (a panel window has no composer: the window showing its chat takes it, if there is one)
     const useFile = (rel) => { const to = panelOf(w.id) ? winOf(chatOf(w.id)) : w; if (!to) return; to.view.insert(atPath(rel)); cb.onTab(to.id, "chat"); };
-    const onAgent = () => { const to = panelOf(w.id) ? winOf(chatOf(w.id)) : w; if (to) cb.onTab(to.id, "chat"); };      // a sub-agent picked on the Overview tab opens on the Chat tab
-    w.tc = createTabContent({ openAttach, useFile, web, actions, refreshAttach, onAgent, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
+    w.tc = createTabContent({ openAttach, useFile, web, actions, refreshAttach, onAgent: cb.onAgent, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
     w.gap = h("span", { class: "grow mwin-gap", title: "Drag to move this window and all its tabs" });
     w.tabList = h("div", { class: "mwin-tl", role: "tablist", "aria-label": "What this window shows" });
     w.meta = h("span", { class: "mmeta" }); w.metaSig = "";      // the chat's project tag and account chip, at the end of the panel tab row (concept .mmeta)

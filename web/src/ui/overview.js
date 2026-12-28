@@ -32,7 +32,7 @@ const bar = (pct, tone) => h("div", { class: "ov-bar" + (tone ? " ov-bar--" + to
  * opts: openAttach(session, type), refreshAttach() after a remove, actions (lib/panelActions.js: compact, carryOn, copy; none on a Linked Server's panel),
  * net (lib/net.js: a chat on a Linked Server is stopped there), web (the live browser, for the process card's Browser row).
  */
-export function createOverview({ openAttach, refreshAttach = () => {}, actions = null, net = null, web = null, onChange = () => {}, onAgent = () => {} } = {}) {      // onAgent(chat id): a sub-agent was picked in the list, so the chat has to be in sight
+export function createOverview({ openAttach, refreshAttach = () => {}, actions = null, net = null, web = null, onChange = () => {}, onAgent = (hash) => { location.hash = hash; } } = {}) {      // onAgent(hash): a sub-agent was picked in the list; the page goes there with its chat in sight
   let costOpen = false, stopFor = "", stopArmed = 0, note = { id: "", text: "", err: false };
   const busy = {};          // chat id -> "carry" | "compact" while that chat's button waits (another chat in this window is not held up by it)
   onLists(() => onChange());      // a model list arrived: the chip row names the model from it
@@ -137,7 +137,7 @@ export function createOverview({ openAttach, refreshAttach = () => {}, actions =
     const put = (x) => { if (x) box.append(...[].concat(x).filter(Boolean)); };
     put(contextBlock(session, v)); put(tiles(v)); put(costBlock(v));
     const run = runningNow(td && td.raw ? { ...td.raw, alive: session.alive } : session);
-    box.append(heading("Running now"), rowsCard(run.map((r) => [r.label, r.value, r.list ? (anchor) => openAgentList(anchor, { net: net || localNet, id: session.id, onOpen: (agent) => { onAgent(session.id); location.hash = location.hash.split("?")[0] + agentQuery(agent); } }) : null])), h("div", { class: "ov-sep" }));
+    box.append(heading("Running now"), rowsCard(run.map((r) => [r.label, r.value, r.list ? (anchor) => openAgentList(anchor, { net: net || localNet, id: session.id, onOpen: (agent) => onAgent((net && net.remote ? location.hash.split("?")[0] : "#/sessions/" + encodeURIComponent(session.id)) + agentQuery(agent)) }) : null])), h("div", { class: "ov-sep" }));
     box.append(heading("Project"), h("div", { class: "ov-chips" }, proj
       ? [h("span", { class: "ovc" }, h("i", { class: "ovc-sq", style: { background: projColor(proj.path || proj.name) } }), proj.name), proj.branch ? h("span", { class: "ovc mono" }, icon("branch", 13), proj.branch) : null]
       : h("span", { class: "ovc ovc--muted" }, "Not a saved project")));

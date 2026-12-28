@@ -282,6 +282,10 @@ test("a sub-agent picked in Details is in sight: the slide-over closes, and a sp
     await q.ev("document.querySelector('.mwin--focus .mwin-tab .ov-press').click()"); await q.until("!!document.querySelector('.agpop button.agli')");
     await q.click("document.querySelector('.agpop button.agli')"); await q.until(IN_SIGHT);
     assert.equal(await q.ev("document.querySelector('.mwin--focus .mtab.on').dataset.tab"), "chat");
+    // the same agent again from the sidebar, with the window on Files
+    await q.click("document.querySelector('.mwin--focus .mtab[data-tab=files]')"); await q.until("!" + IN_SIGHT);
+    const fold = "[...document.querySelectorAll('.sagent-fold')].find((b) => /^\\d sub-agents$/.test(b.textContent))";
+    await q.until("!!(" + fold + ")"); await q.click(fold); await q.click("[...document.querySelectorAll('a.sagent')].find((a) => /agent=a1$/.test(a.getAttribute('href')))"); await q.until(IN_SIGHT);
   } finally { await q.close(); }
 });
 
@@ -314,5 +318,33 @@ test("the focus stays in the open list when the sub-agent that had it ends", { s
     await p.ev("document.querySelector('.agpop button.agli[data-agent=a3]').focus()");
     await fakeDo({ end: "a3", state: "finished" }); await p.until("!document.querySelector('.agpop button.agli[data-agent=a3]')"); await sleep(200);
     assert.ok(await p.ev("document.activeElement.classList.contains('agli-more')"));
+  } finally { await p.close(); }
+});
+
+test("an Overview window opens a sub-agent although its chat stands behind another tab", { skip: SKIP, timeout: 90000 }, async () => {
+  const p = await page(1600, 900, { split: { ids: ["t91", "t90:context"], groups: [{ u: "t91", chats: ["t91", "t90"], active: "t91" }, { u: "t90:context", chats: ["t90:context"], active: "t90:context" }], focus: "t90:context", tree: null, tabs: {} } });
+  try {
+    await p.until("!!document.querySelector('.mwin .ov-press')"); await p.ev("[...document.querySelectorAll('.mwin .ov-press')].find((x) => x.offsetHeight).click()");
+    await p.until("!!document.querySelector('.agpop button.agli')"); await p.click("document.querySelector('.agpop button.agli')"); await p.until(IN_SIGHT);
+    assert.equal(await p.ev("location.hash"), "#/sessions/t90?agent=a1");
+  } finally { await p.close(); }
+});
+
+test("Use in chat while a sub-agent is open brings the main chat back, with the whole draft in sight", { skip: SKIP, timeout: 90000 }, async () => {
+  const p = await page(1440, 900);
+  try {
+    await p.ev("(() => { const t = document.querySelector('.dock .ta'); t.focus(); document.execCommand('insertText', false, 'one\\ntwo\\nthree\\nfour\\nfive '); })()");
+    const high = await p.ev("document.querySelector('.dock .ta').offsetHeight");
+    if (!(await p.ev("document.querySelector('.app').classList.contains('app--panel')"))) await p.ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true, bubbles: true }))");
+    await p.until("[...document.querySelectorAll('.panel [role=tab]')].some((x) => x.offsetHeight)");
+    await p.go("#/sessions/t90?agent=a1"); await p.until(IN_SIGHT);
+    await p.ev("[...document.querySelectorAll('.panel [role=tab]')].find((x) => /Files/.test(x.textContent + x.title + x.getAttribute('aria-label'))).click()");
+    const file = "[...document.querySelectorAll('.panel *')].reverse().find((x) => x.offsetHeight && /^README\\.md/.test(x.textContent.trim()))";
+    await p.until("!!(" + file + ")"); await p.click(file);
+    const use = "[...document.querySelectorAll('.panel button')].find((b) => b.offsetHeight && b.textContent === 'Use in chat')";
+    await p.until("!!(" + use + ")"); await p.click(use); await p.until("!" + IN_SIGHT);
+    assert.match(await p.ev("document.querySelector('.dock .ta').value"), /five .*@README\.md/s);
+    assert.ok(await p.ev("document.querySelector('.dock .ta').offsetHeight") >= high, "as high as before");
+    assert.ok(await p.ev("document.activeElement === document.querySelector('.dock .ta')"));
   } finally { await p.close(); }
 });

@@ -105,7 +105,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   const chatPane = h("div", { class: "tpane", id: uid + "-chat", role: "tabpanel", "aria-label": "Chat" }, more, log.el, empty);
   const rawPane = h("div", { class: "tpane tpane--raw", id: uid + "-term", role: "tabpanel", "aria-label": "Terminal", hidden: true }, raw.el);
   // A sub-agent open in this window (ui/agentView.js): its conversation in place of the main one, which stays open behind it with its draft and scroll.
-  let agentId = "", agentSent = "", focused = true, kept = null, agents = [], agentsSig = "", agentsFor = "";
+  let toInsert = "", agentId = "", agentSent = "", focused = true, kept = null, agents = [], agentsSig = "", agentsFor = "";
   const openAgent = (id) => nav("#/sessions/" + encodeURIComponent(curId) + agentQuery(id));
   const backToMain = () => nav("#/sessions/" + encodeURIComponent(curId));
   const listAgents = (anchor) => openAgentList(anchor, { net, id: curId, onOpen: openAgent });
@@ -337,7 +337,8 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     if (!next && was) {
       if (kept) { if (kept.end) log.scrollEnd(); else l.scrollTop = kept.top; }
       kept = null;
-      if (focused && !agentRow.focus()) composer.focus();
+      if (toInsert) { composer.insertText(toInsert); toInsert = ""; composer.focus(); }      // now that the box is shown and can be measured
+      else if (focused && !agentRow.focus()) composer.focus();
     } else if (next && focused) viewOfAgent().back.focus();
   }
   function drawAgent(s) {
@@ -451,7 +452,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
         if (curId) close();
         for (const k of Object.keys(sigs)) delete sigs[k];
         flashEl.hidden = true;
-        agentId = ""; agentSent = ""; agents = []; agentsSig = ""; kept = null; if (agentView) agentView.el.hidden = true; agentRow.reset(); composer.el.hidden = false; offBox.hidden = true;
+        toInsert = ""; agentId = ""; agentSent = ""; agents = []; agentsSig = ""; kept = null; if (agentView) agentView.el.hidden = true; agentRow.reset(); composer.el.hidden = false; offBox.hidden = true;
         planFb = null; curId = id; wantLimit = 300; doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" }; log.reset(); needs.reset(); header.reset();      // the previous chat's question card must not stay on the next chat
         if (boxKey !== keyNow()) {      // what is in the box is the draft of the chat before, also when that one was closed first
           if (boxKey) drafts.set(boxKey, { text: composer.getText(), images: composer.pictures() });
@@ -479,7 +480,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     hide() { if (curId) { close(); curId = null; agentId = ""; } },
     focus: () => composer.focus(),
     /** Files' "use in chat": into the main chat's box, which is brought back when a sub-agent is open over it. */
-    insert(text) { if (agentId) backToMain(); composer.insertText(text); },
+    insert(text) { if (agentId) { toInsert += text; backToMain(); } else composer.insertText(text); },
     flashFor, attachNote,
   };
 }

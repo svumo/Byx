@@ -171,7 +171,7 @@ export function start(root) {
       onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)), remoteStart: store.get().switching ? remoteStart : null, sessionOf, onState: (fn) => store.subscribe(fn), notice: (n) => toasts.notice(n),
       setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) });
   }
-  const muxCb = { ...split.cb, onTabAdd: (anchor, id) => besideMenu(anchor, id) };      // the split view's callbacks; a window's + is the popover
+  const muxCb = { ...split.cb, onTabAdd: (anchor, id) => besideMenu(anchor, id), onAgent: (hash) => openAgentAt(hash) };      // the split view's callbacks; a window's + is the popover
   function flashAny(id, kind, text) { if (!views.mux.flashFor(id, kind, text)) views.term.flashFor(id, kind, text); }
 
   // ---- Server switching (Byx Desktop only, behind the Settings switch; lib/machines.js). The Linked Servers come from the shell's links (lib/linkedServers.js
@@ -254,7 +254,12 @@ export function start(root) {
   setAttachOpener(openAttach);      // the composer's "+ Attach" (R9)
   const panelActions = createPanelActions({ ws, bus, nav });      // the details panel's Compact now, Carry on, New chat in this folder and Copy path
   const inSplit = () => app.classList.contains("app--mux");      // the panel follows the split view's focused window (its Files' "use in chat" goes there too)
-  const panel = createPanel({ openAttach, useFile: (rel) => { if (inSplit()) views.mux.insertFocused(atPath(rel)); else views.term.insert(atPath(rel)); }, onAgent: (id) => { setSheet(false); if (inSplit()) muxCb.onTab(id, "chat"); }, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, tabPrefs, actions: panelActions, refreshAttach });
+  const panel = createPanel({ openAttach, useFile: (rel) => { if (inSplit()) views.mux.insertFocused(atPath(rel)); else views.term.insert(atPath(rel)); }, onAgent: (hash) => openAgentAt(hash), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, tabPrefs, actions: panelActions, refreshAttach });
+  const openAgentAt = (hash) => { setSheet(false); split.openAgent(hash); };      // a sub-agent picked in Details or on an Overview tab
+  sidebar.el.addEventListener("click", (e) => {      // and under a chat in the sidebar (a click for a new tab stays the browser's)
+    const a = e.target instanceof Element && e.target.closest("a.sagent[href]");
+    if (a && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && isMulti(store.get().mux)) { e.preventDefault(); split.openAgent(a.getAttribute("href")); }
+  });
   const togglePanel = () => { const v = !store.get().panel; ls.set("byx.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
   // the split view has its own switch for the panel (off until turned on there; remembered apart from the single chat's)
   const toggleSplitPanel = () => { const v = !store.get().splitPanel; ls.set("byx.v2.splitPanel", v ? "1" : "0"); store.set({ splitPanel: v }); };
@@ -326,7 +331,7 @@ export function start(root) {
   panel.head.append(sheetClose);
   // A chat on a Linked Server gets its own details panel, pointed at that Server (its Files and Terminate go there; no Browser tab: that is this computer's live browser).
   // One panel shows at a time, in the same place; the drawer's close button moves with it.
-  const rpanel = createPanel({ useFile: (rel) => views.remote.insert(atPath(rel)), onAgent: () => setSheet(false), net: views.remote.net, omit: ["web"] });
+  const rpanel = createPanel({ useFile: (rel) => views.remote.insert(atPath(rel)), onAgent: openAgentAt, net: views.remote.net, omit: ["web"] });
   let shownPanel = panel;
   const usePanel = (p) => { if (shownPanel === p) return; shownPanel.el.replaceWith(p.el); p.head.append(sheetClose); shownPanel = p; };
   const app = h("div", { class: "app" }, sidebar.el, scrim, main, sheetScrim, panel.el, toasts.el);
