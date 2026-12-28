@@ -346,9 +346,9 @@ test("Use in chat while a sub-agent is open brings the main chat back, with the 
     await p.go("#/sessions/t90?agent=a1"); await p.until(IN_SIGHT);
     await p.ev("[...document.querySelectorAll('.panel [role=tab]')].find((x) => /Files/.test(x.textContent + x.title + x.getAttribute('aria-label'))).click()");
     const file = "[...document.querySelectorAll('.panel *')].reverse().find((x) => x.offsetHeight && /^README\\.md/.test(x.textContent.trim()))";
-    await p.until("!!(" + file + ")"); await p.click(file);
+    await p.until("!!(" + file + ")"); await p.ev(file + ".click()");
     const use = "[...document.querySelectorAll('.panel button')].find((b) => b.offsetHeight && b.textContent === 'Use in chat')";
-    await p.until("!!(" + use + ")"); await p.click(use); await p.until("!" + IN_SIGHT);
+    await p.until("!!(" + use + ")"); await p.ev(use + ".click()"); await p.until("!" + IN_SIGHT);      // one step: the panel redraws by itself, and a press and a release could land on two buttons
     assert.match(await p.ev("document.querySelector('.dock .ta').value"), /five .*@README\.md/s);
     assert.ok(await p.ev("document.querySelector('.dock .ta').offsetHeight") >= high, "as high as before");
     assert.ok(await p.ev("document.activeElement === document.querySelector('.dock .ta')"));
