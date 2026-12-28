@@ -312,7 +312,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   // Which step started which agent, also for the finished ones: read again only when what runs changed
   async function loadAgents(s) {
     if (!Array.isArray(s.work) || !doc.loaded) return;
-    const key = keyNow(), sig = key + "|" + s.work.map((w) => w.id).join(",");
+    const key = keyNow(), sig = key + "|" + s.work.map((w) => [w.id, !!w.canOpen, w.step || ""].join(":")).join(",");      // an agent can be named before its file is there to open
     if (sig === agentsSig) return;
     agentsSig = sig;
     const r = await net.getJson("/api/v2/term/" + encodeURIComponent(curId) + "/agents");
