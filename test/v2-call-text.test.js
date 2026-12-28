@@ -59,6 +59,8 @@ test("the route: 200 with no-store, 404 for an unknown chat or call, 400 without
   const ok = await ask("/api/v2/term/t1/call?call=call1");
   assert.equal(ok.status, 200); assert.equal(ok.body.output, "x"); assert.equal(ok.headers["Cache-Control"], "no-store");
   assert.equal((await ask("/api/v2/term/t2/call?call=call1")).body.code, "no_such_terminal");
+  d.callText = ((was) => async (id, call) => { if (call === "slow") throw new BridgeError("too_slow", "took too long"); return was(id, call); })(d.callText);
+  const slow = await ask("/api/v2/term/t1/call?call=slow"); assert.equal(slow.status, 500); assert.equal(slow.body.ok, false);      // not a 404: the page offers the retry
   const none = await ask("/api/v2/term/t1/call?call=nope"); assert.equal(none.status, 404); assert.equal(none.body.code, "no_such_call");
   for (const q of ["", "?call=", "?call=" + "x".repeat(201), "?call=a%00b"]) assert.equal((await ask("/api/v2/term/t1/call" + q)).status, 400, q);
 });
@@ -81,4 +83,16 @@ test("a result the reader wrote for a call that was cut off does not end the rea
   const stop = JSON.stringify({ type: "event_msg", timestamp: at, payload: { type: "turn_aborted" } }), pad = JSON.stringify({ type: "event_msg", payload: { type: "x", v: "y".repeat(2 << 20) } });
   fs.writeFileSync(f, [call, stop, pad, out].join("\n") + "\n");
   assert.equal((await readCall(agent("codex"), f, "call1")).output, "the real output");
+});
+
+test("a read that does not come back fails after its time limit, and the next one runs", async (t) => {
+  const f = file(t, "claude", "ok", "ls"), open = fs.promises.open; let hang = true, closed = 0;
+  t.after(() => { fs.promises.open = open; });
+  let release; const held = new Promise((r) => { release = r; });
+  fs.promises.open = async (...a) => { if (!hang) return open(...a); hang = false; return { read: async () => { await held; return { bytesRead: 5 }; }, close: async () => { closed++; } }; };
+  const first = readCall(agent("claude"), f, "call1", 30), next = readCall(agent("claude"), f, "other", 5000);
+  await assert.rejects(first, /too long/);
+  assert.equal(await next, null, "the one after it was read");
+  assert.equal((await readCall(agent("claude"), f, "call1")).output, "ok");
+  release(); await new Promise((r) => setTimeout(r, 10)); assert.equal(closed, 1, "the late one closes its file and stops");
 });
