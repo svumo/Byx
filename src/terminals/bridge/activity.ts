@@ -162,8 +162,8 @@ export function createActivity() {
     drop(ids: readonly string[]) { for (const id of ids) open.delete(id); },
     /** The footer says nothing runs in the background: forget the background ones (a foreground sub-agent is part of the turn, not the footer's). */
     clearBackground() { open.clear(); },
-    /** The main turn is over: a foreground sub-agent still waiting for its result lost it (interrupted, the result never written); it runs no more. */
-    dropForeground() { for (const [k, p] of pend) if (p.kind === "subagents" && p.fg) { ended(k, "stopped", p.at); pend.delete(k); } },
+    /** The main turn is over: a foreground sub-agent still waiting for its result lost it (interrupted, the result never written); it runs no more. When it stopped is not known (0): the list takes the last write of its file. */
+    dropForeground() { for (const [k, p] of pend) if (p.kind === "subagents" && p.fg) { ended(k, "stopped", 0); pend.delete(k); } },
     /** for tests */ get size() { return pend.size + open.size; },
   };
 }

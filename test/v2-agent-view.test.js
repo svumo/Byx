@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path"), { pathToFileURL } = require("url");
 const dom = require("./helpers/mini-dom.js");
-const { fakeSession } = require("./helpers/fake-session.js");
+const { fakeSession, deadNet } = require("./helpers/fake-session.js");
 const imp = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", f)).href);
 
 /** A document and window for one test, gone after it. */
@@ -50,6 +50,22 @@ test("open a sub-agent from the row, read it, and go back: the message box is of
   assert.equal(agent.hidden, true);
   assert.equal(q(".agoff").hidden, true);
   assert.ok(eng.sent.some((m) => m.type === "v2_term_agent_close" && m.agent === "a1"));
+  view.hide();
+});
+
+test("a sub-agent named before its file is there is asked for again once it can be opened", async (t) => {
+  page(t);
+  const { createTermView } = await imp("ui/termView.js");
+  let work = [{ ...WORK[0], canOpen: false, step: "" }];
+  const asked = [], net = { ...deadNet(), getJson: async (u) => { if (/\/agents$/.test(u)) { asked.push(u); return { ok: true, agents: work }; } return null; } };
+  const eng = fakeSession({ terms: () => [chat({ work })] }), route = { id: "t1", agent: "" };
+  const view = createTermView({ session: eng.session, getState: () => ({ route }), compact: true, net });
+  document.body.append(view.el); view.update({ route });
+  eng.emit({ type: "v2_term_snapshot", id: "t1", items: [], truncatedBefore: 0 }); await new Promise((r) => setImmediate(r));
+  const status = async () => { eng.emit({ type: "v2_term_status", id: "t1" }); await new Promise((r) => setImmediate(r)); };
+  await status(); assert.equal(asked.length, 1, "the same work is asked for once");
+  work = [{ ...work[0], canOpen: true }]; await status(); assert.equal(asked.length, 2, "its file is there");
+  work = [{ ...work[0], step: "toolu_1" }]; await status(); assert.equal(asked.length, 3, "its step is known");
   view.hide();
 });
 
