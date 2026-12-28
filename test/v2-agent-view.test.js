@@ -69,6 +69,24 @@ test("a sub-agent named before its file is there is asked for again once it can 
   view.hide();
 });
 
+test("an older answer that arrives last does not take the 'Open sub-agent' link away", async (t) => {
+  page(t);
+  const { createTermView } = await imp("ui/termView.js");
+  let work = [{ ...WORK[0], canOpen: false }];
+  const held = [], net = { ...deadNet(), getJson: (u) => (/\/agents$/.test(u) ? new Promise((done) => held.push(done)) : Promise.resolve(null)) };
+  const eng = fakeSession({ terms: () => [chat({ work })] }), route = { id: "t1", agent: "" };
+  const view = createTermView({ session: eng.session, getState: () => ({ route }), compact: true, net });
+  document.body.append(view.el); view.update({ route });
+  const turn = () => new Promise((r) => setImmediate(r)), link = () => /Open sub-agent/.test(view.el.textContent);
+  eng.emit({ type: "v2_term_snapshot", id: "t1", items: [{ type: "message", id: "m1", role: "assistant", at: 1, blocks: [{ type: "tool_use", id: "toolu_1", name: "Agent", input: { description: "Search the cart code" }, label: "", status: "done", result: { text: "ok", isError: false } }] }], truncatedBefore: 0 }); await turn();
+  const old = { ok: true, agents: work };
+  work = [{ ...work[0], canOpen: true, step: "toolu_1" }]; eng.emit({ type: "v2_term_status", id: "t1" }); await turn();
+  assert.equal(held.length, 2);
+  held[1]({ ok: true, agents: work }); await turn(); assert.equal(link(), true, "the newer answer brings the link");
+  held[0](old); await turn(); assert.equal(link(), true, "the older one, arriving last, changes nothing");
+  view.hide();
+});
+
 test("a queued message's card stays away while a sub-agent is open, also when the chat's status changes", async (t) => {
   page(t);
   const { createTermView } = await imp("ui/termView.js"), { createOutbox } = await imp("lib/outbox.js");

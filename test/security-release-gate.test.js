@@ -632,7 +632,7 @@ test("gate: every WebSocket upgrade is behind identity, the second factor and a 
     assert.equal(await wsTry(s.port, p, { headers: FORGED, cookie: s.cookie }), "refused", p + ": right login, wrong address, valid cookie");
     assert.equal(await wsTry(s.port, p, { headers: { "tailscale-funnel-request": "?1" }, cookie: s.cookie }), "refused", p + ": through Funnel");
     assert.equal(await wsTry(s.port, p, { cookie: "" }), "refused", p + ": identity but not unlocked");
-    assert.equal(await wsTry(s.port, p, { cookie: "byx_step=1.forged" }), "refused", p + ": forged cookie");
+    assert.equal(await wsTry(s.port, p, { cookie: s.cookie.split("=")[0] + "=" + (Date.now() + 3600e3) + ".forged" }), "refused", p + ": forged cookie");
     assert.equal(await wsTry(s.port, p, { cookie: s.cookie, origin: "http://evil.example" }), "refused", p + ": a hostile page's socket (wrong Origin)");
     assert.equal(await wsTry(s.port, p, { cookie: s.cookie, origin: "null" }), "refused", p + ": Origin null");
     const okish = await wsTry(s.port, p, { cookie: s.cookie });
