@@ -19,10 +19,10 @@ import { createOverview } from "./overview.js";
  */
 const SEEN_MS = 2500;
 
-export function createTabContent({ openAttach, useFile, web: webIO, onChange = () => {}, net = localNet, actions = null, refreshAttach, now = () => Date.now() } = {}) {
+export function createTabContent({ openAttach, useFile, web: webIO, onChange = () => {}, net = localNet, actions = null, refreshAttach, onAgent, now = () => Date.now() } = {}) {
   const web = webIO ? createWebView({ ...webIO, onChange }) : null;          // the live browser's tab: one persistent element, like the Files tab
   const files = createFiles({ useFile, net });          // one persistent element: it keeps its folder and preview while its host redraws
-  const overview = createOverview({ openAttach, refreshAttach, actions, net, web, onChange });
+  const overview = createOverview({ openAttach, refreshAttach, actions, net, web, onChange, onAgent });
   let chatNote = { id: "", text: "" }, starting = false;
   // What each pane or window body drew last and when: the Files tab reads its changes again when it comes into view in that body. A body that drew Files
   // within SEEN_MS is still showing it (the panel redraws about once a second); a longer gap means it was away (a split window on its chat, the panel closed).

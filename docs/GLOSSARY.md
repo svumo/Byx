@@ -120,6 +120,10 @@ _Avoid_: Marker, manifest
 What a Claude Code chat still has going after its turn: sub-agents, background jobs (shell commands, and workflows Claude Code runs itself) and monitors, read from its session file (`src/terminals/bridge/activity.ts`; the summary's `activity`). A chat with background work counts as running everywhere its status shows ("Running · 1 sub-agent"), and its done sound, Ready and Finished notice wait until the work has ended and the chat has stayed idle a moment. Where chats survive a Byx restart (tmux on Linux and macOS) it is read again from where the chat's process started; on Windows chats stop with Byx, so nothing is left to count.
 _Avoid_: Background tasks, jobs (a job is one kind of it)
 
+**Sub-agent view**:
+One sub-agent's conversation shown read only in its chat's own window, in place of the main chat, which stays open behind it. It opens from the strip on the message box (Main chat, and what runs), the sidebar, Details, or the step that started it.
+_Avoid_: agent chat, sub-chat
+
 **Demo data**:
 The made-up projects, accounts and chats the fake server serves with `BYX_FAKE_DEMO=1` (`test/fixtures/v2-term/demo-data.js`), which the README pictures are taken from. It has no failures, usage or limit data, and only placeholder names.
 _Avoid_: Sample data, mock data (those are the fake server's other fixtures)

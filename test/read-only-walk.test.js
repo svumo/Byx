@@ -7,7 +7,7 @@ const { rig } = require("./helpers/v2-table");
 const { walkRig, WORDS, HUB, NOTE, J, ROOT, sid } = require("./helpers/read-only-walk");
 
 // a RegExp route -> paths of it (the Files tab: read-only-walk-files.test.js)
-const EXAMPLES = [[/transcript/, (ids) => ids.map((id) => "/api/v2/term/" + id + "/transcript")], [/\\\/call\$/, (ids) => ids.map((id) => "/api/v2/term/" + id + "/call?call=none")], [/term-images/, () => ["/api/v2/term-images/t1-1700000000000-0a1b2c.png"]], [/earlier-chats/, () => ["/api/v2/earlier-chats/" + sid(1)]], [/files\|file\|changes\|diff/, () => []]];
+const EXAMPLES = [[/\\\/agents\$/, (ids) => ids.map((id) => "/api/v2/term/" + id + "/agents")], [/transcript/, (ids) => ids.map((id) => "/api/v2/term/" + id + "/transcript")], [/\\\/call\$/, (ids) => ids.map((id) => "/api/v2/term/" + id + "/call?call=none")], [/term-images/, () => ["/api/v2/term-images/t1-1700000000000-0a1b2c.png"]], [/earlier-chats/, () => ["/api/v2/earlier-chats/" + sid(1)]], [/files\|file\|changes\|diff/, () => []]];
 const RUNS = ["r-aaaaaaaa", "r-bbbbbbbb", "r-cccccccc", "r-dddddddd", "r-eeeeeeee"];      // runs of a workflow (helpers/read-only-walk.js)
 // an exact path is asked as it is and with each of these: every parameter a GET reads, with a value that finds something. A route takes what it knows and leaves the rest.
 const queriesOf = (first) => { const all = "hub=" + HUB + "&file=" + NOTE + "&chat=t1&project=proj&item=zqserver&alias=x"; return ["", "project=proj", ...RUNS.map((id) => "id=" + id), all + "&q=zqsecond&type=skill&id=kept", all + "&q=zqhub&commit=" + first + "&type=agent&id=helper.md", all + "&type=command&id=go.md", all + "&type=mcp&id=group%3A%3Azqtool"]; };

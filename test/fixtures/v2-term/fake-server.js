@@ -64,6 +64,9 @@ const T_ = {
       asst("p5", t0(6), [tool("pk6", "ExitPlanMode", "", { plan: "# Plan" }, "running")])] },
   t6: { id: "t6", name: "Working", cwd: "C:\\Users\\you\\byx", project: "byx", account: "default", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", status: "running", needs: null, failure: null, live: true, pid: 4106, turns: 1, sid: "ee", title: "Check the layout", createdAt: t0(5), lastActiveAt: t0(0), items: [user("w1", t0(2), "Check the layout at 1280."), asst("w2", t0(1), [tool("wk1", "Read", "fleet.js", { file_path: "fleet.js" }, "running")])] },
 };
+// BYX_FAKE_AGENTS=1: a chat with sub-agents and a background job (agents-fixture.js). Off by default.
+const AGENTS = process.env.BYX_FAKE_AGENTS === "1" ? require("./agents-fixture.js").create(now) : null;
+if (AGENTS) for (const c of AGENTS.chats) T_[c.id] = c;
 // BYX_FAKE_FULL=1: t4's context window is nearly full and it reports what runs beside its main turn (the details panel's red "Context is full" card and its
 // "Running now" rows: lib/detailsView.js). Off by default (parity shots unchanged).
 if (process.env.BYX_FAKE_CARDS === "1") {      // activity cards: finished, failed and working, under each CLI's tool names
@@ -255,7 +258,7 @@ const clients = new Set(), subs = new Map();
 let started = 0;      // the chats BYX_FAKE_START made
 const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
 const toSubs = (id, o) => { for (const c of subs.get(id) || []) if (c.readyState === 1) c.send(JSON.stringify(o)); };
-const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, turns: t.turns, name: t.name, project: t.project }); };
+const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, turns: t.turns, name: t.name, project: t.project, ...(t.work ? { work: t.work, activity: t.activity } : {}) }); };
 const upsert = (t, it) => { const i = t.items.findIndex((x) => x.id === it.id); if (i < 0) t.items.push(it); else t.items[i] = it; toSubs(t.id, { type: "v2_term_items", id: t.id, upserts: [it] }); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -300,6 +303,7 @@ ws.on("connection", (c, req) => {
       case "v2_term_open": if (!t) return err("no such terminal", "no_such_terminal"); if (!subs.has(t.id)) subs.set(t.id, new Set()); subs.get(t.id).add(c);
         return out({ type: "v2_term_snapshot", id: t.id, summary: summary(t), items: t.items.slice(-(m.limit || 300)), truncatedBefore: t.id === "t4" && !DEMO ? 12 : 0, stats: statsOf(t) });
       case "v2_term_close": if (t && subs.has(t.id)) subs.get(t.id).delete(c); return;
+      case "v2_term_agent_open": case "v2_term_agent_close": if (AGENTS) AGENTS.ws(c, m, out); return;
       case "v2_term_send": if (!t) return err("no such terminal", "no_such_terminal"); if (t.status === "needs_you") return err("answer the open question first", "busy"); if (t.status === "stopped") return err("terminal is not running", "not_running");
         out({ type: "v2_term_ack", id: t.id, op: "send" }); upsert(t, user("u" + Date.now(), Date.now(), m.text)); return runTurn(t, m.text);
       case "v2_term_interrupt": out({ type: "v2_term_ack", id: t.id, op: "interrupt" }); return setStatus(t, "idle");
@@ -446,6 +450,9 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: now, accounts: {      // the shape of v2/provider-usage.js
     glm: { kind: "glm", ok: true, login: "API key", plan: "GLM Coding Lite", limits: [{ label: "Weekly limit", pct: 19, resetAt: now + 26 * 3600e3 }, { label: "5-hour limit", pct: 0, resetAt: null }], tools: { used: 2, total: 100, resetAt: now + 12 * 86400e3 } },
     copilot: { kind: "copilot", ok: true, via: "gh", login: "someone", plan: "business", credits: { unlimited: false, entitlement: 50000, remaining: 22496, usedPct: 55.1, resetAt: now + 11 * 86400e3 } } } });
+  const agentsOf = AGENTS && /^\/api\/v2\/term\/(t9[01])\/agents$/.exec(p);
+  if (agentsOf) return json(res, 200, { ok: true, agents: AGENTS.list(agentsOf[1]) });
+  if (AGENTS && p === "/fake/agents") { const { status, needs } = AGENTS.step(u.searchParams); setStatus(AGENTS.chat, status, { needs }); return json(res, 200, { ok: true }); }
   if (p === "/api/v2/term") return json(res, 200, { ok: true, terminals: Object.values(T_).map(summary), accounts });
   let m = /^\/api\/v2\/term\/(t\d+)\/transcript$/.exec(p);
   if (m && T_[m[1]]) { const t = T_[m[1]]; return json(res, 200, { ok: true, summary: summary(t), items: t.items, truncatedBefore: 0, stats: t.stats || null }); }

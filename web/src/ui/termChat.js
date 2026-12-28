@@ -98,7 +98,8 @@ export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
   return {
     el,
     /** entries: from buildTimeline. tailEl: node kept last (the "Running on ..." line) or null. live: the chat is running. learning: words in sentences (lib/stepWords.js). */
-    sync(entries, tailEl, { live = false, learning = false } = {}) {
+    sync(entries, tailEl, { live = false, learning = false, agents = [], onAgent = null, onAgents = null } = {}) {
+      const agentsKey = agents.map((a) => a.id + ":" + a.step).join(",");
       const titles = [];      // the jobs' lines from the top down, for lib/jobSentences.js
       const stick = pinned; const keep = new Set(); let prev = null, dirty = false, current = "", turn = entries.length;
       while (turn > 0 && !(entries[turn - 1].kind === "user" && !entries[turn - 1].midTurn && !entries[turn - 1].waiting) && entries[turn - 1].kind !== "turn") turn--;      // where this turn begins: a call an earlier one left without a result is not running, even when the chat is
@@ -108,9 +109,9 @@ export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
         let r = rows.get(e.key);
         if (e.kind === "tools") {
           const above = titles.length;
-          const at = { live: live && i >= turn, current: e.key === current, learning, follow: stick, earlier: () => titles.slice(0, above) };
+          const at = { live: live && i >= turn, current: e.key === current, learning, follow: stick, earlier: () => titles.slice(0, above), agents, agentsKey, onAgent, onAgents };
           if (!r) { r = { e, at, job: createJob({ fullCall }) }; r.el = r.job.el; r.job.update(e, at); rows.set(e.key, r); dirty = true; }
-          else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current || r.at.learning !== learning) {
+          else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current || r.at.learning !== learning || r.at.agentsKey !== agentsKey) {
             // A job above what the person reads folds by itself (its work ended): the rows under it would jump up. The view keeps its place: the scroll moves by how far the
             // job's bottom edge really moved. Measured, not worked out from the heights: a browser with scroll anchoring (Chrome) has already kept the place for a job that
             // is wholly above the view, so the edge did not move and nothing is added a second time; one without it (Safari) gets the whole height.

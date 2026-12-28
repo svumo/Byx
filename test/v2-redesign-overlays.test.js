@@ -146,6 +146,7 @@ test("placeBox: below by default, above when the room is above (it flips), right
   const r = (left, top, w = 30, hh = 30) => ({ left, top, right: left + w, bottom: top + hh });
   let p = placeBox(r(100, 100), 200, 300, 1280, 800); assert.deepEqual([p.side, p.top, p.left, p.maxHeight, p.align], ["bottom", 136, 100, 300, "start"]);
   p = placeBox(r(100, 700), 200, 300, 1280, 800); assert.equal(p.side, "top", "flips above near the bottom"); assert.equal(p.top, 700 - 300 - 6);
+  p = placeBox(r(100, 500), 200, 60, 1280, 800, 6, true); assert.equal(p.side, "top", "asked to stand above: also when it would fit below"); assert.equal(placeBox(r(100, 60), 200, 60, 1280, 800, 6, true).side, "bottom", "no room above");
   p = placeBox(r(1200, 100, 40), 340, 200, 1280, 800); assert.equal(p.align, "end"); assert.equal(p.left, 1240 - 340, "its right edge on the anchor's");
   p = placeBox(r(4, 100), 380, 200, 390, 844); assert.equal(p.left, 8, "never closer than 8px");
   p = placeBox(r(100, 30), 200, 2000, 1280, 400); assert.equal(p.side, "bottom"); assert.equal(p.maxHeight, 400 - 60 - 14, "a tall box shrinks to the room");

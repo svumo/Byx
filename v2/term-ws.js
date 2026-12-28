@@ -46,13 +46,14 @@
  * @property {(m: any) => AckBody} opProject
  * @property {(msg: string, code?: string) => Error} bad
  * @property {new (...a: any[]) => Error & { code: string }} BridgeError
+ * @property {{ open: (id: string, agent: unknown, reply: Reply, limit?: number) => any, close: (id: string, agent: unknown, reply: Reply) => void, drop: (reply: Reply) => void }} agents
  * @property {string[]} CODES
  * @property {(s: string) => void} log
  */
 
 /** @param {TermWsDeps} d */
 function createTermWs(d) {
-  const { W, terms, need, snapshot, summaries, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opReturned, opModel, opMode, opProject, bad, BridgeError, CODES, log } = d;
+  const { W, terms, need, snapshot, summaries, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opReturned, opModel, opMode, opProject, agents, bad, BridgeError, CODES, log } = d;
 
   /** @type {import("../src/protocol.ts").TermHandlers<HandlerCtx>} */
   const HANDLERS = {
@@ -62,6 +63,8 @@ function createTermWs(d) {
       out({ type: "v2_term_snapshot", id: m.id, ...snap });
     },
     v2_term_close: (m, { reply }) => { const w = W.get(m.id); if (w) { w.subs.delete(reply); w.hotUntil = now() + HOT_MS; } },
+    v2_term_agent_open: (m, { out, reply }) => { need(m.id); out({ type: "v2_term_agent_snapshot", id: m.id, ...agents.open(m.id, m.agent, reply, m.limit) }); },
+    v2_term_agent_close: (m, { reply }) => { agents.close(m.id, m.agent, reply); },
     v2_term_send: async (m, { out }) => { const r = await opSend(m); out({ type: "v2_term_ack", id: m.id, ...r }); },
     v2_term_attach_image: (m, { out }) => { const r = opAttachImage(m); out({ type: "v2_term_ack", id: m.id, ...r }); },
     v2_term_interrupt: async (m, { out }) => { const r = await opInterrupt(m); out({ type: "v2_term_ack", id: m.id, ...r }); },
@@ -80,7 +83,7 @@ function createTermWs(d) {
   // ---- ws. ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
   const sockets = new WeakSet();
   /** @param {Reply} reply */
-  function dropReply(reply) { for (const w of W.values()) w.subs.delete(reply); }
+  function dropReply(reply) { for (const w of W.values()) w.subs.delete(reply); agents.drop(reply); }
   // Synchronous answer to "is this mine?" (server.js needs it at once); the work itself is async.
   /** @param {any} m @param {{ reply: Reply, login?: string, ws?: any }} ctx */
   function handleWs(m, ctx) {
