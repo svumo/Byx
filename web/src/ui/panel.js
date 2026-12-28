@@ -24,9 +24,9 @@ const stored = () => { try { return localStorage.getItem(KEY) || ""; } catch { r
  * opts.net: where the chat runs (lib/net.js); opts.omit: tabs this panel never shows (a chat on a Linked Server: the Browser tab is this computer's live browser).
  * opts.actions: lib/panelActions.js (Compact now, Carry on, New chat in this folder, Copy path); opts.refreshAttach: reload the attachments after a chip's remove.
  */
-export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null, net = undefined, omit = [], actions = null, refreshAttach = undefined } = {}) {
+export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null, net = undefined, omit = [], actions = null, refreshAttach = undefined, onAgent = undefined } = {}) {
   let last = null, split = readSplit(stored(), ids), vis = ids, chatId = "";      // vis: the tabs the chat on screen shows (chatId), in the default order
-  const tc = createTabContent({ openAttach, useFile, web: webIO, net, actions, refreshAttach, onChange: () => redraw() }), web = tc.web, renderTab = tc.renderTab;
+  const tc = createTabContent({ openAttach, useFile, web: webIO, net, actions, refreshAttach, onAgent, onChange: () => redraw() }), web = tc.web, renderTab = tc.renderTab;
   const el = h("aside", { class: "panel", "aria-label": "Session details" });
   // The drawer's own header (shown below 1100px only, details.css): the title, and app.js puts its close button here.
   const sub = h("span", { class: "panel-dh-s" });

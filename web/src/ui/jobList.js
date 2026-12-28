@@ -125,7 +125,17 @@ function openStep(rec, open) {
 export function createJob({ fullCall = null } = {}) {
   const title = h("span", { class: "job-t" }), count = h("span", { class: "job-n" }), bad = h("span", { class: "job-bad" }), note = h("span", { class: "job-n" }), side = h("span", { class: "job-n" });
   const top = h("button", { class: "job-top", type: "button", dataset: { act: "job" } }, h("span", { class: "job-dot", "aria-hidden": "true" }), title, count, h("span", { class: "job-chev", "aria-hidden": "true" }, icon("chevron", 14)), bad, note, side);
-  const box = h("div", { class: "job-steps" }), el = h("div", { class: "job" }, top, box), steps = new Map();
+  const box = h("div", { class: "job-steps" }), links = h("div", { class: "job-agents", hidden: true }), el = h("div", { class: "job" }, top, box, links), steps = new Map();
+  let onAgent = null, onAgents = null, linkSig = "";
+  // "Open sub-agent" under the job whose call started one, also after it finished; several: one button for the list
+  function paintLinks(agents) {
+    const ids = new Set(entry.steps.map((s) => s.id).concat(entry.script ? [entry.script.id] : [])), mine = agents.filter((a) => a.step && ids.has(a.step));
+    const sig = mine.map((a) => a.id + ":" + a.name).join(",");
+    if (sig === linkSig) return;
+    linkSig = sig; clear(links); links.hidden = !mine.length;
+    if (mine.length === 1) links.append(h("button", { class: "jall jagent", type: "button", title: mine[0].name, dataset: { act: "agent", agent: mine[0].id } }, "Open sub-agent"));
+    else if (mine.length) links.append(h("button", { class: "jall jagent", type: "button", dataset: { act: "agents" } }, "Show " + mine.length + " sub-agents"));
+  }
   let learning = false, earlier = () => [], extra = null, asked = "";      // Learning, the titles above this job, and the sentences another source gave for the job as it is (asked: what it was asked for)
   // picked: the person's own open or closed. touched: they opened a step, so the job does not fold by itself when its work ends.
   // allSteps: they asked for the earlier steps of a job at work. cut: the first of the newest steps as last trimmed (its id); it moves on only while the log follows its end and
@@ -193,7 +203,8 @@ export function createJob({ fullCall = null } = {}) {
     if (!shut) paintSteps();      // steps are built when the job is first open
   }
 
-  function update(e, { live = false, current = false, learning: on = false, earlier: above = () => [], follow: end = true, now = Date.now() } = {}) {
+  function update(e, { live = false, current = false, learning: on = false, earlier: above = () => [], follow: end = true, now = Date.now(), agents = [], onAgent: open = null, onAgents: list = null } = {}) {
+    onAgent = open; onAgents = list;
     follow = end; entry = e; view = jobView(e, { live, current, now }); ticking = view.ticking; learning = on; earlier = above; ask();
     if (el.getAttribute("data-state") !== view.state) { el.setAttribute("data-state", view.state); el.className = "job job--" + view.state + (shut ? " job--shut" : ""); }
     paintTitle();
@@ -203,10 +214,13 @@ export function createJob({ fullCall = null } = {}) {
     setText(note, view.state === "noresult" ? "No result" : view.state === "stopped" ? "Stopped" : "");
     setText(side, e.side ? "+" + e.side + " subagent" : "");
     if (e.side) side.setAttribute("title", e.side + " subagent message" + (e.side > 1 ? "s" : "") + " hidden");
+    paintLinks(agents);
     fold();
   }
 
   function act(what, button) {
+    if (what === "agent") { if (onAgent) onAgent(button.getAttribute("data-agent")); return; }
+    if (what === "agents") { if (onAgents) onAgents(button); return; }
     if (what === "job") { picked = !shut; fold(); return; }
     if (what === "earlier") { allSteps = true; paintSteps(); const first = view.items[0] && steps.get(view.items[0].id); if (first) first.top.focus(); return; }
     const step = button.closest(".jstep"), rec = step && step._step; if (!rec) return;

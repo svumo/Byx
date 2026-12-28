@@ -23,7 +23,7 @@ import { perFrame, layoutDrag } from "../lib/frame.js";
 
 /**
  * deps: the same ones createTermView takes (session: this computer's engine session, getState, nav, refreshTerms), plus openAttach and web ({ send, on }) for the tabs.
- * cb: { onFocus(id), onClose(id), onWinMove(id, toId, side), onTab(id, tab), onExit(), onTabSelect(id), onTabClose(id), onTabAdd(anchor, id),
+ * cb: { onAgent(hash), onFocus(id), onClose(id), onWinMove(id, toId, side), onTab(id, tab), onExit(), onTabSelect(id), onTabClose(id), onTabAdd(anchor, id),
  *       onTabMove(id, toId, beforeId), onTabSplit(id, nearId, side), onMerge(id, toId), onLayout(tree), onChatDrop(id, toId, side | "" for the tab row),
  *       onPanel(id, tab, toId, side | "" for the tab row, beforeId) }.   side: "l" | "r" | "t" | "b"
  * A panel tab (Context, Browser, Terminals, Files, Process) of the panel tab row drags too: onto a side of any window it opens in a window of its own there (a
@@ -43,6 +43,7 @@ export function createMux({ session, getState, nav, refreshTerms, openAttach, we
   const scoped = (wid) => {
     const id = chatOf(wid), st = getState(), s = statsById.get(id);      // a panel window draws its chat's state
     const route = { ...st.route, dest: "sessions", id };
+    if (id !== st.route.id) { delete route.agent; route.unfocused = true; }      // the other windows keep their own sub-agent (lib/agents.js agentMemory)
     if (id !== st.route.id) route.tab = "";      // a ?tab=term link is for the chat it names, not for every window of the split
     return { ...st, route, termStats: s ? { id, stats: s } : null };
   };
@@ -54,8 +55,8 @@ export function createMux({ session, getState, nav, refreshTerms, openAttach, we
     const w = { id: "", u: "", tab: "chat", lastTab: "", strip: "" };
     w.view = createTermView({ session, getState: () => scoped(w.id), nav, refreshTerms, compact: true, outbox, setLearning, setStats: (id, stats) => { statsById.set(id, stats); } });
     // Files' "use in chat": the chat's own window (a panel window has no composer: the window showing its chat takes it, if there is one)
-    const useFile = (rel) => { const to = panelOf(w.id) ? winOf(chatOf(w.id)) : w; if (!to) return; to.view.composer.insertText(atPath(rel)); cb.onTab(to.id, "chat"); };
-    w.tc = createTabContent({ openAttach, useFile, web, actions, refreshAttach, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
+    const useFile = (rel) => { const to = panelOf(w.id) ? winOf(chatOf(w.id)) : w; if (!to) return; to.view.insert(atPath(rel)); cb.onTab(to.id, "chat"); };
+    w.tc = createTabContent({ openAttach, useFile, web, actions, refreshAttach, onAgent: cb.onAgent, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
     w.gap = h("span", { class: "grow mwin-gap", title: "Drag to move this window and all its tabs" });
     w.tabList = h("div", { class: "mwin-tl", role: "tablist", "aria-label": "What this window shows" });
     w.meta = h("span", { class: "mmeta" }); w.metaSig = "";      // the chat's project tag and account chip, at the end of the panel tab row (concept .mmeta)
@@ -335,8 +336,10 @@ export function createMux({ session, getState, nav, refreshTerms, openAttach, we
       drawPanelBtn();
     },
     /** The details panel's "use in chat" (Files): the focused window's chat box, or the window showing that panel window's chat. */
-    insertFocused(text) { const f = mux && winOf(mux.focus), to = f && panelOf(f.id) ? winOf(chatOf(f.id)) : f; if (!to || isRemoteId(to.id)) return false; to.view.composer.insertText(text); cb.onTab(to.id, "chat"); return true; },
+    insertFocused(text) { const f = mux && winOf(mux.focus), to = f && panelOf(f.id) ? winOf(chatOf(f.id)) : f; if (!to || isRemoteId(to.id)) return false; to.view.insert(text); cb.onTab(to.id, "chat"); return true; },
     hide() { for (const w of [...wins.values()]) release(w); mux = null; treeSig = ""; sized = []; grid.replaceChildren(); },
+    /** The conversation of the window showing this chat, in place of its Terminal. */
+    toChat(id) { const w = winOf(id); if (w) (isRemoteId(id) ? w.remote : w.view).toChat(); },
     focusWindow(id) { const w = winOf(id); if (w) w.view.focus(); },
     openIds: () => [...wins.values()].map((w) => w.id),
     /** A note or flash for a chat: the window showing it, else false (the caller parks it). */

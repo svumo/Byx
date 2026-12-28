@@ -151,3 +151,24 @@ test("each Server's own: a note about a failed send waits for its chat while ano
     p.calls[1].ok({ type: "v2_term_ack", ok: true }); await wait(); assert.ok(p.rc.el.querySelector(".tneeds--done")); p.calls[0].ok({ type: "v2_term_ack", ok: true }); await wait(); p.show("s2"); assert.ok(p.rc.el.querySelector(".tneeds--done"), "still the second's answer"); }
   { const p = start({ s1: PERM(5) }), q = (id) => p.boxes.for(id).queue; p.show("s1"); q("s2").add("t1", { text: "theirs" }); await p.send("not that"); assert.equal(q("s1").size("t1"), 1); p.show("s2"); p.calls[0].ok({ type: "v2_term_error", code: "failed", error: "no" }); await wait(); assert.deepEqual([q("s1").size("t1"), q("s2").list("t1").map((i) => i.text)], [0, ["theirs"]]); }
 });
+
+test("a sub-agent of a chat on a Linked Server opens through that Server, also Read only; one without named work shows nothing to press", async (t) => {
+  withDom(t);
+  const { createRemoteChat } = await imp("ui/remoteChat.js");
+  for (const access of ["full", "read"]) {
+    const f = fakeSession({ access }), navs = []; f.s.terms()[0].work = [{ id: "a1", use: "u1", kind: "agent", name: "Read the copy", state: "running", startedAt: 1, canOpen: true }];
+    let st = { route: { id: "s1~t4" }, machines: [machine()], projects: [] };
+    const rc = createRemoteChat({ getState: () => st, sessionOf: () => f.s, nav: (h) => navs.push(h) }); document.body.append(rc.el); rc.update(st);
+    assert.match(rc.el.querySelector(".agrow").textContent, /Main chat1 sub-agent/);
+    st = { ...st, route: { id: "s1~t4", agent: "a1" } }; rc.update(st);
+    const open = f.sent.find((m) => m.type === "v2_term_agent_open"); assert.deepEqual([open.id, open.agent], ["t4", "a1"]);
+    f.emit({ type: "v2_term_agent_snapshot", id: "t4", agent: "a1", items: [], truncatedBefore: 0, partial: false, task: "THE-TASK", info: { name: "Read the copy", state: "running", startedAt: 1 } });
+    assert.match(text(rc.el.querySelector(".agview")), /THE-TASK/);
+    rc.el.querySelector(".agback").click(); assert.deepEqual(navs, ["#/sessions/s1~t4"]);
+    assert.equal([...f.sent, ...f.calls].some((m) => /_(send|interrupt|answer|model|mode|stop|attach_image)$/.test(m.type)), false, access);
+    rc.hide();
+  }
+  const old = fakeSession(), rc = createRemoteChat({ getState: () => ({}), sessionOf: () => old.s }), st = { route: { id: "s1~t4" }, machines: [machine()], projects: [] };
+  old.s.terms()[0].activity = { subagents: 2, background: 0, monitors: 0 }; rc.update(st);
+  assert.equal(rc.el.querySelector(".agrow").hidden, true); assert.match(text(rc.el.querySelector(".chat-head")), /2 sub-agents/); rc.hide();
+});

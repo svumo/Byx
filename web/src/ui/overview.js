@@ -18,17 +18,21 @@ import { gateCtx } from "../lib/features.js";
 import { terminalAction, forgetSynced, setAttach } from "../lib/data.js";
 import { transportMode } from "../lib/transport.js";
 import { contextCard, limitTiles, runningNow, overviewChips } from "../lib/detailsView.js";
+import { openAgentList } from "./agentRow.js";
+import { agentQuery } from "../lib/agents.js";
+import { localNet } from "../lib/net.js";
 
 const KIND_LABEL = { skill: "Skill", memory: "Memory" };
 const heading = (text, extra) => h("div", { class: "ov-h" }, h("span", null, text), extra || null);
-const rowsCard = (rows) => h("div", { class: "ov-list" }, ...rows.map(([k, v]) => h("div", { class: "ov-li" }, h("span", { class: "ov-k" }, k), h("span", { class: "ov-v" }, v))));
+// a row with a third part is a button: "Sub-agents" opens the list of them
+const rowsCard = (rows) => h("div", { class: "ov-list" }, ...rows.map(([k, v, press]) => h(press ? "button" : "div", { class: "ov-li" + (press ? " ov-press" : ""), ...(press ? { type: "button", "aria-haspopup": "dialog", onClick: (e) => press(e.currentTarget) } : {}) }, h("span", { class: "ov-k" }, k), h("span", { class: "ov-v" }, v))));
 const bar = (pct, tone) => h("div", { class: "ov-bar" + (tone ? " ov-bar--" + tone : ""), role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) }, h("i", { style: { width: Math.max(0, Math.min(100, pct)) + "%" } }));
 
 /**
  * opts: openAttach(session, type), refreshAttach() after a remove, actions (lib/panelActions.js: compact, carryOn, copy; none on a Linked Server's panel),
  * net (lib/net.js: a chat on a Linked Server is stopped there), web (the live browser, for the process card's Browser row).
  */
-export function createOverview({ openAttach, refreshAttach = () => {}, actions = null, net = null, web = null, onChange = () => {} } = {}) {
+export function createOverview({ openAttach, refreshAttach = () => {}, actions = null, net = null, web = null, onChange = () => {}, onAgent = (hash) => { location.hash = hash; } } = {}) {      // onAgent(hash): a sub-agent was picked in the list; the page goes there with its chat in sight
   let costOpen = false, stopFor = "", stopArmed = 0, note = { id: "", text: "", err: false };
   const busy = {};          // chat id -> "carry" | "compact" while that chat's button waits (another chat in this window is not held up by it)
   onLists(() => onChange());      // a model list arrived: the chip row names the model from it
@@ -133,7 +137,7 @@ export function createOverview({ openAttach, refreshAttach = () => {}, actions =
     const put = (x) => { if (x) box.append(...[].concat(x).filter(Boolean)); };
     put(contextBlock(session, v)); put(tiles(v)); put(costBlock(v));
     const run = runningNow(td && td.raw ? { ...td.raw, alive: session.alive } : session);
-    box.append(heading("Running now"), rowsCard(run.map((r) => [r.label, r.value])), h("div", { class: "ov-sep" }));
+    box.append(heading("Running now"), rowsCard(run.map((r) => [r.label, r.value, r.list ? (anchor) => openAgentList(anchor, { net: net || localNet, id: session.id, onOpen: (agent) => onAgent((net && net.remote ? location.hash.split("?")[0] : "#/sessions/" + encodeURIComponent(session.id)) + agentQuery(agent)) }) : null])), h("div", { class: "ov-sep" }));
     box.append(heading("Project"), h("div", { class: "ov-chips" }, proj
       ? [h("span", { class: "ovc" }, h("i", { class: "ovc-sq", style: { background: projColor(proj.path || proj.name) } }), proj.name), proj.branch ? h("span", { class: "ovc mono" }, icon("branch", 13), proj.branch) : null]
       : h("span", { class: "ovc ovc--muted" }, "Not a saved project")));

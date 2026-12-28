@@ -7,7 +7,7 @@ const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), net = require("net");
 const { Readable } = require("stream");
 const { createGate, createAuditBuffer, isLoopback, isHttps, OPEN_BEFORE_UNLOCK, PAGE_CSP } = require("../server/gate");
-const { hotp, b32encode, clearCookie } = require("../server/stepup");
+const { hotp, b32encode } = require("../server/stepup");
 const { SoftAuth } = require("./softauth");
 const { startServer, request, ID } = require("./helpers/server");
 
@@ -336,10 +336,9 @@ test("typed events: a code unlocks, the first code of a pending secret enrols (a
   const s2 = rig(t, { totp: true }); s2.gate.audit.attach(() => { throw new Error("sink"); }); assert.deepEqual(s2.gate.step.attempt(s2.req(), hotp(SECRET, Math.floor(s2.clock.now / 30000))), { ok: true });
 });
 
-test("stepup helpers: clearCookie is the one place the cookie is cleared, refresh() re-reads the files, needsFreshCode() is true only with an active authenticator", (t) => {
-  assert.equal(clearCookie(false), "byx_step=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"); assert.equal(clearCookie(true), "byx_step=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure");
+test("stepup helpers: clearCookie() clears the unlock cookie, refresh() re-reads the files, needsFreshCode() is true only with an active authenticator", (t) => {
   const r = rig(t), file = path.join(r.dir, "totp");
-  assert.equal(r.gate.step.clearCookie(true), clearCookie(true));
+  assert.equal(r.gate.step.clearCookie(false), "byx_step=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"); assert.equal(r.gate.step.clearCookie(true), "byx_step=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure");
   assert.equal(r.gate.step.needsFreshCode(), false, "nothing set up");
   fs.writeFileSync(file + ".pending", b32encode(SECRET)); r.gate.step.refresh(); assert.equal(r.gate.step.needsFreshCode(), false, "a pending secret is not active");
   fs.writeFileSync(file, b32encode(SECRET)); assert.equal(r.gate.step.needsFreshCode(), false, "still cached"); r.gate.step.refresh(); assert.equal(r.gate.step.needsFreshCode(), true);

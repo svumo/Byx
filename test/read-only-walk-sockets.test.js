@@ -8,11 +8,11 @@ const { WS_READ_ONLY_TYPES } = require("../src/protocol.ts");
 const { walkRig, HUB, MACHINE, J, APP, R, ROOT } = require("./helpers/read-only-walk");
 
 // what a Read only device may send on /ws -> the messages to try
-const SAY = { v2_sync: () => [{}], v2_term_list: () => [{}], v2_models: () => [{ account: "plain" }, { account: "nobody" }], v2_term_open: (ids) => [...ids, "t99"].map((id) => ({ id })), v2_term_close: () => [{ id: "t9" }], v2_web_sub: () => [{ id: "t1" }],
+const SAY = { v2_sync: () => [{}], v2_term_list: () => [{}], v2_models: () => [{ account: "plain" }, { account: "nobody" }], v2_term_open: (ids) => [...ids, "t99"].map((id) => ({ id })), v2_term_close: () => [{ id: "t9" }], v2_term_agent_open: (ids) => [...ids, "t99"].map((id) => ({ id, agent: "a1" })), v2_term_agent_close: () => [{ id: "t9", agent: "a1" }], v2_web_sub: () => [{ id: "t1" }],
   v2_server_usage_sub: () => [{ on: true }], hello: () => [{ level: 1 }] };
 // the pushes and answers of /ws that are not seen in this walk, and why that is all right
 const PUSHES = { v2_term_created: "answers a message a Read only device may not send", v2_term_ack: "the same", v2_term_mode_note: "a chat's mode, by name", v2_web_error: "the live browser: an error sentence", v2_web_frame: "the live browser's picture", v2_web_log: "its log",
-  v2_flow_changed: "a run's id and state", v2_term_items: "a chat's transcript", v2_notify: "Byx Desktop's own window only" };
+  v2_flow_changed: "a run's id and state", v2_term_items: "a chat's transcript", v2_term_agent_snapshot: "a sub-agent's transcript: the same kind of content as the chat's", v2_term_agent_items: "the same", v2_notify: "Byx Desktop's own window only" };
 
 const USAGE = process.platform === "linux" ? ["v2_server_usage"] : []; if (!USAGE.length) PUSHES.v2_server_usage = "this machine's load; only a Server on Linux measures it";
 

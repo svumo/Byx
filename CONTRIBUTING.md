@@ -44,7 +44,7 @@ npm --prefix web run dev  Vite dev server on port 5173
 
 The runner also stops a run that passes its time limit (`BYX_TEST_RUN_MINUTES`, 30, on macOS 60, on Windows 90) or, on Linux and macOS, its memory cap (`BYX_TEST_MEMORY_MAX`, on Linux half the machine's memory, within 4 to 8 GB; on macOS three quarters of it, where the time limit is the main protection; on Windows a heap limit of 2 GB per Node process). `0` or `off` switches one off; in CI both are off unless set. To add a slow test, list its file in `test/slow-tests.json` with a short reason: `test:fast` fails on a test over 3 s (9 s on Windows). More in [docs/agents/tests.md](docs/agents/tests.md).
 
-The console is a Vite app in `web/`. The server (plain Node, no framework) serves the built `public/v2` at `/`, behind the same gates as everything else. `public/v2` is not committed: `npm ci` builds it ([ADR 0010](docs/adr/0010-console-built-on-install.md)).
+The console is a Vite app in `web/`. The server (plain Node, no framework) serves the built `public/v2` at `/`, behind the same gates as everything else. `public/v2` is not committed: `npm ci` builds it ([ADR 0011](docs/adr/0011-console-built-on-install.md)).
 
 `npm test` includes some guards: no personal data in the tree (point `BYX_DENYLIST` at a file of your own identifiers to extend it), every security fix has a test (`test/security-release-gate.test.js`), and every visible "Byx" uses the brand font. Before you push, run `node scripts/install-hooks.js` once. It installs a pre-push hook that runs `scripts/prepush-scan.js`, which looks for secrets plus the identifiers in the file named by `BYX_DENYLIST` or in a git-ignored `scripts/.pii-denylist.txt`.
 

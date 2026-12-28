@@ -95,7 +95,7 @@ async function startServer(t, { prefix, env = {}, setup, token, keepHome = false
     if (off > 1) throw new Error("test login: both usable codes are spent, wait for the next step");
     usedSteps.add(next); s.lastStep = next;     // the step of the code that unlocked this browser (a test of a spent code must use it, not the clock: the clock may have moved on)
     const r = await request(port, "POST", "/unlock", { ...h, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded" }, "code=" + codeNow(off));
-    const cookie = /byx_step=[^;]+/.exec([].concat(r.headers["set-cookie"] || []).join(";")); if (!cookie) throw new Error("test login failed: " + r.status + " " + r.body.slice(0, 200));
+    const cookie = /byx_step_[0-9a-f]{12}=[^;]+/.exec([].concat(r.headers["set-cookie"] || []).join(";")); if (!cookie) throw new Error("test login failed: " + r.status + " " + r.body.slice(0, 200));
     const st = await request(port, "GET", "/api/stepup", { ...h, "x-forwarded-proto": "https", cookie: cookie[0] });
     return { cookie: cookie[0], csrf: (st.json && st.json.csrf) || "" };
   };

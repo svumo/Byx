@@ -86,7 +86,7 @@ Tests: `test/local-auth.test.js` (every refusal, the ticket, CORS, the 404 pages
 
 ## Cookies
 
-Unlocking sets a signed cookie that is valid for the configured number of hours. It is `HttpOnly`, `SameSite=Strict` and, over https, `Secure`. The signature is tied to the signed-in Tailscale identity, so it is no use to a different identity. **Lock now** on the Security page clears it. "Cut off access" revokes every unlocked device, and the revocation is remembered across restarts.
+Unlocking sets a signed cookie that is valid for the configured number of hours. Browsers keep cookies per host name, not per port, so each install gives its cookie its own name (`byx_step_` and a short hash of its data folder's path) and signs that name too: two installs on one host name do not overwrite or accept each other's unlock. It is `HttpOnly`, `SameSite=Strict` and, over https, `Secure`. The signature is tied to the signed-in Tailscale identity, so it is no use to a different identity. **Lock now** on the Security page clears it. "Cut off access" revokes every unlocked device, and the revocation is remembered across restarts.
 
 ## Opening Chrome (Byx Desktop)
 
