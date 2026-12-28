@@ -1,5 +1,6 @@
 {
   "test/chrome-profile.test.js": "walks the whole tree for one check",
+  "test/ci-retry-tests.test.js": "runs the runner on samples, one that hangs until the guard stops it",
   "test/desktop-quit.test.js": "starts and quits the desktop engine, about 3 s",
   "test/desktop-remote-chat.test.js": "a chat on a real server, sometimes about 17 s",
   "test/desktop-server-group.test.js": "syncs groups with a real server, about 3 s",
