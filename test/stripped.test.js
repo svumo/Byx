@@ -88,7 +88,7 @@ test("no private wording in the console, the server notes, the docs or the code 
   assert.deepEqual(bad, [], "private wording found:\n" + bad.join("\n"));
 });
 
-test("the committed build ships no private copy", () => {
+test("the console build ships no private copy", () => {
   const dir = "public/v2/assets", js = fs.readdirSync(path.join(root, dir)).filter((f) => f.endsWith(".js"));
   assert.ok(js.length, "the build is there");
   for (const f of js) assert.deepEqual(read(dir + "/" + f).match(/Workflow memory|workflows have learned|task is ready for review|["'`] usage["'`]/gi), null, f);

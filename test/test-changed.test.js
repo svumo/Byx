@@ -12,7 +12,7 @@ const REPO = {
   "desktop/alpha.js": "", "desktop/deep.js": "", "desktop/mid.js": 'require("./deep");', "desktop/untested.js": "", "server/whole.js": "",
   "server/server.js": 'require("./whole"); require("../v2/loaded");', "v2/loaded.js": "",
   "v2/files.js": "", "web/src/ui/files.js": "", "web/src/ui/sidebar.js": "", "web/src/ui/sidebarRows.js": "", "web/src/lib/draw.js": "", "web/src/lib/store.js": "", "web/src/sidebar.css": "",
-  "docs/notes.md": "", "docs/SETTINGS.md": "", "public/v2/assets/a.js": "", "package.json": "{}",
+  "docs/notes.md": "", "docs/SETTINGS.md": "", "package.json": "{}",
   "test/helpers/server.js": 'require("../../server/server");',
   "test/alpha-named.test.js": 'read("desktop", "alpha.js")',
   "test/mid.test.js": 'require("../desktop/mid");',
@@ -121,7 +121,7 @@ test("a path inside a test of the picker is not a test of that file: everything 
   const files = { ...REPO, "test/picker.test.js": 'require("../scripts/tests/pick"); const repo = { "desktop/untested.js": "", "public/v2/x.js": "" };' };
   const tests = [...TESTS, "test/picker.test.js"];
   assert.ok(choose(["desktop/untested.js"], files, tests).all);
-  assert.ok(!picked(choose(["public/v2/assets/a.js"], files, tests)).includes("test/picker.test.js"));
+  assert.ok(!picked(choose(["web/src/lib/draw.js"], files, tests)).includes("test/picker.test.js"));
 });
 
 // the picker on this repo itself; null outside a git checkout
@@ -138,7 +138,7 @@ test("the real tree: a file whose base name other files have runs everything wit
   if (!tree) return t.skip("not a git checkout");
   const { run } = tree;
   // the same names in a folder no test names by path: a test that says "index.js" or "build.rs" is not theirs, so everything runs
-  for (const f of ["desktop/isolation/index.js", "desktop/setup/src-tauri/build.rs", "desktop/src-tauri/capabilities/default.json", "web/public/theme-init.js", "desktop/setup/src-tauri/tauri.conf.json",
+  for (const f of ["desktop/isolation/index.js", "desktop/setup/src-tauri/build.rs", "desktop/src-tauri/capabilities/default.json", "desktop/setup/src-tauri/tauri.conf.json",
     "desktop/newthing/main.js", "v2/newthing/index.js", "src/newthing/main.js", "web/src/newthing/index.js"]) assert.match(String(run([f]).all), /no test found for /, f);
   // the wide name rule only adds: none of these runs fewer tests than it did before the rule (the counts of the strict rule it replaced)
   for (const [f, least] of [["server/server.js", 86], ["v2/index.js", 84], ["v2/files.js", 94], ["src/terminals/claude.ts", 123], ["web/src/main.js", 42], ["web/src/ui/sidebar.js", 57], ["web/index.html", 31]]) {
@@ -174,11 +174,10 @@ test("the real tree: a change to server/server.js runs the tests of its routes, 
   has(run(["web/index.html"]), "test/v2-route.test.js", "test/start.test.js");
   has(run(["docs/SETTINGS.md"]), "test/version-sync.test.js");
   has(run(["test/gate.test.js"]), "test/gate.test.js", "test/test-chrome-dir.test.js", "test/run-tests.test.js");
-  // the console's source with its build runs at least what the build alone runs, the browser tests among them
-  const build = [...files.keys()].filter((f) => f.startsWith("public/v2/")).slice(0, 2);
-  const alone = run(build).picked.map((p) => p.file), both = run(["web/src/main.js", ...build]);
-  assert.ok(alone.some((f) => f.endsWith("-browser.test.js")));
-  if (!both.all) assert.deepEqual(alone.filter((f) => !both.picked.some((p) => p.file === f)), []);
+  // the console's source runs the tests that read the built console, the checks of the build and the browser tests
+  const source = run(["web/src/main.js"]);
+  has(source, "test/v2-route.test.js", "test/start.test.js", "test/stripped.test.js");
+  assert.ok(source.picked.some((p) => p.file.endsWith("-browser.test.js")));
 });
 
 test("a deleted file and both paths of a renamed one still find their tests", () => {
@@ -190,9 +189,7 @@ test("a deleted file and both paths of a renamed one still find their tests", ()
   assert.deepEqual(picked(choose(["desktop/deep.js", "desktop/deeper.js"], files, [...TESTS, "test/deeper.test.js"])), ["test/deeper.test.js", "test/mid.test.js"]);
 });
 
-test("public/v2, its source, or both: the tests that read the built console and the checks of the build", () => {
-  only(["public/v2/assets/a.js"], ...BUILD);
-  only(["public/v2/assets/a.js", "web/src/lib/draw.js"], "test/ui-loader.test.js", ...WEB);
+test("the console's source: the tests that read the built console and the checks of the build", () => {
   only(["web/src/lib/draw.js"], "test/ui-loader.test.js", ...WEB);
 });
 
@@ -200,6 +197,7 @@ test("public/v2, its source, or both: the tests that read the built console and 
 // every file belongs in SCAN_TABLE (scripts/tests/pick.js), so that test:changed runs it for any change in that folder.
 const NOT_A_SCANNER = {
   "web/src": {
+    "test/build-console.test.js": "lists temp folders",
     "test/crosstalk.test.js": "lists temp folders, and imports the one file of web/src it names",
     "test/design-tokens.test.js": "walks public/, and names the two files of web/src it reads",
     "test/desktop-config.test.js": "lists the desktop app's Rust files",

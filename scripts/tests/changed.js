@@ -28,7 +28,7 @@ function repoFiles(root) {
   const files = new Map();
   for (const f of list(git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"))) {
     let text = "";
-    // the built console is large and no test is read from it
+    // public/ holds no test's text (the console build in it is ignored by git and not listed at all)
     if (TEXT.test(f) && !f.startsWith("public/")) try { text = fs.readFileSync(path.join(root, f), "utf8"); } catch { continue; }
     else if (!fs.existsSync(path.join(root, f))) continue;
     files.set(f, text);
@@ -54,6 +54,9 @@ async function main(argv, root = ROOT) {
     for (const p of result.picked) console.log("  run   " + p.file + "  (" + p.reasons.join("; ") + ")");
     for (const l of result.left) console.log("  left  " + l.file + "  (" + l.reason + ")");
   }
+  let ui = "";
+  try { ui = require(path.join(root, "server", "build-console.js")).state({ root }); } catch { /* a checkout without it */ }
+  if (ui === "missing" || ui === "stale") console.log("test:changed: warning: the console build is " + (ui === "missing" ? "missing" : "out of date") + ": run  npm ci  (browser tests use it).");
   if (listOnly) return 0;
   return run(root, flags, result.picked.map((p) => p.file));
 }

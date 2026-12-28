@@ -90,12 +90,12 @@ test("only the service worker file may claim scope /: Service-Worker-Allowed is 
   for (const p of [asset, "/v2/index.html", "/manifest.json", "/passkey.js"]) assert.equal((await req(port, p)).headers["service-worker-allowed"], undefined, p);
 });
 
-test("with no public/v2 build, / answers 503 and says to run the build; it does not fall back to anything else", async (t) => {
+test("with no public/v2 build, / answers 503 and says to run npm ci; it does not fall back to anything else", async (t) => {
   // A copy of the server's own files with no public/v2 (the real folder is never touched, other tests may be using it).
   const root = copyRoot(t, "byx-nobuild-");
   const port = await boot(t, { root });
   const r = await req(port, "/", { ...ID, accept: "text/html" });
-  assert.equal(r.status, 503); assert.match(r.headers["content-type"], /^text\/html/); assert.match(r.body, /npm run web:build/); assert.equal(r.headers["cache-control"], "no-store");
+  assert.equal(r.status, 503); assert.match(r.headers["content-type"], /^text\/html/); assert.match(r.body, /npm ci/); assert.equal(r.headers["cache-control"], "no-store");
   assert.equal((await req(port, "/classic", { ...ID, accept: "text/html" })).status, 404);
   assert.equal((await req(port, "/v2", { ...ID, accept: "text/html" })).status, 308, "/v2 still redirects to /");
 });

@@ -220,6 +220,19 @@ test("packaging pre-strips the engine and starts it with the hook and the size f
   assert.deepEqual(JSON.parse("[" + m[1] + "]"), [...P.SIZE_FLAGS], "the shell's fallback flags are prestrip.js's");
 });
 
+test("packaging copies the console build into the engine, and stops when the page or its script is missing", (t) => {
+  const { copyConsole } = require("../desktop/scripts/assemble");
+  const dir = () => { const d = fs.mkdtempSync(path.join(require("os").tmpdir(), "byx-asm-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
+  const repo = dir(), v2 = path.join(repo, "public", "v2");
+  assert.throws(() => copyConsole(repo, dir()), /engine-dist has no console/);
+  fs.mkdirSync(path.join(v2, "assets"), { recursive: true });
+  fs.writeFileSync(path.join(v2, "index.html"), '<script src="/v2/assets/index-a.js"></script>');
+  assert.throws(() => copyConsole(repo, dir()), /engine-dist has no console/);
+  fs.writeFileSync(path.join(v2, "assets", "index-a.js"), "1");
+  const out = dir(); copyConsole(repo, out);
+  assert.ok(fs.existsSync(path.join(out, "public", "v2", "assets", "index-a.js")));
+});
+
 test("the shell's own connection sends this platform's app origin, one the engine's local gate accepts", () => {
   const { platformOrigins } = require("../server/local-auth");
   const src = rust("policy.rs");

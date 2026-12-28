@@ -102,7 +102,7 @@ async function matrix(build) {
   return out;
 }
 
-/** The strings of the committed build (public/v2/assets/*.js), for a check that a trace word is not even shipped. */
+/** The strings of the local console build (public/v2/assets/*.js), for a check that a trace word is not even shipped. */
 function bundleSource() {
   const dir = path.join(ROOT, "public", "v2", "assets");
   return fs.readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
