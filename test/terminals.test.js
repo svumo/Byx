@@ -29,10 +29,11 @@ function setup(extra = {}) {
     env: { PATH: "x", USERPROFILE: dir, CLAUDE_CODE_CHILD_SESSION: "1", CLAUDECODE: "1", ANTHROPIC_API_KEY: "sk-secret", CLAUDE_CONFIG_DIR: OTHER_CFG }, ...extra });
   const m = mk();
   const ev = (t, e) => fs.appendFileSync(t.eventsFile, JSON.stringify({ t: Date.now(), session_id: t.sid, transcript_path: path.join(dir, "tr.jsonl"), ...e }) + "\n");
-  return { dir, cwd, pty, m, mk, ev, h: (i = 0) => pty.spawned[i] };
+  return { dir, cwd, pty, m, mk, ev, stubScreen: !!extra.screen, h: (i = 0) => pty.spawned[i] };
 }
 const RULE = "\u2500".repeat(40), inBox = (x) => "\x1b[2J\x1b[H" + RULE + "\r\n\u276f " + x + "\r\n" + RULE;      // Claude Code's input box, holding x
-const ready = async (S, t) => { S.h().dataCb(inBox("")); S.ev(t, { hook_event_name: "SessionStart", source: "startup" }); await until(() => S.m.info(t).status === "idle"); assert.equal(S.m.info(t).status, "idle"); };
+// idle, and its empty input box is on the screen (the emulator draws a moment after the bytes came; a test with a screen of its own has no such box)
+const ready = async (S, t) => { S.h().dataCb(inBox("")); S.ev(t, { hook_event_name: "SessionStart", source: "startup" }); const box = () => S.stubScreen || S.m.boxText(t.id) === ""; await until(() => S.m.info(t).status === "idle" && box()); assert.equal(S.m.info(t).status, "idle"); assert.ok(box(), "the input box is drawn"); };
 
 test("launch: claude args, hooks overlay and a cleaned environment", () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "x", model: "sonnet", permissionMode: "acceptEdits", allowedTools: ["Bash(git:*)", "Read"], account: "default" });
