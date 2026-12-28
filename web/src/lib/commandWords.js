@@ -5,6 +5,8 @@
 // An action: { rank, v, obj } or { rank, v, files, key, say } (actions with one key are merged, their files together), or { unknown: program name or "" }.
 // rank 0 changes something, 1 runs something whose effect is not known, 2 only reads. v: the verb as [done, running, after "Tried to"].
 // hard: a delete, a force push, a change on another computer or online, or another change that is hard to undo: a sentence always counts it apart (lib/stepWords.js).
+// easy: a change on this computer that is easily undone (a folder made, a branch switched to). Every other change, and everything that runs, is said to be one that may change
+// something when a sentence has no room to name it.
 // Rank 2 is for what is known to read: a sub-command, an option or an expression that is not known, or that can write, makes the part unknown.
 
 export const V = {
@@ -21,9 +23,10 @@ export const V = {
 };
 
 const a = (rank, v, obj) => ({ rank, v: V[v], obj });
-const reads = (v, obj) => a(2, v, obj), runs = (obj) => a(1, "run", obj), changes = (v, obj) => a(0, v, obj), hard = (x) => ({ ...x, hard: true });
-// words that say a part this file does not know may delete or change something for good ("kubectl delete", "psql -c 'DROP TABLE x'")
-const RISKY = /(^|[^a-z])(rm|rmi|rmdir|rimraf|delete\w*|del|destroy|drop|dropdb|purge|prune|remove\w*|uninstall|truncate|wipe|erase|unlink|shred|mkfs|dd|fdisk|reset|revoke|kill|terminate|force|overwrite|push|publish|deploy|apply)([^a-z]|$)/i;
+const reads = (v, obj) => a(2, v, obj), runs = (obj) => a(1, "run", obj), changes = (v, obj) => a(0, v, obj), hard = (x) => ({ ...x, hard: true }), easy = (v, obj) => ({ ...a(0, v, obj), easy: true });
+// Words that say a part this file does not know may delete or change something for good ("kubectl delete", "psql -c 'DROP TABLE x'"). They only decide what is named first:
+// a part that is not known is never called harmless, with or without them.
+const RISKY = /(^|[^a-z])(rm|rmi|rmdir|rimraf|ri|rd|delete\w*|del|destroy|drop\w*|purge|prune|remove\w*|uninstall|truncate|wipe|erase|unlink|shred|mkfs|dd|fdisk|reset|revoke|kill|terminate|force|overwrite|push|publish|deploy|apply|down|flush\w*|clear-\w+|clc|mir|crontab\s+(\S+\s+)*-r)([^a-z]|$)/i;
 
 // ---- names that may stand in a sentence ----
 const SAFE = /^[\p{L}\p{N} _.,@+~()\[\]=-]{1,60}$/u;
@@ -55,12 +58,13 @@ export function siteName(url) {
 }
 
 // ---- splitting ----
-const ENV = /^\s*(?:[\w.~/\\-]*[\\/])?(?:[\w-]*env(?:\.\w+)?|ssh-agent|fnm|nvm)(?:\s[^;|&<>$`()]*)?[)`]?$/i;      // one program that prints settings, and nothing beside it
+const ENV = /^\s*(?:[\w.~/\\-]*[\\/])?(?:ssh-agent|direnv|fnm|nvm|pyenv|rbenv|nodenv)(?:\s[^;|&<>$`()]*)?[)`]?$/i;      // a program known to print settings, and nothing beside it
 // PowerShell: methods that only give a value back. Any other method call is a part of its own that is not understood.
 const PS_VALUE_METHODS = new Set(["tostring", "trim", "trimstart", "trimend", "split", "substring", "tolower", "toupper", "contains", "containskey", "startswith", "endswith", "indexof", "lastindexof", "padleft", "padright", "gettype", "equals", "isnullorempty", "isnullorwhitespace", "getfilename", "getextension"]);
 /** -> the command's parts in the order they would run: { words: [text], out: [files written to], piped, fed (text given to it on its input), invoked (PowerShell's & in front) }. Throws when it cannot be read. */
 const UNREAD = () => ({ words: ["$_"], out: [], piped: false, fed: false, invoked: true });      // something runs here that is not read
 function parts(src, ps) {
+  if (ps && /[\u2018-\u201e]/.test(src)) throw new Error("quote");      // PowerShell takes curly quotes as quotes
   const segs = [];
   let i = 0;
   // value: the inside of a PowerShell method's ( ): a value, in which only ( ), $( ) and { } hold commands
@@ -75,7 +79,7 @@ function parts(src, ps) {
     };
     const endSeg = (pipe = false) => {
       endWord();
-      if (!value && (words.length || out.length)) segs.push({ words, out, from, append, piped, fed, invoked });
+      if (!value && (words.length || out.length)) { const seg = { words, out, from, append, piped, fed, invoked, text: "", before: piped ? segs[segs.length - 1] : null }; segs.push(seg); for (const d of heredocs) d.seg = d.seg || seg; }
       words = []; out = []; from = ""; append = false; fed = false; piped = pipe; want = ""; invoked = false;
     };
     const nested = (close) => {
@@ -85,11 +89,23 @@ function parts(src, ps) {
       if (env) segs.length = at;
       add(env ? "env" : "$_");
     };
+    const testing = () => !ps && word !== "]]" && words.includes("[[") && !words.includes("]]") && words.slice(0, words.indexOf("[[")).every((w) => KEYWORDS.has(w));      // in [[ ]] < and > compare
     while (i < src.length) {
       const c = src[i], n = src[i + 1];
       if (c === end) { i++; endSeg(); return; }
       if (c === (ps ? "`" : "\\") && (n === "\n" || (n === "\r" && src[i + 2] === "\n"))) { i += n === "\r" ? 3 : 2; continue; }
-      if (!ps && c === "\\" && n !== undefined && " '\"\\;&|()<>$#".includes(n) ) { add(n); i += 2; continue; }      // any other backslash is a letter: Windows paths are full of them
+      if (ps && c === "`" && n !== undefined) { add(n); i += 2; continue; }
+      if (ps && c === "<" && n === "#") { const e = src.indexOf("#>", i + 2); if (e < 0) throw new Error("comment"); endWord(); i = e + 2; continue; }
+      if (ps && c === "@" && word === null && /^@["'][ \t]*\r?\n/.test(src.slice(i, i + 80))) {      // a here-string: up to a line that starts with its closing mark
+        const e = src.indexOf("\n" + n + "@", i + 2); if (e < 0) throw new Error("here-string");
+        if (n === '"' && src.slice(i, e).includes("$(")) segs.push(UNREAD());
+        add("$_"); i = e + 3; continue;
+      }
+      if (!ps && c === "$" && n === "'") {      // $'...': here a backslash does escape a quote
+        let e = i + 2; while (e < src.length && src[e] !== "'") e += src[e] === "\\" ? 2 : 1;
+        if (e >= src.length) throw new Error("quote"); add(src.slice(i + 2, e)); i = e + 1; continue;
+      }
+      if (!ps && c === "\\" && n !== undefined && " '\"\\;&|()<>$#`".includes(n) ) { add(n); i += 2; continue; }      // any other backslash is a letter: Windows paths are full of them
       if (c === " " || c === "\t" || c === "\r") { endWord(); i++; continue; }
       if (c === "\n") {
         endSeg(); i++;
@@ -99,6 +115,7 @@ function parts(src, ps) {
             let e = src.indexOf("\n", i); if (e < 0) e = src.length;
             const l = src.slice(i, e).replace(/\r$/, ""); i = e + 1;
             if (l.replace(/^\t+/, "") === d.word) break;
+            if (d.seg) d.seg.text += " " + l;
             if (!d.quoted && /\$\((?!\()/.test(l)) segs.push(UNREAD());      // it runs something while being read
           }
         }
@@ -112,6 +129,7 @@ function parts(src, ps) {
           if (i >= src.length) throw new Error("quote");
           const d = src[i];
           if (d === '"') { i++; break; }
+          if (ps && d === "`") { if (i + 1 >= src.length) throw new Error("quote"); add(src[i + 1]); i += 2; continue; }
           if (!ps && d === "\\" && '"\\$`'.includes(src[i + 1])) { add(src[i + 1]); i += 2; continue; }
           if (d === "$" && src[i + 1] === "(" && src[i + 2] !== "(") { i += 2; nested(")"); continue; }
           if (!ps && d === "`") { i++; nested("`"); continue; }
@@ -125,6 +143,12 @@ function parts(src, ps) {
       }
       if (!ps && c === "`") { i++; nested("`"); continue; }
       if ((c === "<" || c === ">") && n === "(") { i += 2; nested(")"); continue; }
+      if ("<>()&|".includes(c) && testing()) { add(c); i++; continue; }
+      if (!ps && c === "(" && n === "(" && word === null && words.every((w) => KEYWORDS.has(w) || w === "for")) {      // (( a > b )): a sum
+        const e = src.indexOf("))", i + 2); if (e < 0) throw new Error("sum");
+        if (/\$\((?!\()|`/.test(src.slice(i + 2, e))) segs.push(UNREAD());
+        words.push("test"); i = e + 2; continue;
+      }
       if (c === "<") {
         endWord();
         if (n === "<" && src[i + 2] === "<") { i += 3; want = "in"; fed = true; continue; }
@@ -176,12 +200,18 @@ const has = (args, ...names) => args.some((x) => names.includes(x) || names.some
 const valueOf = (args, ...names) => { for (let i = 0; i < args.length; i++) for (const n of names) { if (args[i] === n) return args[i + 1]; if (n.startsWith("--") && args[i].startsWith(n + "=")) return args[i].slice(n.length + 1); } return undefined; };
 
 // ---- git ----
+const GIT_KEYS = /^(color\.[\w.-]+|advice\.\w+|column\.\w+|i18n\.\w+|user\.(name|email)|core\.(quotepath|autocrlf|safecrlf|eol|longpaths|filemode|ignorecase|abbrev|preloadindex|untrackedcache)|commit\.gpgsign|tag\.gpgsign|init\.defaultbranch|safe\.directory|gc\.auto|log\.(date|decorate|abbrevcommit|follow)|diff\.(renames|renamelimit|algorithm|context|noprefix|mnemonicprefix|colormoved)|merge\.(conflictstyle|renames)|pull\.(rebase|ff)|push\.default|protocol\.version|grep\.\w+|status\.\w+)(=.*)?$|^core\.(pager=(cat)?|fsmonitor=(false|0)?|hookspath=\/dev\/null)$/i;
 function git(args, o) {
   let i = 0;
-  while (i < args.length && args[i].startsWith("-")) i += args[i] === "-C" || args[i] === "-c" ? 2 : 1;
+  while (i < args.length && args[i].startsWith("-")) {
+    if (args[i] === "-c") { if (!GIT_KEYS.test(args[i + 1] || "")) return null; i += 2; }      // a setting can name a program to run
+    else if (/^(-C|--git-dir|--work-tree|--namespace)$/.test(args[i])) i += 2;
+    else if (/^(--(git-dir|work-tree|namespace)=.*|--no-pager|-P|-p|--paginate|--bare|--no-optional-locks|--literal-pathspecs|--no-replace-objects)$/.test(args[i])) i++;
+    else return null;
+  }
   const sub = args[i], r = args.slice(i + 1), p = plain(r);
   if (!sub) return null;
-  if (has(r, "--dry-run", "--output", "--open-files-in-pager") || (sub === "grep" && r.some((x) => /^-O/.test(x)))) return null;
+  if (has(r, "--dry-run", "--output", "--open-files-in-pager", "--ext-diff", "--textconv", "--upload-pack", "--receive-pack", "--exec") || (sub === "rebase" && r.some((x) => /^-x/.test(x))) || (sub === "grep" && r.some((x) => /^-O/.test(x)))) return null;
   const force = r.some((x) => /^--force|^-[a-z]*f[a-z]*$|^\+/.test(x));
   switch (sub) {
     case "status": return reads("check", "which files changed");
@@ -191,8 +221,8 @@ function git(args, o) {
     case "show": { const at = p.find((x) => x.includes(":")); return at ? reads("look", "an earlier copy of " + nameOfPath(at.slice(at.indexOf(":") + 1))) : reads("look", "a saved change"); }
     case "blame": return reads("check", "who changed each line of " + named(p.length ? p.slice(-1) : ["a file"]));
     case "grep": return search(r, { git: true });
-    case "add": return changes("mark", "files for the next save");
-    case "commit": return changes("save", has(r, "--amend") ? "over the last saved change" : "the changes in the project's history");
+    case "add": return easy("mark", "files for the next save");
+    case "commit": return has(r, "--amend") ? changes("save", "over the last saved change") : easy("save", "the changes in the project's history");
     case "push": return has(r, "-n") ? null : has(r, "--mirror", "--prune") ? hard(changes("change", "the online copy to match this one, deleting the rest")) : force ? hard(changes("change", "the online copy by replacing its history")) : has(r, "--delete", "-d") || p.slice(1).some((x) => x.startsWith(":")) ? changes("del", "a branch online") : hard(changes("send", "the saved changes online"));
     case "pull": return changes("bring", "changes from online");
     case "fetch": return p.some((x) => x.includes(":") && !/^\w+:\/\/|@/.test(x)) || force ? changes("change", "branches here to match the ones online") : has(r, "--prune", "-p", "-P", "--prune-tags") ? changes("get", "what is new online, and forgot branches that are gone there") : reads("get", "what is new online");
@@ -200,14 +230,15 @@ function git(args, o) {
     case "checkout": {
       const back = hard(changes("put", "files back as they were"));
       if (r.includes("--") || r.includes(".") || has(r, "--ours", "--theirs", "-p", "--patch", "--pathspec-from-file")) return back;
-      if (has(r, "-b", "-B", "--orphan")) return changes("start", "a new branch");
+      if (r.some((x) => /^-B/.test(x))) return hard(changes("change", "where a branch points, then used it"));
+      if (has(r, "-b", "--orphan")) return easy("start", "a new branch");
       if (force) return hard(changes("switch", "to another version, dropping unsaved changes"));
       if (p.length > 1 && !has(r, "-t", "--track")) return back;
       const last = p[0] || "";      // one name can be a branch or a file: app.js, fix/login.page
-      return hasExt(last) && !/^v?\d/.test(baseName(last)) ? hard(changes("switch", "to another version or put a file back")) : changes("switch", "to another version");
+      return hasExt(last) && !/^v?\d/.test(baseName(last)) ? hard(changes("switch", "to another version or put a file back")) : easy("switch", "to another version");
     }
-    case "switch": return force || has(r, "--discard-changes") ? hard(changes("switch", "to another branch, dropping unsaved changes")) : changes("switch", "to another branch");
-    case "restore": return has(r, "--staged", "-S") && !has(r, "--worktree", "-W") ? changes("undo", "marked changes") : hard(changes("put", "files back as they were"));
+    case "switch": return force || has(r, "--discard-changes") ? hard(changes("switch", "to another branch, dropping unsaved changes")) : r.some((x) => /^-C|^--force-create/.test(x)) ? hard(changes("change", "where a branch points, then used it")) : has(r, "-c", "--create", "--orphan") ? easy("start", "a new branch") : easy("switch", "to another branch");
+    case "restore": return has(r, "--staged", "-S") && !has(r, "--worktree", "-W") ? easy("undo", "marked changes") : hard(changes("put", "files back as they were"));
     case "reset": return has(r, "--hard", "--merge", "--keep") ? hard(changes("put", "the project back to an earlier state")) : changes("undo", "saved or marked changes");
     case "revert": return changes("undo", "an earlier change with a new one");
     case "branch": {
@@ -217,14 +248,14 @@ function git(args, o) {
       if (o.some((x) => /^--force$|^-f$/.test(x))) return hard(changes("change", "where a branch points"));
       if (o.some((x) => /^--(set-upstream-to|unset-upstream|edit-description)|^-u/.test(x))) return changes("change", "a branch's settings");
       if (!o.every((x) => /^-[arvliq]+$|^--(all|remotes|list|verbose|show-current|contains|no-contains|merged|no-merged|points-at|sort|format|column|no-column|color|no-color|abbrev|no-abbrev|ignore-case|quiet|track|no-track)(=|$)/.test(x))) return null;
-      return p.length && !o.some((x) => /^-[arvl]+$|^--(all|remotes|list|contains|no-contains|merged|no-merged|points-at|sort|format)(=|$)/.test(x)) ? changes("make", "a branch") : reads("list", "branches");
+      return p.length && !o.some((x) => /^-[arvl]+$|^--(all|remotes|list|contains|no-contains|merged|no-merged|points-at|sort|format)(=|$)/.test(x)) ? easy("make", "a branch") : reads("list", "branches");
     }
     case "tag": {
       const o = r.filter((x) => x.startsWith("-"));
       if (has(r, "-d", "--delete")) return changes("del", "a version tag");
       if (force) return hard(changes("change", "where a version tag points"));
       if (o.some((x) => /^-l$|^-n\d*$|^--(list|contains|no-contains|merged|no-merged|points-at|sort|format|column)(=|$)/.test(x)) || !r.length) return reads("list", "version tags");
-      return p.length ? changes("make", "a version tag") : null;
+      return p.length ? easy("make", "a version tag") : null;
     }
     case "merge": return has(r, "--abort") ? changes("stop", "a half-done merge") : changes("join", "another branch into this one");
     case "rebase": return has(r, "--abort") ? changes("stop", "a half-done rebase") : changes("move", "saved changes onto another branch");
@@ -326,7 +357,7 @@ function psParams(args, values, switches) {
   for (let i = 0; i < args.length; i++) {
     const m = /^(-[a-z]\w*)(?::([\s\S]*))?$/i.exec(args[i]);
     if (!m) { if (/^[-@]./.test(args[i])) return null; plainWordsOf.push(args[i]); continue; }      // @p: parameters kept in a variable
-    const low = m[1].toLowerCase(), fits = all.includes(low) ? [low] : all.filter((x) => x.startsWith(low));
+    const low = m[1].toLowerCase().replace(/^-ea$/, "-erroraction"), fits = all.includes(low) ? [low] : all.filter((x) => x.startsWith(low));
     if (fits.length !== 1) return null;
     if (switches.has(fits[0])) { given.push([fits[0], true]); continue; }
     const v = m[2] || args[++i];
@@ -335,6 +366,12 @@ function psParams(args, values, switches) {
   }
   return { plain: plainWordsOf, params: new Map(given), given };
 }
+// The parameters of the commands that have starts of their own (Remove-Item x -re -fo).
+const PS_OWN = {
+  "remove-item": { values: new Set(["-filter", "-include", "-exclude", "-stream", "-credential", "-erroraction", "-warningaction"]), switches: new Set(["-recurse", "-force", "-confirm", "-verbose"]) },
+  "get-childitem": { values: new Set(["-filter", "-include", "-exclude", "-depth", "-attributes", "-erroraction"]), switches: new Set(["-recurse", "-force", "-name", "-directory", "-file", "-hidden", "-readonly", "-system"]) },
+  "clear-content": { values: new Set(["-filter", "-include", "-exclude", "-stream", "-credential", "-erroraction"]), switches: new Set(["-force", "-confirm", "-verbose"]) },
+};
 /** -> { files, params } or null when something in it is not understood. */
 function powershell(args, { values = PS_VALUE, switches = PS_SWITCH } = {}) {
   const p = psParams(args, new Set([...PS_PATH, ...values]), switches);
@@ -350,7 +387,7 @@ const POWERSHELL = {
     return h("-tail", "-last") ? reads("look", "the end of " + named(p.files)) : h("-totalcount", "-head", "-first") ? reads("look", "the start of " + named(p.files)) : contents(p.files);
   },
   "get-childitem"(args) {
-    const p = powershell(args, { values: new Set([...PS_VALUE].filter((x) => x !== "-name")), switches: new Set([...PS_SWITCH, "-name"]) }); if (!p || p.files.length > 1) return null;      // a second plain word is a filter, not another folder
+    const p = powershell(args, PS_OWN["get-childitem"]); if (!p || p.files.length > 1) return null;      // a second plain word is a filter, not another folder
     return reads("list", "the " + (p.params.has("-directory") ? "folders" : "files") + " in " + (p.files.length ? nameOfPath(p.files[0], "a folder") : "this folder"));
   },
   "select-string"(args) {
@@ -359,7 +396,8 @@ const POWERSHELL = {
     return reads("search", (files.length ? named(files, "one file") : "the files") + " for " + (words ? "“" + words + "”" : "matching lines"));
   },
   "test-path": psFiles(2, "check", (p) => "whether " + nameOfPath(p.files[0]) + " exists"),
-  "remove-item"(args, o) { const p = powershell(args); return !p ? null : p.files.length ? changes("del", named(p.files)) : o.piped ? changes("del", "the files it was given") : null; },
+  "clear-content"(args) { const p = powershell(args, PS_OWN["clear-content"]); return p && p.files.length ? changes("del", "what is in " + named(p.files)) : null; },
+  "remove-item"(args, o) { const p = powershell(args, PS_OWN["remove-item"]); return !p ? null : p.files.length ? changes("del", named(p.files)) : o.piped ? changes("del", "the files it was given") : null; },
   "copy-item": psFiles(0, "copy", (p) => nameOfPath(p.files[0])),
   "move-item": psFiles(0, "move", (p) => nameOfPath(p.files[0])),
   "new-item": psFiles(0, "make", (p) => nameOfPath(p.files[0])),
@@ -385,24 +423,26 @@ function psWeb(args) {
   if (p.has("-body") || p.has("-infile") || p.has("-form") || !/^(GET|HEAD)$/.test(method)) return hard(changes("send", "data to " + site));
   return p.has("-outfile") ? changes("get", "a file from " + site) : reads("read", "from " + site);
 }
-const PS_ALIAS = { cat: "get-content", gc: "get-content", type: "get-content", ls: "get-childitem", dir: "get-childitem", gci: "get-childitem", sls: "select-string", rm: "remove-item", del: "remove-item", ri: "remove-item", rd: "remove-item", erase: "remove-item", rmdir: "remove-item", "%": "foreach-object", "?": "where-object", cp: "copy-item", mv: "move-item", iwr: "invoke-webrequest", irm: "invoke-restmethod" };
+const PS_ALIAS = { cat: "get-content", gc: "get-content", type: "get-content", ls: "get-childitem", dir: "get-childitem", gci: "get-childitem", sls: "select-string", rm: "remove-item", del: "remove-item", ri: "remove-item", rd: "remove-item", erase: "remove-item", rmdir: "remove-item", clc: "clear-content", "%": "foreach-object", "?": "where-object", cp: "copy-item", mv: "move-item", iwr: "invoke-webrequest", irm: "invoke-restmethod" };
 
 // curl's options as curl reads them: -XPOST, -sXDELETE, -d@file, -sLo out and --request=POST. An option not listed here may take a value, so the call is not understood.
 const CURL_VALUE = "XdFTHoubcmAweDrxECyYz";      // short options with a value: the rest of the word, else the next one
 const CURL_SWITCH = "sSLfiIvkOGgnNqJR46#";
-const CURL_SHORT = { X: "request", d: "data", F: "form", T: "upload-file", o: "output", O: "remote-name", G: "get", I: "head" };
+const CURL_SHORT = { D: "dump-header", c: "cookie-jar", w: "write-out", X: "request", d: "data", F: "form", T: "upload-file", o: "output", O: "remote-name", G: "get", I: "head" };
 const CURL_DATA = new Set(["data", "data-raw", "data-binary", "data-urlencode", "data-ascii", "json", "form", "form-string", "upload-file"]);
-const CURL_LONG_VALUE = new Set([...CURL_DATA, "request", "output", "url", "header", "user", "max-time", "connect-timeout", "user-agent", "cookie", "cookie-jar", "write-out", "referer", "retry", "retry-delay", "proxy", "cacert", "cert", "key"]);
+const CURL_LONG_VALUE = new Set([...CURL_DATA, "request", "output", "url", "header", "user", "max-time", "connect-timeout", "user-agent", "cookie", "cookie-jar", "dump-header", "write-out", "referer", "retry", "retry-delay", "proxy", "cacert", "cert", "key"]);
 const CURL_LONG_SWITCH = new Set(["silent", "show-error", "location", "fail", "fail-with-body", "include", "head", "verbose", "insecure", "compressed", "get", "remote-name", "no-buffer", "globoff", "http1.1", "http2"]);
 /** -> { url, method, sends, saves } or null. */
 function curlCall(args) {
-  const urls = []; let method = "", data = false, upload = false, get = false, head = false, saves = false;
+  const urls = []; let method = "", data = false, upload = false, get = false, head = false, saves = false, keeps = false, odd = false;
   const set = (name, value) => {
     if (name === "request") method = value.toUpperCase();
     else if (name === "upload-file") upload = true;
     else if (CURL_DATA.has(name)) data = true;
     else if (name === "output") saves = saves || !/^(\/dev\/null|nul|-)$/i.test(value);
     else if (name === "remote-name") saves = true;
+    else if (name === "dump-header" || name === "cookie-jar") keeps = keeps || !/^(\/dev\/(null|stdout|stderr)|nul|-)$/i.test(value);
+    else if (name === "write-out") odd = odd || /^@|%output/.test(value);      // its text can name a file to write
     else if (name === "url") urls.push(value);
     else if (name === "get") get = true;
     else if (name === "head") head = true;
@@ -423,8 +463,8 @@ function curlCall(args) {
       }
     } else urls.push(x);
   }
-  if (urls.length !== 1) return null;
-  return { url: urls[0], method: method || (head ? "HEAD" : ""), sends: upload || (data && !get), saves };
+  if (urls.length !== 1 || odd) return null;
+  return { keeps, url: urls[0], method: method || (head ? "HEAD" : ""), sends: upload || (data && !get), saves };
 }
 
 const tests = () => runs("the project's tests");
@@ -446,9 +486,13 @@ function tool(args) {
   const name = args[i], r = args.slice(i + 1);
   if (name === "vitest" || name === "jest" || name === "mocha") return tests();
   if (name === "playwright" && r[0] === "test") return runs("the browser tests");
-  if (name === "tsc") return has(r, "--init") ? null : has(r, "--noEmit") ? reads("check", "the code's types") : runs("the TypeScript check, which can write files");
+  if (name === "tsc") {
+    const low = r.map((x) => x.toLowerCase()), at = low.lastIndexOf("--noemit");
+    if (low.some((x) => /^--?(init|generatetrace|generatecpuprofile|tsbuildinfofile|build|b|incremental|composite|watch|w)$/.test(x))) return null;
+    return at >= 0 && low[at + 1] !== "false" ? reads("check", "the code's types") : runs("the TypeScript check, which can write files");
+  }
   if (name === "eslint") return has(r, "-o", "--output-file") ? null : has(r, "--fix") ? changes("change", "files to fix style problems") : reads("check", "the code's style");
-  if (name === "prettier") return has(r, "--write", "-w") ? changes("change", "the layout of files") : reads("check", "the code's layout");
+  if (name === "prettier") return (has(r, "--write") || r.some((x) => /^-[a-z]*w/.test(x))) ? changes("change", "the layout of files") : reads("check", "the code's layout");
   return name && SAFE.test(baseName(name)) ? { unknown: baseName(name) } : null;
 }
 
@@ -529,6 +573,8 @@ function awkCall(args) {
 }
 const lessReads = (args) => !args.some((x) => /^\+.*!|^-[a-zA-Z]*[oO]|^--(log-file|LOG-FILE)/.test(x));
 
+const FILE_KIND = onFileArgs(2, "check", "file", (f) => "what kind of file " + named(f) + (f.length > 1 ? " are" : " is"));
+
 // program -> (its arguments, { piped, fed }) -> an action, a list of them, or null (not understood: counted)
 const COMMANDS = {
   git, gh,
@@ -546,7 +592,7 @@ const COMMANDS = {
   jq: (args) => { const w = plain(args, ["--arg", "--argjson"]); return w.length > 1 ? onFiles(2, "read", "jq", w.slice(1), (x) => named(x)) : null; },
   wc: onFileArgs(2, "count", "wc", (f) => "the size of " + named(f)),
   ls: (args) => { const f = plain(args, ["-I", "--ignore", "--time-style"]); return onFiles(2, "list", "ls", f, (x) => (x.length > 1 ? "the files in " + x.length + " places" : "the files in " + (x.length ? nameOfPath(x[0], "a folder") : "this folder"))); },
-  tree: (args) => has(args, "-o") ? null : reads("list", "the files in " + nameOfPath(plain(args, ["-L", "-I"])[0] || ".", "a folder")),
+  tree: (args) => args.some((x) => /^-[a-zA-Z]*o/.test(x)) ? null : reads("list", "the files in " + nameOfPath(plain(args, ["-L", "-I"])[0] || ".", "a folder")),
   find(args) {
     const starts = args.flatMap((x, i) => (/^-(exec|execdir|ok|okdir)$/.test(x) ? [i] : [])), did = starts.map((at) => {
       const inner = args[at + 1] || "";
@@ -559,7 +605,7 @@ const COMMANDS = {
     return reads("search", root + " for files");
   },
   stat: onFileArgs(2, "check", "stat", (f) => "details of " + named(f), ["-c", "--format"]),
-  file: onFileArgs(2, "check", "file", (f) => "what kind of file " + named(f) + (f.length > 1 ? " are" : " is")),
+  file: (args) => args.some((x) => /^-[a-zA-Z]*C|^--compile/.test(x)) ? null : FILE_KIND(args),
   du: () => reads("check", "how much space files use"),
   df: () => reads("check", "free disk space"),
   free: () => reads("check", "free memory"),
@@ -588,7 +634,7 @@ const COMMANDS = {
   mv: (args) => { const f = plain(args); return f.length > 1 ? changes("move", f.length === 2 ? nameOfPath(f[0]) : f.length - 1 + " files") : null; },
   rm: onFileArgs(0, "del", "rm", (f) => named(f)),
   rmdir: onFileArgs(0, "del", "rm", (f) => named(f)),
-  mkdir: (args) => { const f = plain(args, ["-m"]); return f.length ? onFiles(0, "make", "mkdir", f, (x) => (x.length > 1 ? x.length + " folders" : "the folder " + nameOfPath(x[0], "it needs"))) : null; },
+  mkdir: (args) => { const f = plain(args, ["-m"]); return f.length ? { ...onFiles(0, "make", "mkdir", f, (x) => (x.length > 1 ? x.length + " folders" : "the folder " + nameOfPath(x[0], "it needs"))), easy: true } : null; },
   touch: onFileArgs(0, "change", "touch", (f) => "the date of " + named(f) + ", or made it", ["-d", "-t"]),
   chmod: (args) => { const f = args.filter((x) => !x.startsWith("-")).slice(1); return f.length ? changes("change", "who may use " + named(f)) : null; },
   chown: (args) => { const f = plain(args).slice(1); return f.length ? changes("change", "who owns " + named(f)) : null; },
@@ -659,7 +705,7 @@ const COMMANDS = {
     if (c.method === "DELETE") return hard(changes("send", "a delete request to " + site));
     if (c.sends) return hard(changes("send", "data to " + site));
     if (c.method && !/^(GET|HEAD|OPTIONS)$/.test(c.method)) return hard(changes("send", "a " + c.method.replace(/[^A-Z]/g, "") + " request to " + site));
-    return c.saves ? changes("get", "a file from " + site) : reads("read", "from " + site);
+    return c.saves ? changes("get", "a file from " + site) : c.keeps ? changes("read", "from " + site + ", and saved part of the answer to a file") : reads("read", "from " + site);
   },
   wget: (args) => { const u = args.find((x) => /^https?:/i.test(x)); return u && !args.some((x) => /^--(post|method|body)/.test(x)) ? changes("get", "a file from " + siteName(u)) : null; },
 };
@@ -696,7 +742,19 @@ const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", 
 const RUNNERS = new Set(["ssh", "bash", "sh", "zsh", "node", "python", "python3", "py", "npx", "npm", "pnpm", "yarn", "docker", "podman", "kubectl", "xargs", "find", "cargo", "make", "git"]);
 const PROGRAM = /^[A-Za-z][\w.+-]{0,24}$/;
 
+// Settings that name a program another one runs (GIT_PAGER=x git log), unless the value is known to be harmless.
+const PROGRAM_VAR = /^(?:\$env:)?(GIT_(?!TERMINAL_PROMPT|OPTIONAL_LOCKS|DIR|WORK_TREE|INDEX_FILE|AUTHOR|COMMITTER)\w*|\w*PAGER|LESSOPEN|LESSCLOSE|\w*EDITOR|VISUAL|LD_\w+|DYLD_\w+|BASH_ENV|PROMPT_COMMAND|RIPGREP_CONFIG_PATH|CURL_HOME)(?:=(?!(?:cat|true|:|0|1)?$)|$)/;
 function one(seg, ps, depth) {
+  const list = known(seg, ps, depth), lead = [];
+  for (const [n, x] of seg.words.entries()) {
+    if (/^\w+\+?=/.test(x)) lead.push(x);
+    else if (n === 0 && /^\$env:/i.test(x)) { if (seg.words[1] !== "=" || !/^(cat|0|1)?$/.test(seg.words[2] || "")) lead.push(x.split("=")[0]); break; }
+    else if (!KEYWORDS.has(x) && !/^(env|export|declare|local)$/.test(x) && !x.startsWith("-")) break;
+  }
+  const named_ = lead.map((x) => PROGRAM_VAR.exec(x)).find(Boolean);
+  return named_ && list.every((x) => x.unknown === undefined && x.rank === 2) ? [{ unknown: "" }] : list;
+}
+function known(seg, ps, depth) {
   let w = [...seg.words];
   const saved = seg.out.filter((f) => !/^(\/dev\/(null|stderr|stdout|tty)|nul|\$null)$/i.test(f));
   const written = (list) => {
@@ -732,7 +790,7 @@ function one(seg, ps, depth) {
   if (head.includes("$")) return ps && !args.length && !seg.invoked ? written([]) : ps && /^\$[\w:.]+$/.test(head) && /^-(eq|ne|like|match|gt|lt|ge|le|notlike|notmatch)$/i.test(args[0] || "") ? written([]) : written([{ unknown: "" }]);
   if (name === "eval") return args.length === 1 && args[0] === "env" ? [] : written([{ unknown: "eval" }]);
   if (name === "trap") return args.length < 2 || args[0] === "-" || args[0] === "" ? [] : written([{ unknown: "trap" }]);      // it runs that later
-  if (name === "source" || name === ".") return /env|activate|profile|rc$|nvm/i.test(args[0] || "") ? written([{ ...a(2, "load", "settings for the shell"), setup: true }]) : written([args[0] ? runs("the script " + nameOfPath(args[0], "from a file")) : { unknown: "" }]);
+  if (name === "source" || name === ".") return /^(activate(\.\w+)?|nvm\.sh|env\.sh|[\w-]*\.env(\.\w+)?|\.?(bash|z)?_?(rc|profile))$/i.test(baseName(args[0])) ? written([{ ...a(2, "load", "settings for the shell"), setup: true }]) : written([args[0] ? runs("the script " + nameOfPath(args[0], "from a file")) : { unknown: "" }]);
   if (Object.hasOwn(SETUP, name)) return written(SETUP[name] ? [{ ...SETUP[name], setup: true }] : []);
   if (args.length === 1 && (args[0] === "--version" || args[0] === "-version") && PROGRAM.test(name)) return written([reads("check", "which version of " + name + " is installed")]);
   if (args.includes("--help") && PROGRAM.test(name) && (args.length === 1 || !RUNNERS.has(name))) return written([reads("read", "the help for " + name)]);
@@ -758,12 +816,20 @@ function one(seg, ps, depth) {
 
 function read(cmd, ps, depth) {
   const list = [];
-  for (const seg of parts(cmd, ps)) for (const x of one(seg, ps, depth)) list.push(x.unknown !== undefined && RISKY.test(seg.words.join(" ")) ? hard(x) : x);
+  for (const seg of parts(cmd, ps)) {
+    const text = [seg.words.join(" "), seg.text || "", seg.before ? seg.before.words.join(" ") + (seg.before.text || "") : ""].join(" ");
+    for (const x of one(seg, ps, depth)) list.push(x.unknown !== undefined && RISKY.test(text) ? hard(x) : x);
+  }
   return list;
 }
 
-/** The actions of a command; ps: it ran in PowerShell. Never empty for a command with text: what cannot be read is one unknown action. */
+/** The actions of a command; ps: it ran in PowerShell, null: it is not known which shell it was. Never empty for a command with text: what cannot be read is one unknown action. */
 export function commandActions(cmd, ps = false) {
+  if (ps === null) {      // the shells differ in what escapes a quote: only when both read it the same is it known
+    const sh = commandActions(cmd, false);
+    if (!/[`\\]|[$@<]['"#(]/.test(String(cmd || ""))) return sh;
+    return JSON.stringify(sh) === JSON.stringify(commandActions(cmd, true)) ? sh : [{ unknown: "" }];
+  }
   const text = String(cmd || "").trim();
   if (!text) return [];
   let list;

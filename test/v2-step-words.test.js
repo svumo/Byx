@@ -26,7 +26,8 @@ test("chained and piped commands: two parts are named, set-up and filters are le
     ["git status && git log --oneline -3", "Checked which files changed, then listed recent changes"],
     ["cd /w/app; export A=1; sleep 2; echo == ; git status --short 2>&1 | head -5 || true", "Checked which files changed"],
     ["git status; git log -1; git diff; ls src", "Checked which files changed, then listed recent changes, and 2 more things"],
-    ['eval "$(tools/env.sh env)"; npm test > full.log 2>&1', "Ran the project's tests (saved to full.log)"],
+    ['eval "$(tools/env.sh env)"; npm test > full.log 2>&1', "Ran the project's tests (saved to full.log), and ran the program env.sh, and 1 more thing that may change something"],
+    ['eval "$(ssh-agent -s)"; npm test', "Ran the project's tests"],
     ["git diff | grep -v x | sort | uniq -c | wc -l", "Looked at the lines that changed"],
     ["for f in a b; do cat $f; done", "Looked at a file"],
     ["if [ -f a ]; then rm a; fi", "Deleted a"],
@@ -386,12 +387,79 @@ test("what is hard to undo is named first, and is never inside 'N more things'",
   const says = await words();
   table(says, [
     ["git add -A && git commit -m x && git push --force", "Changed the online copy by replacing its history, and marked files for the next save, and 1 more thing"],
-    ["mkdir -p out && cp a out/ && rm -rf /srv/data", "Deleted data, and made the folder out, and 1 more thing"],
+    ["mkdir -p out && cp a out/ && rm -rf /srv/data", "Deleted data, and made the folder out, and 1 more thing that may change something"],
     ["git stash && git checkout main && git reset --hard origin/main", "Put the project back to an earlier state, and put unsaved changes aside, and 1 more thing"],
-    ["mkdir a; touch b; ssh host rm -rf /x", "Ran a command on another computer (host), and made the folder a, and 1 more thing"],
-    ["mkdir a; echo x > b; kubectl delete ns prod", "Ran a command with kubectl, and made the folder a, and 1 more thing"],
+    ["mkdir a; touch b; ssh host rm -rf /x", "Ran a command on another computer (host), and made the folder a, and 1 more thing that may change something"],
+    ["mkdir a; echo x > b; kubectl delete ns prod", "Ran a command with kubectl, and made the folder a, and 1 more thing that may change something"],
     ["mkdir a; frobnicate; ls", "Made the folder a, then ran a command with frobnicate, and 1 more thing"],
     ["rm a; git push; curl -X DELETE https://a.com/x; ls", "Deleted a, then sent the saved changes online, and 1 more change that is hard to undo, and 1 more thing"],
-    ["rm a; git push; git reset --hard; docker rm x; terraform destroy; frob", "Deleted a, then sent the saved changes online, and 3 more changes that are hard to undo, and 1 more thing"],
+    ["rm a; git push; git reset --hard; docker rm x; terraform destroy; frob", "Deleted a, then sent the saved changes online, and 1 more change that is hard to undo, and 3 more things that may change something"],
   ]);
+});
+
+test("quotes are read as the shell itself reads them; what does not balance, or could be either shell, is a command that ran", async () => {
+  const { describe } = await lib(), says = await words();
+  table(says, [
+    ['Write-Host "a`"b"; Remove-Item -Recurse src; Write-Host "c`"d"', "Deleted src"],
+    ['Write-Host "a""b"; Remove-Item src', "Deleted src"],
+    ['Write-Host `"; Remove-Item src; Write-Host `"', "Deleted src"],
+    ["Write-Host 'it''s'; Remove-Item src", "Deleted src"],
+    ['Write-Host "a\\"; Remove-Item src; Write-Host "b"', "Deleted src"],
+    ["$t = @'\nit's \"one\n'@; Remove-Item src", "Deleted src"],
+    ["<# it's #> Remove-Item src", "Deleted src"],
+    ['Write-Host "a`"; Remove-Item src', "Ran a command"],
+    ["Write-Host \u201ca'; Remove-Item src; Write-Host 'b\u201d", "Ran a command"],
+    ["ri x -re -fo", "Deleted x"], ["ri x -r -fo", "Deleted x"],
+    ["Clear-Content x", "Deleted what is in x"],
+  ], "PowerShell");
+  table(says, [
+    ['echo "a\\"b"; rm x; echo "c\\"d"', "Deleted x"],
+    ["echo $'it\\'s'; rm x; echo $'it\\'s'", "Deleted x"],
+    ["echo \\`; cat a", "Looked at a"],
+    ["[[ a > b ]] && cat x", "Looked at x"], ["[[ $a < b || ( c > d ) ]]; rm y", "Deleted y"], ["if [[ a > b ]]; then rm x; fi", "Deleted x"], ["(( a > b )) && cat x", "Looked at x"],
+    ["[ a > b ]", "Wrote b"],
+  ]);
+  const either = (command, name = "shell") => describe(bash(command, {}, name)).text;
+  assert.equal(either('echo "a`"b"; rm src; echo "c`"d"'), "Ran a command");
+  assert.equal(either('echo "a\\"; rm src; echo "b"'), "Ran a command");
+  assert.equal(either("git status"), "Checked which files changed");
+});
+
+test("options that write a file or can start a program", async () => {
+  const says = await words();
+  table(says, [
+    ["tsc --noEmit false", "Ran the TypeScript check, which can write files"], ["tsc --noEmit=false", "Ran the TypeScript check, which can write files"], ["tsc --noEmit -p .", "Checked the code's types"],
+    ["npx prettier -uw .", "Changed the layout of files"], ["npx prettier -c .", "Checked the code's layout"],
+    ["curl -D head.txt https://a.com", "Read from a.com, and saved part of the answer to a file"], ["curl -sc jar https://a.com", "Read from a.com, and saved part of the answer to a file"], ["curl --cookie-jar=jar https://a.com", "Read from a.com, and saved part of the answer to a file"],
+    ["curl -sD - https://a.com", "Read from a.com"], ["curl -w '%output{x}' https://a.com", "Ran a command with curl"],
+    ["git -c core.pager='rm x' log", "Ran a command with git"], ["git -c alias.st='!rm x' st", "Ran a command with git"], ["git -c diff.external=./x diff", "Ran a command with git"], ["git --exec-path=/x log", "Ran a command with git"],
+    ["git -c color.ui=always -c core.pager=cat log", "Listed recent changes"], ["git --git-dir x/.git log", "Listed recent changes"],
+    ["GIT_EXTERNAL_DIFF=./x git diff", "Ran a command"], ["GIT_PAGER=cat git log", "Listed recent changes"], ["export PAGER='rm x'; git log", "Ran a command, then listed recent changes"],
+    ["git checkout -B main origin/main", "Changed where a branch points, then used it"], ["source ./wipe-env.sh; ls", "Ran the script wipe-env.sh, then listed the files in this folder"],
+  ]);
+});
+
+test("what may delete something is named first, whatever the program", async () => {
+  const says = await words();
+  for (const [c, name] of [["docker compose down -v", "docker"], ["redis-cli FLUSHALL", "redis-cli"], ["redis-cli -n 1 flushdb", "redis-cli"], ["crontab -r", "crontab"], ["mongosh x --eval 'db.dropDatabase()'", "mongosh"], ["mongosh x --eval 'db.a.deleteMany({})'", "mongosh"],
+    ["psql -c 'truncate a'", "psql"], ["mysql -e 'DROP TABLE a'", "mysql"], ["psql <<'EOF'\nDELETE FROM a;\nEOF", "psql"], ["echo 'drop table a' | mysql", "mysql"], ["robocopy a b /MIR", "robocopy"]])
+    assert.ok(says("echo x > a; echo y > b; " + c).startsWith("Ran a command with " + name + ","), says("echo x > a; echo y > b; " + c));
+});
+
+test("a part that is not known is never hidden: the line names it or says that more may have changed something", async () => {
+  const { describe, describeAll } = await lib();
+  const unknown = ["frobnicate", "./frob --all", "kubectl get pods", "docker compose up", "git frob", "git log --output=x", "gh frob x", "cargo frob", "npm frob", "redis-cli get x", '"$TOOL" x', "sed -f x.sed a", "awk -f x.awk a", "curl --frob https://a.com", "make x", "python3 x.py", "node x.js", "bash x.sh", "npx frob", "find . -exec frob {} +", "eval \"$X\"", "ls | xargs frob", "cat a | frob", "source x.sh", "tar --to-command=frob -xf a", "GIT_PAGER=frob git log"];
+  const known = ["ls", "cat a", "git status", "git add .", "git commit -m x", "mkdir d", "rm a", "git push", "echo x > b", "cd src", "git log | head", "sed -n 1p a", "curl -X DELETE https://a.com", "npm test", "cp a b", "true"];
+  const joins = [" && ", "; ", " || ", "\n", " & "];
+  let seed = 7; const pick = (list) => list[(seed = (seed * 48271) % 2147483647) % list.length];      // the same list every time
+  // a program that is run says so by its verb; anything else has to be said by the ending
+  const says = /\b(ran|run|tried)\b|may change something/i;
+  for (const u of unknown) for (let round = 0; round < 60; round++) {
+    const list = Array.from({ length: 1 + (round % 7) }, () => pick(known)); list.splice(seed % (list.length + 1), 0, u);
+    const command = list.reduce((all, x) => all + pick(joins) + x), text = describe(bash(command)).text;
+    // "npm test" and the like also say "ran": then the unknown one has to be the other one named, or the ending says it
+    const runs = list.filter((x) => x === "npm test").length ? /may change something|a command|commands|the program|the script|a build step|short piece/i : says;
+    assert.match(text, runs, command);
+    assert.match(describeAll(list.map((x, n) => ({ step: { ...bash(x), id: String(n) }, state: "done" }))), runs, command + " (as steps)");
+  }
 });

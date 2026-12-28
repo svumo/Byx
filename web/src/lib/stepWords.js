@@ -30,12 +30,12 @@ const WAITING = { BashOutput: ["check", "on a running command"], read_bash: ["ch
 export function actionsOf(s) {
   const i = inputOf(s);
   if (isScript(s)) return [act(1, "run", "a script")];
-  if (s.name === "AskUserQuestion" || s.name === "ask_user") return [{ rank: 1, v: ["Asked", "Asking", "ask"], obj: "you a question" }];
-  if (s.name === "ExitPlanMode") return [{ rank: 1, v: ["Proposed", "Proposing", "propose"], obj: "a plan" }];
+  if (s.name === "AskUserQuestion" || s.name === "ask_user") return [{ rank: 1, easy: true, v: ["Asked", "Asking", "ask"], obj: "you a question" }];
+  if (s.name === "ExitPlanMode") return [{ rank: 1, easy: true, v: ["Proposed", "Proposing", "propose"], obj: "a plan" }];
   if (Object.hasOwn(WAITING, s.name)) return [act(s.name.startsWith("read") || s.name === "BashOutput" ? 2 : 0, ...WAITING[s.name])];
   const kind = kindOf(s), files = () => pathsOf(s);
   if (kind === "run") {
-    let cmd = i.command != null ? i.command : i.cmd, ps = /powershell/i.test(s.name);
+    let cmd = i.command != null ? i.command : i.cmd, ps = /powershell|pwsh/i.test(s.name) ? true : /bash|zsh/i.test(s.name) || Array.isArray(cmd) ? false : null;
     if (Array.isArray(cmd)) cmd = /^(ba|z)?sh$/.test(cmd[0]) && /^-l?c$/.test(cmd[1] || "") ? cmd[2] : cmd.map((x) => "'" + String(x).replace(/'/g, "'\\''") + "'").join(" ");
     const got = commandActions(cmd, ps);
     return got.length ? got : [{ unknown: "" }];
@@ -67,7 +67,8 @@ const small = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /**
  * Actions in one line. list: [{ action, state }] in the order they happened. Two are named: first what is hard to undo (a delete, a force push, a change online or on another
- * computer), then other changes, then what runs something unknown, then what reads. The rest are counted, those that are hard to undo apart. { text, generic (nothing in it was understood) }.
+ * computer), then other changes, then what runs something unknown, then what reads. The rest are counted in up to three groups: what is known to be hard to undo, what may
+ * change something (every change that is not known to be easily undone, and everything that runs), and what is known to be harmless. { text, generic (nothing in it was understood) }.
  */
 export function sentence(list) {
   const merged = new Map(), unknown = [];
@@ -77,9 +78,9 @@ export function sentence(list) {
     const key = tense + "|" + x.v[0] + "|" + (x.key ? x.key : x.obj) + "|" + (x.suffix || "");
     const had = merged.get(key);
     if (!had) merged.set(key, { ...x, tense, n, files: x.files && [...x.files] });
-    else { if (x.hard) had.hard = true; if (x.files) for (const f of x.files) { if (!had.files.includes(f)) had.files.push(f); } }
+    else { if (x.hard) had.hard = true; if (!x.easy) had.easy = false; if (x.files) for (const f of x.files) { if (!had.files.includes(f)) had.files.push(f); } }
   });
-  const items = [...merged.values()].map((x) => ({ rank: x.rank, n: x.n, tense: x.tense, v: x.v, obj: (x.say ? x.say(x.files) : x.obj) + (x.suffix || ""), count: 1, hard: x.hard || x.v === V.del }));
+  const items = [...merged.values()].map((x) => ({ rank: x.rank, n: x.n, tense: x.tense, v: x.v, obj: (x.say ? x.say(x.files) : x.obj) + (x.suffix || ""), count: 1, hard: x.hard || x.v === V.del, harmless: x.rank === 2 || !!x.easy }));
   for (const tense of [0, 1, 2]) for (const risky of [true, false]) {
     const u = unknown.filter((x) => x.tense === tense && x.hard === risky); if (!u.length) continue;
     const names = [...new Set(u.map((x) => x.name).filter(Boolean))].slice(0, 3);
@@ -91,9 +92,11 @@ export function sentence(list) {
   const words = (x) => (x.tense === 2 ? "Tried to " + x.v[2] : x.v[x.tense]) + " " + x.obj;
   let text = words(picked[0]);
   if (picked[1]) text += (picked[1].n >= picked[0].n ? ", then " : ", and ") + small(words(picked[1]));
-  const left = (isHard) => items.reduce((n, x) => n + (picked.includes(x) || !!x.hard !== isHard ? 0 : x.count), 0), more = left(true), rest = left(false);
-  if (more) text += ", and " + more + " more change" + (more === 1 ? " that is" : "s that are") + " hard to undo";
-  if (rest) text += ", and " + rest + " more " + (rest === 1 ? "thing" : "things");
+  const left = { undo: 0, may: 0, harmless: 0 };
+  for (const x of items) if (!picked.includes(x)) left[x.harmless ? "harmless" : x.hard && !x.generic ? "undo" : "may"] += x.count;
+  if (left.undo) text += ", and " + left.undo + " more change" + (left.undo === 1 ? " that is" : "s that are") + " hard to undo";
+  if (left.may) text += ", and " + left.may + " more thing" + (left.may === 1 ? "" : "s") + " that may change something";
+  if (left.harmless) text += ", and " + left.harmless + " more thing" + (left.harmless === 1 ? "" : "s");
   return { text: capital(text), generic: picked.every((x) => x.generic) };
 }
 
