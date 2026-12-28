@@ -406,13 +406,13 @@ const ROUTES = createRouter([
       sendJson(res, r.ok ? 200 : 400, r);
     }, (e) => replyError(res, e));
   } },
-  // The console (web/, built into public/v2 by `npm run web:build`) is served at /. /v2 and /v2/ redirect to / (the query and #fragment
+  // The console (web/, built into public/v2 by server/build-console.js: npm ci and npm start run it, the server never does) is served at /. /v2 and /v2/ redirect to / (the query and #fragment
   // survive, so old links and push notifications still land on the right screen). It all goes through this same handler, so it gets the
   // same gates, CSP and headers.
   { match: /^\/v2\/?$/, readOnly: "same", handler: (req, res, url) => { res.statusCode = 308; res.setHeader("Location", "/" + url.search); res.setHeader("Cache-Control", "no-store"); res.end(); } },
   { prefix: "/", readOnly: "same", handler: serveStatic },                                                            // the console page and the files under public/; anything else is a 404
 ], { send: sendJson, needPost: (req, res) => needPost(req, res, writeAllowed), deviceScope: (req) => GATE.deviceScope(req) });
-const NOT_BUILT = "<!doctype html><meta charset=\"utf-8\"><title>Byx: not built</title><body style=\"font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem\"><h1>The console is not built</h1><p>This deploy has no <code>public/v2</code> build. Run <code>npm run web:build</code> and reload.</p></body>";
+const NOT_BUILT = "<!doctype html><meta charset=\"utf-8\"><title>Byx: not built</title><body style=\"font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem\"><h1>The console is not built</h1><p>This deploy has no <code>public/v2</code> build. Run <code>npm ci</code> in the Byx folder and reload.</p></body>";
 // The console page and the static files. With no build (a deploy that skipped the build step) / answers 503 and says how to fix it.
 function serveStatic(req, res, url) {
   const v2Index = path.join(PUB, "v2", "index.html");
@@ -551,6 +551,8 @@ server.listen(PORT, "127.0.0.1", () => {
   boundPort = server.address().port; if (!BLOCKED_PORTS.includes(boundPort)) BLOCKED_PORTS.push(boundPort);
   LIVEBROWSER.rewrite();      // the chats re-attached above (and any started before now) get this port and this process's key
   console.log("byx on 127.0.0.1:" + boundPort);
+  // the server never builds the console: it only says so (Byx Desktop's engine has no web/, so it says nothing)
+  try { const ui = require("./build-console").state(); if (ui === "missing" || ui === "stale") console.log("console: the build (public/v2) is " + (ui === "missing" ? "missing" : "out of date") + ": run  npm ci  in the Byx folder, then restart"); } catch (e) { console.error("console: could not check the build: " + String(e.code || e.message).slice(0, 100)); }
   // SG-2: with no second factor the console is closed to everyone. This line (and only this line) says how to open the one door: the host's own browser, loopback, with this one-time token.
   if (GATE.setup.needed() && !DESKTOP) console.log("SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + GATE.setup.url(boundPort) + "  (one-time address; it is not saved anywhere; restart Byx for a new one).");
   // A machine with no browser (a Linux server, a systemd service or Byx's launchd agent: src/service/profile.ts): the two other local ways in. Neither is a network path (SG-2).
