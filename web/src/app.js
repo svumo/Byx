@@ -67,7 +67,7 @@ import { nextConnLost } from "./lib/connState.js";
 import { setChatTab, resetChat, setDefault as setTabsDefault, hiddenFor } from "./lib/panelTabs.js";
 import { settingsHash } from "./lib/settingsNav.js";
 import { createSyncedSettings } from "./lib/syncedSettings.js";
-import { createSplitNav, savedMux } from "./lib/splitNav.js";
+import { createSplitNav, savedMux, chatHash } from "./lib/splitNav.js";
 import { whatShows, panelShows, titleOf } from "./lib/showing.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
@@ -180,7 +180,7 @@ export function start(root) {
   const machineActions = { list: () => store.get().machines, retry: (id) => { if (machines) machines.retry(id); }, setSync: (id, on, o) => { if (machines) machines.setSync(id, on, o); },
     setImages: (id, on) => { if (machines) machines.setImages(id, on); }, resumeSync: (id) => { if (machines) machines.resumeSync(id); },
     // an ssh host under a Linked Server: a new chat on it through that Server (lib/machines.js startRefusal says why not), a refusal said in the toast corner
-    startChat: (id, ssh) => { if (!machines) return; const m = machineOf(store.get().machines, id); machines.startChat(id, { ssh }).then((r) => { if (r.ok) nav(hashOf(r.id)); else toasts.notice({ key: "start:" + id + ":" + ssh, from: m ? m.name : "Server", title: "Can't start a chat on " + ssh, text: r.error }); }); },
+    startChat: (id, ssh) => { if (!machines) return; const m = machineOf(store.get().machines, id); machines.startChat(id, { ssh }).then((r) => { if (r.ok) nav(chatHash(r.id)); else toasts.notice({ key: "start:" + id + ":" + ssh, from: m ? m.name : "Server", title: "Can't start a chat on " + ssh, text: r.error }); }); },
     saveTree: (id, list) => (machines && machines.saveTree ? machines.saveTree(id, list) : Promise.resolve(false)),      // Fleet's machine tree, kept on that Server (ui/fleetTree.js)
     link: () => nav("#/settings/servers") };      // Link a Server lives in Settings (ui/linkedServers.js)
   // New session's "where" chip on a Linked Server (ui/newChat.js): the chat starts there
@@ -194,7 +194,7 @@ export function start(root) {
   store.subscribe((st) => { const list = st.switching ? st.machines : []; if (list !== pagesFor) { pagesFor = list; srvPages.update(list); } });
   const serverSheet = (m, a) => (term) => openServerSheet({ machine: m, action: a, term, tokenFor, nav, onChanged: (o) => srvPages.refresh(o), theme: resolved, accent: synced.accent });
   const remoteStart = (id, ask) => (machines ? machines.startChat(id, ask) : Promise.resolve({ ok: false, error: "Server switching is off." }));
-  const toasts = createMachineToasts({ open: (id) => nav(hashOf(id)), beside: besideLast });
+  const toasts = createMachineToasts({ open: (id) => nav(chatHash(id)), beside: besideLast });
   // Queued follow-ups (lib/outbox.js): one outbox for the chats here and one per Linked Server, so a queued message is sent when its chat finishes even while another one is on screen.
   // One that could not be sent while its chat was not on screen is a card with the reason; the message stays in that chat's queue with Retry.
   const notSent = (chat, server, name, why, queued) => toasts.notSent({ chat, server, name, why, queued, here: onScreenIds().includes(chat) });
@@ -255,10 +255,10 @@ export function start(root) {
   const panelActions = createPanelActions({ ws, bus, nav });      // the details panel's Compact now, Carry on, New chat in this folder and Copy path
   const inSplit = () => app.classList.contains("app--mux");      // the panel follows the split view's focused window (its Files' "use in chat" goes there too)
   const panel = createPanel({ openAttach, useFile: (rel) => { if (inSplit()) views.mux.insertFocused(atPath(rel)); else views.term.insert(atPath(rel)); }, onAgent: (hash) => openAgentAt(hash), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, tabPrefs, actions: panelActions, refreshAttach });
-  const openAgentAt = (hash) => { setSheet(false); split.openAgent(hash); };      // a sub-agent picked in Details or on an Overview tab
+  const openAgentAt = (hash) => { const same = location.hash === hash; setSheet(false); split.openAgent(hash); if (same && views[shown] && views[shown].toChat) views[shown].toChat(store.get().route.id); };      // a sub-agent picked in Details or on an Overview tab
   sidebar.el.addEventListener("click", (e) => {      // and under a chat in the sidebar (a click for a new tab stays the browser's)
     const a = e.target instanceof Element && e.target.closest("a.sagent[href]");
-    if (a && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && isMulti(store.get().mux)) { e.preventDefault(); split.openAgent(a.getAttribute("href")); }
+    if (a && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); openAgentAt(a.getAttribute("href")); }
   });
   const togglePanel = () => { const v = !store.get().panel; ls.set("byx.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
   // the split view has its own switch for the panel (off until turned on there; remembered apart from the single chat's)
@@ -480,7 +480,7 @@ export function start(root) {
     if (!lastChat || (r.dest === "sessions" && (r.id || r.draft))) return null;
     const row = chatRow(st, lastChat); if (!row || !row.title || (!row.s && !row.loc)) return null;
     const t = row.title.length > 32 ? row.title.slice(0, 31).trimEnd() + "\u2026" : row.title;
-    return { href: hashOf(lastChat), title: t };
+    return { href: chatHash(lastChat), title: t };
   };
   setBackChat(backTarget);
   let backSig = "";

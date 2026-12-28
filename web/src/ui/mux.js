@@ -338,6 +338,8 @@ export function createMux({ session, getState, nav, refreshTerms, openAttach, we
     /** The details panel's "use in chat" (Files): the focused window's chat box, or the window showing that panel window's chat. */
     insertFocused(text) { const f = mux && winOf(mux.focus), to = f && panelOf(f.id) ? winOf(chatOf(f.id)) : f; if (!to || isRemoteId(to.id)) return false; to.view.insert(text); cb.onTab(to.id, "chat"); return true; },
     hide() { for (const w of [...wins.values()]) release(w); mux = null; treeSig = ""; sized = []; grid.replaceChildren(); },
+    /** The conversation of the window showing this chat, in place of its Terminal. */
+    toChat(id) { const w = winOf(id); if (w) (isRemoteId(id) ? w.remote : w.view).toChat(); },
     focusWindow(id) { const w = winOf(id); if (w) w.view.focus(); },
     openIds: () => [...wins.values()].map((w) => w.id),
     /** A note or flash for a chat: the window showing it, else false (the caller parks it). */

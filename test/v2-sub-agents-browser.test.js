@@ -294,7 +294,13 @@ test("a sub-agent opened from the Terminal tab gives the main chat's place back,
   try {
     await p.ev("document.querySelector('.tpane .log').scrollTop = 7"); await sleep(300);
     await p.ev("[...document.querySelectorAll('[role=tab]')].find((b) => b.offsetHeight && b.textContent.trim() === 'Terminal').click()"); await sleep(400);
-    await p.go("#/sessions/t90?agent=a1"); await p.until(IN_SIGHT); await p.key("Escape"); await p.until("!" + IN_SIGHT); await sleep(300);
+    await p.go("#/sessions/t90?agent=a1"); await p.until(IN_SIGHT);
+    // the same one again, from the Terminal tab: the address stays as it is
+    const same = "[...document.querySelectorAll('a.sagent')].find((a) => /agent=a1$/.test(a.getAttribute('href')))", fold = "[...document.querySelectorAll('.sagent-fold')].find((b) => /^\\d sub-agents$/.test(b.textContent))";
+    await p.until("!!(" + fold + ")"); await p.click(fold);
+    await p.ev("[...document.querySelectorAll('[role=tab]')].find((b) => b.offsetHeight && b.textContent.trim() === 'Terminal').click()"); await p.until("!" + IN_SIGHT);
+    await p.click(same); await p.until(IN_SIGHT);
+    await p.key("Escape"); await p.until("!" + IN_SIGHT); await sleep(300);
     assert.equal(await p.ev("document.querySelector('.tpane .log').scrollTop"), 7);
     assert.ok(await p.ev("(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'n.txt')); const x = document.querySelector('.agrow .agwork'); return ['dragover', 'drop'].every((k) => !x.dispatchEvent(new DragEvent(k, { dataTransfer: d, bubbles: true, cancelable: true }))); })()"));
   } finally { await p.close(); }

@@ -23,6 +23,9 @@ export const savedMux = (storage) => readMux(read(storage, MUX_KEY));
 /** The page address of a chat; a panel window (lib/mux.js panelRef) routes to its chat. */
 export const hashOf = (id) => "#/sessions/" + encodeURIComponent(chatOf(id)) + agentQuery(agentMemory.get(chatOf(id)));      // a window that showed a sub-agent shows it again
 
+/** The same without it: a toast, Back to chat and a chat opened from elsewhere go to the main chat, where its question is. */
+export const chatHash = (id) => "#/sessions/" + encodeURIComponent(chatOf(id));
+
 export function createSplitNav({ state, storage, location, onShared = () => {}, hidden = () => [] }) {
   const mux = () => state.get().mux;
   const setMux = (next, extra) => { if (next === mux() && !extra) return; const before = shareMux(mux()), now = shareMux(next); try { storage.setItem(MUX_KEY, saveMux(next)); } catch { /* ignore */ } state.set({ mux: next, ...(extra || {}) }); if (now !== before) onShared(); };
@@ -59,11 +62,11 @@ export function createSplitNav({ state, storage, location, onShared = () => {}, 
       onClose: (id) => closed(closeOnPhone(mux(), id)),
     },
     /** Open beside. into: the chat of a window that takes the new chat as another of its tabs; without it the chat opens in a window of its own (a full view makes it a tab of the focused window). */
-    openBeside(id, into) { const m = mux(); go(hashOf(id), into ? addTab(m, id, into) : open(m, id, curChat())); },
+    openBeside(id, into) { const m = mux(); go(chatHash(id), into ? addTab(m, id, into) : open(m, id, curChat())); },
     /** Open: the chat as another tab of that window (from one chat on screen: one window holding both, lib/mux.js openTab). */
-    openHere(id, into) { go(hashOf(id), openTab(mux(), id, curChat(), into)); },
+    openHere(id, into) { go(chatHash(id), openTab(mux(), id, curChat(), into)); },
     /** Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens). */
-    besideLast(id) { const last = read(storage, LAST_KEY), cur = curChat() || (isTermId(last) && state.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) location.hash = hashOf(id); else go(hashOf(id), open(mux(), id, cur)); },
+    besideLast(id) { const last = read(storage, LAST_KEY), cur = curChat() || (isTermId(last) && state.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) location.hash = chatHash(id); else go(chatHash(id), open(mux(), id, cur)); },
     /** A sub-agent's address (#/sessions/<chat>?agent=<id>): its chat comes in front, on its Chat tab, also when it stood behind another tab or its window showed another panel. */
     openAgent(hash) { const r = parseRoute(hash), m = mux(); if (!isMulti(m) || !r.agent) location.hash = hash; else go(hash, setTab(addTab(m, r.id, m.focus), r.id, "chat")); },
     /** Keep the chat in preview (double click, typing in it, or Keep in its menu). */

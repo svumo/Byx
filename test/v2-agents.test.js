@@ -82,6 +82,14 @@ test("a Claude Code workflow is one job under its own name", () => {
   assert.deepEqual(r.sum().work.map((w) => [w.kind, w.name]), [["job", "review-all"]]);
 });
 
+test("a refused stop, or one of work that ended before, does not change how it ended", () => {
+  const r = rig(); r.add(...launch(1, "a1"), ...launch(2, "a2"), ...launch(3, "a3"));
+  for (const n of [1, 2, 3]) agentFile(r.sub, "a" + n, { description: "Agent " + n, toolUseId: "toolu_" + n });
+  const stop = (id, refused) => [use("toolu_stop_" + id, "TaskStop", { task_id: id }, 8), res("toolu_stop_" + id, {}, 9, refused)];
+  r.add(note("a1", "toolu_1", "completed"), note("a2", "toolu_2", "failed"), ...stop("a1", true), ...stop("a2", false), ...stop("a3", false)); r.bridge.tick();
+  assert.deepEqual(Object.fromEntries(r.bridge.agents.list("t1").map((a) => [a.id, a.state])), { a1: "finished", a2: "failed", a3: "stopped" });
+});
+
 test("a very long task is cut on top with a sign, and stays whole among the messages", () => {
   const r = rig(); seven(r); const task = "Start " + "z".repeat(30000) + " end";
   agentFile(r.sub, "long", { description: "Long" }, [j({ type: "user", uuid: "long-u", isSidechain: true, timestamp: ts(3), message: { role: "user", content: task } })]);

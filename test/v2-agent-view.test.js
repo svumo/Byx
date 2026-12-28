@@ -43,6 +43,8 @@ test("open a sub-agent from the row, read it, and go back: the message box is of
   assert.equal(agent.hidden, false);
   for (const re of [/Sub-agent: Search the cart code/, /Back to main chat/, /THE-TASK/, /LINE-FROM-THE-AGENT/, /Only the newest part is shown/]) assert.match(agent.textContent, re);
   assert.equal(q(".agoff").hidden, false);
+  const cut = (more) => { eng.emit({ type: "v2_term_agent_snapshot", id: "t1", agent: "a1", items: [], truncatedBefore: 0, partial: false, task: "", info: null, ...more }); return q(".agview").querySelectorAll(".agnote").some((x) => !x.hidden && /Only the newest part/.test(x.textContent)); };
+  assert.equal(cut({}), false); assert.equal(cut({ truncatedBefore: 12 }), true, "cut by its number of lines");
 
   route.agent = ""; update();
   assert.equal(agent.hidden, true);

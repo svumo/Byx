@@ -129,6 +129,7 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
     el,
     net,
     get composer() { return viewOf().composer; },
+    toChat: () => { if (live && view_) view_.toChat(); },
     insert: (/** @type {string} */ text) => viewOf().insert(text),
     update,
     show(id) { const st = getState(); update({ ...st, route: { ...st.route, id } }); },

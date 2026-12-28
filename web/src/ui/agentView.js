@@ -40,7 +40,7 @@ export function createAgentView({ media, fullCall, onBack }) {
     start(id) { agent = id; items = []; info = null; loaded = false; gone = false; task = ""; partial = false; running = false; log.reset(); draw(); },
     /** A v2_term_agent_snapshot or _items of the open agent. */
     message(m) {
-      if (m.type === "v2_term_agent_snapshot") { items = m.items || []; task = m.task || ""; partial = !!m.partial; loaded = true; gone = false; }
+      if (m.type === "v2_term_agent_snapshot") { items = m.items || []; task = m.task || ""; partial = !!m.partial || m.truncatedBefore > 0; loaded = true; gone = false; }
       else items = upsertItems(items, m.upserts);
       info = m.info || info;
       draw(); if (m.type === "v2_term_agent_snapshot") log.scrollEnd();

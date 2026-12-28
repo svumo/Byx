@@ -151,7 +151,7 @@ function ledgerOfFile(file: string): ActivityLedger {
   return act;
 }
 
-interface View extends TailState { id: string; name: string; file: string; subs: Set<(m: Any) => unknown>; task: { id: string; text: string }; info: string; stamp: string }
+interface View extends TailState { id: string; name: string; file: string; subs: Set<(m: Any) => unknown>; task: { id: string; text: string }; info: string; stamp: string; limit: number }
 
 /**
  * The bridge's side. look(id): the chat's watcher and terminal (throws when there is none). Watchers carry act, work, agentScan and stoppedAct.
@@ -187,7 +187,7 @@ export function createAgentViews(d: { look: (id: string) => { w: Any; t: Any }; 
   }
   function make(id: string, name: string, file: string): View {
     const { w } = d.look(id);
-    const v: View = { id, name, file, subs: new Set(), task: taskOf(file), info: "", stamp: "", agent: w.agent, image: d.image(id), norm: null, trFile: null, trOff: 0, partialRead: false, title: null, titleAt: 0, titleKey: "" };
+    const v: View = { id, name, file, subs: new Set(), task: taskOf(file), info: "", stamp: "", limit: 300, agent: w.agent, image: d.image(id), norm: null, trFile: null, trOff: 0, partialRead: false, title: null, titleAt: 0, titleKey: "" };
     readTail(v, v.file, AGENT_FIRST_BYTES);
     v.stamp = stampOf(v); v.info = JSON.stringify(infoOf(v));
     return v;
@@ -216,7 +216,7 @@ export function createAgentViews(d: { look: (id: string) => { w: Any; t: Any }; 
     const stamp = stampOf(v);
     let moved = false;
     if (r.reset || r.changed.length || stamp !== v.stamp) { const json = JSON.stringify(infoOf(v)); moved = json !== v.info; v.info = json; v.stamp = stamp; }
-    if (r.reset) tell({ type: "v2_term_agent_snapshot", id, ...snapshotOf(v, 300) });
+    if (r.reset) tell({ type: "v2_term_agent_snapshot", id, ...snapshotOf(v, v.limit) });
     else if (r.changed.length || moved) tell({ type: "v2_term_agent_items", id, agent: v.name, upserts: notTask(v, r.changed as Any[]), info: JSON.parse(v.info) });
     return true;
   }
@@ -236,7 +236,7 @@ export function createAgentViews(d: { look: (id: string) => { w: Any; t: Any }; 
     snapshot(id: string, agent: unknown, limit = 300) { return snapshotOf(readerOf(id, agent).v, limit); },
     open(id: string, agent: unknown, reply: (m: Any) => unknown, limit?: number) {
       const { key, v } = readerOf(id, agent), snap = snapshotOf(v, limit || 300);
-      v.subs.add(reply); views.set(key, v);
+      v.subs.add(reply); v.limit = Math.max(v.limit, limit || 0); views.set(key, v);      // a file that starts again is sent as long as its longest viewer asked for
       return snap;
     },
     close(id: string, agent: unknown, reply: (m: Any) => unknown) { const key = id + " " + agent, v = views.get(key); if (v) { v.subs.delete(reply); if (!v.subs.size) views.delete(key); } },

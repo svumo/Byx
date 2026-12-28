@@ -105,7 +105,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   const chatPane = h("div", { class: "tpane", id: uid + "-chat", role: "tabpanel", "aria-label": "Chat" }, more, log.el, empty);
   const rawPane = h("div", { class: "tpane tpane--raw", id: uid + "-term", role: "tabpanel", "aria-label": "Terminal", hidden: true }, raw.el);
   // A sub-agent open in this window (ui/agentView.js): its conversation in place of the main one, which stays open behind it with its draft and scroll.
-  let toInsert = "", agentId = "", agentSent = "", focused = true, kept = null, agents = [], agentsSig = "", agentsFor = "";
+  let toInsert = "", agentId = "", agentSent = "", focused = true, kept = null, agents = [], agentsSig = "";
   const openAgent = (id) => nav("#/sessions/" + encodeURIComponent(curId) + agentQuery(id));
   const backToMain = () => nav("#/sessions/" + encodeURIComponent(curId));
   const listAgents = (anchor) => openAgentList(anchor, { net, id: curId, onOpen: openAgent });
@@ -316,7 +316,8 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     if (sig === agentsSig) return;
     agentsSig = sig;
     const r = await net.getJson("/api/v2/term/" + encodeURIComponent(curId) + "/agents");
-    if (key !== keyNow() || !r || !r.ok) return;
+    if (key !== keyNow()) return;
+    if (!r || !r.ok) { setTimeout(() => { if (agentsSig === sig) { agentsSig = ""; if (curId && el.isConnected) draw(); } }, 5000); return; }      // a dropped link, or a locked device: asked again a little later
     agents = r.agents.filter((a) => a.kind === "agent" && a.canOpen); draw();
   }
   function subscribe() {
@@ -479,6 +480,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     },
     hide() { if (curId) { close(); curId = null; agentId = ""; } },
     focus: () => composer.focus(),
+    toChat() { if (tab !== "chat") setTab("chat"); },
     /** Files' "use in chat": into the main chat's box, which is brought back when a sub-agent is open over it. */
     insert(text) { if (agentId) { toInsert += text; backToMain(); } else composer.insertText(text); },
     flashFor, attachNote,

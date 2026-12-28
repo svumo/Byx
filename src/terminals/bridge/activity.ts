@@ -121,7 +121,10 @@ export function createActivity() {
         else if (kind === "monitors") wait(b.id, { kind, at: when(e), fg: false, target: "", timeout: Number(inp.timeout_ms) || 0, persistent: !!inp.persistent });
       } else if (b.type === "tool_result" && pend.has(b.tool_use_id)) {
         const p = pend.get(b.tool_use_id)!; pend.delete(b.tool_use_id);
-        if (p.kind === "stop") { ended(p.target, "stopped", when(e)); ended(open.get(p.target)?.use || "", "stopped", when(e)); end(p.target); } else launched(p, e, b);
+        if (p.kind === "stop") {      // a refused stop says nothing about how the work ended, and one that ended before keeps its own end
+          if (!b.is_error && !outcomes.has(p.target)) { ended(p.target, "stopped", when(e)); ended(open.get(p.target)?.use || "", "stopped", when(e)); }
+          end(p.target);
+        } else launched(p, e, b);
       }
     }
   }
