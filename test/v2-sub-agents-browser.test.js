@@ -78,6 +78,10 @@ for (const [w, h] of [[390, 844], [820, 1100], [1440, 900]]) {
     const p = await page(w, h);
     try {
       await p.ev("document.querySelector('.agrow .agwork').click()");
+      await p.until("document.querySelectorAll('.agpop .agli').length === 9");      // what runs; the finished one is folded
+      assert.equal(await p.ev("document.querySelector('.agli-more').textContent + document.querySelector('.agli-more').getAttribute('aria-expanded')"), "1 finishedfalse");
+      assert.ok(await p.ev("(() => { const b = document.querySelector('.agpop').getBoundingClientRect(), r = document.querySelector('.agrow').getBoundingClientRect(); return Math.abs(b.left - r.left) < 1 && Math.abs(b.width - r.width) < 1 && b.height <= innerHeight * 0.46 + 1 && [...document.querySelectorAll('.agpop .agli')].every((x) => x.getBoundingClientRect().right <= b.right && x.offsetHeight <= 44); })()"), "as wide as the message box, one line each, under half the screen");
+      await p.ev("document.querySelector('.agli-more').click()");
       await p.until("document.querySelectorAll('.agpop .agli').length === 10");
       await sleep(200);
       const list = await p.ev(LIST);

@@ -357,10 +357,10 @@ export function closeMenu(back = false) {
   if (f.onClose) f.onClose();
   if (back || (document.activeElement && (document.activeElement === document.body || !document.body.contains(document.activeElement)))) refocus((typeof f.back === "function" ? f.back() : f.back) || f.anchor);
 }
-function float(anchor, el, { onClose, keys, at, back, up } = {}) {
+function float(anchor, el, { onClose, keys, at, back, up, on } = {}) {
   closeMenu();
   document.body.append(el);
-  place(anchor, el, at, null, up);
+  place(on || anchor, el, at, null, up);
   const away = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
   const layer = { key: (e) => { if (e.key === "Escape") { stopKey(e); closeMenu(true); } else if (keys) keys(e); } };
   document.addEventListener("pointerdown", away, true); pushLayer(layer);
@@ -428,17 +428,17 @@ export function menu(anchor, items, onPick, { at, back, onClose } = {}) {
  * Popover [.pop]: a box of any content anchored to an element (the split view's "+"), 340px wide at most, flips at the screen edge,
  * Escape or a press outside closes it and focus goes back to the anchor. Returns { el, close }.
  */
-export function popover(anchor, content, { label, cls, onClose, up = false } = {}) {      // up: above the anchor whenever there is some room (what stands under it must stay in sight)
+export function popover(anchor, content, { label, cls, onClose, up = false, on = anchor } = {}) {      // on: the element it lines up with, when that is not the button. up: above the anchor whenever there is some room (what stands under it must stay in sight)
   const el = h("div", { class: "pop" + (cls ? " " + cls : ""), role: "dialog", "aria-label": label || null }, content);
-  float(anchor, el, { onClose, up, keys: (e) => { if (e.key === "Tab") { const f = focusables(el); if (f.length && (e.shiftKey ? f.indexOf(document.activeElement) <= 0 : f.indexOf(document.activeElement) === f.length - 1)) closeMenu(); } } });
+  float(anchor, el, { onClose, up, on, keys: (e) => { if (e.key === "Tab") { const f = focusables(el); if (f.length && (e.shiftKey ? f.indexOf(document.activeElement) <= 0 : f.indexOf(document.activeElement) === f.length - 1)) closeMenu(); } } });
   const f = focusables(el); if (f[0]) f[0].focus({ preventScroll: true });
   // Content that arrives or grows after the box opened: it is measured and placed again, else it keeps the height it had then. An anchor that has left the page since
   // (its row was drawn again) has no rect: the last one it had stands.
-  let rect = anchor.getBoundingClientRect();
+  let rect = on.getBoundingClientRect();
   const again = () => {
     if (!openMenu || openMenu.el !== el) return;
-    const now = anchor.getBoundingClientRect(); if (now.width || now.height) rect = now;
-    const top = el.scrollTop; el.style.maxHeight = ""; place(anchor, el, null, rect, up); el.scrollTop = top;
+    const now = on.getBoundingClientRect(); if (now.width || now.height) rect = now;
+    const top = el.scrollTop; el.style.maxHeight = ""; place(on, el, null, rect, up); el.scrollTop = top;
   };
   return { el, place: again, close: (back = true) => { if (openMenu && openMenu.el === el) closeMenu(back); } };
 }

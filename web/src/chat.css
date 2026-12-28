@@ -633,17 +633,27 @@ pre code { background: none; padding: 0; }
 .agtask-b { max-height: 22vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .agnote { margin: 6px 14px; color: var(--tx3); font-size: 12.5px; }
 .agunlock { align-self: flex-start; margin: 0 14px 10px; }
-.agpop { width: min(340px, calc(100vw - 16px)); overflow: auto; }
-.aglist { display: flex; flex-direction: column; gap: 2px; }
-.agli { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; align-items: center; min-height: 40px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--tx); font: inherit; text-align: left; }
-button.agli { cursor: pointer; }
-button.agli:hover, button.agli:focus-visible { background: var(--bg2); }
-.agli-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agli-s, .agli-now { grid-column: 2; color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agli-h { padding: 8px 8px 2px; color: var(--tx3); font-size: 12px; }
+.agpop { width: min(420px, calc(100vw - 16px)); max-height: min(46vh, 340px); overflow: auto; overscroll-behavior: contain; }
+.agpop--box { border-radius: 14px; padding: 4px; }
+.aglist { display: flex; flex-direction: column; min-width: 0; width: 100%; }
+.agli { display: flex; gap: 10px; align-items: center; flex: none; min-height: 34px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--tx); font: inherit; font-size: 13px; text-align: left; }
+button.agli, .agli-more { cursor: pointer; }
+button.agli:hover, button.agli:focus-visible, .agli-more:hover, .agli-more:focus-visible { background: var(--bg2); }
+.agli > .dot, .agli > svg { flex: none; }
+.agli > svg { color: var(--tx3); margin-left: -4px; transform: rotate(-90deg); }
+.agli-n { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agli-now { flex: 1 1 0; min-width: 0; color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agli-s { flex: none; color: var(--tx3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.agli-more { display: flex; align-items: center; gap: 8px; flex: none; min-height: 34px; padding: 0 8px; border: 0; border-radius: 10px; background: none; color: var(--tx3); font: inherit; font-size: 12.5px; text-align: left; }
+.agli-more > svg { flex: none; transform: rotate(-90deg); }
+.agli-more.on > svg { transform: none; }
+.agli ~ .agli-more { margin-top: 4px; box-shadow: 0 -3px 0 -2px var(--line2); }
+.agli-more ~ .agli { color: var(--tx2); }
 .job-agents { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 2px 18px; }
 @media (max-width: 899px), (pointer: coarse) {
   .agchip { height: 34px; padding: 0 12px; }
   .agchip::before { content: ""; position: absolute; inset: -10px 0 0; }      /* 44 px to tap, without a taller strip */
-  .agback, .agneed .btn, .job-agents .jall, .agli { min-height: 44px; }
+  .agli-n { flex: 1 1 0; }
+  .agli-now { display: none; }      /* one line on a phone: the name and the time */
+  .agback, .agneed .btn, .job-agents .jall, .agli, .agli-more { min-height: 44px; }
 }

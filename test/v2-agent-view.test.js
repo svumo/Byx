@@ -119,3 +119,9 @@ test("the strip has two buttons: what runs in few words, or the open sub-agent's
   assert.match(work.getAttribute("aria-label"), /Explore, Failed/); assert.equal(row.el.hidden, false, "a finished one that is open keeps its way back");
   assert.deepEqual(buttons(), [main, work]);
 });
+
+test("jobWord: a background command in a few words; a name written for people stays", async () => {
+  const { jobWord } = await import(require("url").pathToFileURL(require("path").join(__dirname, "..", "web", "src", "lib", "agents.js")).href);
+  for (const [name, want] of [["cd /home/me/app && nice -n 10 node scripts/run-tests.js --all", "node run-tests.js"], ["python3 -u '/home/me/dev/watch-runs.py' r_1", "python3 watch-runs.py"], ["gh run watch 52252926399 -R a/b --exit-status", "gh run watch"],
+    ["bash '/home/me/clone'/real/look.sh look", "bash look.sh"], ["CI=1 timeout 90 npm run build 2>&1 | tail -5", "npm run build"], ["npm run watch", "npm run watch"], ["Run A/B tests; then report", "Run A/B tests; then report"], ["Background job", "Background job"], ["", ""]]) assert.equal(jobWord(name), want, name);
+});
