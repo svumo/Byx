@@ -11,8 +11,6 @@
 // Entries are { at, kind, what, who, res }. Text from outside is cut to one short line and never rendered as markup by the UI.
 // auditOnly (the desktop profile, src/profile.ts): GET answers { profile: "desktop", audit, about } and nothing else; lock and panic are 404 (no second factor to lock, and Quit stops everything).
 const fs = require("fs"), path = require("path");
-// stepup.js is loaded only where a cookie is cleared (lock, panic), which the desktop profile never serves (404 below): its engine never loads the second factor (spec 5 step 4).
-const clearCookie = (secure) => require("../server/stepup").clearCookie(secure);
 const { createLockedFile } = require("../server/secure-file");
 const { isHttps } = require("../server/gate");
 
@@ -28,7 +26,7 @@ function cutBack(list) {
 }
 // SG-5: the audit log never holds a secret. Nothing here is ever given a code, a token or a seed on purpose; this is the net under that: whatever text arrives (an error message, a name
 // a caller chose) has anything shaped like a secret cut out before it is kept: base32 seeds, long token-like runs, cookie / csrf / token / code values, otpauth links, 6-8 digit codes.
-const SECRETISH = [/otpauth:\/\/\S+/gi, /\b(byx_step|csrf|x-csrf-token|token|secret|code|key|authorization)\s*[=:]\s*\S+/gi, /\b[A-Z2-7]{16,}\b/g, /\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}\b/g, /\b\d{6,8}\b/g];
+const SECRETISH = [/otpauth:\/\/\S+/gi, /\b(byx_step(?:_[0-9a-f]+)?|csrf|x-csrf-token|token|secret|code|key|authorization)\s*[=:]\s*\S+/gi, /\b[A-Z2-7]{16,}\b/g, /\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}\b/g, /\b\d{6,8}\b/g];
 const redact = (s) => SECRETISH.reduce((t, re) => t.replace(re, "[removed]"), String(s == null ? "" : s));
 
 const CHECKLIST = [
@@ -258,7 +256,7 @@ function createSecurity({ dataDir, stepUp, panic = null, pairing = null, auditOn
     });
     api.post("/api/v2/security/lock", (c) => {
       record({ kind: "unlock", what: "Locked this browser", who: c.login || "you", res: "ok" });
-      c.res.setHeader("Set-Cookie", clearCookie(isHttps(c.req)));
+      c.res.setHeader("Set-Cookie", stepUp.clearCookie(isHttps(c.req)));
       return c.send(200, { ok: true });
     });
     api.post("/api/v2/security/panic", async (c) => {
@@ -275,7 +273,7 @@ function createSecurity({ dataDir, stepUp, panic = null, pairing = null, auditOn
       record({ kind: "panic", what: "Panic switch pressed: access cut off", who: c.login || "you", res: "ok" });
       let actions; try { actions = await panic({ by: c.login }); } catch (e) { record({ kind: "panic", what: "Panic switch hit an error: " + ONE(e.message, 100), res: "failed" }); return c.send(500, { ok: false, error: "the panic switch failed part way: " + ONE(e.message, 160) }); }
       for (const a of actions || []) record({ kind: "panic", what: a, who: "panic switch", res: "ok" });
-      c.res.setHeader("Set-Cookie", clearCookie(isHttps(c.req)));
+      c.res.setHeader("Set-Cookie", stepUp.clearCookie(isHttps(c.req)));
       return c.send(200, { ok: true, actions: actions || [], checklist: CHECKLIST });
     });
   };

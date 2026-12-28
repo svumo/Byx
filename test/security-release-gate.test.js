@@ -230,7 +230,7 @@ test("SG-2: the setup page: QR and key on the host's own browser, the first corr
   assert.equal((await request(s.port, "GET", "/setup", ID)).status, 403);
   await sleep(2300);
   // now the tailnet can unlock with the NEXT code (the one just used cannot be used twice)
-  const un = await s.req("POST", "/unlock", FORM, "code=" + codeFor(secret, 1)); assert.equal(un.status, 303); const cookie = /byx_step=[^;]+/.exec(un.headers["set-cookie"])[0];
+  const un = await s.req("POST", "/unlock", FORM, "code=" + codeFor(secret, 1)); assert.equal(un.status, 303); const cookie = /byx_step_[0-9a-f]{12}=[^;]+/.exec(un.headers["set-cookie"])[0];
   assert.equal((await s.req("GET", "/api/projects", { cookie })).status, 200); assert.equal((await s.req("GET", "/api/projects", { cookie: "" })).status, 401);
 });
 
@@ -469,9 +469,9 @@ test("SG-5: the audit log, the console output and the files never contain a secr
   assert.ok(all.length > 200, "the log is not empty, so the check means something");
   // redaction is the second line of defence: even if a caller hands the audit a secret by mistake it is removed
   const dir = tmp(t, "sg5c-"); const S = createSecurity({ dataDir: dir, stepUp: { enabled: () => true, valid: () => true, expiryOf: () => 0, methods: () => ({}) }, now: () => Date.now() });
-  S.record({ kind: "x", what: "typed code=123456 token=abcdef byx_step=1234.zzz otpauth://totp/x?secret=JBSWY3DPEHPK3PXP key: JBSWY3DPEHPK3PXPJBSWY3DPEH csrf=abc " + "a1".repeat(20) + " 12345678", who: "secret=hunter2", res: "ok" });
+  S.record({ kind: "x", what: "typed code=123456 token=abcdef byx_step=1234.zzz byx_step_0123456789ab=5678.yyy otpauth://totp/x?secret=JBSWY3DPEHPK3PXP key: JBSWY3DPEHPK3PXPJBSWY3DPEH csrf=abc " + "a1".repeat(20) + " 12345678", who: "secret=hunter2", res: "ok" });
   const row = S.list()[0]; const text = JSON.stringify(row);
-  for (const v of ["123456", "abcdef", "1234.zzz", "JBSWY3DPEHPK3PXP", "hunter2", "a1a1a1a1a1a1a1a1", "12345678"]) assert.ok(!text.includes(v), "redacted: " + v + " in " + text);
+  for (const v of ["123456", "abcdef", "1234.zzz", "5678.yyy", "JBSWY3DPEHPK3PXP", "hunter2", "a1a1a1a1a1a1a1a1", "12345678"]) assert.ok(!text.includes(v), "redacted: " + v + " in " + text);
   assert.match(text, /\[removed\]/);
 });
 

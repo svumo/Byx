@@ -84,11 +84,11 @@ function createAuditBuffer(cap = 500) {
 function createGate(o) {
   if (o.local) return createLocalGate(o);
   // Loaded only for a Server: the desktop profile has no second factor and none of these pages.
-  const { createStepUp } = require("./stepup");
+  const { createStepUp, cookieNameFor } = require("./stepup");
   const { createPasskeys } = require("./passkeys");
   const { renderUnlock } = require("./unlock-page");
   const { renderTwofa, renderSetup } = require("./twofa-page");
-  const { logins, devices = [], paired = null, whois, totpFile, passkeysFile, stepHours = 24, httpsOrigin = "", pkHosts = [], log = () => {}, now = Date.now } = o;
+  const { logins, devices = [], paired = null, whois, totpFile, passkeysFile, stepHours = 24, httpsOrigin = "", pkHosts = [], log = () => {}, now = Date.now, dataDir = "" } = o;
   const HTTPS_ORIGIN = /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(httpsOrigin || "") ? httpsOrigin : "";   // e.g. https://lab-server1.example.ts.net:8443
   const PK_HOSTS = pkHosts.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
   const audit = createAuditBuffer();
@@ -103,7 +103,7 @@ function createGate(o) {
   const identOf = (req) => { const i = authorized.identity(req); if (i) return { key: i.login + "|" + i.device, bind: i.login + "|" + i.device + "|" + i.ip }; return isLoopback(req) ? { key: "local-setup", bind: null } : null; };
   // Second factor (TOTP and/or passkeys) on top of the Tailscale identity. Off until ~/.byx-totp exists or a passkey is registered; see stepup.js and totp-setup.js.
   const passkeys = createPasskeys({ file: passkeysFile, log, onEvent: (e) => { if (e.type === "passkey_registered" || e.type === "passkey_removed") step.refresh(); audit.emit(e); } });
-  const step = createStepUp({ file: totpFile, ttlMs: stepHours * 3600 * 1000, log, onEvent: audit.emit, passkeys, now, identOf, pkCtx: (req) => pkCtx(req) });      // pkCtx: a passkey as a fresh confirmation (approving a link)
+  const step = createStepUp({ file: totpFile, ttlMs: stepHours * 3600 * 1000, log, onEvent: audit.emit, passkeys, now, identOf, pkCtx: (req) => pkCtx(req), cookieName: dataDir ? cookieNameFor(dataDir) : undefined });      // pkCtx: a passkey as a fresh confirmation (approving a link)
   // SG-2: first-run setup. While no second factor exists, the console is closed to everyone and the ONLY door is /setup on loopback with this one-time token (printed to the server console at start, kept only in memory).
   const setupToken = o.setupToken || crypto.randomBytes(24).toString("base64url");
   let setupSpent = false; const setupFails = { n: 0, until: 0 };

@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createStepUp, b32encode, b32decode, hotp, totpMatch } = require("../server/stepup");
+const { createStepUp, cookieNameFor, b32encode, b32decode, hotp, totpMatch } = require("../server/stepup");
 const { qrSvg, otpauthUri, renderTwofa } = require("../server/twofa-page");
 
 const KEY = Buffer.from("12345678901234567890"); // RFC 6238 SHA-1 test key
@@ -193,4 +193,29 @@ test("replay: a missing, unreadable, junk or far-future record of the last code 
   assert.equal(su.attempt(req(), codeAt(clock)).ok, true);
   assert.equal(su.attempt(req(), codeAt(clock)).reason, "replay", "still once per run");
   assert.ok(logs.some((m) => /could not save the last used code/.test(m)), logs.join("\n"));
+});
+
+test("cookieNameFor: one name per data folder, the same through a link, another for a copy", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "stepup-name-")); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const a = path.join(root, "Data"), copy = path.join(root, "copy"), link = path.join(root, "link");
+  fs.mkdirSync(a); fs.writeFileSync(path.join(a, "terminals.json"), "[]"); fs.cpSync(a, copy, { recursive: true });
+  fs.symlinkSync(a, link, process.platform === "win32" ? "junction" : "dir");
+  const name = cookieNameFor(a);
+  assert.match(name, /^byx_step_[0-9a-f]{12}$/);
+  assert.equal(cookieNameFor(a + path.sep), name); assert.equal(cookieNameFor(link), name);
+  assert.notEqual(cookieNameFor(copy), name);
+  if (process.platform === "win32") assert.equal(cookieNameFor(a.toUpperCase()), cookieNameFor(a.toLowerCase()));
+});
+
+test("the unlock cookie is read by its exact name, and its signature covers the name", () => {
+  const { su: a, file, clock } = mk({ cookieName: "byx_step_aaaaaaaaaaaa" });
+  fs.writeFileSync(file, b32encode(KEY));
+  const b = createStepUp({ file, now: () => clock.t, cookieName: "byx_step_bbbbbbbbbbbb" });      // same files, so the same key
+  const pair = a.issue(req(), false).split(";")[0], value = pair.slice(pair.indexOf("=") + 1);
+  const as = (cookie) => req("me@example.com", "100.1.1.1", cookie);
+  assert.equal(a.valid(as(pair)), true);
+  assert.equal(a.valid(as("byx_step=1.x; " + pair + "; byx_step_bbbbbbbbbbbb=2.y")), true, "other cookies around it");
+  for (const other of ["byx_step=", "xbyx_step_aaaaaaaaaaaa=", "byx_step_aaaaaaaaaaaax="]) assert.equal(a.valid(as(other + value)), false, other);
+  assert.equal(b.valid(as("byx_step_bbbbbbbbbbbb=" + value)), false, "a's value under b's name");
+  assert.match(b.clearCookie(false), /^byx_step_bbbbbbbbbbbb=; .*Max-Age=0$/);
 });
