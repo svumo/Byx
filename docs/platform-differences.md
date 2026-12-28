@@ -62,7 +62,7 @@ On Windows a `claude.cmd` runs through `cmd.exe` with fixed arguments. On Window
 
 ## Sub-agent view
 
-The same on Windows, Linux and macOS: it reads files beside the chat's session file. A linked file in an agent folder is refused on all three. Built and tested on Linux; not yet tried on Windows or macOS.
+The same on Windows, Linux and macOS: it reads files beside the chat's session file. A linked file in an agent folder is refused on all three, and so is an agent folder that is itself a link (a junction on Windows). The automatic tests check the file link on Linux and macOS only, because making one on Windows needs extra rights; the folder link is checked on all three. Built and tested on Linux, and tried on an iPhone against a Server on Linux; not yet tried by hand on Windows or macOS.
 
 Esc in a sub-agent's view counts once however long it is held. Some Linux webviews and browsers (WebKitGTK, the Linux Desktop's webview; some Firefox versions) report a repeated key as a new press, and some send a release before each repeat, so the page does not rely on the browser's repeat mark: after going back it ignores Escape until the key is let go. Tested with made-up key events; not tried on an affected webview.
 

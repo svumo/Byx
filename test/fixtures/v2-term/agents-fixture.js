@@ -1,6 +1,7 @@
 "use strict";
 // BYX_FAKE_AGENTS=1 (test/fixtures/v2-term/fake-server.js): one chat (t90) with 7 running sub-agents (one nested, one started by a script), one that failed, and 1 background job.
-// BYX_FAKE_AGENTS_MONITOR=1 adds a monitor. Every name is made up.
+// A second chat (t91) has 2, for two windows side by side. BYX_FAKE_AGENTS_MONITOR=1 adds a monitor. Every name is made up.
+// GET /fake/agents?... changes t90 while a page looks at it: status=, needs=form|perm|plan, end=<agent>&state=failed|finished|stopped, name=<agent>&to=<new name>.
 const NAMES = ["Search the cart code", "Read the failing test", "Check the price rounding", "Look for hidden items", "Review the coupon rules", "Run the checkout tests", "Write the release note"];
 
 function create(now) {
@@ -20,6 +21,15 @@ function create(now) {
       msg("ap2", "assistant", [{ type: "text", text: "Starting sub-agents, and a watcher in the background." }, ...[...agents.slice(0, 6), failed].map(call_), call("ag-job", "Bash", { command: "npm run watch", run_in_background: true }, "done", "Running in the background.")], 1),
       msg("ap3", "assistant", [{ ...call("ag-script", "REPL", { code: "await tools.Agent({})", description: "Start the writer from a script" }, "done", "ok"), script: { state: "ended" } }], 3)] };
 
+  const second = [["c1", "Compare the two layouts"], ["c2", "List the open issues"]].map(([id, name], i) => ({ id, use: "u" + id, kind: "agent", name, state: "running", startedAt: at(4 + i), step: "u" + id, canOpen: true }));
+  const chat2 = { ...chat, id: "t91", name: "Second", title: "Tidy the layout (sub-agents)", sid: "agents2", pid: 4191, activity: { subagents: 2, background: 0, monitors: 0 }, work: second, items: [msg("bp1", "user", [{ type: "text", text: "Tidy the layout with two sub-agents." }], 0), msg("bp2", "assistant", second.map(call_), 1)] };
+  const known = { t90: all, t91: second };
+  const NEEDS = {
+    form: { kind: "question", message: "Claude has a question", at: at(170), question: "Which total is right?", form: { questions: [{ question: "Which total is right?", header: "Total", multiSelect: false, options: [{ label: "With hidden items", description: "" }, { label: "Without them", description: "" }] }] }, options: [], choices: [] },
+    perm: { kind: "permission", message: "Claude needs your permission", at: at(171), question: "Do you want to run npm test?", options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "No", choice: "deny" }], choices: ["allow_once", "deny"] },
+    plan: { kind: "plan", message: "Claude Code needs your approval for the plan", at: at(172), question: "Would you like to proceed?", plan: "# Plan\n1. Leave hidden items out", options: [{ n: 1, label: "Yes, manually approve edits", choice: "allow_once" }, { n: 2, label: "Tell Claude what to change", choice: null }] },
+  };
+
   const lines = new Map();      // agent id -> its items
   const itemsOf = (a) => {
     if (!lines.has(a.id)) lines.set(a.id, [msg(a.id + "-1", "assistant", [{ type: "text", text: "I'll start with \"" + a.name + "\"." }, call(a.id + "-r", "Read", { file_path: "web/src/cart.js" }, "done", "export const total = (items) => items.length;")], 5),
@@ -31,14 +41,26 @@ function create(now) {
   const stop = (c, id) => { const m = viewers.get(c); if (m && m.has(id)) { clearInterval(m.get(id)); m.delete(id); } };
 
   return {
-    chat,
-    list: () => all.map((a) => ({ ...a, ...(a.kind === "agent" && a.state === "running" ? { now: "Read: web/src/cart.js" } : {}) })),
+    chat, chats: [chat, chat2],
+    /** /fake/agents: -> the chat's next { status, needs } */
+    step(q) {
+      const a = all.find((x) => x.id === (q.get("end") || q.get("name")));
+      if (a && q.get("name")) a.name = q.get("to");
+      if (a && q.get("end")) {
+        Object.assign(a, { state: q.get("state") || "finished", endedAt: Date.now() });
+        chat.work = chat.work.filter((w) => w !== a); chat.activity = { ...chat.activity, subagents: chat.activity.subagents - 1 };
+        for (const [c, m] of viewers) if (m.has(a.id)) { stop(c, a.id); c.send(JSON.stringify({ type: "v2_term_agent_items", id: chat.id, agent: a.id, upserts: [], info: info(a) })); }
+      }
+      const needs = NEEDS[q.get("needs")] || null;
+      return { status: needs ? "needs_you" : q.get("status") || chat.status, needs };
+    },
+    list: (id) => known[id].map((a) => ({ ...a, ...(a.kind === "agent" && a.state === "running" ? { now: "Read: web/src/cart.js" } : {}) })),
     /** The v2_term_agent_* messages; out(o) answers. */
     ws(c, m, out) {
       stop(c, m.agent);
       if (m.type === "v2_term_agent_close") return;
-      const a = all.find((x) => x.id === m.agent && x.kind === "agent");
-      if (m.id !== chat.id || !a) return out({ type: "v2_term_error", id: m.id, op: "agent_open", error: "no such sub-agent", code: "no_such_agent" });
+      const a = (known[m.id] || []).find((x) => x.id === m.agent && x.kind === "agent");
+      if (!a) return out({ type: "v2_term_error", id: m.id, op: "agent_open", error: "no such sub-agent", code: "no_such_agent" });
       out({ type: "v2_term_agent_snapshot", id: m.id, agent: a.id, items: itemsOf(a), truncatedBefore: 0, partial: false, task: "Task: " + a.name + ". Report what you find.", info: info(a) });
       if (a.state !== "running") return;
       let n = 0;

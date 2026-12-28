@@ -37,7 +37,7 @@ export function createHttp(d: { dataDir: string; files: Files; hasChat?: (id: st
     api.get(/^\/api\/v2\/term\/(t\d{1,8})\/call$/, { readOnly: "same" }, async (c: Any) => {
       const call = String(c.url.searchParams.get("call") || "");
       if (!/^[^\x00-\x1f]{1,200}$/.test(call)) return c.send(400, { ok: false, error: "a call id is required", code: "bad_request" });
-      const r = await d.callText!(c.match[1], call, c.url.searchParams.get("agent") || undefined);
+      const r = await d.callText!(c.match[1], call, c.url.searchParams.get("agent") ?? undefined);
       return r ? c.send(200, { ok: true, ...(r as object) }) : c.send(404, { ok: false, error: "no such call", code: "no_such_call" });
     });
     // The chip's ✕ on a file that was uploaded but not sent: the upload is deleted (only an id of the shape bridge/files.ts makes, inside its own folder).

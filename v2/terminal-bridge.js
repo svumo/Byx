@@ -370,7 +370,7 @@ function createBridge(o) {
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
   async function callText(id, callId, agent) {
     const t = terms.get(id), w = t && watcherFor(id); if (!w) throw bad("no such terminal", "no_such_terminal");
-    const file = agent ? agents.fileOf(id, agent) : t.transcript;
+    const file = agent !== undefined ? agents.fileOf(id, agent) : t.transcript;
     return file ? readCall(w.agent, file, callId).catch((e) => { throw bad("could not read the call: " + e.message, "failed"); }) : null;
   }
   const { routes } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), callText, summaries, capacity, accountRows, modeList, snapshot, agents, BridgeError });

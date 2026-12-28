@@ -46,6 +46,7 @@ export function readTail(w: TailState, file: string, firstMax = MAX_INITIAL_BYTE
   let reset = false;
   if (w.trFile !== file || st.size < w.trOff) { w.norm = readerFor(w); w.trFile = file; w.trOff = 0; w.partialRead = false; reset = true; }
   if (!w.norm) { w.norm = readerFor(w); w.trOff = 0; reset = true; }
+  if (!reset && st.size === w.trOff) return { reset, changed: [] };      // nothing was added: the file is not opened
   let changed: unknown[] = [];
   let fd: number; try { fd = fs.openSync(file, "r"); } catch { return null; }
   try {

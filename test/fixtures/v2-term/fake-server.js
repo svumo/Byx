@@ -66,7 +66,7 @@ const T_ = {
 };
 // BYX_FAKE_AGENTS=1: a chat with sub-agents and a background job (agents-fixture.js). Off by default.
 const AGENTS = process.env.BYX_FAKE_AGENTS === "1" ? require("./agents-fixture.js").create(now) : null;
-if (AGENTS) T_[AGENTS.chat.id] = AGENTS.chat;
+if (AGENTS) for (const c of AGENTS.chats) T_[c.id] = c;
 // BYX_FAKE_FULL=1: t4's context window is nearly full and it reports what runs beside its main turn (the details panel's red "Context is full" card and its
 // "Running now" rows: lib/detailsView.js). Off by default (parity shots unchanged).
 if (process.env.BYX_FAKE_CARDS === "1") {      // activity cards: finished, failed and working, under each CLI's tool names
@@ -258,7 +258,7 @@ const clients = new Set(), subs = new Map();
 let started = 0;      // the chats BYX_FAKE_START made
 const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
 const toSubs = (id, o) => { for (const c of subs.get(id) || []) if (c.readyState === 1) c.send(JSON.stringify(o)); };
-const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, turns: t.turns, name: t.name, project: t.project }); };
+const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, turns: t.turns, name: t.name, project: t.project, ...(t.work ? { work: t.work, activity: t.activity } : {}) }); };
 const upsert = (t, it) => { const i = t.items.findIndex((x) => x.id === it.id); if (i < 0) t.items.push(it); else t.items[i] = it; toSubs(t.id, { type: "v2_term_items", id: t.id, upserts: [it] }); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -450,7 +450,9 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: now, accounts: {      // the shape of v2/provider-usage.js
     glm: { kind: "glm", ok: true, login: "API key", plan: "GLM Coding Lite", limits: [{ label: "Weekly limit", pct: 19, resetAt: now + 26 * 3600e3 }, { label: "5-hour limit", pct: 0, resetAt: null }], tools: { used: 2, total: 100, resetAt: now + 12 * 86400e3 } },
     copilot: { kind: "copilot", ok: true, via: "gh", login: "someone", plan: "business", credits: { unlimited: false, entitlement: 50000, remaining: 22496, usedPct: 55.1, resetAt: now + 11 * 86400e3 } } } });
-  if (AGENTS && p === "/api/v2/term/" + AGENTS.chat.id + "/agents") return json(res, 200, { ok: true, agents: AGENTS.list() });
+  const agentsOf = AGENTS && /^\/api\/v2\/term\/(t9[01])\/agents$/.exec(p);
+  if (agentsOf) return json(res, 200, { ok: true, agents: AGENTS.list(agentsOf[1]) });
+  if (AGENTS && p === "/fake/agents") { const { status, needs } = AGENTS.step(u.searchParams); setStatus(AGENTS.chat, status, { needs }); return json(res, 200, { ok: true }); }
   if (p === "/api/v2/term") return json(res, 200, { ok: true, terminals: Object.values(T_).map(summary), accounts });
   let m = /^\/api\/v2\/term\/(t\d+)\/transcript$/.exec(p);
   if (m && T_[m[1]]) { const t = T_[m[1]]; return json(res, 200, { ok: true, summary: summary(t), items: t.items, truncatedBefore: 0, stats: t.stats || null }); }

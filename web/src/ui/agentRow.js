@@ -30,7 +30,7 @@ export function createAgentRow({ onBack, list }) {
       main.classList.toggle("on", !open); work.classList.toggle("on", !!open);
       main.setAttribute("aria-pressed", String(!open));
       work.setAttribute("aria-label", (open ? "Sub-agent " + name + ", " + STATE_WORD[state] : workWord(w)) + ", show the list");
-      work.title = name;
+      work.title = text.textContent;
     },
     /** Back from a sub-agent: the button that opens the list. -> false when it is not shown. */
     focus() { if (el.hidden) return false; work.focus(); return true; },

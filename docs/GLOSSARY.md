@@ -117,7 +117,7 @@ What a Claude Code chat still has going after its turn: sub-agents, background j
 _Avoid_: Background tasks, jobs (a job is one kind of it)
 
 **Sub-agent view**:
-One sub-agent's conversation shown read only in its chat's own window, in place of the main chat, which stays open behind it.
+One sub-agent's conversation shown read only in its chat's own window, in place of the main chat, which stays open behind it. It opens from the strip on the message box (Main chat, and what runs), the sidebar, Details, or the step that started it.
 _Avoid_: agent chat, sub-chat
 
 **Demo data**:

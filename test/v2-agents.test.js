@@ -178,3 +178,55 @@ test("a credential of two lines shows no part of itself, in a name or in what an
     assert.match(shown, /deploy --key '\[credential TWO\]/);
   } finally { MASK._reset(); }
 });
+
+/** GET on the bridge's own routes. -> { status, body } */
+function http(r) {
+  const { routesOf } = require("./helpers/routes"), { Readable } = require("node:stream"), handle = routesOf(r.bridge.routes);
+  return async (p) => { const res = { statusCode: 200, setHeader() {}, end(b) { this.raw = String(b); } }; await handle(Object.assign(Readable.from([]), { method: "GET", headers: {} }), res, new URL(p, "http://x")); return { status: res.statusCode, body: JSON.parse(res.raw) }; };
+}
+
+test("an id that is not in the chat's own folder is not found, over HTTP and over the socket; a folder that is a link is not read", async () => {
+  const r = rig(); seven(r); r.bridge.tick();
+  const get = http(r), T = "/api/v2/term/t1/";
+  assert.equal((await get(T + "transcript?agent=a2")).status, 200);
+  for (const id of ["nope", "..%2F..%2Fs", "a1%2F..%2Fa2", "a1%00", "C%3A%5Cx", "..%5C..%5Cs", ""]) for (const p of ["transcript?agent=" + id, "call?call=toolu_1&agent=" + id]) {
+    const a = await get(T + p); assert.deepEqual([a.status, a.body.code], [404, "no_such_agent"], p);
+  }
+  assert.equal((await get("/api/v2/term/t2/agents")).body.code, "no_such_terminal");
+  for (const agent of ["nope", "../s", "", undefined, 5, { a: 1 }]) {
+    const got = []; r.bridge.handleWs({ type: "v2_term_agent_open", id: "t1", agent }, { reply: (m) => got.push(m) });
+    await new Promise((res) => setImmediate(res));
+    assert.ok(got.length && got.every((m) => m.type === "v2_term_error"), JSON.stringify([agent, got]));
+  }
+  assert.equal(r.bridge.agents.readers(), 0);
+  const s = rig(), away = path.join(s.dir, "other-chat"); fs.mkdirSync(away); agentFile(away, "z1", { description: "Another chat's" });
+  fs.rmSync(s.sub, { recursive: true }); fs.symlinkSync(away, s.sub, "junction");      // a junction on Windows: no rights needed
+  s.bridge.tick();
+  assert.deepEqual([s.sum().work, s.bridge.agents.list("t1")], [[], []]);
+  assert.equal((await http(s)("/api/v2/term/t1/transcript?agent=z1")).status, 404);
+});
+
+test("Show all of a sub-agent's call reads that agent's file, masked", async () => {
+  const MASK = require("../server/credential-mask"), loaded = "made-up-loaded-value-123456"; MASK.add("PROBE", loaded);
+  try {
+    const r = rig(); r.add(...launch(1, "a1"));
+    agentFile(r.sub, "a1", { description: "One", toolUseId: "toolu_1" }, [use("in1", "Bash", { command: "echo " + loaded }), res("in1", {}).replace('"ok"', j("said " + loaded))]);
+    r.bridge.tick();
+    const get = http(r), a = await get("/api/v2/term/t1/call?call=in1&agent=a1");
+    assert.equal(a.status, 200); assert.match(a.body.output, /^said \[credential PROBE\]$/); assert.ok(!JSON.stringify(a.body).includes(loaded));
+    assert.equal((await get("/api/v2/term/t1/call?call=in1")).body.code, "no_such_call", "without the agent: the chat's own file");
+  } finally { MASK._reset(); }
+});
+
+test("the reader goes with a socket that closes, and an agent file that did not change is not read again", () => {
+  const { EventEmitter } = require("node:events"), r = rig(), ws = new EventEmitter();
+  r.add(...launch(1, "a1")); agentFile(r.sub, "a1", { description: "One", toolUseId: "toolu_1" }); r.bridge.tick();
+  const mine = path.join(r.sub, "agent-a1.jsonl"), real = fs.openSync; let reads = 0;
+  r.bridge.handleWs({ type: "v2_term_agent_open", id: "t1", agent: "a1" }, { reply: () => {}, ws });
+  fs.openSync = (f, ...more) => { if (f === mine) reads++; return real(f, ...more); };
+  try {
+    for (let i = 0; i < 5; i++) r.bridge.tick(); assert.equal(reads, 0);
+    fs.appendFileSync(mine, said("n1", "NEW") + "\n"); reads = 0; r.bridge.tick(); assert.equal(reads, 1);
+  } finally { fs.openSync = real; }
+  assert.equal(r.bridge.agents.readers(), 1); ws.emit("close"); assert.equal(r.bridge.agents.readers(), 0);
+});

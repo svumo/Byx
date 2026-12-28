@@ -20,6 +20,7 @@ import { toolOfKind } from "../lib/slashData.js";
 import { agentMemory, agentQuery } from "../lib/agents.js";
 import { createAgentRow, openAgentList } from "./agentRow.js";
 import { createAgentView } from "./agentView.js";
+import { dragHasFiles } from "../lib/fileAttach.js";
 import { afterSent } from "../lib/sentText.js";
 import { changeNote, modeRefusal } from "../lib/termControls.js";
 import { localNet } from "../lib/net.js";
@@ -109,7 +110,8 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   const backToMain = () => nav("#/sessions/" + encodeURIComponent(curId));
   const listAgents = (anchor) => openAgentList(anchor, { net, id: curId, onOpen: openAgent });
   let agentView = null;
-  const viewOfAgent = () => { if (!agentView) { agentView = createAgentView({ media: net.mediaSrc, fullCall, onBack: backToMain }); body.insertBefore(agentView.el, rawPane); } return agentView; };
+  const noFiles = (e) => { if (dragHasFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "none"; } };      // read only: a file dropped here is not attached, and the browser does not open it either
+  const viewOfAgent = () => { if (!agentView) { agentView = createAgentView({ media: net.mediaSrc, fullCall, onBack: backToMain }); body.insertBefore(agentView.el, rawPane); for (const x of [agentView.el, offBox]) for (const k of ["dragover", "drop"]) x.addEventListener(k, noFiles); } return agentView; };
   const agentRow = createAgentRow({ onBack: backToMain, list: listAgents });
   const offBox = h("div", { class: "composer rchat-composer off agoff", "aria-disabled": "true", hidden: true }, h("span", { class: "rchat-ph" }, "You are reading a sub-agent. Go back to write to Claude."));
   const body = h("div", { class: "chat-body tbody" }, chatPane, rawPane);

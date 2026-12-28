@@ -19,7 +19,7 @@ export function activityOf(x) {
   return activityTotal(out) ? out : null;
 }
 /**
- * The counts the words say: from the named entries (summary.work) when the engine sends them, so the words agree with the chips; else its counts.
+ * The counts the words say: from the named entries (summary.work) when the engine sends them, so the words agree with the list; else its counts.
  * Whether a chat counts as running stays with activityOf (liveStatus).
  * @param {any} x @returns {Activity | null}
  */

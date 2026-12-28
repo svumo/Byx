@@ -1,4 +1,4 @@
-// Sub-agents in the chat view (ui/termView.js, in mini-dom): the row above the message box, opening one, its lines, going back.
+// Sub-agents in the chat view (ui/termView.js, in mini-dom): the strip on the message box, opening one, its lines, going back.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path"), { pathToFileURL } = require("url");

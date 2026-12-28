@@ -346,6 +346,7 @@ export function start(root) {
     const t = e.target, editable = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || "")) || !!(t && t.closest && t.closest(".xterm"));
     const files = filesOf(e.clipboardData);
     if (editable || !files.length) return;
+    if ([...document.querySelectorAll(".mwin--focus .agoff")].some((c) => c.offsetParent !== null)) return;      // a sub-agent is read in the focused window: not into the chat beside it
     const all = [...document.querySelectorAll(".tchat .composer, .chat .composer")].filter((c) => c.offsetParent !== null && composerFiles.has(c));
     const target = all.find((c) => c.closest(".mwin--focus")) || all[0];
     if (!target) return;
