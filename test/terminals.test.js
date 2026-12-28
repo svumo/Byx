@@ -248,12 +248,14 @@ const PLACEHOLDER = (t) => inBox("[Pasted text #1 +" + (t.split("\n").length - 1
 test("a long prompt: Enter is pressed only after the paste placeholder is on screen", async () => {
   const S = setup({ echo: { ms: 500, fn: PLACEHOLDER }, pasteWaitMs: 5000 }); const t = S.m.create({ cwd: S.cwd, name: "long" }); await ready(S, t);
   const text = "Context line about the ticket.\n".repeat(60) + "Reply with exactly: ok";
-  await S.m.submit(t.id, text);                         // it must not press Enter while the paste is still being absorbed: the times below show that
-  const h = S.h(); assert.equal(h.written.length, 2, "paste then ONE Enter: " + JSON.stringify(h.written.map((x) => x.slice(0, 12))));
+  const p = S.m.submit(t.id, text), h = S.h(); p.catch(() => {});
+  await until(() => h.written.length > 1);              // it must not press Enter while the paste is still being absorbed: the times below show that
+  await sleep(100);                                     // no second Enter right behind it
+  assert.equal(h.written.length, 2, "paste then ONE Enter: " + JSON.stringify(h.written.map((x) => x.slice(0, 12))));
   assert.ok(h.written[0].startsWith("\x1b[200~") && h.written[0].endsWith("\x1b[201~") && h.written[0].length > 1800, "the whole prompt goes in one bracketed paste");
   assert.equal(h.written[1], "\r"); assert.ok(h.echoedAt, "the fake TUI showed the placeholder");
   assert.ok(h.times[1] >= h.echoedAt, "Enter came after the placeholder, not on a timer: " + (h.times[1] - h.echoedAt) + " ms after it"); assert.ok(h.times[1] - h.times[0] >= 500, "not the old 450 ms");
-  S.m.stop();
+  await p; S.m.stop();
 });
 test("a short prompt is recognised by its own text on screen, so Enter is not held up", async () => {
   const S = setup({ echo: { ms: 30, fn: inBox }, pasteWaitMs: 5000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
