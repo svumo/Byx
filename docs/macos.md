@@ -211,6 +211,8 @@ npm ci
 launchctl kickstart -k gui/$(id -u)/com.byx.server
 ```
 
+`npm ci` also builds the web console, so it needs a network connection.
+
 ## Uninstall
 
 ```

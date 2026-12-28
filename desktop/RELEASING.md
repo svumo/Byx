@@ -164,7 +164,7 @@ first; these scripts never create a tag.
 
 | Step | Where | What |
 |---|---|---|
-| `prep --run` | this checkout, at the tag | clean tree, tag here and on origin, one version in package.json and Cargo.toml, the updater endpoint is the feed, the pubkey is not the TEST key, typecheck, `npm test`, `web:check` |
+| `prep --run` | this checkout, at the tag | clean tree, tag here and on origin, one version in package.json and Cargo.toml, the updater endpoint is the feed, the pubkey is not the TEST key, typecheck, the console build, `npm test` |
 | `build all --run` | each build host over ssh | fresh clone of the tag, `npm ci`, `scripts/assemble.js`, `tauri build` (Windows NSIS, then `Byx-Setup.exe` around it; Linux deb + rpm; macOS app), artefacts copied into `local/release/<version>/` under fixed names, the host folder removed. Prints each file's sha256 and size. |
 | `sign --run` | the key machine (the person, never an agent) | `tauri signer sign --app-version <version>` for every updater artefact (not `Byx-Setup.exe`; asks for the key password, or reads `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), then every `.sig` is checked against the pubkey in tauri.conf.json and for the version it names |
 | `manifest --run` | anywhere | `latest.json` with every platform, and `SHA256SUMS` |

@@ -1,5 +1,5 @@
 // The front-end's version, worked out once when the server starts: nothing watches the files.
-// It is a hash of what a deploy changes in the console build (public/v2, written by npm run web:build):
+// It is a hash of what a deploy changes in the console build (public/v2, written by server/build-console.js):
 //   - the console page, public/v2/index.html, byte for byte (it names the current script and style files)
 //   - the other files at the top of public/v2 (sw.js, theme-init.js: fixed names, so their content counts)
 //   - the names of the files under public/v2/assets (Vite puts a hash of each file's content in its name)

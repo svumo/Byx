@@ -17,15 +17,15 @@ See [docs/COMPLIANCE.md](docs/COMPLIANCE.md) for why.
 
 ## Running the tests
 
-Please run the tests yourself before you open a pull request. CI then runs them on Windows and Linux, with the type check, the console build check and the Desktop shell's Rust tests. The macOS run follows on main after the merge, because GitHub's macOS runners are often short.
+Please run the tests yourself before you open a pull request. CI then runs them on Windows and Linux, with the type check, a check that the console built, and the Desktop shell's Rust tests. The macOS run follows on main after the merge, because GitHub's macOS runners are often short.
 
 ```
-npm install
+npm install            also builds the console
 npm run test:changed   the tests your change can affect
 npm run test:fast      everything but the slow tests, plus the security tests
 ```
 
-It needs Node.js 24. The whole suite, `npm test`, took about 9 minutes on a busy 6-core Linux machine, and takes about 40 minutes on Windows in CI; leave it to CI unless `test:changed` cannot place your change. If you touch the web console, also run `npm run web:install` and `npm run web:build`.
+It needs Node.js 24. The whole suite, `npm test`, took about 9 minutes on a busy 6-core Linux machine, and takes about 40 minutes on Windows in CI; leave it to CI unless `test:changed` cannot place your change. If you touch the web console, also run `npm run web:build` before the tests; commit only the source in `web/`.
 
 ## Development
 
@@ -35,8 +35,8 @@ npm run test:changed      only the tests a change can affect; "-- --list" prints
 npm run test:fast         every test file that is not slow, and the security tests; "-- --list" names what it leaves out
 npm run test:slow         the browser tests and the files in test/slow-tests.json
 npm run web:install       npm ci inside web/
-npm run web:build         builds the console from web/ into public/v2
-npm run web:check         rebuilds into a temp folder and checks that the committed public/v2 is up to date
+npm run web:build         builds the console from web/ into public/v2 (npm ci and npm start do it when needed)
+npm run web:check         rebuilds into a temp folder and checks that your local public/v2 matches web/
 npm --prefix web run dev  Vite dev server on port 5173
 ```
 
@@ -44,7 +44,7 @@ npm --prefix web run dev  Vite dev server on port 5173
 
 The runner also stops a run that passes its time limit (`BYX_TEST_RUN_MINUTES`, 30, on macOS 60, on Windows 90) or, on Linux and macOS, its memory cap (`BYX_TEST_MEMORY_MAX`, on Linux half the machine's memory, within 4 to 8 GB; on macOS three quarters of it, where the time limit is the main protection; on Windows a heap limit of 2 GB per Node process). `0` or `off` switches one off; in CI both are off unless set. To add a slow test, list its file in `test/slow-tests.json` with a short reason: `test:fast` fails on a test over 3 s (9 s on Windows). More in [docs/agents/tests.md](docs/agents/tests.md).
 
-The console is a Vite app in `web/`. The server (plain Node, no framework) serves the built `public/v2` at `/`, behind the same gates as everything else. If you change `web/`, rebuild and commit `public/v2`.
+The console is a Vite app in `web/`. The server (plain Node, no framework) serves the built `public/v2` at `/`, behind the same gates as everything else. `public/v2` is not committed: `npm ci` builds it ([ADR 0010](docs/adr/0010-console-built-on-install.md)).
 
 `npm test` includes some guards: no personal data in the tree (point `BYX_DENYLIST` at a file of your own identifiers to extend it), every security fix has a test (`test/security-release-gate.test.js`), and every visible "Byx" uses the brand font. Before you push, run `node scripts/install-hooks.js` once. It installs a pre-push hook that runs `scripts/prepush-scan.js`, which looks for secrets plus the identifiers in the file named by `BYX_DENYLIST` or in a git-ignored `scripts/.pii-denylist.txt`.
 

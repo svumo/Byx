@@ -195,6 +195,8 @@ npm ci
 systemctl --user restart byx
 ```
 
+`npm ci` also builds the web console, so it needs a network connection.
+
 ## Uninstall
 
 ```

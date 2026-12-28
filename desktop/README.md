@@ -37,6 +37,8 @@ npm ci
 npm run build          # node scripts/assemble.js, then tauri build
 ```
 
+`assemble.js` builds the Web console when it is missing or out of date (it is not committed), so a first build needs a network connection.
+
 The installer lands in `src-tauri/target/release/bundle/nsis/` (or under `$CARGO_TARGET_DIR` when that is set). The first build compiles
 every crate and takes several minutes. `cargo test` in `src-tauri/` runs the shell's unit tests; `npm test` at the repo root checks
 `tauri.conf.json` and the capability (`test/desktop-config.test.js`).
