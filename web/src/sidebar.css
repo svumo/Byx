@@ -497,3 +497,11 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
   .srow--two .srow-t { font-size: 14.5px; }
   .srow-sub { font-size: 12.5px; }
 }
+
+/* A running chat's sub-agents under its row (ui/sidebarRows.js) */
+.sagents, .sagents-in { display: flex; flex-direction: column; }
+.sagents { margin-left: 26px; }
+.sagent { display: flex; align-items: center; gap: 7px; min-height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--tx2); font: inherit; font-size: 12.5px; text-align: left; text-decoration: none; cursor: pointer; }
+.sagent:hover, .sagent.on { background: var(--bg2); color: var(--tx); }
+.sagent-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse) { .sagent { min-height: 44px; } }

@@ -168,3 +168,16 @@ test("a browser that refuses to store: the windows still change, the page still 
   assert.doesNotThrow(() => nav.setMux(M.setTab(st.mux, "t1", "files"))); assert.equal(M.tabOf(st.mux, "t1"), "files");
   assert.doesNotThrow(() => nav.besideLast("t3")); assert.ok(M.allIds(st.mux).includes("t3"), "no last chat can be read: beside the chat on screen");
 });
+
+test("a window that showed a sub-agent shows it again when the focus moves to it; the shared layout does not name it", async () => {
+  const { agentMemory } = await lib("agents.js"), r = await rig(await two());
+  agentMemory.set("t2", "a1");
+  try {
+    assert.equal(r.N.hashOf("t2"), "#/sessions/t2?agent=a1"); assert.equal(r.N.hashOf("t1"), "#/sessions/t1");
+    r.nav.go(r.N.hashOf("t2"), r.st.mux); assert.equal(r.st.route.agent, "a1");
+    r.nav.cb.onTab("t1", "files"); assert.ok(!String(r.mem[r.N.MUX_KEY]).includes("a1"));
+    // from elsewhere (a toast, Back to chat, Open beside) it is the main chat, where its question is
+    assert.equal(r.N.chatHash("t2"), "#/sessions/t2"); r.nav.openBeside("t2"); assert.equal(r.st.route.agent || "", "");
+  } finally { agentMemory.set("t2", ""); }
+  assert.equal(r.N.hashOf("t2"), "#/sessions/t2");
+});

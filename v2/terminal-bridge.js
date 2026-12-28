@@ -33,6 +33,7 @@ const { readingOf, createTwice } = require("./screen-reading");      // what the
 const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type
 const { readTail, scanTitle, movedOnAt, interruptedAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
 const { followActivity, total: workTotal } = require("../src/terminals/bridge/activity.ts");     // sub-agents, background jobs and monitors still running (every running chat, open in a page or not)
+const { createAgentViews, scanAgents, buildWork } = require("../src/terminals/bridge/agents.ts");     // sub-agents by name, and one agent's conversation
 const { statusOf, createSummaries } = require("../src/terminals/bridge/status.ts");         // the status and summary the page shows, and web push
 const { createOps } = require("../src/terminals/bridge/ops.ts");                            // send, attach a picture, stop a turn, answer, resume, stop
 const { createCreate, allowedFolder } = require("../src/terminals/bridge/create.ts");       // a new chat, Continue in Claude Code, Carry on in a new chat
@@ -46,7 +47,7 @@ const { readCall } = require("../src/terminals/bridge/call-text.ts");           
 
 const ID = /^t\d{1,8}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const CODES = ["no_such_terminal", "not_running", "bad_request", "busy", "no_prompt", "not_offered", "not_git", "unknown_account", "failed"];
+const CODES = ["no_such_terminal", "not_running", "bad_request", "busy", "no_prompt", "not_offered", "not_git", "unknown_account", "failed", "no_such_agent"];
 class BridgeError extends Error { constructor(code, msg) { super(msg || code); this.code = code; } }
 const bad = (msg, code = "bad_request") => new BridgeError(code, msg);
 const HOT_MS = 60000;
@@ -127,6 +128,8 @@ function createBridge(o) {
     queues.stopBox(t, typed);
     if (box) { w.recalled = true; terms.restored?.(t.id, typed); }      // (input.ts clears it only when the box holds just that; a "[Pasted text]" stand-in too)
   }
+  const agents = createAgentViews({ bad, snapshot: TR.snapshot, image: (id) => (buf, type) => images.saveToolImage(id, buf, type),
+    look: (id) => { const t = terms.get(id), w = t && watcherFor(id); if (!w) throw bad("no such terminal", "no_such_terminal"); return { t, w }; } });
   // ---- watchers: one per terminal terminals.js knows about
   function watcherFor(id) {
     let w = W.get(id); if (w) return w;
@@ -136,7 +139,7 @@ function createBridge(o) {
       markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "", modeSeen: createTwice(),
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
     w.image = (buf, type) => images.saveToolImage(id, buf, type);      // a tool's pictures in its transcript: saved next to the pasted ones, served by name (bridge/images.ts)
-    w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") { queues.remove_chat(id); return dropWatcher(id); } setImmediate(() => update(w)); };
+    w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") { queues.remove_chat(id); agents.remove(id); return dropWatcher(id); } setImmediate(() => update(w)); };
     try { t.subs.add(w.hook); } catch {}
     W.set(id, w); return w;
   }
@@ -155,7 +158,7 @@ function createBridge(o) {
       if (w.cli && ev.model && (k === "ModelChange" || k === "ModelRunning")) noteModel(t, k === "ModelChange" && !autoAnswer(t) ? { type: "pick", id: String(ev.model), at: ev.t } : { type: "answer", model: String(ev.model), at: ev.t });
       if (k === "ModelChange") { if (ev.model) w.model = String(ev.model); }
       else if (k === "SessionStart") { w.failure = null; if (ev.model) w.model = String(ev.model); }
-      else if (k === "UserPromptSubmit" || k === "Stop") w.failure = null;
+      else if (k === "UserPromptSubmit" || k === "Stop") { w.failure = null; if (k === "UserPromptSubmit" && Number(ev.t)) w.turnStart = Number(ev.t); }
       else if (k === "StopFailure") w.failure = failureOf(ev);
     }
   }
@@ -217,6 +220,13 @@ function createBridge(o) {
     // calm: the footer is trusted only for an idle chat with nothing asked, and never during a restart (followMode keeps no fresh rows then)
     try { w.activity = w.cli ? null : followActivity(w, t.transcript || null, { now: now(), since: t.launchedAt || 0, live: !!t.p, calm: t.status === "idle" && !t.needsInput && !restarts.busy(t.id), rows: w.modeRows || null, onText: (text, start) => readModel(w, t, text, start) }); if (typeof terms.noteWork === "function") terms.noteWork(t.id, workTotal(w.activity) || (w.actBack && t.p ? 1 : 0)); }      // still reading the older part of the file: not known to be idle yet, so not closed
     catch (e) { w.activity = null; log("terminal bridge: " + w.id + ": activity: " + e.message); }
+    // the same work by name (bridge/agents.ts): an array for a Claude Code chat, empty when nothing runs; no field for another CLI
+    try {
+      if (w.cli) w.work = null;
+      else if (!t.p || !t.transcript) w.work = [];
+      else { w.agentScan = scanAgents(w.agentScan || null, t.transcript); w.work = buildWork(w.act || null, w.agentScan.list, { now: now(), since: t.launchedAt || 0, turnStart: w.turnStart || t.launchedAt || 0, mainRunning: t.status === "busy" || !!t.needsInput }); }
+    } catch (e) { w.work = []; log("terminal bridge: " + w.id + ": sub-agents: " + e.message); }
+    try { agents.update(w.id); } catch (e) { log("terminal bridge: " + w.id + ": sub-agent view: " + e.message); }
     let items = [];
     if (hot(w)) {
       const r = syncTranscript(w, t, lazy);
@@ -237,8 +247,8 @@ function createBridge(o) {
     if (json === w.last) return;
     const prev = w.last ? JSON.parse(w.last) : null; w.last = json;
     toSubs(w, { type: "v2_term_status", id: w.id, summary: s });
-    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || JSON.stringify(prev.activity || null) !== JSON.stringify(s.activity || null) || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.needs && prev.needs.sig) !== (s.needs && s.needs.sig) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
-      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project, activity: s.activity || null });
+    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || JSON.stringify(prev.activity || null) !== JSON.stringify(s.activity || null) || JSON.stringify(prev.work || null) !== JSON.stringify(s.work || null) || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.needs && prev.needs.sig) !== (s.needs && s.needs.sig) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
+      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project, activity: s.activity || null, ...(s.work ? { work: s.work } : {}) });
     if (prev) pushFor(w, prev, s);
   }
   // slice / slices: the scheduler's tick (src/terminals/scheduler.ts) updates only the watchers in its slot, and syncs the watcher list on slot 0; a direct tick() does everything
@@ -355,16 +365,17 @@ function createBridge(o) {
   const { opCreate, continueOnce, carryOnce, syncedOnce } = createCreate({ afterStart: (t, w, mode) => restarts.started(t, w, mode), terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, files, serial, watcherFor, update, need, snapshotOf });
 
   // ---- ws: the v2_term_* messages, one handler per type (v2/term-ws.js, typed against src/protocol.ts). ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
-  const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opReturned, opModel, opMode, opProject, bad, BridgeError, CODES, log });
+  const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opReturned, opModel, opMode, opProject, agents, bad, BridgeError, CODES, log });
 
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
-  async function callText(id, callId) {
+  async function callText(id, callId, agent) {
     const t = terms.get(id), w = t && watcherFor(id); if (!w) throw bad("no such terminal", "no_such_terminal");
-    return t.transcript ? readCall(w.agent, t.transcript, callId).catch((e) => { throw bad("could not read the call: " + e.message, "failed"); }) : null;
+    const file = agent !== undefined ? agents.fileOf(id, agent) : t.transcript;
+    return file ? readCall(w.agent, file, callId).catch((e) => { throw bad("could not read the call: " + e.message, "failed"); }) : null;
   }
-  const { routes } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), callText, summaries, capacity, accountRows, modeList, snapshot, BridgeError });
+  const { routes } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), callText, summaries, capacity, accountRows, modeList, snapshot, agents, BridgeError });
 
-  return { start, stop, tick, chats, attachmentsChanged, credentialsChanged: notes.credentialsChanged, projectFor: notes.projectFor, pendingNotes, handleWs, routes, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _queues: queues, _parseDialog: parseDialog };
+  return { start, stop, tick, agents, chats, attachmentsChanged, credentialsChanged: notes.credentialsChanged, projectFor: notes.projectFor, pendingNotes, handleWs, routes, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _queues: queues, _parseDialog: parseDialog };
 }
 
 module.exports = { createBridge, allowedFolder, parseDialog, pickOption, screenText, failureOf, classify };

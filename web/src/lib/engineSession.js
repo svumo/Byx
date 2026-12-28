@@ -32,18 +32,20 @@ export const notConnected = () => ({ ok: false, error: "not connected" });
 export function reduceTerms(terms, m) {
   /** @type {any[]} */ const list = Array.isArray(terms) ? terms : [];
   if (!m || typeof m.type !== "string") return list;
-  const put = (/** @type {any} */ s) => { if (!s || !s.id) return list; const i = list.findIndex((t) => t.id === s.id); const next = list.slice(); if (i < 0) next.push(s); else next[i] = { ...list[i], ...s }; return next; };
+  // noWork: the message leaves out the list of running work, so the chat has none now (an older list must not stay)
+  const put = (/** @type {any} */ s, noWork = false) => { if (!s || !s.id) return list; const i = list.findIndex((t) => t.id === s.id); const next = list.slice(); if (i < 0) next.push(s); else { next[i] = { ...list[i], ...s }; if (noWork) delete next[i].work; } return next; };
   switch (m.type) {
     case "v2_term_list": return Array.isArray(m.terminals) ? m.terminals.slice() : list;
-    case "v2_term_status": case "v2_term_snapshot": return put(m.summary && { activity: null, ...m.summary });      // a summary with no activity: none runs (the field is left out then)
+    case "v2_term_status": case "v2_term_snapshot": return put(m.summary && { activity: null, ...m.summary }, !!m.summary && !m.summary.work);      // a summary with no activity: none runs (the field is left out then)
     case "v2_term_created": return put(m.terminal);
     case "v2_term_state": {
       if (!m.id) return list;
       /** @type {Record<string, unknown>} */ const patch = { id: m.id, status: m.status, needs: m.needs || null, failure: m.failure || null, activity: m.activity || null };
+      if (Array.isArray(m.work)) patch.work = m.work;
       if (typeof m.turns === "number") patch.turns = m.turns;      // which turn this status belongs to (lib/doneSound.js names a finish by it)
       if (m.name) patch.name = m.name;
       if (m.project !== undefined) patch.project = m.project;
-      return put(patch);
+      return put(patch, !Array.isArray(m.work));
     }
     default: return list;
   }

@@ -4,7 +4,7 @@ import { h, clear } from "../lib/dom.js";
 import { queueHint } from "../lib/termQueue.js";
 import { directChat } from "../lib/outbox.js";
 
-/** v: what it uses of the chat view's state and actions (made in termView.js): id, who, summary, rawStatus, changed, flash, redraw, outbox, queue. queueHost: the box above the composer. */
+/** v: what it uses of the chat view's state and actions (made in termView.js): id, who, summary, rawStatus, changed, flash, redraw, outbox, queue, agentOpen. queueHost: the box above the composer (only this module shows and hides it). */
 export function createFollowUps(v, { queueHost }) {
   // "Send now" on a queued message: interrupt Claude if it is working and put this message in, ahead of the rest.
   function sendNow(qid) {
@@ -24,8 +24,9 @@ export function createFollowUps(v, { queueHost }) {
     const waits = !!s && s.status !== "needs_you" && !!v.rawStatus && v.rawStatus() === "needs_you";
     const hint = queueHint({ status: s && s.status, paused, error: err, waits, note: (items[0] || {}).note || "", direct: directChat(s) });
     const canNow = !!s && (s.status === "running" || s.status === "idle" || s.status === "failed") && !items.some((i) => i.sending) && !(waits && !paused && !err);     // Send now: not over an open question (also while the hint says the message waits for one) or a stopped terminal
-    if (!v.changed("queue", [v.id(), items.map((i) => [i.qid, i.sending, i.error]), paused, hint, canNow])) return;
-    clear(queueHost); queueHost.hidden = !items.length; if (!items.length) return;
+    const away = !!v.agentOpen && v.agentOpen();      // a sub-agent is open: no "Send now" from that view
+    if (!v.changed("queue", [v.id(), items.map((i) => [i.qid, i.sending, i.error]), paused, hint, canNow, away])) return;
+    clear(queueHost); queueHost.hidden = away || !items.length; if (!items.length) return;
     const id = v.id();
     queueHost.append(h("div", { class: "tqueue queued", role: "group", "aria-label": "Queued messages" },
       h("div", { class: "tqueue-h qh" }, h("b", null, "Queued (" + items.length + ")"), h("span", { class: "tqueue-t" }, hint), h("span", { class: "grow" }),

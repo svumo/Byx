@@ -42,6 +42,9 @@ test("runningNow and statusChip: the main turn, then sub-agents, background jobs
   assert.deepEqual(V.runningNow(null), []);
   assert.deepEqual(V.statusChip({ status: "running", activity: { subagents: 1 } }), { kind: "run", text: "Running · 1 sub-agent" });
   assert.deepEqual(V.statusChip({ status: "idle", activity: { subagents: 1, background: 2, monitors: 0 } }), { kind: "run", text: "Running · 1 sub-agent · 2 background jobs" });
+  const named = V.runningNow({ status: "idle", activity: { subagents: 1, background: 0, monitors: 0 }, work: [{ kind: "agent" }, { kind: "agent" }, { kind: "job" }] });      // the entries win, so the words agree with the list
+  assert.deepEqual(named.map((r) => [r.value, !!r.list]), [["Idle", false], ["2 running", true], ["1 running", false], ["None", false]]);
+  assert.equal(V.runningNow({ status: "idle", work: [] })[1].list, true, "the list opens also when none runs"); assert.equal(V.runningNow({ status: "idle" })[1].list, undefined, "an older Server: nothing to press");
   assert.deepEqual(V.statusChip({ status: "failed" }).kind, "err"); assert.deepEqual(V.statusChip({ status: "stopped" }), { kind: "idle", text: "Stopped" });
 });
 

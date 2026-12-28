@@ -18,6 +18,17 @@ export function activityOf(x) {
   const out = { subagents: n(a.subagents), background: n(a.background), monitors: n(a.monitors) };
   return activityTotal(out) ? out : null;
 }
+/**
+ * The counts the words say: from the named entries (summary.work) when the engine sends them, so the words agree with the list; else its counts.
+ * Whether a chat counts as running stays with activityOf (liveStatus).
+ * @param {any} x @returns {Activity | null}
+ */
+export function shownActivity(x) {
+  if (!x || !Array.isArray(x.work)) return activityOf(x);
+  const of = (/** @type {string} */ k) => x.work.filter((/** @type {any} */ w) => w.kind === k).length;
+  const out = { subagents: of("agent"), background: of("job"), monitors: of("monitor") };
+  return activityTotal(out) ? out : null;
+}
 /** @param {Partial<Activity> | null | undefined} a */
 export const activityTotal = (a) => (a ? n(a.subagents) + n(a.background) + n(a.monitors) : 0);
 

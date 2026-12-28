@@ -191,3 +191,10 @@ test("the build's hashed assets are cached for a year (private, immutable) and g
   const fresh = await rawGet(port, "/v2/assets/" + name, GZIP);
   assert.equal(zlib.gunzipSync(fresh.body).toString("utf8"), "export const y = 1;\n", "the cleared cache reads the file again");
 });
+
+test("a sub-agent in the address of a chat: read, written back, and refused when it is not an id", async () => {
+  const { parseRoute, routeHash } = await import(require("url").pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "group.js")).href);
+  assert.equal(parseRoute("#/sessions/t1?agent=a-1_b").agent, "a-1_b"); assert.equal(routeHash(parseRoute("#/sessions/t1?agent=a-1_b")), "#/sessions/t1?agent=a-1_b");
+  assert.equal(parseRoute("#/sessions/s1~t4?agent=a1").id, "s1~t4");
+  for (const h of ["#/sessions/t1", "#/sessions/t1?agent=", "#/sessions/t1?agent=..%2Fx", "#/fleet/t1?agent=a1", "#/sessions?agent=a1"]) assert.equal("agent" in parseRoute(h), false, h);
+});
