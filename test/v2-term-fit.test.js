@@ -118,7 +118,7 @@ function vvRig({ narrow, vv }) {
   const root = { style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: (k) => { delete props[k]; } }, classList: { toggle: (c, v) => { if (v) classes.add(c); else classes.delete(c); }, remove: (c) => classes.delete(c) } };
   const vvls = {};
   const visualViewport = vv ? { height: vv, scale: 1, addEventListener: (t, f) => { (vvls[t] = vvls[t] || []).push(f); }, removeEventListener: (t, f) => { vvls[t] = (vvls[t] || []).filter((x) => x !== f); } } : undefined;
-  const win = { matchMedia: (q) => { assert.equal(q, "(max-width: 899px)"); return mq; }, visualViewport };
+  const win = { matchMedia: (q) => { if (q === "(pointer: coarse)") return { matches: false }; assert.equal(q, "(max-width: 899px)"); return mq; }, visualViewport };
   return { classes, mq, props, root, win, vvls, setMatch(m) { mq.matches = m; for (const f of mq.ls.slice()) f({ matches: m }); }, fireVv(type, h) { visualViewport.height = h; for (const f of (vvls[type] || []).slice()) f({ type }); } };
 }
 
@@ -155,6 +155,23 @@ test("startViewportHeight: a page that iOS slides up for the keyboard is put bac
   a.win.visualViewport.pageTop = 90; for (const f of wls.focusin) f(); assert.equal(timers.length, 3); timers[2](); assert.equal(a.props["--vvt"], "90px", "also when the last move came without an event");
   a.win.visualViewport.pageTop = 0; a.fireVv("resize", 852); assert.equal(a.props["--vvt"], "0px"); assert.equal(a.classes.has("kb-open"), false, "the keyboard is gone");
   stop(); assert.deepEqual(a.props, {}); assert.equal(Object.values(wls).flat().length, 0);
+});
+
+test("startViewportHeight: a phone that shrinks its window for the keyboard has it up too, but only on a touch screen with a text field focused", async () => {
+  const { startViewportHeight } = await imp("lib/viewportHeight.js");
+  const start = (coarse) => {
+    const a = vvRig({ narrow: true, vv: 793 }), mm = a.win.matchMedia, field = { tagName: "TEXTAREA" };
+    a.win.matchMedia = (q) => (/coarse/.test(q) ? { matches: coarse } : mm(q)); a.win.document = { activeElement: null }; a.win.innerHeight = 793; a.win.visualViewport.width = 393;
+    startViewportHeight(a.win, a.root);
+    return { a, field, both: (h) => { a.win.innerHeight = h; a.fireVv("resize", h); } };
+  };
+  const p = start(true);
+  p.both(700); assert.equal(p.a.classes.has("kb-open"), false, "the browser's own bars");
+  p.a.win.document.activeElement = p.field; p.both(468); assert.ok(p.a.classes.has("kb-open"));
+  p.both(793); assert.equal(p.a.classes.has("kb-open"), false, "closed, the field still focused");
+  p.a.win.visualViewport.width = 852; p.both(393); assert.equal(p.a.classes.has("kb-open"), false, "turned: another width has its own height");
+  p.a.win.document.activeElement = null; p.a.win.visualViewport.width = 393; p.both(793); p.both(468); assert.equal(p.a.classes.has("kb-open"), false, "nothing is typed in");
+  const d = start(false); d.a.win.document.activeElement = d.field; d.both(468); assert.equal(d.a.classes.has("kb-open"), false, "a desktop window made smaller");
 });
 
 test("startViewportHeight: while the page is pinch-zoomed the last value stays, and it follows again at 100%", async () => {

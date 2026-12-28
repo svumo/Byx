@@ -67,6 +67,14 @@ export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
     pinned = !reading && (pinned || !away); tick(); clock();
   });
   el.addEventListener("scroll", () => { if (left() > 2) away = true; else if (away) reading = away = false; pinned = !reading && left() < 160; }, { passive: true });
+  // The log changes height when a phone's keyboard opens or closes and when the message box grows: a log that was at its end stays there, one that is being read stays where it is.
+  let tall = 0, ended = true;
+  el.addEventListener("scroll", () => { if (el.clientHeight === tall) ended = left() < 8; }, { passive: true });      // not between a change of height and the look at it below
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => {
+    const now = el.clientHeight, first = !tall; if (!now || now === tall) return;
+    tall = now;
+    if (!first && ended && !reading) el.scrollTop = el.scrollHeight;
+  }).observe(el);
   const stopClock = () => { if (timer) clearInterval(timer); timer = 0; };
   // One clock per log for the steps' live times: it runs only while something runs, and stops when the log leaves the page.
   function tick() {
