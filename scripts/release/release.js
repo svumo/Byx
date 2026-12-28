@@ -3,7 +3,7 @@
 //   node scripts/release/release.js <step> --dry-run | --run [options]
 // Every step needs --dry-run (print every command and check, run nothing) or --run. Steps, in order:
 //   prep                  this checkout: clean, the tag v<version> exists here and on origin, one version everywhere, the updater key is not the TEST key,
-//                         typecheck, tests, web:check
+//                         typecheck, the console build, tests
 //   build <os|all>        on each build host from release.local.json, over ssh: a fresh clone of the tag, npm ci, assemble, tauri build; Linux repacks
 //                         the .deb with xz; the artefacts are copied into <out> and the host's folder is removed
 //   sign                  on the key machine: tauri signer sign --app-version <version> for every artefact, then every .sig is checked against the
@@ -122,8 +122,8 @@ function prep(ctx, o, s) {
   });
   refuseTestKey(ctx, o, s.conf, "prep");
   ctx.sh("typecheck", ["npm", "run", "typecheck"], { timeout: SHORT });
+  ctx.sh("the console build", ["npm", "run", "web:build"], { timeout: SHORT });
   ctx.sh("the full test suite", ["npm", "test"], { timeout: LONG });
-  ctx.sh("the committed console build matches web/", ["npm", "run", "web:check"], { timeout: SHORT });
 }
 
 function buildOn(ctx, s, os, { ref, job, version, extraConfig }) {
