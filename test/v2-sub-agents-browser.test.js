@@ -88,6 +88,26 @@ for (const [w, h] of [[390, 844], [820, 1100], [1440, 900]]) {
       assert.equal(await p.ev("document.querySelector('.agpop').scrollTop"), at);
     } finally { await p.close(); }
   });
+
+  test("at " + w + " px a short list opens above the strip and leaves the message box free; a locked device says so, with a way to unlock", { skip: SKIP, timeout: 90000 }, async () => {
+    const p = await page(w, h);
+    try {
+      await p.ev("window.__mode = 'one'; const was = window.fetch; window.fetch = async (u, o) => { const s = String((u && u.url) || u), json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });" +
+        " if (/\\/agents$/.test(s)) return window.__mode === 'one' ? json({ ok: true, agents: [{ id: 'b1', kind: 'job', name: 'npm run watch', state: 'running', startedAt: Date.now() }] }) : json({ ok: false }, 403);" +
+        " if (/\\/api\\/stepup$/.test(s)) return json({ enabled: true, unlocked: window.__mode !== 'locked' }); return was(u, o); }; 0");
+      const above = "(() => { const b = document.querySelector('.agpop').getBoundingClientRect(), r = document.querySelector('.agrow').getBoundingClientRect(); return b.bottom <= r.top && b.top >= 0; })()";
+      await p.ev("document.querySelector('.agrow .agwork').click()");
+      await p.until("document.querySelectorAll('.agpop .agli').length === 1");
+      assert.equal(await p.ev(above), true);
+      await p.ev("window.__mode = 'locked'");
+      await p.until("/locked on this device/.test(document.querySelector('.agpop').textContent) && !!document.querySelector('.agpop .agunlock')");
+      assert.equal(await p.ev(above), true);
+      await p.ev("window.__mode = 'down'");
+      await p.until("/Trying again/.test(document.querySelector('.agpop').textContent)");
+      await p.ev("window.__mode = 'one'");
+      await p.until("document.querySelectorAll('.agpop .agli').length === 1");
+    } finally { await p.close(); }
+  });
 }
 
 const fakeDo = (q) => fetch(origin + "/fake/agents?" + new URLSearchParams(q));

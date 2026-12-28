@@ -41,7 +41,7 @@ export function createAgentRow({ onBack, list }) {
 /** The list of a chat's running and finished work. net: the chat's (lib/net.js); id: its terminal id; onOpen(agentId). */
 export function openAgentList(anchor, { net, id, onOpen }) {
   const box = h("div", { class: "aglist" }, h("p", { class: "agnote" }, "Loading…"));
-  const pop = popover(anchor, box, { label: "Sub-agents and background work", cls: "agpop" });
+  const pop = popover(anchor, box, { label: "Sub-agents and background work", cls: "agpop", up: !!anchor.closest(".agrow") });      // on the strip: above it, the message box stays free
   // Rows are built again only when the entries change; the times and what an agent does now are written into them, so the list stays where it was scrolled.
   let timer = 0, sig = null, height = -1;
   const parts = new Map();      // entry id -> the two texts of its row that change
@@ -79,7 +79,12 @@ export function openAgentList(anchor, { net, id, onOpen }) {
     const r = await net.getJson("/api/v2/term/" + encodeURIComponent(id) + "/agents");
     if (!box.isConnected) return;
     if (r && r.ok) show(r.agents);
-    else if (sig === null) { clear(box); box.append(h("p", { class: "agnote" }, "Could not read the list.")); }
+    else {
+      const s = await net.getJson("/api/stepup");      // the page can be open while this device is locked again: the open connection stays, a new request is refused
+      if (!box.isConnected) return;
+      const locked = !!(s && s.enabled && !s.unlocked);
+      if (locked || sig === null) { sig = null; clear(box); box.append(h("p", { class: "agnote" }, locked ? "Byx is locked on this device." : "Could not read the list. Trying again…"), ...(locked && !net.remote ? [h("button", { class: "btn btn--sm btn--primary agunlock", type: "button", onClick: () => location.reload() }, "Unlock")] : [])); pop.place(); }
+    }
     timer = setTimeout(load, 3000);
   }
   load();

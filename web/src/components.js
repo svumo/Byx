@@ -333,17 +333,17 @@ export function confirmDialog({ title, text, confirm = "OK", cancel = "Cancel", 
  * It opens below, or above when there is not room below and there is more above (it flips at the screen edge), lines up with the anchor's left edge,
  * or with its right edge when that would run off the right, and never closer than 8px to an edge. A box taller than the room shrinks (and scrolls).
  */
-export function placeBox(r, w, full, innerWidth, innerHeight, gap = 6) {      // the viewport's size by the globals' names: the same sums as before
+export function placeBox(r, w, full, innerWidth, innerHeight, gap = 6, up1 = false) {      // the viewport's size by the globals' names: the same sums as before
   const down = innerHeight - r.bottom - 14, up = r.top - 14;
-  const above = full > down && up > down, mh = Math.min(full, Math.max(120, above ? up : down));
+  const above = (up1 && up >= 120) || (full > down && up > down), mh = Math.min(full, Math.max(120, above ? up : down));
   const end = r.left + w > innerWidth - 8 && r.right - w >= 8;
   return { top: Math.max(8, above ? r.top - mh - gap : r.bottom + gap), left: Math.max(8, Math.min(end ? r.right - w : r.left, innerWidth - w - 8)), maxHeight: mh, side: above ? "top" : "bottom", align: end ? "end" : "start" };
 }
-function place(anchor, el, at, rect) {
+function place(anchor, el, at, rect, up = false) {
   // the box is as tall as its rows and opens on the side with room for it (or the roomier side); only a very short screen shrinks it, and it then scrolls without a bar
   // at: { x, y }: open at that point (a right click or a long press) instead of under the anchor
   const r = at ? { left: at.x, right: at.x, top: at.y, bottom: at.y } : rect || anchor.getBoundingClientRect(), full = el.offsetHeight, mw = el.offsetWidth;
-  const p = placeBox(r, mw, full, innerWidth, innerHeight), mh = p.maxHeight;
+  const p = placeBox(r, mw, full, innerWidth, innerHeight, 6, up), mh = p.maxHeight;
   el.style.maxHeight = mh + "px";
   el.style.top = p.top + "px"; el.style.left = p.left + "px";
   el.dataset.side = p.side;
@@ -357,10 +357,10 @@ export function closeMenu(back = false) {
   if (f.onClose) f.onClose();
   if (back || (document.activeElement && (document.activeElement === document.body || !document.body.contains(document.activeElement)))) refocus((typeof f.back === "function" ? f.back() : f.back) || f.anchor);
 }
-function float(anchor, el, { onClose, keys, at, back } = {}) {
+function float(anchor, el, { onClose, keys, at, back, up } = {}) {
   closeMenu();
   document.body.append(el);
-  place(anchor, el, at);
+  place(anchor, el, at, null, up);
   const away = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
   const layer = { key: (e) => { if (e.key === "Escape") { stopKey(e); closeMenu(true); } else if (keys) keys(e); } };
   document.addEventListener("pointerdown", away, true); pushLayer(layer);
@@ -428,9 +428,9 @@ export function menu(anchor, items, onPick, { at, back, onClose } = {}) {
  * Popover [.pop]: a box of any content anchored to an element (the split view's "+"), 340px wide at most, flips at the screen edge,
  * Escape or a press outside closes it and focus goes back to the anchor. Returns { el, close }.
  */
-export function popover(anchor, content, { label, cls, onClose } = {}) {
+export function popover(anchor, content, { label, cls, onClose, up = false } = {}) {      // up: above the anchor whenever there is some room (what stands under it must stay in sight)
   const el = h("div", { class: "pop" + (cls ? " " + cls : ""), role: "dialog", "aria-label": label || null }, content);
-  float(anchor, el, { onClose, keys: (e) => { if (e.key === "Tab") { const f = focusables(el); if (f.length && (e.shiftKey ? f.indexOf(document.activeElement) <= 0 : f.indexOf(document.activeElement) === f.length - 1)) closeMenu(); } } });
+  float(anchor, el, { onClose, up, keys: (e) => { if (e.key === "Tab") { const f = focusables(el); if (f.length && (e.shiftKey ? f.indexOf(document.activeElement) <= 0 : f.indexOf(document.activeElement) === f.length - 1)) closeMenu(); } } });
   const f = focusables(el); if (f[0]) f[0].focus({ preventScroll: true });
   // Content that arrives or grows after the box opened: it is measured and placed again, else it keeps the height it had then. An anchor that has left the page since
   // (its row was drawn again) has no rect: the last one it had stands.
@@ -438,7 +438,7 @@ export function popover(anchor, content, { label, cls, onClose } = {}) {
   const again = () => {
     if (!openMenu || openMenu.el !== el) return;
     const now = anchor.getBoundingClientRect(); if (now.width || now.height) rect = now;
-    const top = el.scrollTop; el.style.maxHeight = ""; place(anchor, el, null, rect); el.scrollTop = top;
+    const top = el.scrollTop; el.style.maxHeight = ""; place(anchor, el, null, rect, up); el.scrollTop = top;
   };
   return { el, place: again, close: (back = true) => { if (openMenu && openMenu.el === el) closeMenu(back); } };
 }
