@@ -1,10 +1,10 @@
-# The committed console build must stay byte-for-byte what Vite wrote (its file names are content hashes): no line-ending conversion.
-public/v2/** -text
-
 # Shell scripts run on Linux and macOS (scripts/mac-test.sh, and mac-test-remote.zsh is piped to zsh as it is): LF on every checkout, Windows too.
 *.sh text eol=lf
 *.zsh text eol=lf
 
-# Tests read these byte for byte (a regex over web/src, screen fixtures typed into a terminal): LF on every checkout, Windows with core.autocrlf=true too.
+# The console's source is read byte for byte by tests and built on every checkout; screen fixtures are typed into a terminal: LF on every checkout, Windows with core.autocrlf=true too.
 web/src/** text eol=lf
+web/index.html text eol=lf
+web/vite.config.js text eol=lf
+web/public/*.js text eol=lf
 test/fixtures/** text eol=lf
