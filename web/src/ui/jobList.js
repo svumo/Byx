@@ -41,7 +41,10 @@ function inputText(s, input) {
   return Object.keys(i).length ? JSON.stringify(i, null, 2) : "";
 }
 
-// The inside of an opened step. full: { input, output, cut } once the person asked for all of it.
+// Did the page get only the start of this call's input or output?
+const isShort = (s) => !!(s.truncated || (s.result && s.result.truncated));
+
+// The inside of an opened step. rec.all: the person pressed Show all. rec.full: { input, output, cut } as the server answered, when the page's own text was shortened.
 function fillBody(rec) {
   const { item, box, full } = rec, s = item.step, res = s.result, bad = !!(res && res.isError);
   clear(box);
@@ -57,15 +60,31 @@ function fillBody(rec) {
   if (diff) box.append(diffEl(diff, !full && s.truncated));
   const put = !ask && !plan && !diff ? inputText(s, input) : "";
   if (put) box.append(block((isScript(s) ? "Script" : "Input") + (!full && s.truncated ? " (shortened)" : ""), put));
-  let more = !full && !!s.truncated;
+  const short = !full && isShort(s);
+  let more = short;
   if (res) {
-    const held = full ? full.output : res.text && res.text.trim() ? res.text : bad ? "(failed)" : "(no output)";
-    const text = full || rec.all ? held : peek(held);
-    if (!full && (res.truncated || text !== held)) more = true;
-    box.append(block("Output" + (bad ? " · failed" : "") + (!full && res.truncated && rec.all ? " (shortened)" : ""), text, bad));
+    const got = full && full.output != null ? full.output : res.text;
+    const held = got && got.trim() ? got : bad ? "(failed)" : "(no output)";
+    const text = rec.all ? held : peek(held);
+    if (text !== held) more = true;
+    box.append(block("Output" + (bad ? " · failed" : "") + (short && res.truncated ? " (shortened)" : ""), text, bad));
   } else if (item.state !== "done") box.append(h("div", { class: "tpend" }, item.state === "noresult" ? "No result" : "Waiting for the result"));
   if (full && full.cut) box.append(h("div", { class: "jnote" }, "Cut at 1,000,000 characters: the rest is only in the session file."));
-  if (more && !(rec.all && !s.truncated && !(res && res.truncated))) box.append(h("button", { class: "btn btn--sm jall", type: "button", dataset: { act: "all" }, disabled: rec.all ? true : null }, "Show all"));
+  if (short && rec.gone) box.append(h("div", { class: "jnote" }, "Shortened: the rest can't be shown here."));
+  else if (short && rec.failed) box.append(h("div", { class: "jnote", role: "status" }, "Could not load the rest. This is shortened."), h("button", { class: "btn btn--sm jall", type: "button", dataset: { act: "all" } }, "Try again"));
+  else if (more) box.append(h("button", { class: "btn btn--sm jall", type: "button", dataset: { act: "all" }, disabled: rec.loading ? true : null }, rec.loading ? "Loading…" : "Show all"));
+}
+
+// Show all: the held text in full, and when that was shortened, the whole of it from the server. A late answer lands on the step it was asked for, which a chat that
+// has changed since no longer shows.
+function showAll(rec, fullCall) {
+  const s = rec.item.step;
+  rec.all = true;
+  if (!isShort(s) || rec.loading) return fillBody(rec);
+  if (!fullCall) { rec.gone = true; return fillBody(rec); }
+  rec.loading = true; rec.failed = false; fillBody(rec);
+  const done = (r) => { rec.loading = false; if (r && r.ok) rec.full = r; else if (r && r.gone) rec.gone = true; else rec.failed = true; fillBody(rec); };
+  Promise.resolve(fullCall(s.id)).then(done, () => done(null));
 }
 
 function makeStep(item) {
@@ -77,7 +96,7 @@ function makeStep(item) {
     item.note && item.state === "done" ? h("span", { class: "jnote" }, item.note) : null,      // what the output itself states: "6 matches" on a search
     item.lines ? linesEl(item.lines) : null, time);
   const el = h("div", { class: "jstep" + (item.state === "failed" ? " bad" : ""), dataset: { id: s.id } }, top, box);
-  const rec = { el, top, words, time, box, item, open: false, all: false, full: null };
+  const rec = { el, top, words, time, box, item, open: false, all: false, full: null, loading: false, failed: false, gone: false };
   el._step = rec;
   return rec;
 }
@@ -92,8 +111,9 @@ function openStep(rec, open) {
   if (open && !rec.box.firstChild) fillBody(rec);
 }
 
-/** One job. update(entry, { live, current, now }) draws it; el._job.act(act, button) is what the log calls on a press. */
-export function createJob() {
+/** One job. update(entry, { live, current, now }) draws it; el._job.act(act, button) is what the log calls on a press. fullCall(callId): one call in full from the server
+ *  (-> { ok, input, output, cut }, { gone: true } when it can't say, null when the request failed). */
+export function createJob({ fullCall = null } = {}) {
   const title = h("span", { class: "job-t" }), count = h("span", { class: "job-n" }), bad = h("span", { class: "job-bad" }), note = h("span", { class: "job-n" }), side = h("span", { class: "job-n" });
   const top = h("button", { class: "job-top", type: "button", dataset: { act: "job" } }, h("span", { class: "job-dot", "aria-hidden": "true" }), title, count, bad, note, side, h("span", { class: "job-chev", "aria-hidden": "true" }, icon("chevron", 14)));
   const box = h("div", { class: "job-steps" }), el = h("div", { class: "job" }, top, box), steps = new Map();
@@ -149,7 +169,7 @@ export function createJob() {
     const step = button.closest(".jstep"), rec = step && step._step; if (!rec) return;
     touched = true;
     if (what === "step") return openStep(rec, !rec.open);
-    if (what === "all") { rec.all = true; fillBody(rec); rec.top.focus(); }
+    if (what === "all") { showAll(rec, fullCall); rec.top.focus(); }
   }
 
   const api = { el, update, act, get ticking() { return ticking && !shut; }, get shut() { return shut; }, get entry() { return entry; } };

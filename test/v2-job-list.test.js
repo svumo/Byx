@@ -71,6 +71,28 @@ test("an opened step shows the input and six lines of output, then Show all; dif
   assert.ok(ask.querySelector(".task"));
 });
 
+test("Show all asks the server only for shortened text and only on the press, keeps it on failure with a retry, and stops asking a server that can't say", async (t) => {
+  const restore = dom.install(); t.after(restore);
+  const { createTermLog } = await imp("ui/termChat.js");
+  const asked = []; let answer = null;
+  const log = createTermLog({ media: () => {}, fullCall: async (id) => { asked.push(id); return answer; } });
+  log.el.isConnected = true;
+  const q = (s) => log.el.querySelector(s), tick = () => new Promise((r) => setTimeout(r, 0));
+  log.sync([entry(use("1", "Bash", { command: "cat x" }, { result: { text: "start", isError: false, truncated: true } }))], null);
+  q(".job-top").click(); q(".jstep-top").click();
+  assert.equal(asked.length, 0);
+  q(".jall").click(); await tick();
+  assert.match(q(".jbody").textContent, /shortened/); assert.equal(q(".jall").textContent, "Try again");
+  answer = { ok: true, input: { command: "cat x" }, output: "start and the end", cut: false };
+  q(".jall").click(); await tick();
+  assert.deepEqual(asked, ["1", "1"]); assert.match(q(".jbody").textContent, /and the end/); assert.equal(q(".jall"), null);
+
+  answer = { gone: true };
+  log.reset(); log.sync([entry(use("2", "Bash", { command: "cat y" }, { result: { text: "start", isError: false, truncated: true } }))], null);
+  q(".job-top").click(); q(".jstep-top").click(); q(".jall").click(); await tick();
+  assert.equal(q(".jall"), null); assert.match(q(".jbody").textContent, /Shortened: the rest can't be shown/);
+});
+
 test("live times run on one timer, and a job with only subagent messages still says their count", async (t) => {
   const { log, q } = await setup(t);
   let made = 0, cleared = 0; const si = globalThis.setInterval, ci = globalThis.clearInterval;

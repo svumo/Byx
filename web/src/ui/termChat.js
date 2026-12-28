@@ -50,8 +50,8 @@ function build(e, media = mediaSrc) {
   }
 }
 
-/** opts.media: how a picture is fetched (lib/net.js mediaSrc: this computer's engine, or a Linked Server for a chat there). */
-export function createTermLog({ media = mediaSrc } = {}) {
+/** opts.media: how a picture is fetched (lib/net.js mediaSrc: this computer's engine, or a Linked Server for a chat there). opts.fullCall: one call in full (ui/jobList.js). */
+export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
   const el = h("div", { class: "log tlog", role: "log", "aria-label": "Transcript", "aria-live": "polite" });
   const rows = new Map();
   let tail = null, pinned = true, timer = 0;
@@ -78,7 +78,7 @@ export function createTermLog({ media = mediaSrc } = {}) {
         let r = rows.get(e.key);
         if (e.kind === "tools") {
           const at = { live: live && i >= turn, current: e.key === current };
-          if (!r) { r = { e, at, job: createJob() }; r.el = r.job.el; r.job.update(e, at); rows.set(e.key, r); dirty = true; }
+          if (!r) { r = { e, at, job: createJob({ fullCall }) }; r.el = r.job.el; r.job.update(e, at); rows.set(e.key, r); dirty = true; }
           else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current) {
             // A job above what the person reads folds by itself (its work ended): the rows under it would jump up. The view keeps its place: the scroll moves by how far the
             // job's bottom edge really moved. Measured, not worked out from the heights: a browser with scroll anchoring (Chrome) has already kept the place for a job that

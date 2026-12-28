@@ -67,7 +67,12 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   let planFb = null;      // { at, n }: the person chose "Tell Claude what to change" on the plan card (needs.at, the line's number): the composer takes the feedback and Send answers with it
   let zoom = { chat: 1, term: 1 }, zoomPainted = 1, zoomStamp = 0;      // this chat's levels (lib/chatZoom.js): the Chat tab's transcript and composer, and the Terminal tab's font; zoomStamp: the chat's createdAt they were read for
 
-  const log = createTermLog({ media: net.mediaSrc }), raw = createRawTerm({ net, readOnly, onZoom: (a) => doZoom(a, "term"), attach: async (id, images) => {      // a picture pasted on the Terminal tab: the server saves it, the tab types the path
+  // Show all: one call in full, through this chat's own net, so a chat on a Linked Server asks that Server (one without the route answers 404: the shortened text stays)
+  async function fullCall(call) {
+    const r = await net.request("/api/v2/term/" + encodeURIComponent(curId) + "/call?call=" + encodeURIComponent(call), { cache: "no-store" });
+    return r.ok ? r.json() : r.status === 404 ? { gone: true } : null;
+  }
+  const log = createTermLog({ media: net.mediaSrc, fullCall }), raw = createRawTerm({ net, readOnly, onZoom: (a) => doZoom(a, "term"), attach: async (id, images) => {      // a picture pasted on the Terminal tab: the server saves it, the tab types the path
     const r = await session.call({ type: "v2_term_attach_image", id, images }, 20000);
     if (!r || r.type !== "v2_term_ack" || !Array.isArray(r.paths)) throw new Error(errText(r));
     return r.paths;

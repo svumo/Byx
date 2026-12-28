@@ -107,7 +107,10 @@ export function textBlocks(text: unknown, cleanFn: (s: string) => string): Block
 /** saves one checked picture, returns the file name the page asks for, or null when it could not be saved */
 export type ImageSaver = (buf: Buffer, mediaType: string) => string | null;
 /** What a reader can be given: image, where a tool's pictures go (no image: they are not shown). */
-export interface ReaderOptions { image?: ImageSaver | null }
+export interface ReaderOptions { image?: ImageSaver | null; keep?: string }
+/** A call's input and result text as a reader keeps them: shortened, except for the one call named by keep (Show all, bridge/call-text.ts). */
+export const toolInput = (input: unknown, id: unknown, keep?: string): { input: unknown; truncated: boolean } => (keep && id === keep ? { input: input == null ? {} : input, truncated: false } : clampInput(input));
+export const resultClip = (text: string, id: unknown, keep?: string): string => (keep && id === keep ? text : clip(text, MAX_RESULT));
 export const MAX_RESULT_IMAGES = 4;
 /** One picture of a tool result as the page gets it: the saved file's name and its type, never the bytes. */
 export interface ResultImage { name: string; mediaType: string }

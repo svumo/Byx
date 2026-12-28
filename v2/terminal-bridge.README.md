@@ -155,6 +155,7 @@ Broadcast to every client (no open needed): `{ type:"v2_term_state", id, status,
 |---|---|---|---|
 | `/api/v2/term` | GET | | `{ ok, terminals:[summary], accounts }` |
 | `/api/v2/term/<id>/transcript` | GET | `?limit=300` | `{ ok, summary, items, truncatedBefore, stats }` |
+| `/api/v2/term/<id>/call` | GET | `?call=<call id>` | Show all: `{ ok, id, input, output, isError, cut }`, one call unshortened, read again from the chat's own session file and masked before any cut. `input` and `output` are at most 1,000,000 characters each (`cut: true` when reached; an input over it comes as text); `output` is null while there is no result. 404 `no_such_terminal` / `no_such_call`, 400 without a call id. A Read only device may ask, as for the transcript. `no-store`. |
 | `/api/v2/push/key` | GET | | `{ ok, publicKey }` (VAPID, application server key) |
 | `/api/v2/push/subscribe` | POST | `{ subscription:{ endpoint, keys:{ p256dh, auth } } }` | `{ ok, subscribed:true }` |
 | `/api/v2/push/unsubscribe` | POST | `{ endpoint }` | `{ ok }` |

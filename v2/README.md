@@ -28,6 +28,7 @@ All JSON. Errors are `{ ok: false, error }` with 400 (bad input), 401 (step-up l
 | `/api/v2/attachments` | GET | optional `?project=<name>` and/or `?chat=<terminal id>` | `{ ok, data, resolved? }`. `data` is the raw store. `resolved` is the list for that view (see below) |
 | `/api/v2/attachments` | POST | `{ scope, type, id, mode }` (`mode` null removes it) or `{ scope, items: [...] }` (replaces the scope) | `{ ok, scope, items, notified }`. `notified` is how many running or idle chats were queued a note |
 | `/api/v2/server-usage` | GET | none | Settings › Server usage: `{ ok, supported, caps, now, snapshot, history: { minute, live } }` (src/sysstats/types.ts UsageReply); live pushes after the read-only `v2_server_usage_sub` |
+| `/api/v2/term/<id>/call` | GET | `?call=<call id>` | `{ ok, id, input, output, isError, cut }`: one tool call of a chat in full ([terminal-bridge.README.md](terminal-bridge.README.md)) |
 | `/api/v2/settings` | GET | | `{ ok, settings: { accent, theme, density, updatedAt? } }` |
 | `/api/v2/settings` | POST | any of `accent` (`#rrggbb`), `theme` (`dark\|light\|system`), `density` (`compact\|comfortable`) | `{ ok, settings }`. Unknown keys or bad values give 400 and change nothing |
 | `/api/v2/prompts` | GET | | `{ ok, prompts: [{ id, title, body, updatedAt }] }` for the calling login, newest first |
