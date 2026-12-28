@@ -73,7 +73,30 @@ test("a file that crashes while loading is tried once more", (t) => {
   assert.equal(r.status, 0, r.out);
   assert.equal(r.runs("crash"), 2);
   assert.equal(r.record.tests[0].file, "test/crash.test.js");
+  assert.equal(r.record.tests[0].second, "passed");
+  assert.match(r.out, /^::warning::.*\(test\/crash\.test\.js\)$/m);
 });
+
+// node:test names these failures by the file, relative or absolute, and a second run that passes has no line with that name
+const fileFails = (kind, when) => counted("whole", 'const bad = mark() ' + when + ';\ntest("fine", () => {});\n'
+  + (kind === "exit code" ? 'process.on("exit", () => { if (bad) process.exitCode = 1; });' : 'test.after(() => { if (bad) throw new Error("clean-up broke"); });'));
+for (const kind of ["exit code", "root after hook"]) {
+  test("a file that fails by itself after its tests passed (" + kind + "): green on the second try, with a warning", (t) => {
+    const r = ci(t, { "whole.test.js": fileFails(kind, "< 2") });
+    assert.equal(r.status, 0, r.out);
+    assert.equal(r.runs("whole"), 2);
+    assert.deepEqual(r.record.tests.map((x) => [x.file, x.second]), [["test/whole.test.js", "passed"]]);
+    assert.match(r.out, /^::warning::.*\(test\/whole\.test\.js\)$/m);
+    assert.match(r.summary, /\| test\/whole\.test\.js \|.*\| passed \|/);
+  });
+
+  test("a file that fails by itself twice (" + kind + ") stays red", (t) => {
+    const r = ci(t, { "whole.test.js": fileFails(kind, "> 0") });
+    assert.equal(r.status, 1, r.out);
+    assert.deepEqual(r.record.tests.map((x) => [x.file, x.second]), [["test/whole.test.js", "failed"]]);
+    assert.doesNotMatch(r.out, /^::warning::/m);
+  });
+}
 
 // a describe whose after hook throws: its tests all pass, only the suite itself fails
 const hookFails = (name, when) => counted(name, 'test.describe("the group", () => { test.after(() => { if (' + when + ') throw new Error("clean-up broke"); }); test.it("fine", () => {}); });');
