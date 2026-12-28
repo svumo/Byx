@@ -1,6 +1,7 @@
 // The strip joined to the top of the message box while something runs beside the main turn, or while a sub-agent is open. Two buttons: Main chat, and what runs ("3 sub-agents · 1 job",
 // or the open sub-agent's name), which opens the list. openAgentList is that list, also used by Details: it reads GET /api/v2/term/<id>/agents about every 3 s while it is open.
 import { h, clear } from "../lib/dom.js";
+import { byxText } from "../lib/brand.js";
 import { popover } from "../components.js";
 import { icon } from "../lib/icons.js";
 import { duration } from "../lib/group.js";
@@ -87,7 +88,7 @@ export function openAgentList(anchor, { net, id, onOpen }) {
       const s = await net.getJson("/api/stepup");      // the page can be open while this device is locked again: the open connection stays, a new request is refused
       if (!box.isConnected) return;
       const locked = !!(s && s.enabled && !s.unlocked);
-      if (locked || sig === null) { sig = null; clear(box); box.append(h("p", { class: "agnote" }, locked ? "Byx is locked on this device." : "Could not read the list. Trying again…"), ...(locked && !net.remote ? [h("button", { class: "btn btn--sm btn--primary agunlock", type: "button", onClick: () => location.reload() }, "Unlock")] : [])); fit(); }
+      if (locked || sig === null) { sig = null; clear(box); box.append(h("p", { class: "agnote" }, locked ? byxText("Byx is locked on this device.") : "Could not read the list. Trying again…"), ...(locked && !net.remote ? [h("button", { class: "btn btn--sm btn--primary agunlock", type: "button", onClick: () => location.reload() }, "Unlock")] : [])); fit(); }
     }
     timer = setTimeout(load, 3000);
   }

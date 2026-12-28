@@ -16,7 +16,7 @@ test("menu notes render as a non-interactive div, not a menuitem button", () => 
 
 test("menu max-height comes from the room on the side it opens; labels and hints end in an ellipsis", () => {
   assert.match(js, /el\.style\.maxHeight = mh \+ "px"/); assert.match(js, /down = innerHeight - r\.bottom/); assert.match(js, /up = r\.top/);
-  assert.match(js, /const above = full > down && up > down/);
+  assert.match(js, /const above = \(up1 && up >= 120\) \|\| \(full > down && up > down\)/);
   assert.doesNotMatch(css, /\.menu \{[^}]*max-height/);
   assert.match(css, /\.menu \.menu-l \{[^}]*text-overflow: ellipsis/); assert.match(css, /\.menu small \{[^}]*text-overflow: ellipsis/);
   assert.match(css, /\.menu \{[^}]*overflow-x: hidden/);
