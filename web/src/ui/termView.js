@@ -42,7 +42,7 @@ function addPlanEsc(doc, fn) { planEsc.add(fn); if (!planEscDocs.has(doc)) { pla
  * chatKey(id): the name everything this view remembers about a chat is kept under: its draft, zoom, notices (a Linked Server's chat ids repeat this computer's and other Servers').
  */
 export function createTermView({ session, getState, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, setStats = () => {}, compact = false, onSplit = null, panelOpen = () => false,
-  net = localNet, readOnly = () => "", accounts = null, lead = null, attachSheet = true, chatKey = (id) => id, modelLink = () => ({ origin: "", send: (m) => session.send(m) }), outbox = null }) {
+  net = localNet, readOnly = () => "", accounts = null, lead = null, attachSheet = true, chatKey = (id) => id, modelLink = () => ({ origin: "", send: (m) => session.send(m) }), outbox = null, setLearning = null }) {
   let wantTerm = false, curId = null, tab = "chat", opened = false, flashTimer = 0, moreBusy = false, wantLimit = 300;      // wantLimit: how far back the person has paged (kept across a reconnect)
   const narrow = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };    // narrow layout: one slim header row, one row of chips under the composer
   const phone = window.matchMedia ? window.matchMedia("(max-width: 599px)") : { matches: false };     // a phone (the phone chat tabs' width): the header row holds the Chat/Terminal switch as icons and a ... menu; 600-899 px keeps the strip under the row
@@ -232,10 +232,19 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     if (key === boxKey) return composer.dropSent(images, files);
     const d = drafts.get(key), gone = new Set((images || []).map((p) => p.data)); if (d) d.images = d.images.filter((p) => !gone.has(p.data));
   }
+  // Learning (the header's switch): one setting for every chat of the login, kept in the app's state (lib/syncedSettings.js)
+  const learning = () => !!(getState() || {}).learning;
+  function toggleLearning() {
+    const inHead = head.contains(document.activeElement);
+    setLearning(!learning());
+    if (curId) draw();
+    const again = inHead ? head.querySelector(".chd-learn, .chd-more") : null;
+    if (again) again.focus();
+  }
   // Each part is given what it uses of this view's state and actions, and no more. queue is asked for each time (a Linked Server's view moves between Servers).
   const chatId = () => curId, redraw = () => draw(), rawStatus = () => ((session.terms() || []).find((t) => t.id === curId) || {}).status || "";
   const carry = createCarryOn({ id: chatId, session, accounts, nav, flash });              // "Carry on in a new chat": the header's account chip (desktop) or the composer's (phone, split window)
-  const header = createTermHead({ id: chatId, key: keyNow, who, summary, doc: () => doc, changed, narrow, phone, call, stop, carry, zoomTab, zoomLevel: () => zoom[zoomTab()], doZoom },
+  const header = createTermHead({ id: chatId, key: keyNow, who, summary, doc: () => doc, changed, narrow, phone, call, stop, carry, zoomTab, zoomLevel: () => zoom[zoomTab()], doZoom, learning, toggleLearning: setLearning ? toggleLearning : null },
     { head, tabs, tabsBar, onTogglePanel, onSplit, compact, panelOpen });
   const bannerView = createTermBanners({ id: chatId, key: keyNow, who, tab: () => tab, setTab, getState, session, nav, changed, call, flash }, { banners });
   const chips = createTermChips({ id: chatId, key: keyNow, who, session, accounts, modelLink, narrow, compact, changed, call, flash, carry }, { composer });      // modelLink: where this chat's model lists are asked; null on a Linked Server below level 12
@@ -258,7 +267,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     const entries = shown.entries;
     const live = s.status === "running";
     if (live) runTail.set({ since: runningSince(doc.items), step: runningStep(doc.items) });
-    log.sync(entries, live ? runTail.el : null, { live: live || s.status === "needs_you" });      // waiting on a permission is still running: a call with no result has not been lost
+    log.sync(entries, live ? runTail.el : null, { live: live || s.status === "needs_you", learning: learning() });      // waiting on a permission is still running: a call with no result has not been lost
     const none = !entries.length;
     empty.hidden = !none;
     if (none) {

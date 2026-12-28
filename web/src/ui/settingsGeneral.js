@@ -3,7 +3,7 @@
 // Theme and accent are saved on the server for the login (app.js), so a phone and a desktop match.
 import { h } from "../lib/dom.js";
 import { PRESETS, tok, presetName, isHex } from "../lib/accent.js";
-import { segmented, tag } from "../components.js";
+import { segmented, switchEl, tag } from "../components.js";
 import { THEMES, LABELS } from "../lib/theme.js";
 import { hasShell } from "../lib/shell.js";
 import { createDesktopApp } from "./desktopApp.js";
@@ -41,12 +41,12 @@ export function accentNote(cur, mode) {
   return "Custom " + String(cur).toLowerCase() + (t.acc.toLowerCase() !== String(cur).toLowerCase() ? ", drawn as " + t.acc + " so text on it stays readable." : ".");
 }
 
-/** getAccent(), onAccent(hex), getTheme(), onTheme(t). desktop: build the Byx Desktop rows (default: when the shell is there). */
-export function createGeneral({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, desktop = hasShell() }) {
+/** getAccent(), onAccent(hex), getTheme(), onTheme(t), getLearning(), onLearning(on) (null: no Learning row). desktop: build the Byx Desktop rows (default: when the shell is there). */
+export function createGeneral({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, getLearning = () => false, onLearning = null, desktop = hasShell() }) {
   const el = h("div", { class: "grp" });
   const app = desktop ? createDesktopApp() : null;
-  const themeRow = h("div", { class: "li" }), accentRow = h("div", { class: "li li--wrap" }), capRow = h("div", { class: "li" });
-  const list = h("div", { class: "card list" }, themeRow, accentRow, ...(app ? app.rows : []));
+  const themeRow = h("div", { class: "li" }), accentRow = h("div", { class: "li li--wrap" }), capRow = h("div", { class: "li" }), learnRow = h("div", { class: "li" });
+  const list = h("div", { class: "card list" }, themeRow, accentRow, ...(onLearning ? [learnRow] : []), ...(app ? app.rows : []));
   el.append(h("h3", null, "General"), h("p", { class: "d" }, "Theme and accent are saved for your login, so your phone and desktop match."), list);
   let termMax = 0;
   function draw() {
@@ -55,6 +55,8 @@ export function createGeneral({ getAccent, onAccent, getTheme = () => "dark", on
       segmented({ label: "Theme", options: THEME_ORDER.map((v) => ({ value: v, label: LABELS[v] })), value: getTheme(), onChange: (v) => onTheme(v) }));
     accentRow.replaceChildren(h("div", { class: "li-t" }, h("b", null, "Accent colour"), h("small", null, accentNote(cur, mode))),
       accentSwatches(cur, mode, (hex) => { onAccent(hex); draw(); }));
+    if (onLearning) learnRow.replaceChildren(h("div", { class: "li-t" }, h("b", null, "Learning"), h("small", null, "Chats say in plain sentences what each step does.")),
+      switchEl({ checked: getLearning(), label: "Learning", onChange: (v) => onLearning(v) }));
     if (termMax > 0) {
       capRow.replaceChildren(h("div", { class: "li-t" }, h("b", null, "Terminals at once"), h("small", null, "A new chat closes the one idle longest when all are taken.")), tag(String(termMax), { title: "Set on the engine (BYX_MAX_TERMINALS)" }));
       if (capRow.parentNode !== list) list.append(capRow);

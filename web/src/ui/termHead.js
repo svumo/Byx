@@ -47,7 +47,7 @@ export function createCarryOn(v) {
 }
 
 /**
- * v: what it uses of the chat view's state and actions (made in termView.js): id, key, who, summary, doc, changed, narrow, phone, call, stop, carry, zoomTab, zoomLevel, doZoom. tabsBar: the strip under the header that holds the Chat | Terminal tab list on a
+ * v: what it uses of the chat view's state and actions (made in termView.js): id, key, who, summary, doc, changed, narrow, phone, call, stop, carry, zoomTab, zoomLevel, doZoom, learning, toggleLearning (null: no switch). tabsBar: the strip under the header that holds the Chat | Terminal tab list on a
  * desktop and from 600 to 899 px (hidden in a split window and under 600 px, which keep the switch in the header row). panelOpen(): whether the details panel shows (the pane toggle is pressed).
  */
 export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, onSplit, compact, panelOpen = () => false }) {
@@ -64,14 +64,17 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
         { label: "Zoom out", value: "out", hint: "Ctrl -", disabled: lv <= MIN }, { label: "Reset to 100%", value: "reset", hint: "Ctrl 0", disabled: lv === 1 }, { label: "Zoom in", value: "in", hint: "Ctrl +", disabled: lv >= MAX }],
         (it) => v.doZoom(it.value)) }, icon("zoom", 16));
     const chp = lv === 1 ? null : h("button", { class: "chd-zoomchip", type: "button", "aria-label": "Zoom " + pct(lv) + ", click to reset to 100%", title: "Back to 100%", onClick: () => v.doZoom("reset") }, pct(lv));
-    return [chp, btn];
+    // Learning, directly left of zoom: the chats' jobs and steps in plain sentences (lib/stepWords.js)
+    const on = !!(v.learning && v.learning());
+    const learn = v.toggleLearning ? h("button", { class: "btn chd-learn", type: "button", "aria-pressed": String(on), title: "Learning: say in plain sentences what each step does (all chats)", onClick: v.toggleLearning }, "Learning") : null;
+    return [learn, chp, btn];
   }
   function draw(s) {
     const acct = s.account || "", stats = v.doc().stats, det = !!panelOpen();
     since = s.status === "running" ? runningSince(v.doc().items) || since || Date.now() : null;
     if (since && !timer) timer = setInterval(tick, 1000);     // the clock ticks only while a turn runs: an idle window has no timer waking it every second
     const wide = !compact && !v.narrow.matches, phone = !compact && !!(v.phone && v.phone.matches);
-    if (!v.changed("head", [v.narrow.matches, phone, s.status, activityText(activityOf(s)), s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, v.zoomLevel(), v.zoomTab(), compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
+    if (!v.changed("head", [v.narrow.matches, phone, s.status, activityText(activityOf(s)), s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, v.zoomLevel(), v.zoomTab(), !!(v.learning && v.learning()), compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
     clear(head); runText = null;
     head.classList.toggle("chd", wide);
     head.classList.toggle("chd-phone", phone);      // the phone row (under 600 px): its Chat | Terminal switch shows icons (chat.css)
@@ -98,9 +101,10 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
       const moreBtn = h("button", { class: "iconbtn chd-more" + (lv === 1 ? "" : " on"), type: "button", "aria-haspopup": "menu", "aria-label": "More: zoom" + (lv === 1 ? "" : " (" + pct(lv) + ")") + " and details", title: "Zoom and details",
         onClick: (e) => { const at = e.currentTarget; menu(at, [{ title: what + " tab: " + pct(lv) },
           { label: "Zoom out", value: "out", disabled: lv <= MIN }, { label: "Reset to 100%", value: "reset", disabled: lv === 1 }, { label: "Zoom in", value: "in", disabled: lv >= MAX },
+          ...(v.toggleLearning ? [{ label: "Learning", value: "learning", check: v.learning() }] : []),
           ...(onSplit ? [{ label: "Open another chat", value: "add" }] : []),      // the second chat of the phone tabs (app.js besideMenu); the strip has its own + from two chats on
           { label: "Details and files", value: "panel" }],
-          (it) => (it.value === "panel" ? onTogglePanel() : it.value === "add" ? onSplit(at, v.id()) : v.doZoom(it.value))); } }, icon("dots", 18));
+          (it) => (it.value === "learning" ? v.toggleLearning() : it.value === "panel" ? onTogglePanel() : it.value === "add" ? onSplit(at, v.id()) : v.doZoom(it.value))); } }, icon("dots", 18));
       const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? projColor(s.cwd) : "var(--tx3)", dotTitle: proj || null, title: s.cwd });
       // no + in this row (with Stop showing it squeezed the title to about 55 px at 381-420 px): "Open another chat" is in the ... menu
       put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, tabs, moreBtn);

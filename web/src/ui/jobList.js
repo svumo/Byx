@@ -5,7 +5,8 @@ import { icon } from "../lib/icons.js";
 import { decisionLabel, askView } from "../lib/termData.js";
 import { kindOf, isScript } from "../lib/activityRows.js";
 import { jobView } from "../lib/jobs.js";
-import { stepText } from "../lib/stepWords.js";
+import { stepText, describe } from "../lib/stepWords.js";
+import { askJobSentences } from "../lib/jobSentences.js";
 import { stepDiff } from "../lib/diff.js";
 
 export function dur(ms) {
@@ -95,15 +96,18 @@ function makeStep(item) {
     dec ? h("span", { class: "tdec" + (s.result.decision === "denied" ? " tdec--no" : "") }, dec) : null,
     item.note && item.state === "done" ? h("span", { class: "jnote" }, item.note) : null,      // what the output itself states: "6 matches" on a search
     item.lines ? linesEl(item.lines) : null, time);
-  const el = h("div", { class: "jstep" + (item.state === "failed" ? " bad" : ""), dataset: { id: s.id } }, top, box);
-  const rec = { el, top, words, time, box, item, open: false, all: false, full: null, loading: false, failed: false, gone: false };
+  const why = h("div", { class: "jstep-x", hidden: true });
+  const el = h("div", { class: "jstep" + (item.state === "failed" ? " bad" : ""), dataset: { id: s.id } }, top, why, box);
+  const rec = { el, top, words, explain: why, time, box, item, open: false, all: false, full: null, loading: false, failed: false, gone: false };
   el._step = rec;
   return rec;
 }
 
-function paintStep(rec, item) {
+// words: { learning, extra (a sentence from lib/jobSentences.js), explain (the tool's one line, or "") }
+function paintStep(rec, item, { learning = false, extra = "", explain = "" } = {}) {
   rec.item = item;
-  setText(rec.words, stepText(item)); rec.words.setAttribute("title", rec.words.textContent);
+  setText(rec.words, stepText(item, { learning, extra })); rec.words.setAttribute("title", rec.words.textContent);
+  setText(rec.explain, explain); rec.explain.hidden = !explain;
   setText(rec.time, item.state === "noresult" ? "No result" : item.state === "stopped" ? "Stopped" : item.state === "running" ? secs(item.time) || "running" : item.time == null ? "" : dur(item.time));
 }
 function openStep(rec, open) {
@@ -111,17 +115,40 @@ function openStep(rec, open) {
   if (open && !rec.box.firstChild) fillBody(rec);
 }
 
-/** One job. update(entry, { live, current, now }) draws it; el._job.act(act, button) is what the log calls on a press. fullCall(callId): one call in full from the server
+/** One job. update(entry, { live, current, learning, now }) draws it; el._job.act(act, button) is what the log calls on a press. fullCall(callId): one call in full from the server
  *  (-> { ok, input, output, cut }, { gone: true } when it can't say, null when the request failed). */
 export function createJob({ fullCall = null } = {}) {
   const title = h("span", { class: "job-t" }), count = h("span", { class: "job-n" }), bad = h("span", { class: "job-bad" }), note = h("span", { class: "job-n" }), side = h("span", { class: "job-n" });
   const top = h("button", { class: "job-top", type: "button", dataset: { act: "job" } }, h("span", { class: "job-dot", "aria-hidden": "true" }), title, count, bad, note, side, h("span", { class: "job-chev", "aria-hidden": "true" }, icon("chevron", 14)));
   const box = h("div", { class: "job-steps" }), el = h("div", { class: "job" }, top, box), steps = new Map();
+  let learning = false, extra = null, asked = "";      // Learning, and the sentences another source gave for the job as it is (asked: what it was asked for)
   // picked: the person's own open or closed. touched: they opened a step, so the job does not fold by itself when its work ends.
   let picked = null, touched = false, shut = true, view = null, entry = null, ticking = false;
 
+  const sentence = (v) => (typeof v === "string" ? v.trim().slice(0, 300) : "");
+  // The job's line: Claude's description; in Learning also the sentence of a single step, or the built words as a sentence.
+  function paintTitle() {
+    let text = view.title;
+    if (learning && !view.described) {
+      const only = view.items.length === 1 ? describe(view.items[0].step) : null;
+      text = sentence(extra && extra.title) || (only && only.text) || (view.items.length && view.state !== "running" ? "Claude " + text[0].toLowerCase() + text.slice(1).replace(/, ([^,]*)$/, " and $1") : text);
+    }
+    setText(title, text); title.setAttribute("title", text);
+  }
+  function ask() {
+    if (!learning) { extra = null; asked = ""; return; }
+    const sig = JSON.stringify(view.items.map((i) => [i.id, i.state]));
+    if (sig === asked) return;
+    asked = sig; extra = null;
+    if (view.state === "running") return;
+    askJobSentences({ title: view.title, state: view.state }, view.items.map((i) => i.step), (v) => {
+      if (sig !== asked || !learning) return;      // the job changed, or Learning went off, while it was on its way
+      extra = v; paintTitle(); if (!shut) paintSteps();
+    });
+  }
+
   function paintSteps() {
-    let prev = null; const keep = new Set();
+    let prev = null; const keep = new Set(), seen = new Set();
     for (const item of view.items) {
       keep.add(item.id);
       let rec = steps.get(item.id);
@@ -129,13 +156,15 @@ export function createJob({ fullCall = null } = {}) {
         const next = makeStep(item);
         if (rec) {      // what was open and focused in the old one carries over
           const focused = rec.el.contains(document.activeElement);
-          next.all = rec.all; paintStep(next, item); openStep(next, rec.open);
+          next.all = rec.all; paintStep(next, item, { learning }); openStep(next, rec.open);
           rec.el.replaceWith(next.el);
           if (focused) next.top.focus();
         }
         rec = next; steps.set(item.id, rec);
       }
-      paintStep(rec, item);
+      const said = learning ? describe(item.step) : null, first = !!said && !seen.has(said.tool);
+      if (said) seen.add(said.tool);
+      paintStep(rec, item, { learning, extra: sentence(extra && extra.steps && extra.steps[item.id]), explain: first ? said.explain || "" : "" });
       const want = prev ? prev.nextSibling : box.firstChild;
       if (rec.el !== want) box.insertBefore(rec.el, want);
       prev = rec.el;
@@ -151,10 +180,10 @@ export function createJob({ fullCall = null } = {}) {
     if (!shut) paintSteps();      // steps are built when the job is first open
   }
 
-  function update(e, { live = false, current = false, now = Date.now() } = {}) {
-    entry = e; view = jobView(e, { live, current, now }); ticking = view.ticking;
+  function update(e, { live = false, current = false, learning: on = false, now = Date.now() } = {}) {
+    entry = e; view = jobView(e, { live, current, now }); ticking = view.ticking; learning = on; ask();
     if (el.getAttribute("data-state") !== view.state) { el.setAttribute("data-state", view.state); el.className = "job job--" + view.state + (shut ? " job--shut" : ""); }
-    setText(title, view.title); title.setAttribute("title", view.title);
+    paintTitle();
     const n = view.items.length;
     setText(count, n ? n + (n === 1 ? " step" : " steps") : "");
     setText(bad, view.failed ? view.failed + " didn't work" : "");
