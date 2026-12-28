@@ -136,6 +136,9 @@ export function forgetTaken(t: Term): void {
   t.cuts = (t.cuts || 0) + 1; t.took = [];
 }
 
+/** A message went into an idle chat and Claude Code has not said yet that its turn began (its hook can be many seconds late on a busy machine): another message now lands in its queue. */
+export const notStarted = (t: Pick<Term, "sentAt" | "turnStart">, now = Date.now()): boolean => !!t.sentAt && (t.turnStart || 0) < t.sentAt && now - t.sentAt < 60000;
+
 export function createInput(d: InputDeps) {
   const { get, core } = d, log = core.log;
   const readsBox = (t: Term): boolean => d.agentOf(t).readsBox;      // Claude Code: its input box is read off the screen (agents/types.ts)
@@ -213,14 +216,15 @@ export function createInput(d: InputDeps) {
   function stopping(id: unknown): void { const t = get(id); if (t) t.stops = (t.stops || 0) + 1; }
   /** Before a Stop's Esc: Claude Code's queue is taken back into its input box with Up, only while the box is empty and itself says "Press up to edit queued messages", so
    *  that the queue cannot go on by itself once the turn is cut. null: there is nothing to take, the Esc goes at once. Takes under a second. */
+  const UP_AGAIN_MS = 2000;      // a second Stop before the screen shows what the first one did: Up again would bring an older prompt into the box
   function takeQueue(id: unknown): Promise<void> | null {
     const t = get(id); if (!t || !t.p || !readsBox(t)) return null;
     const hint = () => /pressuptoeditqueued/i.test(nows((readOf(t)?.boxRows() || []).join("")));      // the box's own words: the chat above may quote them
-    if (!t.typing && !hint()) return null;
+    if (Date.now() - (t.upAt || 0) < UP_AGAIN_MS || (!t.typing && !hint())) return null;
     return (async () => {
       for (let i = 0; i < 12 && t.typing && t.p; i++) await sleep(50);      // a message being typed is given up first (cutOff)
       if (!t.p || asks(t) || !hint() || boxOf(t) !== "") return;
-      t.p.write(UP);
+      t.upAt = Date.now(); t.p.write(UP);
       for (let i = 0; i < 6 && t.p && boxOf(t) === ""; i++) await sleep(50);
     })();
   }
@@ -473,7 +477,7 @@ export function createInput(d: InputDeps) {
   async function submit(id: unknown, text: unknown, { mid = "", again = false, stops }: { mid?: string; again?: boolean; stops?: number } = {}): Promise<void> {
     const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); if (!String(text).trim()) throw fail("empty message"); if (String(text).length > 100000) throw fail("message too large");
     t.typing = (t.typing || 0) + 1;      // (capacity.ts: a terminal being typed into is never closed to make room)
-    try { if (mid && t.took && t.took.includes(mid)) return; const cuts = t.cuts; await sendPrompt(t, text, mid, stops ?? (t.stops || 0)); if (mid && !again && t.cuts === cuts) t.took = [...(t.took || []), mid].slice(-100); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
+    try { if (mid && t.took && t.took.includes(mid)) return; const cuts = t.cuts, at = Date.now(), first = t.status !== "busy" && !/^\s*\//.test(String(text)); await sendPrompt(t, text, mid, stops ?? (t.stops || 0)); if (first && !notStarted(t)) t.sentAt = at; if (mid && !again && t.cuts === cuts) t.took = [...(t.took || []), mid].slice(-100); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
   }
   /** Is it already known what became of this message (it went in, or Byx cannot tell)? Then nothing is stopped for it ("Send now", bridge/ops.ts): the turn that runs may be its answer. */
   function known(id: unknown, mid: string): boolean {

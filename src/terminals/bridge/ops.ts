@@ -6,6 +6,7 @@ import FA from "../../../v2/form-answer.js";
 import RAW from "../../../v2/raw-dialog.js";
 import { isTrustDialog, selectTrustRow } from "../trust-keys.ts";
 import { LOST_NOTE } from "./claude-queue.ts";
+import { notStarted } from "../input.ts";
 
 const { answerForm, FormError } = FA, { pickOption } = RAW;
 // the same words at any width: a long label wraps, and a path may break mid-word
@@ -39,8 +40,9 @@ export function createOps(d: OpsDeps) {
     if (!queues || w.cop) return press();
     terms.stopping?.(t.id);
     queues.markStop(t);
+    if (w.stopRun) return w.stopRun;      // Stop on a second device while the first one's keys go in: one Up and one Esc for both
     const taking = queues.waiting(t.id) ? terms.takeQueue?.(t.id) : null;
-    if (taking) return taking.then(press, press);
+    if (taking) return (w.stopRun = taking.then(press, press).finally(() => { w.stopRun = null; }));
     press();
   }
   async function opSend(m: Any) {
@@ -88,9 +90,9 @@ export function createOps(d: OpsDeps) {
         // Claude Code puts a prompt that was stopped before it answered back into the input box: submit() clears it when the box holds just that (input.ts noteRestored).
         if (OPS.modelIsFlag(t.account) && terms.takeInterrupted(t.id)) { terms.write(t.id, "\x15"); await sleep(150); }
         // sent while Claude works: it waits in Claude Code's queue, so it is saved first, and not typed when it cannot be
-        if (queues && !w.cop && !cmd && (t.status === "busy" || queues.waiting(t.id))) {
+        if (queues && !w.cop && !cmd && (t.status === "busy" || notStarted(t) || queues.waiting(t.id)) && !(mid && typeof terms.known === "function" && terms.known(t.id, mid))) {      // (known: submit types nothing then, so nothing would ever say it was taken)
           try { kept = await queues.add(t, { mid, text, typed: out.full, images: files, files: Array.isArray(m.files) ? m.files.map(String) : [] }); }
-          catch { throw bad("Byx could not save your message, so nothing was sent.", "failed"); }
+          catch (e) { if ((e as Any)?.code === "full") throw bad(String((e as Error).message), "failed"); throw bad("Byx could not save your message, so nothing was sent.", "failed"); }
           if (kept && out.noted) queues.onReturn(kept, out.failed);
         }
         if (!w.cop && (t.stops || 0) !== stops) throw bad(STOPPED, "failed");

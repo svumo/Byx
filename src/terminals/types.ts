@@ -46,7 +46,7 @@ export interface Term {
   /** the last Stop or interrupt (status.ts). Unlike interruptedAt it is never cleared */
   stoppedAt?: number;
   /** counts the person's Stops: a message asked for before one is not typed after it (input.ts) */
-  stops?: number;
+  stops?: number; /** when Up last took Claude Code's queue into its input box (input.ts takeQueue) */ upAt?: number; /** when Byx last typed a message into an idle chat (input.ts notStarted) */ sentAt?: number;
   allowedTools: string[]; disallowedTools: string[]; addDirs: string[]; source: string; createdAt: number; lastActiveAt: number | null; turns: number;
   /** when a sign-in terminal's login was found and the same chat went on as a normal chat on that account (index.ts loginDone): the web shows "You're set up" over it */
   signedInAt?: number | null;

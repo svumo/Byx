@@ -40,6 +40,7 @@ const { createImages } = require("../src/terminals/bridge/images.ts");          
 const { createFiles } = require("../src/terminals/bridge/files.ts");                        // files attached to a message (any type), uploaded first
 const { createQueueStore } = require("../src/terminals/bridge/queue-store.ts");            // messages waiting in Claude Code's own queue, kept on disk
 const { LOST_NOTE, inBox } = require("../src/terminals/bridge/claude-queue.ts");
+const { notStarted } = require("../src/terminals/input.ts");
 const { createHttp } = require("../src/terminals/bridge/http.ts");                          // /api/v2/term*
 
 const ID = /^t\d{1,8}$/;
@@ -86,7 +87,7 @@ function createBridge(o) {
     followStop(w, t);
     // no queue lines (another Claude Code version): idle, an empty input box and nothing shown as queued for a while means it will never be said
     const rows = queues.waiting(t.id) && t.status === "idle" && !t.needsInput && !lockTail.has(t.id) && typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null;
-    if (!rows || rows.some((r) => /queued message/i.test(r)) || (typeof terms.blocked === "function" && terms.blocked(t.id))) { w.lostAt = 0; return; }
+    if (!rows || notStarted(t) || rows.some((r) => /queued message/i.test(r)) || (typeof terms.blocked === "function" && terms.blocked(t.id))) { w.lostAt = 0; return; }
     w.lostAt = w.lostAt || now();
     if (now() - w.lostAt >= lostMs) { queues.read(t); queues.returnAll(t, LOST_NOTE); w.lostAt = 0; }
   }
@@ -105,7 +106,9 @@ function createBridge(o) {
     w.recalled = false;
     const mine = queues.pending(t, new Set(stop.keys));
     if (!mine.length) { if (!stop.keys.some((k) => queues.view(t).waiting.some((x) => x.key === k))) queues.endStop(t); return; }
-    const popped = mine.filter((i) => i.state === "inbox"), proven = popped.length ? popped : inBox(box, mine) ? mine : [];
+    // all of them when the box shows them all: a line may be missing for one. Some said to be put back: the box, drawn a moment later, may still show the rest.
+    const popped = mine.filter((i) => i.state === "inbox"), proven = inBox(box, mine) ? mine : popped;
+    if (popped.length && popped.length < mine.length && proven === popped && box !== null && now() - stop.at < BOX_MS) return;
     let out = proven, note = "";
     if (!out.length) {
       const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null;

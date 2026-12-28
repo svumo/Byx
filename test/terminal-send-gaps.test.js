@@ -829,3 +829,39 @@ test("Up is pressed only when the box itself says there is a queue: the same wor
   S.h.screen = "Press up to edit queued messages\r\n\r\n" + RULE + "\r\n\u276f \r\n" + RULE; S.h.draw(); await sleep(150);
   assert.equal(S.m.takeQueue(S.term.id), null);
 });
+
+test("Stop with an attachment note on one of the waiting messages: all come back, the box is Byx's own to clear, and the next message goes", async (t) => {
+  for (const noteFirst of [false, true]) {
+    const S = await withQueue(t);
+    if (noteFirst) S.attach();
+    await S.send("first queued message"); if (!noteFirst) S.attach(); await S.send("second queued message");
+    assert.ok(await soon(() => S.queue().waiting.length === 2));
+    await S.call({ type: "v2_term_interrupt", id: S.term.id });
+    assert.ok(await soon(() => S.queue().returned === 2), JSON.stringify(S.queue()));
+    assert.match(S.h.box, /\[Byx note\]/);
+    const back = await S.call({ type: "v2_term_returned", id: S.term.id }); assert.deepEqual(back.returned.map((m) => [m.text, m.note]), [["first queued message", ""], ["second queued message", ""]]);
+    await S.call({ type: "v2_term_returned", id: S.term.id, done: back.returned.map((m) => m.key) });
+    assert.equal((await S.send("now go on")).type, "v2_term_ack");
+    assert.match(S.h.written.findLast((w) => w.startsWith("\x1b[200~")), /^\x1b\[200~\[Byx note\][^]*now go on/, "the note goes with the next message, and nothing else does");
+  }
+});
+
+test("Stop on two devices at once, and once more right after: one Up", async (t) => {
+  const S = await withQueue(t), stop = () => S.call({ type: "v2_term_interrupt", id: S.term.id }), ups = () => S.h.written.filter((w) => w === "\x1b[A").length;
+  await S.send("first queued message"); assert.ok(await soon(() => S.queue().waiting.length === 1));
+  const both = await Promise.all([stop(), stop()]); assert.deepEqual(both.map((a) => a.type), ["v2_term_ack", "v2_term_ack"]);
+  assert.equal(ups(), 1); assert.equal(S.h.written.filter((w) => w === "\x1b").length, 1);
+  S.h.box = ""; S.h.hint = "\x1b[2mPress up to edit queued messages\x1b[0m"; S.h.draw(); await sleep(100); await stop(); assert.equal(ups(), 1);
+});
+
+test("a message sent before Claude Code has said that the turn began is kept too: Stop brings it back with the others, and the next one goes", async (t) => {
+  const S = await withQueue(t), queueUp = S.h.onSubmit;
+  S.ev({ hook_event_name: "Stop" }); assert.ok(await soon(() => S.m.info(S.term).status === "idle"));
+  S.h.onSubmit = () => {};      // it runs, but its hook is late
+  await S.send("start the long work");
+  S.h.onSubmit = queueUp; await S.send("second one, sent at once"); await S.send("third one, right after");
+  assert.ok(await soon(() => S.queue().waiting.length === 2), JSON.stringify(S.queue()));
+  await S.call({ type: "v2_term_interrupt", id: S.term.id });
+  assert.ok(await soon(() => S.queue().returned === 2), JSON.stringify(S.queue()));
+  assert.equal((await S.send("now go on")).type, "v2_term_ack");
+});

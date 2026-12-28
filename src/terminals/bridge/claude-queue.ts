@@ -4,15 +4,19 @@
 import { unwrapPasted } from "../transcript/claude.ts";
 
 /** again: Claude Code queued it a second time by itself; the chat shows it already, so it is not shown as waiting. sent: Byx typed it, no line for it yet. waiting: in Claude's queue. inbox: Claude Code put it back into its input box. returned: to become a draft again. */
-export interface QueueItem { key: string; mid: string; text: string; typed: string; images: string[]; files: string[]; at: number; state: "sent" | "waiting" | "inbox" | "returned"; note: string; claimed: number; again?: boolean }
+export interface QueueItem { key: string; mid: string; text: string; typed: string; images: string[]; files: string[]; at: number; state: "sent" | "waiting" | "inbox" | "returned"; note: string; claimed: number; again?: boolean; /** Byx is typing it now (this run only): its Enter may not be pressed yet, so only a line with exactly its text is about it */ typing?: boolean }
 export interface MirrorEntry { key: string | null; text?: string }
 /** mirror: every entry of Claude's queue in order, hidden ones too (a dequeue line has neither text nor id). gone: taken by "remove" or "dequeue", whose second line is still to come.
- *  unanswered: taken mid-turn and nothing from Claude since (not kept on disk). */
-export interface QueueState { items: QueueItem[]; mirror: MirrorEntry[]; gone: string[]; unanswered: string[]; seq: number }
+ *  unanswered: taken mid-turn and nothing from Claude since (not kept on disk). cut: Stop was pressed and nothing from Claude since: a line with an unanswered text is Claude Code's own second enqueue. */
+export interface QueueState { items: QueueItem[]; mirror: MirrorEntry[]; gone: string[]; unanswered: string[]; seq: number; cut?: boolean }
 export interface QueueView { waiting: { key: string; text: string; images: number; files: number }[]; returned: number }
 
 export const LOST_NOTE = "Byx cannot tell whether Claude got this message. Check the chat before you send it again.";
 export const RECLAIM_MS = 30000;
+/** How much is kept for one chat: entries, and characters of text (the message as written and as typed). */
+export const MAX_ENTRIES = 50, MAX_CHARS = 2_000_000;
+export const sizeOf = (i: { text: string; typed: string }): number => i.text.length + i.typed.length;
+export const hasRoom = (q: QueueState, m: { text: string; typed: string }): boolean => q.items.length < MAX_ENTRIES && q.items.reduce((n, i) => n + sizeOf(i), sizeOf(m)) <= MAX_CHARS;
 export const emptyState = (): QueueState => ({ items: [], mirror: [], gone: [], unanswered: [], seq: 0 });
 
 // Text as it can be compared: Claude Code may turn a picture's path into "[Image #1]", and wraps a paste.
@@ -21,6 +25,9 @@ const matches = (item: QueueItem, text: string): boolean => {
   const a = norm(item.typed), b = norm(text);
   return a === b || (a.length >= 12 && b.includes(a)) || (b.length >= 12 && a.includes(b));
 };
+const exact = (item: QueueItem, text: string): boolean => norm(item.typed) === norm(text);
+/** Is this line, which says that Claude has a message, about this entry? */
+const about = (item: QueueItem, text: string): boolean => (item.typing ? exact(item, text) : matches(item, text));
 const linesOf = (s: string): string => "\n" + unwrapPasted(String(s || "")).split("\n").map(norm).filter(Boolean).join("\n") + "\n";
 const wholeLines = (prompt: string, typed: string): boolean => linesOf(typed).length > 2 && linesOf(prompt).includes(linesOf(typed));
 // As the input box shows a text (spaces gone, so picture and file lines are cut out wherever they stand).
@@ -45,7 +52,7 @@ function drop(q: QueueState, item: QueueItem): void { q.items.splice(q.items.ind
  *  removeToCome: the entry keeps its place in the order, by its text, for the "remove" line that follows. */
 function arrived(q: QueueState, text: string, removeToCome = false): boolean {
   const n = norm(text), g = q.gone.indexOf(n); if (g >= 0) { q.gone.splice(g, 1); return true; }
-  const item = q.items.find((i) => open(i) && matches(i, text)); if (!item) return false;
+  const item = q.items.find((i) => open(i) && about(i, text)); if (!item) return false;
   drop(q, item); q.mirror = removeToCome ? q.mirror.map((e) => (e.key === item.key ? { key: null, text: n } : e)) : q.mirror.filter((e) => e.key !== item.key); return true;
 }
 function taken(q: QueueState, e: MirrorEntry): void {
@@ -53,18 +60,23 @@ function taken(q: QueueState, e: MirrorEntry): void {
   drop(q, item); q.gone.push(norm(item.typed)); if (q.gone.length > 20) q.gone.shift();
 }
 
-/** One session file line, parsed. true: the state changed. */
-export function apply(q: QueueState, j: any): boolean {
+/** One session file line, parsed. true: the state changed. room: may an entry the person typed in the Terminal be kept? */
+export function apply(q: QueueState, j: any, room: (m: { text: string; typed: string }) => boolean = (m) => hasRoom(q, m)): boolean {
   if (!j || typeof j !== "object" || j.isSidechain) return false;
-  if (j.type === "assistant") { q.unanswered = []; return false; }      // Claude went on: what it took is not queued again
+  if (j.type === "assistant") { q.unanswered = []; q.cut = false; return false; }      // Claude went on: what it took is not queued again
   if (j.type === "queue-operation") {
     const content: string | null = typeof j.content === "string" ? j.content : null;
     if (j.operation === "enqueue") {
-      if (content !== null && HIDDEN(content)) { q.mirror.push({ key: null, text: norm(content) }); return true; }
-      // a line without text is named from what Byx typed; one Byx did not send is not shown
-      let item = q.items.find((i) => i.state === "sent" && (content === null || matches(i, content)));
-      const again = !item && content !== null ? q.unanswered.indexOf(norm(content)) : -1;
-      if (!item && content !== null && norm(content)) item = add(q, { mid: "", text: unwrapPasted(content), typed: content, images: [], files: [], at: Date.parse(j.timestamp) || 0 });
+      // A line without text is nearly always one of Claude Code's own prompts (a finished background job, a hook), and nothing says whose it is: it keeps its place in the order
+      // and is never taken for a person's message. One of a person's is then known by its text, in the line that says Claude has it.
+      if (content === null) { q.mirror.push({ key: null }); return true; }
+      // Byx's own message first: one with an attachment note in front starts like a hidden one
+      const hidden = HIDDEN(content), sent = q.items.filter((i) => i.state === "sent"), known = q.unanswered.indexOf(norm(content));
+      let item = q.cut && known >= 0 ? undefined : sent.find((i) => exact(i, content)) || (hidden ? undefined : sent.find((i) => matches(i, content)));
+      if (!item && hidden) { q.mirror.push({ key: null, text: norm(content) }); return true; }
+      const again = item ? -1 : known, typed = { text: unwrapPasted(content), typed: content };
+      if (!item && norm(content) && !room(typed)) { q.mirror.push({ key: null, text: norm(content) }); return true; }      // (over the limit: it is only in Claude Code's queue, as typed there)
+      if (!item && norm(content)) item = add(q, { mid: "", ...typed, images: [], files: [], at: Date.parse(j.timestamp) || 0 });
       if (item && again >= 0) { q.unanswered.splice(again, 1); item.again = true; }
       if (item) item.state = "waiting";
       q.mirror.push({ key: item ? item.key : null }); return true;
@@ -72,7 +84,7 @@ export function apply(q: QueueState, j: any): boolean {
     if (j.operation === "dequeue") { const e = q.mirror.shift(); if (!e) return false; taken(q, e); return true; }
     if (j.operation === "remove") {
       const n = content === null ? null : norm(content);
-      const i = q.mirror.findIndex((e) => { if (n === null) return false; const item = e.key ? q.items.find((x) => x.key === e.key) : undefined; return item ? matches(item, content!) : e.text === n; });
+      const i = q.mirror.findIndex((e) => { if (n === null) return false; const item = e.key ? q.items.find((x) => x.key === e.key) : undefined; return item ? about(item, content!) : e.text === n; });
       const at = i >= 0 ? i : q.mirror.findIndex((e) => !e.key && (n === null || e.text === undefined));      // no such text: only an entry whose text is not known can be meant
       if (at < 0) return false;
       taken(q, q.mirror.splice(at, 1)[0]!); return true;
@@ -89,16 +101,17 @@ export function apply(q: QueueState, j: any): boolean {
     const text = textOf(a.prompt); if (norm(text)) q.unanswered = [...q.unanswered, norm(text)].slice(-20);
     return arrived(q, text, true);
   }
-  if (j.type !== "user" || j.isMeta) return false;
+  if (j.type !== "user" || j.isMeta || (j.origin && j.origin.kind && j.origin.kind !== "human") || j.promptSource === "system") return false;      // (a system prompt may quote a person's words)
   const text = textOf(j.message && j.message.content); if (!norm(text)) return false;
   if (j.promptSource === "queued") return arrived(q, text);
+  if (!/^\[Request interrupted by user/.test(text)) { q.unanswered = []; q.cut = false; }      // another prompt: what was taken before it is not queued again
   // typed as an ordinary prompt: the turn had ended when it arrived, or the person sent what was in the input box (several messages at once, too)
-  // (only lines written after an entry was saved are read, so an older prompt with the same words is never seen here)
+  // (an older prompt with the same words is never seen here: of a file with history only the lines written since are read, queue-store.ts)
   // what Claude Code put back into its box goes as one prompt, the texts joined: however short they are
   const back = q.items.filter((i) => (i.state === "inbox" || i.state === "returned") && open(i));
   if (back.length && back.map((i) => norm(i.typed)).join("") === norm(text)) { for (const i of back) drop(q, i); return true; }
   // a part of it, or edited: a short one counts when it stands as whole lines of the prompt
-  const got = q.items.filter((i) => i.state !== "waiting" && open(i) && (matches(i, text) || (i.state !== "sent" && wholeLines(text, i.typed))));
+  const got = q.items.filter((i) => i.state !== "waiting" && open(i) && (about(i, text) || (i.state !== "sent" && wholeLines(text, i.typed))));
   if (!got.length) return false;
   for (const i of got[0]!.state === "sent" ? got.slice(0, 1) : got) drop(q, i);
   return true;
