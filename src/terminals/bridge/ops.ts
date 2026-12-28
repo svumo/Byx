@@ -23,10 +23,12 @@ export interface OpsDeps {
   serial: (id: string, fn: () => Promise<unknown>) => Promise<unknown>;
   images: { checkedImages(images: unknown): Any[]; saveImages(id: string, images: unknown, already?: Any): string[]; withImages(files: string[], text: string): string };
   files: { resolve(chat: string, ids: unknown): string[]; withFiles(files: string[], body: string): string };
+  /** Claude Code's own queue (queue-store.ts) */
+  queues: Any; queueStopped: (t: Any, w: Any, only?: Set<string>) => void; stopReturnMs: number;
 }
 
 export function createOps(d: OpsDeps) {
-  const { terms, sn, notes, restarts, formOpts, now, sleep, bad, need, update, serial, images, files: attached } = d;
+  const { terms, sn, notes, restarts, formOpts, now, sleep, bad, need, update, serial, images, files: attached, queues, queueStopped, stopReturnMs } = d;
   const held = (msg: string) => Object.assign(bad(msg, "busy"), { hold: true });      // hold: the page shows these words next to the message that waits
   async function opSend(m: Any) {
     const { t, w } = need(m.id, { running: true });
@@ -39,6 +41,9 @@ export function createOps(d: OpsDeps) {
     if (cmd && (NEVER.has(cname) || (cname === "resume" && !cargs))) throw bad("/" + cname + " is not sent from the chat (it signs out, exits or opens a menu the chat cannot answer); use the Terminal tab");
     if (cmd && Array.isArray(m.images) && m.images.length) throw bad("a /" + cname + " command cannot carry pictures; send them in a message of their own");
     if (cmd && Array.isArray(m.files) && m.files.length) throw bad("a /" + cname + " command cannot carry files; send them in a message of their own");
+    // Claude Code only: a change that was asked for goes first, and a command does not go behind messages that wait in Claude's queue
+    if (!w.cop && restarts.pending?.(t.id)) throw held("A model or mode change is waiting for Claude to finish. Your message goes in after it.");
+    if (cmd && cname !== "btw" && !w.cop && queues?.waiting(t.id)) throw held("A command waits until Claude has taken the messages in its queue.");
     const fpaths = attached.resolve(t.id, m.files);                      // the chat's own uploads (bridge/files.ts): refused before anything is saved or typed
     // Held back for now (text left in the input box, a question on the screen): said before a picture is saved or a turn is stopped, as the page tries again every few seconds.
     const why = typeof terms.blocked === "function" ? terms.blocked(t.id) : ""; if (why) throw held(why);
@@ -47,7 +52,7 @@ export function createOps(d: OpsDeps) {
     if (!body) throw bad("empty message");
     w.quiet = null;                                                      // a message of the person's own: the next finished turn is theirs to hear about
     const out = notes.forSend(t, text, body);                            // what the chat is owed goes in front (v2/attach-notes.js)
-    let interrupted = false; const mid = typeof m.mid === "string" ? m.mid.slice(0, 80) : "";
+    let interrupted = false, kept: string | null = null; const mid = typeof m.mid === "string" ? m.mid.slice(0, 80) : "";
     try {
       await serial(t.id, async () => {
         // force ("Send now"): the message must reach Claude now, so a turn in progress is interrupted first. One Escape, only while the terminal is working (a second Escape
@@ -57,12 +62,19 @@ export function createOps(d: OpsDeps) {
           terms.interrupt(t.id, { person: true, settleMs: d.interruptMs, onSettled: () => update(w) });
           for (const end = now() + d.forceWaitMs; t.status === "busy" && now() < end;) await sleep(40);       // Esc fires no Stop hook: terminals.js marks the turn finished after settleMs
           if (t.status === "busy") throw bad("Claude did not stop in time (a long tool may still be running); the message was not sent", "busy");
+          if (queues && !w.cop) queueStopped(t, w);
         }
         // Claude Code puts a prompt that was stopped before it answered back into the input box: submit() clears it when the box holds just that (input.ts noteRestored).
         if (OPS.modelIsFlag(t.account) && terms.takeInterrupted(t.id)) { terms.write(t.id, "\x15"); await sleep(150); }
+        // sent while Claude works: it waits in Claude Code's queue, so it is saved first, and not typed when it cannot be
+        if (queues && !w.cop && !cmd && (t.status === "busy" || queues.waiting(t.id))) {
+          try { kept = queues.add(t, { mid, text, typed: out.full, images: files, files: Array.isArray(m.files) ? m.files.map(String) : [] }); }
+          catch { throw bad("Byx could not save your message, so nothing was sent.", "failed"); }
+          if (kept && out.noted) queues.onReturn(kept, out.failed);
+        }
         await terms.submit(t.id, out.full, { mid });
       });
-    } catch (e) { out.failed(); if (e && (e as Any).code === "busy") throw (e as Any).hold ? held(String((e as Error).message)) : bad(String((e as Error).message), "busy"); throw e; }      // held back (input.ts): the page keeps the message and sends it again
+    } catch (e) { if (kept) queues.remove(t.id, kept); out.failed(); if (e && (e as Any).code === "busy") throw (e as Any).hold ? held(String((e as Error).message)) : bad(String((e as Error).message), "busy"); throw e; }      // held back (input.ts): the page keeps the message and sends it again
     out.sent();
     setImmediate(() => update(w)); return { op: "send", ...(out.noted ? { noted: true } : {}), ...(interrupted ? { interrupted: true } : {}) };
   }
@@ -78,6 +90,8 @@ export function createOps(d: OpsDeps) {
     if (restarts.busy(t.id)) throw bad("the terminal is changing its model or mode; try again in a moment", "busy");
     w.quiet = null;
     terms.interrupt(t.id, { person: true, settleMs: d.interruptMs, onSettled: () => update(w) });          // Esc fires no Stop hook: terminals.js marks the turn finished, then we look again
+    // Stop is not delayed: a moment later, what Claude did not take from its queue comes back as a draft
+    if (!w.cop && queues?.waiting(t.id)) { const asked = queues.keys(t.id); setTimeout(() => queueStopped(t, w, asked), stopReturnMs); }      // (only what waited when Stop was pressed)
     return { op: "interrupt" };
   }
   // The "form" answer: Claude's AskUserQuestion, filled in key by key (v2/form-answer.js). The questions are the server's own (the transcript's, or the one page on the

@@ -31,7 +31,7 @@ test("spendOf: a model with no price counts in tokens but not in dollars; nothin
 test("the bridge sends the spend with a snapshot and with every items update, for Claude terminals; the page keeps the newest", () => {
   const b = fs.readFileSync(path.join(__dirname, "..", "v2", "terminal-bridge.js"), "utf8");
   assert.match(b, /require\("\.\/term-spend"\)/); assert.match(b, /loadPrices\(path\.join\(dataDir, "prices\.json"\)\)/, "the same price override file the workflow ledger reads");
-  assert.ok(b.includes("stats: statsOf(w)") && b.includes("{ type: \"v2_term_items\", id: w.id, upserts: items, stats: statsOf(w) }"), "items updates carry fresh stats");
+  assert.ok(b.includes("stats: statsOf(w)") && b.includes("{ type: \"v2_term_items\", id: w.id, upserts: items, stats: statsOf(w), ...(moved ? { queue } : {}) }"), "items updates carry fresh stats");
 });
 
 test("the Context tab's words: tokens and dollars are short and honest, an estimate says so, a missing price and a partial read are said", async () => {

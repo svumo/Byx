@@ -202,6 +202,11 @@ export function createInput(d: InputDeps) {
     if (!t.interruptedAt || !readsBox(t)) return;
     const at = t.interruptedAt; t.interruptedAt = 0; if (!t.left && t.lastTyped) t.left = { ...t.lastTyped, seen: true, at, restored: true };      // (at: the Stop, not this look: a key since then is the person's)
   }
+  /** Stop put messages from Claude Code's queue back into its input box (bridge): that text, joined, is Byx's own to clear before the next send. */
+  function restored(id: unknown, typed: string): void {
+    const t = get(id); if (!t || !t.p || !readsBox(t)) return;
+    t.interruptedAt = 0; t.left = { ...leftOf(cleanInput(typed), true, null, Date.now()), restored: true };
+  }
   /** Before anything is saved or stopped for a message (bridge/ops.ts): why it would be held back now, or "". */
   function blocked(id: unknown): string { const t = get(id); if (!t || !t.p) return ""; d.pollEvents(t); const { interruptedAt, left } = t; noteRestored(t); const why = whyNot(t); if (interruptedAt) { t.interruptedAt = interruptedAt; t.left = left; } return why === UNSEEN ? "" : why; }      // (UNSEEN: the send itself looks for longer)
 
@@ -439,5 +444,5 @@ export function createInput(d: InputDeps) {
     const t = get(id); if (!t || !mid) return false; if (t.p) d.pollEvents(t);
     return !!(t.took && t.took.includes(mid)) || (t.settled || []).some((x) => x.mid === mid);
   }
-  return { typeLine, sendPrompt, waitReady, submit, blocked, known };
+  return { typeLine, sendPrompt, waitReady, submit, blocked, known, restored };
 }

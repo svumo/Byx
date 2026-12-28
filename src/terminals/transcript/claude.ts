@@ -185,8 +185,18 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
           if (j.subtype === "turn_duration") touch({ type: "turn_end", id: j.uuid || "turn-" + s.order.length, at: ts(j), durationMs: j.durationMs || 0 });
           else if (j.subtype === "compact_boundary") touch({ type: "compact", id: j.uuid || "compact-" + s.order.length, at: ts(j), text: clip(String(j.content || ""), MAX_COMPACT) });
           return;
-        case "attachment": {      // never shown; a poll_events one can deliver a script's end
-          const a: J = j.attachment || {}, got = a.type === "poll_events" && Array.isArray(a.envelopes) ? delivered(a.envelopes.join("\n"), ts(j)) : [];
+        case "attachment": {      // never shown, but a person's queued message; a poll_events one can deliver a script's end
+          const a: J = j.attachment || {};
+          // taken from Claude Code's queue while it worked: the person's message, where the line stands. No endAllScripts: the turn is still running.
+          if (a.type === "queued_command" && a.commandMode === "prompt" && a.origin && a.origin.kind === "human" && !j.isSidechain) {
+            const blocks: Block[] = [];
+            for (const b of (Array.isArray(a.prompt) ? a.prompt : [{ type: "text", text: a.prompt }]) as J[]) {
+              if (b && b.type === "text") blocks.push(...typed(b.text));
+              else if (b && b.type === "image") blocks.push({ type: "image", mediaType: (b.source && b.source.media_type) || "image/*" });
+            }
+            if (blocks.length) touch({ type: "message", id: j.uuid || "queued-" + s.order.length, role: "user", at: ts(j), sidechain: false, midTurn: true, blocks } as never);
+          }
+          const got = a.type === "poll_events" && Array.isArray(a.envelopes) ? delivered(a.envelopes.join("\n"), ts(j)) : [];
           if (j.uuid) links.set(j.uuid, got.length ? { evals: got } : { parent: j.parentUuid });
           return;
         }

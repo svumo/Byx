@@ -905,7 +905,7 @@ test("SG-6: with the real tools, every file Byx keeps a secret in ends up readab
 
 // (credentials.js may say whoami: it runs "op whoami", a password manager's sign-in check, not an ACL tool)
 test("SG-6: no secret is written any other way: the writers use secure-file.js and nothing else sets '0o600' or calls icacls/chmod", () => {
-  for (const [f, what] of [["server/stepup.js", "authenticator seed"], ["server/passkeys.js", "passkey store and cookie secret"], ["server/totp-setup.js", "authenticator seed (cli)"], ["src/enrol.ts", "authenticator seed (terminal enrolment)"], ["v2/push.js", "VAPID keys and subscriptions"], ["v2/custom-providers.js", "provider keys"], ["server/devices.js", "paired devices' public keys"], ["server/credentials.js", "credential references (Library › Credentials)"]]) {
+  for (const [f, what] of [["server/stepup.js", "authenticator seed"], ["server/passkeys.js", "passkey store and cookie secret"], ["server/totp-setup.js", "authenticator seed (cli)"], ["src/enrol.ts", "authenticator seed (terminal enrolment)"], ["v2/push.js", "VAPID keys and subscriptions"], ["v2/custom-providers.js", "provider keys"], ["server/devices.js", "paired devices' public keys"], ["server/credentials.js", "credential references (Library › Credentials)"], ["src/terminals/bridge/queue-store.ts", "messages waiting in Claude Code's queue"]]) {
     const code = read(f).replace(/\/\/[^\n]*/g, "");
     assert.match(code, /writeSecretFile\(/, f + " (" + what + ") writes through writeSecretFile");
     assert.ok(!(f === "server/stepup.js" ? /writeFileSync\(\s*(pendingFile|file)\b/ : /fs\.writeFileSync\(/).test(code), f + " has no direct writeFileSync of its own");      // (stepup.js also saves a non-secret revocation time)

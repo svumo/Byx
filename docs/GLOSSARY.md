@@ -40,6 +40,18 @@ _Avoid_: Workspace, tag, folder
 A session whose PTY runs on the Byx Desktop's own machine, under that machine's CLI login.
 _Avoid_: Offline session, desktop chat
 
+**Claude's queue**:
+Claude Code's own list of messages typed while it works. A message there is shown in the chat as waiting. See `docs/adr/0009-claude-queue.md`.
+_Avoid_: Follow-ups
+
+**Byx's queue**:
+The messages the page itself holds until a chat can take them (a slash command, Codex, Copilot, an older Server). It lives in the page.
+_Avoid_: Outbox (in words a person reads)
+
+**Returned message**:
+A message Claude never took (Stop, or its terminal ended) that goes back into the message box as a draft. It is never sent by itself.
+_Avoid_: Retry, resend
+
 **Activity card**:
 The block in a terminal chat that stands for a run of tool calls: a headline and one row per kind of work.
 _Avoid_: Steps group, tool group

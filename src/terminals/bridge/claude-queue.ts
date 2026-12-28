@@ -1,0 +1,110 @@
+// Claude Code's own queue of one chat, worked out from its session file lines (pure: no files, no clock of its own). A message typed while Claude works is written as
+// "queue-operation" enqueue; it is taken by "remove" (mid-turn, followed by a queued_command attachment) or "dequeue" (after the turn, followed by a user line), and
+// "popAll" puts the queue back into the input box. Lines have no id, so order, then text, tells entries apart. Docs: docs/adr/0009-claude-queue.md.
+import { unwrapPasted } from "../transcript/claude.ts";
+
+/** sent: Byx typed it, no line for it yet. waiting: in Claude's queue. inbox: Claude Code put it back into its input box. returned: to become a draft again. */
+export interface QueueItem { key: string; mid: string; text: string; typed: string; images: string[]; files: string[]; at: number; state: "sent" | "waiting" | "inbox" | "returned"; note: string; claimed: number }
+export interface MirrorEntry { key: string | null; text?: string }
+/** mirror: every entry of Claude's queue in order, hidden ones too (a dequeue line has neither text nor id). gone: taken by "remove" or "dequeue", whose second line is still to come. */
+export interface QueueState { items: QueueItem[]; mirror: MirrorEntry[]; gone: string[]; seq: number }
+export interface QueueView { waiting: { key: string; text: string; images: number; files: number }[]; returned: number }
+
+export const LOST_NOTE = "Byx cannot tell whether Claude got this message. Check the chat before you send it again.";
+export const RECLAIM_MS = 30000;
+export const emptyState = (): QueueState => ({ items: [], mirror: [], gone: [], seq: 0 });
+
+// Text as it can be compared: Claude Code may turn a picture's path into "[Image #1]", and wraps a paste.
+export const norm = (s: string): string => unwrapPasted(String(s || "")).replace(/\[Image #\d+\]/g, "").replace(/^\[(?:image|file): [^\n]*\]$/gm, "").replace(/\s+/g, "");
+const matches = (item: QueueItem, text: string): boolean => {
+  const a = norm(item.typed), b = norm(text);
+  return a === b || (a.length >= 12 && b.includes(a)) || (b.length >= 12 && a.includes(b));
+};
+// Not a person's message: a task notification, another agent's message, Byx's own attachment note.
+const HIDDEN = (s: string): boolean => /^\s*<(?!pasted_content)[a-z][\w-]*[\s>]/.test(s) || /^\s*(?:\[Byx note\]|Another Claude session sent a message)/.test(s);
+
+export function add(q: QueueState, m: { mid: string; text: string; typed: string; images: string[]; files: string[]; at: number }): QueueItem {
+  const item: QueueItem = { key: "q" + m.at.toString(36) + "-" + ++q.seq, mid: m.mid, text: m.text, typed: m.typed, images: m.images, files: m.files, at: m.at, state: "sent", note: "", claimed: 0 };
+  q.items.push(item); return item;
+}
+
+const textOf = (c: unknown): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b: any) => (b && b.type === "text" ? String(b.text || "") : "")).filter(Boolean).join("\n") : "");
+const open = (i: QueueItem): boolean => i.state !== "returned" || !i.claimed;      // one a page already has is the page's
+function drop(q: QueueState, item: QueueItem): void { q.items.splice(q.items.indexOf(item), 1); }
+/** The line that says Claude has it (the attachment, or a user line marked queued): consumed by the "remove" or "dequeue" before it, else it takes the entry itself. */
+function arrived(q: QueueState, text: string): boolean {
+  const n = norm(text), g = q.gone.indexOf(n); if (g >= 0) { q.gone.splice(g, 1); return true; }
+  const item = q.items.find((i) => open(i) && matches(i, text)); if (!item) return false;
+  drop(q, item); q.mirror = q.mirror.filter((e) => e.key !== item.key); return true;
+}
+function taken(q: QueueState, e: MirrorEntry): void {
+  const item = e.key ? q.items.find((i) => i.key === e.key) : undefined; if (!item || !open(item)) return;
+  drop(q, item); q.gone.push(norm(item.typed)); if (q.gone.length > 20) q.gone.shift();
+}
+
+/** One session file line, parsed. true: the state changed. */
+export function apply(q: QueueState, j: any): boolean {
+  if (!j || typeof j !== "object" || j.isSidechain) return false;
+  if (j.type === "queue-operation") {
+    const content: string | null = typeof j.content === "string" ? j.content : null;
+    if (j.operation === "enqueue") {
+      if (content !== null && HIDDEN(content)) { q.mirror.push({ key: null, text: norm(content) }); return true; }
+      // a line without text is named from what Byx typed; one Byx did not send is not shown
+      let item = q.items.find((i) => i.state === "sent" && (content === null || matches(i, content)));
+      if (!item && content !== null && norm(content)) item = add(q, { mid: "", text: unwrapPasted(content), typed: content, images: [], files: [], at: Date.parse(j.timestamp) || 0 });
+      if (item) item.state = "waiting";
+      q.mirror.push({ key: item ? item.key : null }); return true;
+    }
+    if (j.operation === "dequeue") { const e = q.mirror.shift(); if (!e) return false; taken(q, e); return true; }
+    if (j.operation === "remove") {
+      const n = content === null ? null : norm(content);
+      const i = q.mirror.findIndex((e) => { if (n === null) return false; const item = e.key ? q.items.find((x) => x.key === e.key) : undefined; return item ? matches(item, content!) : e.text === n; });
+      const at = i >= 0 ? i : q.mirror.findIndex((e) => !e.key);
+      if (at < 0) return false;
+      taken(q, q.mirror.splice(at, 1)[0]!); return true;
+    }
+    if (j.operation === "popAll") {
+      for (const e of q.mirror) { const item = e.key ? q.items.find((i) => i.key === e.key) : undefined; if (item && item.state !== "returned") item.state = "inbox"; }
+      q.mirror = []; return true;
+    }
+    return false;
+  }
+  if (j.type === "attachment") {
+    const a = j.attachment || {};
+    return a.type === "queued_command" && a.commandMode === "prompt" && !!a.origin && a.origin.kind === "human" ? arrived(q, textOf(a.prompt)) : false;
+  }
+  if (j.type !== "user" || j.isMeta) return false;
+  const text = textOf(j.message && j.message.content); if (!norm(text)) return false;
+  if (j.promptSource === "queued") return arrived(q, text);
+  // typed as an ordinary prompt: the turn had ended when it arrived, or the person sent what was in the input box (several messages at once, too)
+  // (only lines written after an entry was saved are read, so an older prompt with the same words is never seen here)
+  const got = q.items.filter((i) => i.state !== "waiting" && open(i) && matches(i, text));
+  if (!got.length) return false;
+  for (const i of got[0]!.state === "sent" ? got.slice(0, 1) : got) drop(q, i);
+  return true;
+}
+
+export const waiting = (q: QueueState): QueueItem[] => q.items.filter((i) => i.state === "sent" || i.state === "waiting");
+export const view = (q: QueueState): QueueView => ({ waiting: waiting(q).map((i) => ({ key: i.key, text: i.text, images: i.images.length, files: i.files.length })), returned: q.items.filter((i) => i.state === "returned").length });
+
+/** What Claude has not taken goes back to the person. -> the entries that just did. */
+export function returnAll(q: QueueState, note = "", only?: ReadonlySet<string>): QueueItem[] {
+  const out = q.items.filter((i) => i.state !== "returned" && (!only || only.has(i.key)));
+  for (const i of out) { i.state = "returned"; i.note = note; i.claimed = 0; }
+  q.mirror = []; q.gone = [];
+  return out;
+}
+
+/** The returned entries one page takes now, in order, as many as its box has room for. */
+export function claim(q: QueueState, now: number, room: { images: number; files: number }): QueueItem[] {
+  const out: QueueItem[] = []; let images = room.images, files = room.files;
+  for (const i of q.items) {
+    if (i.state !== "returned" || (i.claimed && now - i.claimed < RECLAIM_MS)) continue;
+    if (i.images.length > images || i.files.length > files) break;
+    images -= i.images.length; files -= i.files.length; i.claimed = now; out.push(i);
+  }
+  return out;
+}
+export function confirm(q: QueueState, keys: readonly string[]): boolean {
+  const had = q.items.length; q.items = q.items.filter((i) => !(i.state === "returned" && keys.includes(i.key))); return q.items.length !== had;
+}

@@ -40,6 +40,7 @@
  * @property {(m: any) => Promise<TermCreated>} carryOnce
  * @property {(m: any) => AckBody} opResume
  * @property {(m: any) => AckBody} opStop
+ * @property {(m: any) => AckBody} opReturned
  * @property {(m: any) => Promise<AckBody>} opModel
  * @property {(m: any) => Promise<AckBody>} opMode
  * @property {(m: any) => AckBody} opProject
@@ -51,7 +52,7 @@
 
 /** @param {TermWsDeps} d */
 function createTermWs(d) {
-  const { W, terms, need, snapshot, summaries, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, opProject, bad, BridgeError, CODES, log } = d;
+  const { W, terms, need, snapshot, summaries, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opReturned, opModel, opMode, opProject, bad, BridgeError, CODES, log } = d;
 
   /** @type {import("../src/protocol.ts").TermHandlers<HandlerCtx>} */
   const HANDLERS = {
@@ -69,6 +70,7 @@ function createTermWs(d) {
     v2_term_continue: async (m, { out }) => { out({ ...(await continueOnce(m)) }); },
     v2_term_carry_on: async (m, { out }) => { out({ ...(await carryOnce(m)) }); },
     v2_term_resume: (m, { out, status }) => { const r = opResume(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); },
+    v2_term_returned: (m, { out }) => { out({ type: "v2_term_ack", id: m.id, ...opReturned(m) }); },
     v2_term_stop: (m, { out, status }) => { const r = opStop(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); },
     v2_term_model: async (m, { out, status }) => { const r = await opModel(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); },
     v2_term_mode: async (m, { out, status }) => { const r = await opMode(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); },
