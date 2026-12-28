@@ -13,13 +13,14 @@ const STEADY = counted("steady", 'test("steady", () => { mark(); });');
 const ALWAYS = counted("always", 'test("always fails", () => { mark(); assert.fail("never works"); });');
 
 /** a small repo with the scripts and these test files; runs ci.js in it */
-function ci(t, sources, extra = {}) {
+function ci(t, sources, extra = {}, prepare = () => {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-ci-t-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   fs.cpSync(path.join(ROOT, "scripts"), path.join(dir, "scripts"), { recursive: true });
   for (const d of ["test", "test/helpers", "tmp", "runs"]) fs.mkdirSync(path.join(dir, d));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ scripts: { test: 'node scripts/run-tests.js --test-timeout=180000 "test/*.test.js"' } }));
   for (const [file, source] of Object.entries(sources)) fs.writeFileSync(path.join(dir, "test", file), source);
+  prepare(dir);
   const tmp = path.join(dir, "tmp"), summary = path.join(dir, "summary.md"), record = path.join(dir, "out", "first-try.json");
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, BYX_TEST_RUN_PARENT: path.join(dir, "runs") };
   for (const k of ["NODE_OPTIONS", "NODE_TEST_CONTEXT", "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "BYX_TEST_RUN_MINUTES", "BYX_TEST_MEMORY_MAX"]) delete env[k];
@@ -72,6 +73,38 @@ test("a file that crashes while loading is tried once more", (t) => {
   assert.equal(r.status, 0, r.out);
   assert.equal(r.runs("crash"), 2);
   assert.equal(r.record.tests[0].file, "test/crash.test.js");
+});
+
+// a describe whose after hook throws: its tests all pass, only the suite itself fails
+const hookFails = (name, when) => counted(name, 'test.describe("the group", () => { test.after(() => { if (' + when + ') throw new Error("clean-up broke"); }); test.it("fine", () => {}); });');
+
+test("a suite that fails by itself counts as a failure of its file: with a flaky test in another file the run stays red", (t) => {
+  const r = ci(t, { "a.test.js": FLAKY, "b.test.js": hookFails("hook", "mark() > 0") });
+  assert.equal(r.status, 1, r.out);
+  assert.equal(r.runs("flaky"), 2);
+  assert.equal(r.runs("hook"), 2);
+  assert.deepEqual(r.record.tests.map((x) => [x.name, x.file, x.error, x.second]).sort(), [["fails once", "test/a.test.js", r.record.tests.find((x) => x.name === "fails once").error, "passed"], ["the group", "test/b.test.js", "clean-up broke", "failed"]]);
+});
+
+test("a suite that fails by itself once is green on the second try, with a warning", (t) => {
+  const r = ci(t, { "b.test.js": hookFails("hook", "mark() < 2") });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /^::warning::.*the group.*test\/b\.test\.js/m);
+  assert.deepEqual(r.record.tests.map((x) => [x.name, x.second]), [["the group", "passed"]]);
+});
+
+test("a failure that is in the run's counts but not named is not tried again, also when another failure is named", (t) => {
+  // a reporter that says nothing about the failed suite, as a kind of failure would that it does not know
+  const deaf = (dir) => {
+    const at = path.join(dir, "scripts", "tests");
+    fs.renameSync(path.join(at, "times.js"), path.join(at, "times-real.js"));
+    fs.writeFileSync(path.join(at, "times.js"), 'const real = require("./times-real");\nmodule.exports = async function* (source) { for await (const line of real(source)) if (!JSON.parse(line).suite) yield line; };\n');
+  };
+  const r = ci(t, { "a.test.js": FLAKY, "b.test.js": hookFails("hook", "mark() > 0") }, {}, deaf);
+  assert.equal(r.status, 1, r.out);
+  assert.equal(r.runs("flaky"), 1);
+  assert.equal(r.record.retried, false);
+  assert.match(r.out, /no second try: test\/b\.test\.js failed, but no failed test in it is named/);
 });
 
 test("a guard stop keeps its code and is not tried again", (t) => {

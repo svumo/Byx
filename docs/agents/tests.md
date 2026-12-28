@@ -46,9 +46,10 @@ A signal to any of the three commands is passed on to the run, which stops its t
 `npm run test:ci [-- --record <file>]` (`scripts/tests/ci.js`) runs what `npm test` runs. `npm test` itself never tries again.
 
 It runs the failed test files once more, only those, when the first run ended with exit code 1 and names 1 to 5 failed files, all of them files of
-the suite. The second run's exit code is the result, so any failure in it is red. `--test-shard` is taken out of `NODE_OPTIONS` for it, and a second
-run with no result for one of the files is red. Otherwise (a guard stop, 124 or 137; a signal; no file named; a test defined in a helper; more than
-5 files) the first exit code stays and one line says why.
+the suite. A `describe` that fails by itself, for example in its `after` hook, counts as a failure of its file. The second run's exit code is the
+result, so any failure in it is red. `--test-shard` is taken out of `NODE_OPTIONS` for it, and a second run with no result for one of the files is
+red. Otherwise (a guard stop, 124 or 137; a signal; no file named; a test defined in a helper; a failure
+in the run's counts that is not named; more than 5 files) the first exit code stays and one line says why.
 
 A test that passed only on the second try gets a `::warning::` line. With `GITHUB_STEP_SUMMARY` set, the first-try failures are added to the job
 summary. With `--record`, a run that was not green on the first try also writes JSON: `version`, `os`, `shard`, `runId`, `attempt`, `commit`,

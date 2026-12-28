@@ -11,12 +11,22 @@ const MAX_FILES = 5;
 const unsharded = (options = "") => options.replace(/(^|\s)--test-shard(=|\s+)\S+/g, "$1").trim();
 const shardOf = (options = "") => (/(?:^|\s)--test-shard(?:=|\s+)(\d+\/\d+)/.exec(options) || [])[1] || "1/1";
 
-/** why the failed files are not run again, or "" */
-function noRetry(code, failed, files) {
+/** what failed in the run without being named, or "": a second try of the named files alone would hide it */
+function unnamed(tests, sums, failed) {
+  const total = sums.find((s) => !s.file), silent = sums.find((s) => s.file && !s.ok && !failed.includes(s.file));
+  if (!total) return "the run has no final count";
+  if (silent) return silent.file + " failed, but no failed test in it is named";
+  const named = tests.filter((t) => !t.ok && !t.todo && !t.suite).length;
+  return named < total.failed ? total.failed + " tests failed, but only " + named + " are named" : "";
+}
+
+/** why the failed files are not run again, or "" (hidden: unnamed() of this run) */
+function noRetry(code, failed, files, hidden = "") {
   if (code !== 1) return "the run ended with code " + code + " (a guard stop or a signal), not 1";
   if (!failed.length) return "no failed test file is named";
   const other = failed.find((f) => !files.includes(f));
   if (other !== undefined) return other + " is not a test file of the suite";
+  if (hidden) return hidden;
   if (failed.length > MAX_FILES) return failed.length + " test files failed, more than " + MAX_FILES;
   return "";
 }
@@ -75,14 +85,15 @@ async function main(argv, root = ROOT, env = process.env) {
     const once = async (n, list, runEnv) => {
       const out = path.join(dir, "times-" + n);
       const code = await run(root, flags, list, out, runEnv);
-      return { code, tests: readLines(out).map((t) => ({ ...t, file: rel(t.file) })) };
+      const lines = readLines(out).map((t) => ({ ...t, file: t.summary && !t.file ? "" : rel(t.file) }));
+      return { code, tests: lines.filter((t) => !t.summary), sums: lines.filter((t) => t.summary) };
     };
     const first = await once(1, files, env);
     if (first.code === 0) return 0;
 
     const bad = first.tests.filter((t) => !t.ok && !t.todo);
     const failed = [...new Set(bad.map((t) => t.file))].sort();
-    const reason = noRetry(first.code, failed, files);
+    const reason = noRetry(first.code, failed, files, unnamed(first.tests, first.sums, failed));
     let code = first.code, second = null;
     if (reason) console.log("test:ci: no second try: " + reason + ".");
     else {
@@ -96,7 +107,9 @@ async function main(argv, root = ROOT, env = process.env) {
     const mask = masker(root);
     const result = (t) => {
       if (!second) return null;
-      const again = second.tests.filter((s) => s.file === t.file && s.name === t.name);
+      const inFile = second.tests.filter((s) => s.file === t.file);
+      if (t.suite) return !inFile.length ? "not run" : inFile.every((s) => s.ok || s.todo) ? "passed" : "failed";      // a suite that passed has no line of its own
+      const again = inFile.filter((s) => s.name === t.name);
       return !again.length ? "not run" : again.every((s) => s.ok) ? "passed" : "failed";
     };
     const tests = bad.filter((t) => !t.parent).map((t) => ({
