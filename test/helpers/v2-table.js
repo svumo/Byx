@@ -20,11 +20,11 @@ const ROUTES = [
   ["GET", "/api/v2/bypass", "same"], ["POST", "/api/v2/bypass"], ["GET", "/api/v2/flows", "less"], ["GET", "/api/v2/flows/run", "less"], ["POST", "/api/v2/flows"],
   ["GET", "/api/v2/term/t1/file", "less"], ["GET", "/api/v2/push/key", "same"], ["GET", "/api/v2/push/status", "same"], ["POST", "/api/v2/push/subscribe"],
   ["POST", "/api/v2/push/unsubscribe"], ["POST", "/api/v2/push/test"], ["GET", "/api/v2/term", "less"], ["GET", "/api/v2/term-images/t1-1700000000000-0a1b2c.png", "same"],
-  ["GET", "/api/v2/term/t1/transcript", "less"], ["POST", "/api/v2/term-files/remove"], ["POST", "/api/v2/term-files"], ["GET", "/api/v2/skills", "less"], ["GET", "/api/v2/setup", "view"],
+  ["GET", "/api/v2/term/t1/transcript", "less"], ["GET", "/api/v2/term/t1/call", "same"], ["POST", "/api/v2/term-files/remove"], ["POST", "/api/v2/term-files"], ["GET", "/api/v2/skills", "less"], ["GET", "/api/v2/setup", "view"],
   ["POST", "/api/v2/setup", "view"], ["GET", "/api/v2/server-usage", "same"], ["GET", "/api/v2/accounts", "view"], ["GET", "/api/v2/attachments", "less"], ["POST", "/api/v2/attachments"],
   ["GET", "/api/v2/credentials", "view"], ["GET", "/api/v2/credentials/status", "same"], ["POST", "/api/v2/credentials"], ["GET", "/api/v2/mcp", "view"], ["GET", "/api/v2/setup/mcp", "view"],
   ["POST", "/api/v2/setup/mcp"], ["GET", "/api/v2/custom-providers", "view"], ["POST", "/api/v2/custom-providers"], ["GET", "/api/v2/clis", "same"], ["GET", "/api/v2/logins", "view"],
-  ["POST", "/api/v2/logins"], ["POST", "/api/v2/logins/chrome-profile"], ["POST", "/api/v2/logins/chrome-browsers"], ["GET", "/api/v2/shared", "view"], ["POST", "/api/v2/shared"], ["GET", "/api/v2/setup/adopt", "view"], ["GET", "/api/v2/setup/item", "view"],
+  ["POST", "/api/v2/logins"], ["POST", "/api/v2/logins/chrome-profile"], ["POST", "/api/v2/logins/chrome-browsers"], ["GET", "/api/v2/shared", "view"], ["POST", "/api/v2/shared"], ["GET", "/api/v2/crosstalk", "view"], ["POST", "/api/v2/crosstalk"], ["GET", "/api/v2/setup/adopt", "view"], ["GET", "/api/v2/setup/item", "view"],
   ["POST", "/api/v2/setup/adopt"], ["GET", "/api/v2/earlier-chats", "same"], ["GET", "/api/v2/earlier-chats/a%20b", "same"], ["GET", "/api/v2/changelog", "same"],
   ["GET", "/api/v2/setup/memory", "view"], ["POST", "/api/v2/setup/memory", "view"], ["GET", "/api/v2/settings", "less"], ["POST", "/api/v2/settings"], ["GET", "/api/v2/prompts", "same"],
   ["POST", "/api/v2/prompts"],
@@ -37,6 +37,7 @@ function rig(t) {
     terminals: { list: () => [], get: () => null, subscribe: () => () => {} }, termAccounts: () => ["default"],
     credentials: createCredentialStore({ file: path.join(dir, "credentials.json") }), setupMcp: createSetupMcp({ home: dir, dataDir, mcpFile: () => path.join(dir, "mcp.json") }),
     customProviders: { presets: () => [], list: () => [] }, clis: { status: async () => ({ clis: [] }) }, accountStore: { list: () => [], tools: () => ({}) }, chromeBrowsers: { check: async () => [], stop() {} }, chromeSetup: { offered: false, open: { stop() {} } },
+    crosstalk: { view: () => ({ accounts: [], checkedAt: 0, folder: dir }), stop() {} },
     sharedSetup: { dir: () => "", view: () => ({ enabled: true, dir, items: { mcp: true }, sources: { instructions: "Text", skills: 1 }, accounts: [{ id: "a", folder: dir }], mcp: { file: dir, servers: [{ name: "x" }] } }), state: () => ({}) }, synced: { list: () => [] }, syncOut: { out: {}, recordOf: () => null }, pushSender: () => {} });
   t.after(() => { v2.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
   const call = async (method, p, { headers = { "x-byx": "1" }, body = "" } = {}) => { const res = { statusCode: 200, setHeader() {}, end(b) { if (this.code === undefined) { this.code = this.statusCode; this.body = b; } } }; await v2.handleApi(Object.assign(Readable.from(body ? [Buffer.from(body)] : []), { method, headers }), res, new URL(p, "http://x")); return res; };

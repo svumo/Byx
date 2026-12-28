@@ -2,6 +2,7 @@
 // once the terminal is idle, also while another chat is on screen (lib/outbox.js sends, lib/termQueue.js has the rules). Draws the "Queued (N)" box above the composer.
 import { h, clear } from "../lib/dom.js";
 import { queueHint } from "../lib/termQueue.js";
+import { directChat } from "../lib/outbox.js";
 
 /** v: what it uses of the chat view's state and actions (made in termView.js): id, who, summary, rawStatus, changed, flash, redraw, outbox, queue. queueHost: the box above the composer. */
 export function createFollowUps(v, { queueHost }) {
@@ -21,7 +22,7 @@ export function createFollowUps(v, { queueHost }) {
     // The outbox goes by the terminal's own status. The view drops a permission card the transcript has gone past, but while the server still says the chat waits
     // for an answer it takes no message: the hint then says so instead of "sent when Claude finishes".
     const waits = !!s && s.status !== "needs_you" && !!v.rawStatus && v.rawStatus() === "needs_you";
-    const hint = queueHint({ status: s && s.status, paused, error: err, waits, note: (items[0] || {}).note || "" });
+    const hint = queueHint({ status: s && s.status, paused, error: err, waits, note: (items[0] || {}).note || "", direct: directChat(s) });
     const canNow = !!s && (s.status === "running" || s.status === "idle" || s.status === "failed") && !items.some((i) => i.sending) && !(waits && !paused && !err);     // Send now: not over an open question (also while the hint says the message waits for one) or a stopped terminal
     if (!v.changed("queue", [v.id(), items.map((i) => [i.qid, i.sending, i.error]), paused, hint, canNow])) return;
     clear(queueHost); queueHost.hidden = !items.length; if (!items.length) return;

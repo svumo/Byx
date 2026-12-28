@@ -79,6 +79,7 @@ export function start(root) {
   const synced = createSyncedSettings({ storage: localStorage, post: (patch) => postJson("/api/v2/settings", patch), state: { get: () => store.get(), set: (p) => store.set(p) },
     onLook: () => { if (store.get().route.dest === "settings") views.settings.update(store.get()); } });
   const { setAccent, setTheme, setSidebar, setPanelTabs, resolved } = synced, firstPaint = synced.cached();
+  const setLearning = (on) => synced.setLearning(on, true);
 
   const store = createStore({
     route: parseRoute(location.hash), earlierChats: [], synced: { devices: [], records: [] }, projects: [], servers: [], attach: {}, terms: {},
@@ -86,6 +87,7 @@ export function start(root) {
     v2terms: [], termAccounts: [], termModes: [], termMax: 0, termsLoaded: false,   // Claude terminals from the terminal bridge (v2_term_*); `terms` above is Fleet's GET /api/terminals. Chats are exactly these terminals (termRows(v2terms) where a screen wants chat rows); earlierChats is the read-only history
     mux: savedMux(localStorage),             // the split view: which chats are open side by side (lib/mux.js), kept per browser
     panelTabs: firstPaint.panelTabs,   // which panel tabs each chat shows (lib/panelTabs.js): saved on the server per login like the sidebar, cached here for the first paint
+    learning: firstPaint.learning,   // the chats' Learning switch: saved on the server per login like the theme
     sidebar: firstPaint.sidebar,   // folded projects and their order: saved on the server per login, cached here so the first paint is right
     account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", connLost: false, panel: ls.get("byx.v2.panel", "1") === "1", splitPanel: ls.get("byx.v2.splitPanel", "0") === "1",
     mode: transportMode() === "desktop" ? "desktop" : "server", linked: false, deviceName: "", features: [],      // Byx Desktop or a Server's Web console (spec 2); linked: Desktop has a Linked Server (the sidebar's Link card); features: the engine's private capabilities (spec 4, empty in public)
@@ -275,8 +277,8 @@ export function start(root) {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
     synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
     fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, sessionOf, notice: (n) => toasts.notice(n), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), onProjects: (list) => store.set({ projects: list }) }),
-    term: createTermView({ session: engine, getState: () => store.get(), outbox: () => outbox, nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
-    mux: createMux({ session: engine, getState: () => store.get(), outbox: () => outbox, outboxFor, nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs, actions: panelActions, refreshAttach,
+    term: createTermView({ session: engine, setLearning, getState: () => store.get(), outbox: () => outbox, nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
+    mux: createMux({ session: engine, setLearning, getState: () => store.get(), outbox: () => outbox, outboxFor, nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs, actions: panelActions, refreshAttach,
       onTogglePanel: () => onTogglePanel(), panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().splitPanel) }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced(), setLayout: (p) => setLayout(p), machines: machineActions }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), sessionOf }),
@@ -286,10 +288,10 @@ export function start(root) {
     flows: createFlowsPage({ bus, nav, onChanged: setFlowsOn }),
     srv: createServerPage({ getState: () => store.get(), tokenFor, storage: localStorage, onChanged: (o) => srvPages.refresh(o), nav, theme: resolved, accent: synced.accent }),      // a Linked Server's own page (Byx Desktop)
     // a chat on a Linked Server (Server switching): connected, the same chat view as a chat here, pointed at that Server through the paired device's token and tickets
-    remote: createRemoteChat({ getState: () => store.get(), outboxFor, onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
+    remote: createRemoteChat({ setLearning, getState: () => store.get(), outboxFor, onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
       setStats: (id, stats) => { const k = "remote|" + id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ remoteStatsAt: Date.now() }); } },
       chatActions: (mid) => { const st = store.get(), m = machineOf(st.machines, mid); return m ? chatActions(m, st.serverPages, localStorage).map((a) => ({ id: a.id, label: a.label, run: serverSheet(m, a) })) : []; } }),
-    settings: createSettings({ onFlows: setFlowsOn, updates, getAccent: synced.accent, onAccent: (hex) => setAccent(hex, true), getTheme: synced.theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }), onProjects: (list) => store.set({ projects: list }),
+    settings: createSettings({ getLearning: () => !!store.get().learning, onLearning: setLearning, onFlows: setFlowsOn, updates, getAccent: synced.accent, onAccent: (hex) => setAccent(hex, true), getTheme: synced.theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }), onProjects: (list) => store.set({ projects: list }),
       panelTabs: { tp: tabPrefs, existing: () => store.get().v2terms.map((t) => t.id) },
       switching: switchingAvailable(transportMode()) ? { get: () => ls.get(SWITCH_KEY, "") === "1", set: (v) => { ls.set(SWITCH_KEY, v ? "1" : "0"); applySwitching(); } } : null,
       extras: switchingAvailable(transportMode()) ? { storage: localStorage, sidebarOn: () => ls.get(SWITCH_KEY, "") === "1",

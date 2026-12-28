@@ -4,6 +4,7 @@ import { icon } from "../lib/icons.js";
 import { relTime } from "../lib/group.js";
 
 const SHORT = 16;      // an answer this short shares a row on a phone; a longer one takes a row of its own, under them
+const LONG = 34;      // in a narrow split window an answer up to this long shares the row too
 
 // The box that scrolls (the command, the diff, the rows) and, on a phone, the cue over its last line that there is more below (chat.css .is-more).
 function scrollBox(box) {
@@ -45,7 +46,7 @@ export function permCard(pv, { who, at, sent, why, onPick, onTerminal, onHover }
     why, ...bodyEls(pv),
     pv.buttons.length ? null : h("div", { class: "tneeds-m" }, pv.note || "The options could not be read from the screen. Answer it in the Terminal tab."),
     h("div", { class: "perm-b" + (pv.buttons.length > 2 ? " perm-b--many" : ""), onPointerenter: () => onHover && onHover(true), onPointerleave: () => onHover && onHover(false) },
-      ...pv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : "") + (b.label.length > SHORT ? " is-long" : ""), disabled: !!sent, title: b.label !== b.raw && b.label.startsWith("Yes,") ? b.raw : null, dataset: { n: String(b.n) }, onClick: () => onPick(b) },
+      ...pv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : "") + (b.label.length > SHORT ? " is-long" : "") + (b.label.length > LONG ? " is-xlong" : ""), disabled: !!sent, title: b.label !== b.raw && b.label.startsWith("Always ") ? b.raw : null, dataset: { n: String(b.n) }, onClick: () => onPick(b) },
         h("span", { class: "perm-l" }, b.label), h("span", { class: "mono nkey" }, String(b.n)))),
       h("button", { type: "button", class: "linkbtn perm-term", disabled: pv.held && !!sent, onClick: onTerminal }, "Answer in the terminal")));
   if (sent && typeof sent === "number") card.append(h("div", { class: "tneeds-m" }, "Sent " + sent + ". Waiting for " + who + " to carry on."));

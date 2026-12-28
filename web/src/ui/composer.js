@@ -88,8 +88,8 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     });
   }
 
-  // As tall as the text up to a limit, then it scrolls inside. Over a phone's keyboard the limit is about four lines, so the chat stays readable above it.
-  const limit = () => (document.documentElement.classList.contains("kb-open") ? 120 : hero ? 320 : 180);
+  // As tall as the text up to a limit, then it scrolls inside. Over a phone's keyboard the limit is about four lines (a quarter of what shows on a small phone, but never under 70 px), so the chat stays readable above it.
+  const limit = () => (document.documentElement.classList.contains("kb-open") ? Math.max(70, Math.min(120, Math.round((globalThis.visualViewport ? visualViewport.height : 480) / 4))) : hero ? 320 : 180);
   const grow = () => {
     const at = ta.scrollTop; ta.style.height = "auto"; const full = ta.scrollHeight, h1 = Math.min(full, limit()); ta.style.height = h1 + "px";
     if (full > h1) ta.scrollTop = ta.selectionEnd === ta.value.length ? full : at;      // measuring resets the scroll: the line being typed stays in view
@@ -248,6 +248,15 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     /** The pictures in the box, and putting a kept draft's back. */
     pictures: () => images.slice(), setPictures(list) { images = (list || []).slice(); drawPreviews(); },
     hasContent, insertText,
+    /** How many more pictures and files the box takes. */
+    room: () => ({ images: MAX_IMAGES - images.length, files: MAX_FILES - files.length }),
+    /** Returned messages come back as a draft, in front of what is in the box: their text, pictures and already uploaded files. Nothing is sent. */
+    putBack({ text = "", images: pics = [], files: ups = [] }) {
+      ta.value = [text, ta.value].filter((x) => x.trim()).join("\n\n");
+      images = [...pics, ...images];
+      files = [...ups.map((u) => ({ key: ++seq, name: u.name, size: u.size, state: /** @type {"ok"} */ ("ok"), pct: 1, id: u.id, error: "", abort: () => {} })), ...files];
+      drawPreviews(); drawFiles(); if (reply) paintSend(); grow();
+    },
     menus: { mention, slash },
     clear() { ta.value = ""; images = []; files = []; drawPreviews(); drawFiles(); grow(); },
     /** A sent message's text leaves the box; what was written behind it stays, with the caret where it was. Other text, or an edited one, is left as it is. */

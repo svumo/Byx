@@ -60,8 +60,20 @@ for (const w of [393, 360]) test("the hint in an empty message box is whole and 
 test("while the keyboard is up a long text stops at about four lines with its end in view, and grows back when the keyboard goes", { skip: SKIP, timeout: 60000 }, () => page("t4", 393, 740, true, async (ev, shot) => {
   await ev(TYPE); const full = (await ev(BOX)).h; assert.ok(full > 150, "" + full);
   await ev(keyboard(300)); const up = await ev(BOX); await shot("keyboard");
-  assert.equal(up.h, 120, JSON.stringify(up)); assert.ok(up.over > 0 && Math.abs(up.top - up.over) <= 2, "the end is in view: " + JSON.stringify(up));
+  assert.equal(up.h, 110, "a quarter of the 440 px that show: " + JSON.stringify(up)); assert.ok(up.over > 0 && Math.abs(up.top - up.over) <= 2, "the end is in view: " + JSON.stringify(up));
+  await ev(keyboard(340)); assert.equal((await ev(BOX)).h, 100, "a taller keyboard, without closing in between");
+  await ev(keyboard(120)); assert.equal((await ev(BOX)).h, full, "a browser's own bars are no keyboard");
+  await ev(keyboard(200)); assert.equal((await ev(BOX)).h, 120, "never more than 120 px");
   await ev(keyboard(0)); assert.equal((await ev(BOX)).h, full);
+}));
+
+test("the keyboard opens and closes: a chat at its newest line stays there, one that is being read stays where it is, and the row of model and permission makes room", { skip: SKIP, timeout: 60000 }, () => page("t4", 393, 740, true, async (ev) => {
+  const LOG = "document.querySelector('.tchat .log')", end = () => ev("Math.round(" + LOG + ".scrollHeight - " + LOG + ".scrollTop - " + LOG + ".clientHeight)"), chips = () => ev("getComputedStyle(document.querySelector('.tchat .composer .chips')).display");
+  await ev("(() => { const l = " + LOG + ", d = document.createElement('div'); d.style.cssText = 'height:3000px;flex:none'; l.prepend(d); l.scrollTop = l.scrollHeight; })()"); await sleep(300);
+  assert.ok((await end()) <= 2); const tall = await ev(LOG + ".clientHeight"), row = await chips(); assert.notEqual(row, "none");
+  await ev(keyboard(300)); await sleep(300); assert.ok((await ev(LOG + ".clientHeight")) < tall - 150, "less room"); assert.ok((await end()) <= 2, "at its end, keyboard up: " + (await end())); assert.equal(await chips(), "none");
+  await ev(keyboard(0)); await sleep(300); assert.ok((await end()) <= 2, "at its end, keyboard gone: " + (await end())); assert.equal(await chips(), row);
+  await ev(LOG + ".scrollTop = 900"); await sleep(300); await ev(keyboard(300)); await sleep(300); assert.equal(await ev(LOG + ".scrollTop"), 900, "being read"); await ev(keyboard(0)); await sleep(300); assert.equal(await ev(LOG + ".scrollTop"), 900);
 }));
 
 test("a long text keeps its height after a visit to the Terminal tab", { skip: SKIP, timeout: 60000 }, async () => {
@@ -74,7 +86,7 @@ test("a long text keeps its height after a visit to the Terminal tab", { skip: S
 });
 
 test("the keyboard goes while the Terminal tab shows: back in Chat a long text has its full height", { skip: SKIP, timeout: 60000 }, () => page("t4", 393, 740, true, async (ev) => {
-  await ev(TYPE); const full = (await ev(BOX)).h; await ev(keyboard(300)); assert.equal((await ev(BOX)).h, 120);
+  await ev(TYPE); const full = (await ev(BOX)).h; await ev(keyboard(300)); assert.equal((await ev(BOX)).h, 110);
   const go = (t) => ev("[...document.querySelectorAll('.tchat button')].find((x) => x.getClientRects().length && (x.textContent.trim() === '" + t + "' || x.getAttribute('aria-label') === '" + t + "')).click()");
   await go("Terminal"); await sleep(300); await ev(keyboard(0)); await go("Chat"); await sleep(300);
   assert.equal((await ev(BOX)).h, full);
@@ -83,7 +95,7 @@ test("the keyboard goes while the Terminal tab shows: back in Chat a long text h
 test("New chat: the keyboard goes while another screen shows: back in New chat a long text has its full height", { skip: SKIP, timeout: 60000 }, () => page("t4", 393, 740, true, async (ev) => {
   const at = (hash) => ev("location.hash = '" + hash + "'"), BOX2 = "(() => { const t = document.querySelector('.nc-comp .ta'); return t ? t.offsetHeight : -1; })()";
   await at("#/new"); for (let i = 0; i < 50 && (await ev(BOX2)) <= 0; i++) await sleep(100);
-  await ev(TYPE.replace(".tchat .composer .ta", ".nc-comp .ta")); const full = await ev(BOX2); assert.ok(full > 150, "" + full); await ev(keyboard(300)); assert.equal(await ev(BOX2), 120);
+  await ev(TYPE.replace(".tchat .composer .ta", ".nc-comp .ta")); const full = await ev(BOX2); assert.ok(full > 150, "" + full); await ev(keyboard(300)); assert.equal(await ev(BOX2), 110);
   await at("#/sessions/t4"); await sleep(400); await ev(keyboard(0)); await at("#/new"); await sleep(400);
   assert.equal(await ev(BOX2), full);
 }));

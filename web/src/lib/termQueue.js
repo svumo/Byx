@@ -15,6 +15,8 @@
 export const MAX_QUEUED = 10;
 /** Statuses a message can go into: the turn is over (idle) or it ended in a failure such as a rate limit (failed). Running, needs_you, starting and stopped cannot take one. */
 const READY = ["idle", "failed"];
+/** A slash command (not /btw) waits for the turn to end, also where other messages go straight into the tool's queue. */
+export const isCommand = (text) => /^\/(?!btw(?:\s|$))[\w:.-]+(?:\s|$)/i.test(String(text || "").trim());
 export const canTakeMessage = (status) => READY.includes(status);
 
 /** A message's own id. It stays the same when the message is sent again, so the server knows it from another one with the same words. */
@@ -57,10 +59,12 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
      * The message to send now, or null. ctx: { status, held (the server is busy with the terminal) }. The caller must call begin() before it sends.
      * An item with an error blocks the queue until resume() (the person's retry).
      */
-    next(id, { status, held = false } = {}) {
-      const x = Q.get(id); if (!x || !x.items.length || x.paused || held || !READY.includes(status)) return null;
+    next(id, { status, held = false, direct = false } = {}) {
+      const x = Q.get(id); if (!x || !x.items.length || x.paused || held) return null;
+      if (!READY.includes(status) && !(direct && status === "running" && !isCommand(x.items[0].text))) return null;
       if (x.items.some((it) => it.sending)) return null;
       const s = S.get(id); if (s && !s.saw && now() - s.at < settleMs) return null;
+      if (s && status === "running" && s.until > now()) return null;      // handed back while Claude works (direct): seeing it work does not end this wait, the turn's end does
       const it = x.items[0]; return it.error ? null : it;
     },
     /**
@@ -79,7 +83,7 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
     /** The server acknowledged it: gone for good (it can never be sent again). */
     done(id, qid) { const x = Q.get(id); if (!x) return false; const i = x.items.findIndex((it) => it.qid === qid); if (i < 0) return false; x.items.splice(i, 1); drop(id); return true; },
     /** The server said "busy" (something like a restart is working on the terminal): keep the item, no error, and try again after the settle time. */
-    defer(id, qid, note = "") { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it) return false; it.sending = false; it.note = note; S.set(id, { at: now(), saw: false }); return true; },
+    defer(id, qid, note = "") { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it) return false; it.sending = false; it.note = note; it.holds = (it.holds || 0) + 1; S.set(id, { at: now(), saw: false, until: now() + Math.min(60000, 5000 * 2 ** (it.holds - 1)) }); return true; },      // (longer each time: a retry uploads the message and its pictures again)
     /** The send failed: keep it, say why, and stop the queue behind it. */
     fail(id, qid, error) { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it) return false; it.sending = false; it.error = String(error || "the message was not sent").slice(0, 200); S.delete(id); return true; },
     /** Forget the queues of terminals that no longer exist. */
@@ -88,7 +92,7 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
 }
 
 /** Why the queue is not sending now, in words for the person ("" when it is just waiting for Claude to finish). note: why the server handed the first one back. */
-export function queueHint({ status, held, paused, error, waits = false, note = "" }) {
+export function queueHint({ status, held, paused, error, waits = false, note = "", direct = false }) {
   if (paused) return "Paused because you stopped Claude.";
   if (error) return "This message was not sent: " + error;
   if (status === "stopped") return "The terminal is stopped. Resume it and the queued messages are sent.";
@@ -96,5 +100,6 @@ export function queueHint({ status, held, paused, error, waits = false, note = "
   if (waits) return "Sent once the open question is answered. Check the Terminal tab.";      // the server still waits for an answer the chat shows no card for
   if (held) return "Held while the account limit is handled.";
   if (note && canTakeMessage(status)) return note + " This message is sent by itself after that.";
+  if (direct && status === "running") return "Sent as soon as Claude Code can take it, while this window is open.";
   return "Sent when Claude finishes, while this window is open.";
 }

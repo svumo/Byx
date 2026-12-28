@@ -25,7 +25,7 @@ function validateNotify(v) {
 
 // Sidebar layout: which project groups are folded and the order the person dragged them into. Keys are normalised project paths.
 // archived / archivedSkills: chats and Library skills the person put away (hidden, never deleted), so they can run to the hundreds.
-const SIDEBAR_KEYS = ["collapsed", "order", "archived", "archivedSkills", "serverOrder", "serverFolders", "serverIn", "projectColors", "machineOrder", "machineTree", "fleetTree", "names", "spaces"];      // serverOrder to projectColors: web/src/lib/sidebarPrefs.js; machineTree: Fleet's machine tree (web/src/lib/fleetTree.js); fleetTree: the copy shared by the desktops linked to this Server; machineOrder: the Linked Servers' order (web/src/ui/sidebarMachines.js); spaces: local groups of chats (web/src/lib/spaces.js)
+const SIDEBAR_KEYS = ["collapsed", "order", "archived", "archivedSkills", "serverOrder", "serverFolders", "serverIn", "projectColors", "machineOrder", "machineTree", "fleetTree", "names", "spaces", "pinned"];      // serverOrder to projectColors: web/src/lib/sidebarPrefs.js; machineTree: Fleet's machine tree (web/src/lib/fleetTree.js); fleetTree: the copy shared by the desktops linked to this Server; machineOrder: the Linked Servers' order (web/src/ui/sidebarMachines.js); spaces: local groups of chats (web/src/lib/spaces.js); pinned: the chats pinned to the top of the chat list (web/src/lib/pins.js)
 const SIDEBAR_MAX = { archived: 3000, archivedSkills: 3000, spaces: 3000 };
 // Layout: how wide the sidebar and the details panel are (px, the same limits as web/src/lib/layout.js) and whether the sidebar is folded away.
 const SIDEBAR_WIDTHS = { width: [200, 420], panelWidth: [280, 1200] };
@@ -100,6 +100,7 @@ function validate(patch) {
     else if (k === "notify") { const r = validateNotify(v); if (!r.ok) return r; value.notify = r.value; }
     else if (k === "panelTabs") { const r = validatePanelTabs(v); if (!r.ok) return r; value.panelTabs = r.value; }
     else if (k === "tabs") { const r = validateTabs(v); if (!r.ok) return r; value.tabs = r.value; }
+    else if (k === "learning") { if (typeof v !== "boolean") return { ok: false, error: "learning must be true or false" }; value.learning = v; }      // the chats' Learning switch; not in DEFAULTS: missing means off
     else if (k === "accent") { if (typeof v !== "string" || !HEX.test(v)) return { ok: false, error: "accent must be a #rrggbb colour" }; value.accent = v.toLowerCase(); }
     else if (ENUMS[k]) { if (!ENUMS[k].includes(v)) return { ok: false, error: k + " must be one of " + ENUMS[k].join(", ") }; value[k] = v; }
     else return { ok: false, error: "unknown setting: " + String(k).slice(0, 40) };
@@ -116,7 +117,7 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
   } catch (e) { if (e.code !== "ENOENT") log("settings: could not read " + file + ": " + e.message); }
   function pick(v) {            // keep only values that still validate, so a hand-edited file cannot inject anything
     const out = {}; if (!v || typeof v !== "object") return out;
-    for (const k of ["accent", "theme", "density", "notify", "sidebar", "panelTabs", "tabs"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
+    for (const k of ["accent", "theme", "density", "learning", "notify", "sidebar", "panelTabs", "tabs"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
     if (Number.isFinite(v.updatedAt)) out.updatedAt = v.updatedAt;
     return out;
   }
@@ -143,10 +144,10 @@ const archivedTerms = (settings) => ((settings && settings.sidebar && Array.isAr
 
 // What the lists of the sidebar hold, for a Read only device: a project's folder (alone, or before "=" and a colour), a skill, or neither (ids, ssh names and the names the person typed).
 // A list that is in none of them is left out for such a device (a test asks for every one of SIDEBAR_KEYS).
-const SIDEBAR_HOLDS = { folders: ["collapsed", "order", "projectColors"], skills: ["archivedSkills"], ids: ["archived", "serverOrder", "serverFolders", "serverIn", "machineOrder", "machineTree", "fleetTree", "names", "spaces"] };
+const SIDEBAR_HOLDS = { folders: ["collapsed", "order", "projectColors"], skills: ["archivedSkills"], ids: ["archived", "serverOrder", "serverFolders", "serverIn", "machineOrder", "machineTree", "fleetTree", "names", "spaces", "pinned"] };
 /** A login's settings as a Read only device gets them. folder(key): whether that project's key is one it may be told of; skill(id) the same. */
-function reducedSettings({ accent, theme, density, notify, sidebar, panelTabs, tabs, updatedAt }, { folder, skill }) {
-  const all = { accent, theme, density, notify, panelTabs, tabs, updatedAt }, out = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+function reducedSettings({ accent, theme, density, learning, notify, sidebar, panelTabs, tabs, updatedAt }, { folder, skill }) {
+  const all = { accent, theme, density, learning, notify, panelTabs, tabs, updatedAt }, out = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
   if (!sidebar) return out;
   const keep = (k, v) => (SIDEBAR_HOLDS.folders.includes(k) ? v.filter((x) => folder(k === "projectColors" ? x.slice(0, x.lastIndexOf("=")) : x)) : SIDEBAR_HOLDS.skills.includes(k) ? v.filter(skill) : v);
   const known = [...Object.values(SIDEBAR_HOLDS).flat(), ...Object.keys(SIDEBAR_WIDTHS), ...SIDEBAR_FLAGS, "sectionOrder"];

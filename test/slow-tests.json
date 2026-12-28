@@ -3,6 +3,7 @@
   "test/desktop-quit.test.js": "starts and quits the desktop engine, about 3 s",
   "test/desktop-remote-chat.test.js": "a chat on a real server, sometimes about 17 s",
   "test/desktop-server-group.test.js": "syncs groups with a real server, about 3 s",
+  "test/v2-crosstalk-web.test.js": "drives the Crosstalk pages in Chrome, about 25 s",
   "test/device-scope.test.js": "tries every route as each kind of device",
   "test/devices-http.test.js": "starts the server and pairs devices",
   "test/flows-real-claude.test.js": "Workflow runs through the fake agent",

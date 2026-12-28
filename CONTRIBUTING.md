@@ -9,7 +9,7 @@ Byx is a single-user, Windows-first remote console for your own Claude Code term
 Please open an issue first for anything big. These are out of scope on purpose, so a pull request for them will be declined:
 
 - Handling, storing or forwarding Claude credentials or tokens
-- Scheduled, looped or triggered runs (timers, webhooks, start on boot), and any headless run on a plan login. The headless uses are Workflows (started by hand, API key only, all in `v2/flows/`) and one narrow exception on your own login: Settings → Accounts → Find Chrome browsers (`src/accounts/chrome-browsers.ts`), only on a press, the official `claude` for a few seconds without a terminal, no prompt sent; `claude` itself contacts Anthropic with that login and Byx reads no token. Open Chrome in Byx Desktop (`src/accounts/chrome-open.ts`) repeats the same check for one account, on a press or when you approve a chat's request, for up to about a minute
+- Scheduled, looped or triggered runs (timers, webhooks, start on boot), and any headless run on a plan login. The headless uses are Workflows (started by hand, API key only, all in `v2/flows/`) and two narrow exceptions on your own login. One is Settings → Crosstalk (`src/accounts/crosstalk.ts`): only on a press, the official `claude plugin` commands for that one plugin, no prompt sent ([ADR 0008](docs/adr/0008-crosstalk-plugin.md)). The other is Settings → Accounts → Find Chrome browsers (`src/accounts/chrome-browsers.ts`), only on a press, the official `claude` for a few seconds without a terminal, no prompt sent; `claude` itself contacts Anthropic with that login and Byx reads no token. Open Chrome in Byx Desktop (`src/accounts/chrome-open.ts`) repeats the same check for one account, on a press or when you approve a chat's request, for up to about a minute
 - Account switching or pooling
 - Multi-user or hosted-service features
 
@@ -51,17 +51,22 @@ The console is a Vite app in `web/`. The server (plain Node, no framework) serve
 
 ### Remaking the screenshots
 
-The README pictures come from **demo data**, never from a real chat: the fake server in `test/fixtures/v2-term/fake-server.js` with `BYX_FAKE_DEMO=1` serves three made-up projects (tidepool, ledgerline, pantry-api) on two accounts, with chats in Claude Code, Copilot and Codex. The data lives in `test/fixtures/v2-term/demo-data.js`. It has no failures, usage or limit bars, and only placeholder names (`you`, `device-a`, `you@example.com`, `example.ts.net`). Without the flag the fake server answers as it always did.
+The README pictures come from **demo data**, never from a real chat: the fake server in `test/fixtures/v2-term/fake-server.js` with `BYX_FAKE_DEMO=1` serves four made-up projects (tidepool, ledgerline, pantry-api, fieldnotes) on six accounts, with chats in Claude Code, Copilot and Codex. The chats live in `demo-data.js` and `demo-chats.js` in `test/fixtures/v2-term/`, and the other pages (Workflows, Library, Memory, Fleet, providers) in `demo-pages.js`. The data has no failures, usage or limit bars, and only placeholder names (`you`, `device-a`, `you@example.com`, `example.ts.net`). Without the flag the fake server answers as it always did.
 
 ```
 npm run web:build
 BYX_FAKE_DEMO=1 node test/fixtures/v2-term/fake-server.js     look at it: http://127.0.0.1:8618/v2/
-node scripts/shots/readme.js                                 writes docs/images/fleet.png and phone.png (dark theme, bundled fonts only)
+node scripts/shots/readme.js                                 writes every README picture to docs/images
+node scripts/shots/readme.js --only hero,fleet --out /tmp/shots     only some, somewhere else
 ```
 
-`scripts/shots/readme.js` also writes a browser render of the three-pane split to `.scratch/` (not committed) as a reference for the Desktop shot. The Byx Desktop pictures (`desktop-windows.png`, `desktop-macos.png`, `desktop-linux.png`) are real windows of a **debug** build. Start the fake server with `BYX_FAKE_DEMO=1` on a port, then start the debug build with `BYX_DESKTOP_DEMO_PORT=<that port>`: the window then talks to the fake server instead of its own engine. The override only exists in debug builds (`cfg(debug_assertions)`), and a release build ignores it. It takes a loopback port number only (`policy::demo_port`).
+The list `SHOTS` in that script has one entry per picture: its size, page and what is pressed first. Pictures are drawn in the dark theme at two device pixels per CSS pixel. GitHub shows a README at most 838 px wide, so take a page in a window of about 920 CSS pixels, and a split view in one of 1100 to 1280: a wider one makes the text too small and soft there. Every colour is kept, and the rounded corners and thin border are part of the file. An entry with `pages` puts several pages side by side in one file. The script fails when a word is drawn with a font that is not bundled. Signs the bundled fonts lack (▾, box lines) come from the machine and are listed.
 
-Before you commit a picture, look at it at full size and check it against your denylist (the same one as above): no real names, hosts, tailnet or LAN addresses, usernames in the title bar, taskbar or tray. Keep each file at about 500 KB or less.
+The README does not use a picture of the Byx Desktop window at the moment. To take one, use a **debug** build. Start the fake server with `BYX_FAKE_DEMO=1` on a port, then start the debug build with `BYX_DESKTOP_DEMO_PORT=<that port>`: the window then talks to the fake server instead of its own engine. The override only exists in debug builds (`cfg(debug_assertions)`), and a release build ignores it. It takes a loopback port number only (`policy::demo_port`).
+
+Before you commit a picture, look at it at full size and check it against your denylist (the same one as above): no real names, hosts, tailnet or LAN addresses, usernames in the title bar, taskbar or tray. Keep each file well under 1 MB.
+
+The fake server has made-up Crosstalk accounts with `BYX_FAKE_CROSSTALK=1`: `/v2/first-run.html?reset=1` is a fresh Desktop's first run, `/v2/#/settings/crosstalk` the Settings section.
 
 ## Documentation status
 

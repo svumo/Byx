@@ -1,7 +1,7 @@
 // Claude Code transcript lines (the <session id>.jsonl a real terminal writes) -> the item stream (base.ts does the reading; this is what Claude Code's lines mean).
 // Built from one real capture (test/fixtures/v2-term/); compaction lines are handled from Claude Code's documented names and are not
 // covered by a live capture (their fixture is synthetic).
-import { MAX_COMPACT, MAX_RESULT, clampInput, clean, clip, createNormalizer as makeNormalizer, lineCount, mcpFromName, textBlocks, toolLabel, ts, withImages } from "./base.ts";
+import { MAX_COMPACT, clean, clip, createNormalizer as makeNormalizer, lineCount, mcpFromName, resultClip, textBlocks, toolInput, toolLabel, ts, withImages } from "./base.ts";
 import type { Block, Hooks, J, Normalizer, ReaderOptions, Store } from "./base.ts";
 
 export { mergeMarkers, snapshot, contextStats, contextWindowFor, toolLabel, clampInput, textBlocks } from "./base.ts";
@@ -69,6 +69,9 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   const seen = new Set<string>();
   let title: string | null = null;
   const touch = s.touch;
+  // A message taken from Claude Code's queue while it worked: the uuid it was queued under -> its item. After a Stop that came before the answer, Claude Code queues it again
+  // by itself and writes it as an ordinary prompt with that very uuid: the same message, shown where it runs. One the person sends again has a uuid of its own.
+  const midTurn = new Map<string, string>();
   // Scripts (REPL): most get an early result while they still run (toolUseResult.asyncDispatched), so "done" does not mean ended. open: still running.
   // evals: the script's eval number -> its call id. links: line uuid -> Link, to tie inner calls to their script only when the file proves it.
   const open = new Set<string>(), scripts = new Set<string>(), polls = new Set<string>(), evals = new Map<string, string>(), links = new Map<string, Link>();
@@ -112,8 +115,9 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
           blocks.push(blk);
         }
         else if (b.type === "tool_result") {
-          const res: J = withImages({ text: clip(resultText(b.content), MAX_RESULT), isError: !!b.is_error, decision: decisionOf(j.permissionDecision) }, resultPictures(b.content), opts.image);      // its pictures by file name (base.ts resultImages)
-          if (resultText(b.content).length > MAX_RESULT) res.truncated = true;
+          const whole = resultText(b.content), text = resultClip(whole, b.tool_use_id, opts.keep);
+          const res: J = withImages({ text, isError: !!b.is_error, decision: decisionOf(j.permissionDecision) }, resultPictures(b.content), opts.image);      // its pictures by file name (base.ts resultImages)
+          if (text.length < whole.length) res.truncated = true;
           const home = s.tools.get(b.tool_use_id), msg = home && s.byId.get(home);
           const blk = msg && msg.blocks && msg.blocks.find((x) => x.type === "tool_use" && x.id === b.tool_use_id);
           if (msg && msg.blocks && blk) {
@@ -136,6 +140,8 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
     if (j.uuid) links.set(j.uuid, link);
     if (!blocks.length) return;
     if (!j.isSidechain && blocks.some((b) => b.type === "text")) endAllScripts();      // a typed prompt or an interrupt: nothing is running any more
+    const early = s.byId.get(midTurn.get(j.uuid) || "");
+    if (early) { midTurn.delete(j.uuid); touch({ ...early, blocks: [] }); }      // (an item is never taken out of the stream; one without blocks draws nothing)
     touch({ type: "message", id: j.uuid || "user-" + s.order.length, role: "user", at, sidechain: !!j.isSidechain, blocks });
   }
 
@@ -154,7 +160,7 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
       else if (b.type === "redacted_thinking") { item.blocks.push({ type: "thinking", text: "", redacted: true }); added = true; }
       else if (b.type === "tool_use" || b.type === "server_tool_use") {
         if (item.blocks.some((x: Block) => x.type === "tool_use" && x.id === b.id)) continue;
-        const { input, truncated } = clampInput(b.input);
+        const { input, truncated } = toolInput(b.input, b.id, opts.keep);
         const blk: Block = { type: "tool_use", id: String(b.id || ""), name: String(b.name || ""), label: toolLabel(b.name, b.input), input, status: "running", result: null };
         if (truncated) blk.truncated = true;
         if (at && !inner) blk.startedAt = at;
@@ -185,8 +191,20 @@ function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
           if (j.subtype === "turn_duration") touch({ type: "turn_end", id: j.uuid || "turn-" + s.order.length, at: ts(j), durationMs: j.durationMs || 0 });
           else if (j.subtype === "compact_boundary") touch({ type: "compact", id: j.uuid || "compact-" + s.order.length, at: ts(j), text: clip(String(j.content || ""), MAX_COMPACT) });
           return;
-        case "attachment": {      // never shown; a poll_events one can deliver a script's end
-          const a: J = j.attachment || {}, got = a.type === "poll_events" && Array.isArray(a.envelopes) ? delivered(a.envelopes.join("\n"), ts(j)) : [];
+        case "attachment": {      // never shown, but a person's queued message; a poll_events one can deliver a script's end
+          const a: J = j.attachment || {};
+          // taken from Claude Code's queue while it worked: the person's message, where the line stands. No endAllScripts: the turn is still running.
+          if (a.type === "queued_command" && a.commandMode === "prompt" && a.origin && a.origin.kind === "human" && !j.isSidechain) {
+            const blocks: Block[] = [];
+            for (const b of (Array.isArray(a.prompt) ? a.prompt : [{ type: "text", text: a.prompt }]) as J[]) {
+              if (b && b.type === "text") blocks.push(...typed(b.text));
+              else if (b && b.type === "image") blocks.push({ type: "image", mediaType: (b.source && b.source.media_type) || "image/*" });
+            }
+            const id = j.uuid || "queued-" + s.order.length;
+            if (blocks.length) touch({ type: "message", id, role: "user", at: ts(j), sidechain: false, midTurn: true, blocks } as never);
+            if (blocks.length && typeof a.source_uuid === "string" && a.source_uuid) midTurn.set(a.source_uuid, id);
+          }
+          const got = a.type === "poll_events" && Array.isArray(a.envelopes) ? delivered(a.envelopes.join("\n"), ts(j)) : [];
           if (j.uuid) links.set(j.uuid, got.length ? { evals: got } : { parent: j.parentUuid });
           return;
         }

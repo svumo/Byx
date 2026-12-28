@@ -200,9 +200,11 @@ test("public/v2, its source, or both: the tests that read the built console and 
 // every file belongs in SCAN_TABLE (scripts/tests/pick.js), so that test:changed runs it for any change in that folder.
 const NOT_A_SCANNER = {
   "web/src": {
+    "test/crosstalk.test.js": "lists temp folders, and imports the one file of web/src it names",
     "test/design-tokens.test.js": "walks public/, and names the two files of web/src it reads",
     "test/desktop-config.test.js": "lists the desktop app's Rust files",
     "test/desktop-features.test.js": "lists docs/ (it is in the table for that) and a temp folder",
+    "test/desktop-remote-chat.test.js": "lists a chat's session folder in its temp home, and imports the two files of web/src it names",
     "test/discover.test.js": "stands in for readdirSync on temp folders",
     "test/v2-library-editor-web.test.js": "names the files it reads",
     "test/v2-model-lists.test.js": "lists a temp folder",

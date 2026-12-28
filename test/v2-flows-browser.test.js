@@ -59,11 +59,10 @@ async function page(cdp, origin, w = 1280, h = 1000) {
     await S("Input.dispatchMouseEvent", { type: "mousePressed", ...r, button: "left", buttons: 1, clickCount: 1 }); await S("Input.dispatchMouseEvent", { type: "mouseReleased", ...r, button: "left", clickCount: 1 });
     await sleep(250);
   };
-  /** a click on a button that may still move (the socket-lost banner above the page goes when the connection is back, and everything under it moves up):
-   *  wait until the banner is gone and the button is enabled, in the same place twice and on top there, then click. -> whether the click reached it */
+  /** a click on a button that may still move: wait until it is enabled, in the same place twice and on top there, then click. -> whether the click reached it */
   const clickSteady = async (sel, txt) => {
     const f = find(sel, txt);
-    const spot = "(() => { const e = " + f + "; if (!e || e.disabled || document.querySelector('.conn-bar:not([hidden])')) return null; const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; const h = document.elementFromPoint(x, y); return h && (h === e || e.contains(h)) ? { x, y } : null; })()";
+    const spot = "(() => { const e = " + f + "; if (!e || e.disabled) return null; const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; const h = document.elementFromPoint(x, y); return h && (h === e || e.contains(h)) ? { x, y } : null; })()";
     let at = null;
     for (const end = Date.now() + 20000; !at;) {
       if (await ev("!!" + f)) await ev(f + ".scrollIntoView({block:'center'})");
@@ -179,7 +178,8 @@ async function journey() {
       ok(how + ": the dropped page has not heard of it", !(await p.ev(has("Approve to continue"))), await p.text());
       await back();
       ok(how + ": the question shows without leaving the page", await p.until(has("Approve to continue: Look"), 40000), await p.text());
-      cut(false); ok(how + ": the click reached 'Refuse and stop'", await p.clickSteady(".flw-ask button", "Refuse and stop"), await p.text()); await s.until(id, (r) => r.state === "stopped");
+      cut(false); await p.until("document.querySelector('.conn-bar').hidden");      // the "connection lost" bar above the page goes when it is back and everything moves up: a press measured before that lands beside the button
+      ok(how + ": the click reached 'Refuse and stop'", await p.clickSteady(".flw-ask button", "Refuse and stop"), await p.text()); await s.until(id, (r) => r.state === "stopped");
     }
   }
 

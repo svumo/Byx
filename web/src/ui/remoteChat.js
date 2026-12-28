@@ -38,7 +38,7 @@ export const readOnlyText = (s) => (s && s.access() === "read" ? "Read only: " +
  * drawn in the strip over the banners. The desktop app only; none by default.
  * outboxFor(machine id): that Server's queued follow-ups (lib/outbox.js), sent whichever chat is on screen.
  */
-export function createRemoteChat({ getState, compact = false, onSplit = null, retry = () => {}, pairAgain = null, sessionOf = null, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, panelOpen = () => false, setStats = () => {}, chatActions = () => [], outboxFor = null }) {
+export function createRemoteChat({ getState, compact = false, onSplit = null, retry = () => {}, pairAgain = null, sessionOf = null, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, panelOpen = () => false, setStats = () => {}, chatActions = () => [], outboxFor = null, setLearning = null }) {
   const head = h("header", { class: "chat-head" }), banner_ = h("div", { class: "rchat-banners tbanners" }), body = h("div", { class: "chat-body rchat-body" }), dock = h("div", { class: "dock" });
   const placeholder = h("section", { class: "chat rchat", "aria-label": "Chat on a Linked Server" }, head, banner_, body, dock);
   const el = h("div", { class: "rchat-host" }, placeholder);
@@ -59,7 +59,7 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
   const lead = h("div", { class: "rchat-lead", role: "status" });
   // made the first time a chat opens here (a window that only ever shows a not-connected card never builds one)
   /** @type {any} */ let view_ = null;
-  const mkView = () => createTermView({ session: via.session, net, getState: () => routed(getState()), nav: navR, compact, onTogglePanel, panelOpen, attachSheet: false, lead, modelLink: () => linkOf(sess),
+  const mkView = () => createTermView({ setLearning, session: via.session, net, getState: () => routed(getState()), nav: navR, compact, onTogglePanel, panelOpen, attachSheet: false, lead, modelLink: () => linkOf(sess),
     setStats: (id, s) => { stats = { id, stats: s }; setStats(id, s); },
     onSplit: onSplit ? (a) => onSplit(a, curId) : null,
     outbox: outboxFor ? () => outboxFor(machineOfCur()) : null,

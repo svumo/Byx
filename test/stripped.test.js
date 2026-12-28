@@ -74,7 +74,9 @@ const TEXT_RULES = [
   ["a private repo", (f) => outside(f) && f !== "CHANGELOG.md", /private (codebase|(source )?repo\b)|source repo (stays|is) private|byx-priv/i],
   // The README tells where Byx started (pi-web); nowhere else names it.
   ["the old app name", (f) => outside(f) && f !== "CHANGELOG.md" && f !== "README.md", /pi-web/i],
-  ["a private module named", (f) => outside(f) && CODE.test(f), /wfprojects|termsession|terminal-(move|guard)|term-(guard|swap)|(deploy|panic)\.ps1|usage guard|quick change|tasks (inbox|lane)|\bworkflow\//i],
+  ["a private module named", (f) => outside(f) && CODE.test(f), /wfprojects|termsession|terminal-(move|guard)|term-(guard|swap)|(deploy|panic)\.ps1|quick change|tasks (inbox|lane)|\bworkflow\//i],
+  // Crosstalk (a separate plugin) has a usage guard of its own, and the files of Settings > Crosstalk name it; Byx's code has none
+  ["a private module named", (f) => outside(f) && CODE.test(f) && !/crosstalk/.test(f), /usage guard/i],
 ];
 
 test("no private wording in the console, the server notes, the docs or the code comments", () => {
@@ -133,7 +135,13 @@ test(".github/workflows holds exactly the CI, release and CodeQL workflows: noth
   }
 });
 
-// The one other start of claude without a terminal: the Chrome check, which sends no prompt. It stays in one module, and only the files named here ask it anything.
+// Two other starts of claude without a terminal, and neither sends a prompt: Crosstalk's plugin commands and the Chrome check. Each stays in one module.
+test("claude's plugin commands are run by one module only", () => {
+  const engine = FILES.filter((f) => /^(src|v2|server|scripts|desktop)\/.*\.(m?js|ts)$/.test(f));
+  assert.deepEqual(engine.filter((f) => /["']plugin["']\s*,\s*["'](install|update|uninstall|list|marketplace)["']/.test(read(f).replace(/^\s*\/\/.*$/gm, ""))), ["src/accounts/crosstalk.ts"]);
+});
+
+// only the files named here ask the Chrome check anything
 const CHROME_CALLERS = ["src/accounts/chrome-open.ts", "v2/account-store.js"];
 test("claude's Chrome server is started by one module only, and only named files call its check", () => {
   const engine = SOURCES.filter((f) => /^(server|v2|src|scripts)\//.test(f) && /\.(m?js|ts)$/.test(f));

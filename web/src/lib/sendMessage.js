@@ -12,7 +12,7 @@
 //     had it, but it was cut off. (The Engine forgets it then too, src/terminals/input.ts forgetTaken; an older one on a Linked Server does not.)
 //   - what is decided without the server is shown before this returns, so the box is emptied in the same moment as Enter
 //   - only what went leaves the box, and only once it is sent or queued: the person may have written on, and a message that failed stays where it is
-import { newMid } from "./termQueue.js";
+import { newMid, isCommand } from "./termQueue.js";
 import { checkSlash, isBtw } from "./slashData.js";
 import { afterSent } from "./sentText.js";
 import { answerMessage } from "./termData.js";
@@ -29,7 +29,8 @@ const acked = (/** @type {any} */ r) => !!r && r.type === "v2_term_ack" && r.ok 
  * @typedef {{ text: string, images?: { data: string, mimeType?: string }[], files?: string[] }} Message
  * chat: what the chat on screen shows at this moment. who: its tool in words ("Claude"); tool: for its /commands (lib/slashData.js toolOfKind); readOnly: "" or why nothing can be
  * changed from here; feedback: the number of the plan card's "tell it what to change" line while the box is that feedback, else null.
- * @typedef {{ id: string, status: string, who: string, tool: string, readOnly: string, feedback: number | null }} Chat
+ * @typedef {{ id: string, status: string, who: string, tool: string, readOnly: string, feedback: number | null, direct?: boolean }} Chat
+ * direct: messages go straight into Claude Code's own queue while it works (lib/outbox.js directChat).
  * What happened. id: the chat it was sent to (another one may be on screen by now).
  *   kind     "sent" | "queued" | "behind" (queued after the one on its way) | "answered" (the plan card) | "refused" (nothing was done) | "failed" (it went out and did not get through)
  *            | "repeat" (Enter pressed twice: nothing new)
@@ -104,7 +105,9 @@ export function createSendMessage({ session, outbox }) {
     // Claude is working (or earlier messages are still queued, which go first): keep it and send it when the turn is over.
     // A paused queue (the person pressed Stop), or one that waits for a first message that failed, does not hold a new message back: it goes out now and the pause ends.
     // /btw is a side question Claude Code answers while its turn runs (owner, 2026-11-29): it goes in now, never into the queue.
-    if (!btw && (status === "running" || (!paused && queue.size(id)))) return keep("Queued. It is sent when " + who + " finishes, while this window is open.");
+    // In a direct chat it goes into Claude Code's own queue at once; only a command, a hold and the messages already waiting here keep it back.
+    const direct = !!chat.direct && !isCommand(said);
+    if (!btw && ((status === "running" && !direct) || (!paused && queue.size(id)) || (direct && box.held(id)))) return keep(direct ? "Queued. It is sent as soon as " + who + " can take it, while this window is open." : "Queued. It is sent when " + who + " finishes, while this window is open.");
     const mark = !way.has(id); if (mark) queue.direct(id);
     if (mark) way.set(id, { from: me, text, images: new Set((images || []).map((p) => p.data)), files: new Set(files) });      // (a /btw may go while another is on its way)
     let r; try { r = await session.call({ type: "v2_term_send", id, mid, text, images, ...(files.length ? { files } : {}) }); } finally { if (mark) way.delete(id); }

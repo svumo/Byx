@@ -1,5 +1,5 @@
-// The bridge's HTTP side (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): the list of chats, one chat's transcript, and a chat
-// image the person attached (only a name saveImages could have made, from the one term-images folder).
+// The bridge's HTTP side (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): the list of chats, one chat's transcript, one call in
+// full (Show all), and a chat image the person attached (only a name saveImages could have made, from the one term-images folder).
 import fs from "node:fs";
 import path from "node:path";
 import { IMAGE_TYPES } from "./images.ts";
@@ -11,7 +11,7 @@ type Any = any;      // the route table and its request context are http-kit's, 
 const HTTP: Record<string, number> = { too_large: 413, no_such_terminal: 404, bad_request: 400, unknown_account: 400, not_git: 400, busy: 409, not_running: 409, no_prompt: 409, not_offered: 409 };
 
 type Files = { save(chat: string, name: unknown, buf: Buffer): { id: string; name: string; size: number; path: string }; remove(id: unknown, chat?: string): boolean };
-export function createHttp(d: { dataDir: string; files: Files; hasChat?: (id: string) => boolean; summaries: () => unknown[]; capacity?: () => unknown; accountRows: () => unknown[]; modeList: () => unknown; snapshot: (id: string, limit: number) => Any; BridgeError: new (...a: Any[]) => Error }) {
+export function createHttp(d: { dataDir: string; files: Files; hasChat?: (id: string) => boolean; summaries: () => unknown[]; callText?: (id: string, call: string) => Promise<unknown>; capacity?: () => unknown; accountRows: () => unknown[]; modeList: () => unknown; snapshot: (id: string, limit: number) => Any; BridgeError: new (...a: Any[]) => Error }) {
   const { dataDir } = d;
   const routes = (table: Any) => {
     const api = table.with({ onError: (c: Any, e: unknown, otherwise: () => unknown) => (e instanceof d.BridgeError ? c.send(HTTP[(e as Any).code] || 500, { ok: false, error: e.message, code: (e as Any).code }) : otherwise()) });
@@ -26,6 +26,14 @@ export function createHttp(d: { dataDir: string; files: Files; hasChat?: (id: st
     });
     const transcript = (c: Any, view: (r: Any) => Any = (r) => r) => c.send(200, { ok: true, ...view(d.snapshot(c.match[1], parseInt(c.url.searchParams.get("limit"), 10) || 300)) });
     api.get(/^\/api\/v2\/term\/(t\d{1,8})\/transcript$/, { readOnly: (c: Any) => transcript(c, READ_ONLY.message) }, (c: Any) => transcript(c));
+    // Show all: the whole input and output of one call (bridge/call-text.ts). The chat's own record picks the session file: a request names a chat and a call, never a
+    // path. A Read only device already gets the transcript this is part of. No-store (server/http-kit.js, as every JSON answer).
+    api.get(/^\/api\/v2\/term\/(t\d{1,8})\/call$/, { readOnly: "same" }, async (c: Any) => {
+      const call = String(c.url.searchParams.get("call") || "");
+      if (!/^[^\x00-\x1f]{1,200}$/.test(call)) return c.send(400, { ok: false, error: "a call id is required", code: "bad_request" });
+      const r = await d.callText!(c.match[1], call);
+      return r ? c.send(200, { ok: true, ...(r as object) }) : c.send(404, { ok: false, error: "no such call", code: "no_such_call" });
+    });
     // The chip's ✕ on a file that was uploaded but not sent: the upload is deleted (only an id of the shape bridge/files.ts makes, inside its own folder).
     api.post("/api/v2/term-files/remove", async (c: Any) => {
       const b = await c.body(4096), ok = d.files.remove(b && b.id);

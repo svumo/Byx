@@ -36,13 +36,33 @@ _Avoid_: Remote agent
 A local group of chats on this login, listed in the sidebar's Spaces section, where its row folds open to them. A chat is in one space at most. A space can have a colour, which tints its folder icon. It is not a folder, a project or a Fleet folder.
 _Avoid_: Workspace, tag, folder
 
+**Pinned chat**:
+A chat kept in the Pinned group at the top of the sidebar's chat list, until you unpin it. The last pinned is first. Pins are per login and kept on this computer (or this Server).
+_Avoid_: Favourite, starred chat
+
 **Local session**:
 A session whose PTY runs on the Byx Desktop's own machine, under that machine's CLI login.
 _Avoid_: Offline session, desktop chat
 
-**Activity card**:
-The block in a terminal chat that stands for a run of tool calls: a headline and one row per kind of work.
-_Avoid_: Steps group, tool group
+**Claude's queue**:
+Claude Code's own list of messages typed while it works. A message there is shown in the chat as waiting. See `docs/adr/0009-claude-queue.md`.
+_Avoid_: Follow-ups
+
+**Byx's queue**:
+The messages the page itself holds until a chat can take them (a slash command, Codex, Copilot, an older Server). It lives in the page.
+_Avoid_: Outbox (in words a person reads)
+
+**Returned message**:
+A message Claude never took (Stop, or its terminal ended) that goes back into the message box as a draft. It is never sent by itself.
+_Avoid_: Retry, resend
+
+**Job**:
+One plain line in a chat for a piece of work: a script Claude wrote together with the calls it made, or neighbouring calls on their own. It opens to its steps. Not a background job, and not a Workflow run.
+_Avoid_: Activity card, steps group, tool group
+
+**Step (chat)**:
+One call inside a job, shown as one line that opens to what it was given and what came back. Not a Workflow step.
+_Avoid_: Row, tool row
 
 **Input target**:
 Who a Claude Code terminal's input line talks to: the main conversation, or a background agent when the line shows "Message @<name>…". Read off the screen by `v2/screen-target.js` (that placeholder, or the ● row of the agent list under the footer). A message sent from Chat must reach main, so Byx first switches the line back through the agent list (Down, Down, Enter on main), or refuses.
@@ -154,6 +174,9 @@ _Avoid_: Resolve, merge
 
 **Chrome match**:
 The Google Chrome profile a person confirmed for one Claude account (Byx Desktop, Settings → Accounts).
+
+**Crosstalk**:
+A separate Claude Code plugin that lets sessions on one computer send each other messages. Byx offers to install it; it is not part of Byx.
 
 ## Workflows
 

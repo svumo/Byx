@@ -4,6 +4,42 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-28
+
+Version 2.10.0 was built but not published, so this version also brings its changes (listed under 2.10.0 below).
+
+### Added
+- Pin chats to the top of the sidebar: press the pin on a chat (it shows when you point at the chat, and always on a touch screen), or Pin in its menu (right click or long press). Pinned chats stay in a Pinned group until you unpin them. On a touch screen each chat also shows its ... button.
+- Chats: **Show all** on a step gives the whole input and output of a call, with credentials masked, up to 1,000,000 characters each.
+- Chats: a **Learning** switch (chat header, the ... menu on a phone, Settings → General) says in plain words what each step did, without showing the code (the step still opens to it). A chained command is read part by part. What is hard to undo (a delete, a force push, a change online) is named first, and what Byx cannot fully read is counted, not guessed. Off until you turn it on.
+
+### Changed
+- Chats show one plain line per job in place of the activity card. A job opens to its steps, and a step opens to what went in and what came out.
+- Claude Code chats: a message you send while Claude works goes straight into Claude Code's own queue. The chat shows it as waiting until Claude takes it, and it no longer depends on the page staying open. A slash command still waits in Byx until the turn ends.
+- If you press Stop, or the terminal ends (a restart of Byx on Windows), messages Claude had not taken come back into the message box as a draft. Nothing is sent until you press Send. If Byx cannot tell whether Claude got one, it says so.
+
+### Fixed
+- iPhone: with the keyboard open, the chat no longer runs under the message box and a long message no longer pushes the box under the keyboard. The chat stays at its newest line, and the model, permission and account row makes room while you type.
+
+## [2.10.0] - 2026-12-27
+
+### Added
+- Settings → **Crosstalk**, and a card on the first run: install, update or remove the separate [Crosstalk](docs/accounts.md#crosstalk) plugin per Claude account, with its usage guard switch. Crosstalk can wake a chat without you typing; Byx itself still never sends a prompt on its own. It works with normal Claude plans and API accounts.
+
+### Fixed
+- The Library's MCP page no longer says that nothing in Byx edits your MCP file: adopting a server in My setup adds it there.
+
+## [2.9.1] - 2026-12-26
+
+### Changed
+- The card that asks for permission is tidier in a narrow window, such as a split: the answers are normal buttons on one line, and the way to the terminal is the icon at the top right of the card. It stretched every answer into a full-width bar.
+- "Yes, and don't ask again for npm run build commands in ..." on that card is now "Always allow npm run build here". The full words are in its tooltip, and what Claude Code receives is the same.
+- The README is rewritten, with new pictures.
+
+### Fixed
+- Fleet: the filled rows under Needs you have a gap between them.
+- Terminal: the empty strip on the right is as narrow as the scrollbar needs, and the rows are no longer too tight when the font arrives late.
+
 ## [2.9.0] - 2026-12-25
 
 Update your Servers to 2.9.0 too: with an older Server, a message you stopped and send again after a lost connection may not arrive.
