@@ -153,6 +153,19 @@ test("the record's mask takes a network path with its host name, plain or quoted
   assert.equal(mask(["test", "x.test.js"].join(BS + BS)), ["test", "x.test.js"].join(BS));
 });
 
+test("a test's name keeps a word that is also the user name, as \"runner\" on GitHub's machines; folders are masked in it, and the error text is masked in full", (t) => {
+  t.mock.method(os, "userInfo", () => ({ username: "runner" }));
+  const mask = require("../scripts/tests/ci").masker(ROOT);
+  assert.equal(mask.testName("npm test goes through the runner"), "npm test goes through the runner");
+  assert.equal(mask.testName(path.join(ROOT, "test", "x.test.js")), "<repo>" + path.sep + path.join("test", "x.test.js"));
+  assert.equal(mask("not found for runner"), "not found for <user>");
+  t.mock.restoreAll();
+  const user = os.userInfo().username, word = "goes through the " + user;
+  const r = ci(t, { "named.test.js": counted("named", "test(" + JSON.stringify(word) + ", () => { if (mark() < 2) throw new Error(" + JSON.stringify("no " + user + " here") + "); });") });
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(r.record.tests.map((x) => [x.name, x.error, x.second]), [[word, user.length > 2 ? "no <user> here" : "no " + user + " here", "passed"]]);
+});
+
 test("test.yml runs test:ci and keeps the record of a test job for 90 days", () => {
   const yml = fs.readFileSync(path.join(ROOT, ".github", "workflows", "test.yml"), "utf8").replace(/\r/g, "");
   assert.match(yml, /run: npm run test:ci "--" --record "\$\{\{ runner\.temp \}\}\/first-try\.json"\n        if: matrix\.shard != 0/);

@@ -31,7 +31,10 @@ function noRetry(code, failed, files, hidden = "") {
   return "";
 }
 
-/** text without the folders, the user name and the host name of this machine */
+/**
+ * mask(text): text without the folders, the user name and the host name of this machine. mask.testName(text), for a test's name: only without the folders,
+ * because a user name can be an ordinary word there ("runner" on GitHub's machines), and the same test must have the same name on every OS.
+ */
 function masker(root) {
   const real = (p) => { try { return fs.realpathSync.native(p); } catch { return p; } };
   const folders = [[root, "<repo>"], [os.tmpdir(), "<tmp>"], [os.homedir(), "<home>"]]
@@ -40,7 +43,7 @@ function masker(root) {
   try { user = os.userInfo().username; } catch { /* no entry for this uid */ }
   const names = [[user, "<user>"], [os.hostname(), "<host>"]].filter(([n]) => n.length > 2)
     .map(([n, as]) => [new RegExp("(?<![A-Za-z0-9])" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![A-Za-z0-9])", "gi"), as]);
-  return (text) => {
+  const testName = (text) => {
     // shares first: with its doubled backslashes collapsed, a plain \\server\share would no longer look like one. Not after a drive
     // ("C:\\" is a quoted drive path) or inside a name (a doubled separator of a quoted path).
     let s = String(text).replace(/(?<!(?<![A-Za-z])[A-Za-z]:|[\\\w.$)-])(?:\\{2,}|(?<![:/<>])\/\/)[^\\/\s'"][^\s'"]*/g, "<path>")
@@ -48,9 +51,10 @@ function masker(root) {
     for (const [f, as] of folders) s = s.split(f).join(as);
     // any other absolute path: a drive, what is left of a share, or two folders or more from the top
     s = s.replace(/(?<![A-Za-z])[A-Za-z]:[\\/][^\s'"]*|\\\\[^\s'"]+|file:\/\/[^\s'"]*|(?<![\w.<>/\\-])\/(?:[^\s'"/]+\/)+[^\s'"]*/g, "<path>");
-    for (const [re, as] of names) s = s.replace(re, as);
     return s;
   };
+  const mask = (text) => names.reduce((s, [re, as]) => s.replace(re, as), testName(text));
+  return Object.assign(mask, { testName });
 }
 
 const readLines = (file) => {
@@ -113,7 +117,7 @@ async function main(argv, root = ROOT, env = process.env) {
       return !again.length ? "not run" : again.every((s) => s.ok) ? "passed" : "failed";
     };
     const tests = bad.filter((t) => !t.parent).map((t) => ({
-      name: mask(t.name), file: t.file.startsWith("..") || path.isAbsolute(t.file) ? "<outside>/" + path.basename(t.file) : t.file,
+      name: mask.testName(t.name), file: t.file.startsWith("..") || path.isAbsolute(t.file) ? "<outside>/" + path.basename(t.file) : t.file,
       error: mask(t.error || ""), second: result(t),
     }));
     for (const t of tests) if (t.second === "passed") console.log("::warning::" + command("passed only on the second try: " + t.name + " (" + t.file + ")"));
