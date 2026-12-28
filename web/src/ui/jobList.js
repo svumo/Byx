@@ -31,6 +31,7 @@ function diffEl(d, shortened) {
 }
 const linesEl = (l) => h("span", { class: "jlines" }, h("span", { class: "jadd" }, "+" + l.add), " ", h("span", { class: "jdel" }, "−" + l.del));
 const pre = (cls, text) => h("pre", { class: cls }, h("code", null, text));
+const LIVE_STEPS = 5;      // a job at work shows its newest steps; the ones before them are behind a button, so a job of many calls does not fill the chat
 const LONG_MS = 5000;      // a step that took longer shows its time without being pointed at
 
 // What was put in: the script's code, a command, else the input as JSON.
@@ -123,7 +124,9 @@ export function createJob({ fullCall = null } = {}) {
   const box = h("div", { class: "job-steps" }), el = h("div", { class: "job" }, top, box), steps = new Map();
   let learning = false, earlier = () => [], extra = null, asked = "";      // Learning, the titles above this job, and the sentences another source gave for the job as it is (asked: what it was asked for)
   // picked: the person's own open or closed. touched: they opened a step, so the job does not fold by itself when its work ends.
-  let picked = null, touched = false, shut = true, view = null, entry = null, ticking = false;
+  // allSteps: they asked for the earlier steps of a job at work.
+  const before = h("button", { class: "jall jearlier", type: "button", dataset: { act: "earlier" } });
+  let picked = null, touched = false, allSteps = false, shut = true, view = null, entry = null, ticking = false;
 
   // The job's line: Claude's description, else words built from the steps. In Learning: another source's sentence first, and the built words are the steps' own.
   function builtTitle() {
@@ -148,8 +151,12 @@ export function createJob({ fullCall = null } = {}) {
   }
 
   function paintSteps() {
-    let prev = null; const keep = new Set();
-    for (const item of view.items) {
+    let prev = null; const keep = new Set(), from = view.state === "running" && !allSteps ? view.items.length - LIVE_STEPS : 0;
+    const stays = (i) => { const r = steps.get(i.id); return i.state === "running" || !!r && (r.open || r.el.contains(document.activeElement)); };      // at work, opened or focused: it does not leave the list
+    const shown = view.items.filter((i, n) => n >= from || stays(i)), hiddenN = view.items.length - shown.length;
+    if (hiddenN) { setText(before, "Show " + hiddenN + " earlier step" + (hiddenN > 1 ? "s" : "")); if (box.firstChild !== before) box.insertBefore(before, box.firstChild); prev = before; }
+    else if (before.parentNode) before.remove();
+    for (const item of shown) {
       keep.add(item.id);
       let rec = steps.get(item.id);
       if (!rec || rec.item.step !== item.step || rec.item.state !== item.state) {
@@ -193,6 +200,7 @@ export function createJob({ fullCall = null } = {}) {
 
   function act(what, button) {
     if (what === "job") { picked = !shut; fold(); return; }
+    if (what === "earlier") { allSteps = true; paintSteps(); const first = view.items[0] && steps.get(view.items[0].id); if (first) first.top.focus(); return; }
     const step = button.closest(".jstep"), rec = step && step._step; if (!rec) return;
     touched = true;
     if (what === "step") return openStep(rec, !rec.open);

@@ -261,6 +261,7 @@ pre code { background: none; padding: 0; }
 .jbody .jout.bad { color: var(--err); }
 .jbody > .jnote { display: block; margin-bottom: 4px; }
 .jall { display: block; padding: 2px 0; border: 0; background: none; color: var(--tx2); font: 13px var(--font); text-align: left; cursor: pointer; }
+.jearlier { padding: 4px 8px; }
 .jall:hover { color: var(--tx); }
 .jall:disabled { cursor: default; }
 @media (max-width: 899px) { .job-top, .jstep-top, .jall { min-height: 44px; } .job-steps { margin-left: 6px; padding-left: 4px; } .jbody { margin-left: 8px; } .job-top { flex-wrap: wrap; row-gap: 2px; } .job-t { flex: 1 1 60%; } }

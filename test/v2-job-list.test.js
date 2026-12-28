@@ -123,3 +123,19 @@ test("Show all gives the whole of a long edit, held by the page or fetched", asy
   }
   assert.deepEqual(asked, ["2"]);
 });
+
+test("a running job shows its newest five steps with the earlier ones behind a button; an opened step stays; a finished one shows all", async (t) => {
+  const { log, q, all } = await setup(t);
+  const many = (n) => Array.from({ length: n }, (_, i) => use("s" + i, "Bash", { command: "run " + i }, failed));
+  log.sync([entry(...many(3), running("r", "Bash", { command: "x" }))], null, { live: true });
+  q(".jstep-top").click();
+  log.sync([entry(...many(30))], null, { live: true });
+  assert.equal(all(".jstep").length, 6, "the opened first step and the newest five");
+  assert.equal(q(".jearlier").textContent, "Show 24 earlier steps");
+  q(".jearlier").click();
+  assert.equal(all(".jstep").length, 30); assert.equal(q(".jearlier"), null);
+  assert.deepEqual(all(".jstep").map((e) => e.dataset.id), many(30).map((s) => s.id), "in order");
+  log.reset(); log.sync([entry(...many(30))], null);
+  q(".job-top").click();
+  assert.equal(all(".jstep").length, 30); assert.equal(q(".jearlier"), null);
+});
