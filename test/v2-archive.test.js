@@ -8,6 +8,12 @@ const { validate } = require("../v2/settings");
 const lib = () => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "archive.js")).href);
 const NOW = Date.UTC(2026, 10, 19), D = 86400000;
 
+test("the old-chats sweep skips pinned chats", async () => {
+  const a = await lib();
+  const rows = ["t1", "t2"].map((id) => ({ id, alive: false, lastAt: NOW - 30 * D }));
+  assert.deepEqual(a.staleTermKeys(rows, [], { now: NOW, pinned: ["t1"] }), ["t:t2"]);
+});
+
 test("setArchived adds, removes, de-duplicates and keeps the newest when full", async () => {
   const a = await lib();
   assert.deepEqual(a.setArchived(["x"], ["y", "x", "y"], true), ["y", "x"], "a key added again moves to the newest end, no duplicate");

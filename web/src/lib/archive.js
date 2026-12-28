@@ -39,12 +39,12 @@ export const archivedEarlier = (list, archived) => (list || []).filter((c) => ha
 /**
  * Keys of the chats that are safe to sweep away in one go: stopped (not alive, not running) and untouched for `days` days.
  * Terminal rows use lastAt, earlier chats use at. A row with no time is skipped (we cannot say it is old). A Linked Server's chat (loc) is never swept: it is not
- * this computer's to archive, and its Server being offline only makes it read as stopped.
- * @param {any[] | null | undefined} rows @param {string[] | null | undefined} archived @param {{ now?: number, days?: number }} [o]
+ * this computer's to archive, and its Server being offline only makes it read as stopped. A pinned chat is never swept either (lib/pins.js).
+ * @param {any[] | null | undefined} rows @param {string[] | null | undefined} archived @param {{ now?: number, days?: number, pinned?: string[] }} [o]
  */
-export function staleTermKeys(rows, archived, { now = Date.now(), days = OLD_DAYS } = {}) {
+export function staleTermKeys(rows, archived, { now = Date.now(), days = OLD_DAYS, pinned = [] } = {}) {
   const cut = now - days * DAY;
-  return (rows || []).filter((r) => !r.loc && r.alive === false && !r.running && (r.lastAt || r.started) && (r.lastAt || r.started) < cut && !has(archived, termKey(r.id))).map((r) => termKey(r.id));
+  return (rows || []).filter((r) => !r.loc && !has(pinned, r.id) && r.alive === false && !r.running && (r.lastAt || r.started) && (r.lastAt || r.started) < cut && !has(archived, termKey(r.id))).map((r) => termKey(r.id));
 }
 /** @param {any[] | null | undefined} list @param {string[] | null | undefined} archived @param {{ now?: number, days?: number }} [o] */
 export function staleEarlierKeys(list, archived, { now = Date.now(), days = OLD_DAYS } = {}) {
@@ -76,6 +76,6 @@ export function groupSkills(list) {
 
 /** The archive rules in plain words, shown next to the buttons so nobody has to guess what a click will hide. */
 export const RULES = {
-  chats: "Archive hides a chat, it never deletes it. A chat that is running or waiting for you always stays visible. “Old” means stopped with nothing new for " + OLD_DAYS + " days.",
+  chats: "Archive hides a chat, it never deletes it. A chat that is running or waiting for you always stays visible. “Old” means stopped with nothing new for " + OLD_DAYS + " days. The old-chats button skips pinned chats.",
   skills: "Archive hides a skill from this list, it never deletes it or changes where it is attached. Restore brings it back.",
 };

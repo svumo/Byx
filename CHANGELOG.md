@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 - Claude Code chats: running sub-agents, background jobs and monitors show in a strip on top of the message box, which opens the list of their names, in the sidebar and in Details. Press a sub-agent to read its conversation in the same window, read only; Esc or **Back to main chat** returns.
+
+## [2.11.0] - 2026-12-28
+
+Version 2.10.0 was built but not published, so this version also brings its changes (listed under 2.10.0 below).
+
+### Added
+- Pin chats to the top of the sidebar: press the pin on a chat (it shows when you point at the chat, and always on a touch screen), or Pin in its menu (right click or long press). Pinned chats stay in a Pinned group until you unpin them. On a touch screen each chat also shows its ... button.
 - Chats: **Show all** on a step gives the whole input and output of a call, with credentials masked, up to 1,000,000 characters each.
 - Chats: a **Learning** switch (chat header, the ... menu on a phone, Settings → General) says in plain words what each step did, without showing the code (the step still opens to it). A chained command is read part by part. What is hard to undo (a delete, a force push, a change online) is named first, and what Byx cannot fully read is counted, not guessed. Off until you turn it on.
 
@@ -13,6 +20,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Chats show one plain line per job in place of the activity card. A job opens to its steps, and a step opens to what went in and what came out.
 - Claude Code chats: a message you send while Claude works goes straight into Claude Code's own queue. The chat shows it as waiting until Claude takes it, and it no longer depends on the page staying open. A slash command still waits in Byx until the turn ends.
 - If you press Stop, or the terminal ends (a restart of Byx on Windows), messages Claude had not taken come back into the message box as a draft. Nothing is sent until you press Send. If Byx cannot tell whether Claude got one, it says so.
+
+### Fixed
+- iPhone: with the keyboard open, the chat no longer runs under the message box and a long message no longer pushes the box under the keyboard. The chat stays at its newest line, and the model, permission and account row makes room while you type.
 
 ## [2.10.0] - 2026-12-27
 

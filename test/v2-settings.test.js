@@ -52,6 +52,19 @@ test("sidebar layout: the server order, folders, filing and project colours are 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("sidebar pinned: a known list of up to 500, kept per login in its order through a reload, and given to a Read only device", () => {
+  const list = (n) => Array.from({ length: n }, (_, i) => "t" + i);
+  assert.equal(S.validate({ sidebar: { pinned: list(500) } }).ok, true);
+  assert.equal(S.validate({ sidebar: { pinned: list(501) } }).ok, false);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "set-")), file = path.join(dir, "settings.json"), pinned = ["srv/t1", "t2", "t1"];
+  try {
+    assert.equal(S.createSettings({ file }).set("me@example.com", { sidebar: { pinned } }).ok, true);
+    const again = S.createSettings({ file });
+    assert.deepEqual(again.get("me@example.com").sidebar.pinned, pinned); assert.equal(again.get("other@example.com").sidebar, undefined, "another login has none");
+    assert.deepEqual(S.reducedSettings(again.get("me@example.com"), { folder: () => false, skill: () => false }).sidebar.pinned, pinned);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("sidebar spaces: up to 3000 short entries; the other lists keep their 500", () => {
   const list = (n) => Array.from({ length: n }, (_, i) => "c\tt" + i + "\ta");
   assert.equal(S.validate({ sidebar: { spaces: list(3000) } }).ok, true);
