@@ -236,7 +236,8 @@ function gh(args) {
   const row = Object.hasOwn(GH, group) && Object.hasOwn(GH[group], sub) ? GH[group][sub] : null;
   if (!row) return null;
   const num = (plain(rest)[0] || "").match(/^#?(\d+)$|\/(?:pull|issues)\/(\d+)\/?$/), thing = group === "issue" ? "issue" : "pull request";
-  return a(row[0], row[1], row[2].replace("#", num ? thing + " " + (num[1] || num[2]) : (group === "issue" ? "an " : "a ") + thing));
+  const what = group === "pr" && sub === "ready" && rest.includes("--undo") ? "# back to draft" : row[2];
+  return a(row[0], row[1], what.replace("#", num ? thing + " " + (num[1] || num[2]) : (group === "issue" ? "an " : "a ") + thing));
 }
 function ghApi(r) {
   const method = (valueOf(r, "-X", "--method") || (r.find((x) => /^-X./.test(x)) || "").slice(2)).toUpperCase();

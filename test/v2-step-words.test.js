@@ -61,6 +61,7 @@ test("GitHub commands, with -R before or after the subcommand, and api calls", a
     ["gh -R o/r pr diff 12", "Looked at the changes of pull request 12"],
     ["gh pr -R o/r merge 12 --merge", "Merged pull request 12"],
     ["gh issue view 4 --repo=o/r", "Looked at issue 4"],
+    ["gh pr ready 8 --undo", "Marked pull request 8 back to draft"],
     ["gh run watch 5", "Waited for a test run to finish"],
     ["gh workflow run x.yml", "Started an automation"],
     ["gh api repos/o/r/pulls --jq '.[]'", "Read data from GitHub"],
