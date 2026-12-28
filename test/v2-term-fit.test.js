@@ -170,6 +170,10 @@ test("startViewportHeight: a phone that shrinks its window for the keyboard has 
   p.a.win.document.activeElement = p.field; p.both(468); assert.ok(p.a.classes.has("kb-open"));
   p.both(793); assert.equal(p.a.classes.has("kb-open"), false, "closed, the field still focused");
   p.a.win.visualViewport.width = 852; p.both(393); assert.equal(p.a.classes.has("kb-open"), false, "turned: another width has its own height");
+  p.both(180); assert.ok(p.a.classes.has("kb-open"), "up while on its side"); p.a.win.visualViewport.width = 393; p.both(468); assert.ok(p.a.classes.has("kb-open"), "turned back with it up");
+  const q = start(true); q.a.win.document.activeElement = q.field; q.both(468); q.a.win.visualViewport.width = 852; q.both(180); q.both(181);
+  assert.ok(q.a.classes.has("kb-open"), "turned with it up, to a width not seen before");
+  q.both(393); assert.equal(q.a.classes.has("kb-open"), false, "closed there"); q.both(180); assert.ok(q.a.classes.has("kb-open"), "and up again");
   p.a.win.document.activeElement = null; p.a.win.visualViewport.width = 393; p.both(793); p.both(468); assert.equal(p.a.classes.has("kb-open"), false, "nothing is typed in");
   const d = start(false); d.a.win.document.activeElement = d.field; d.both(468); assert.equal(d.a.classes.has("kb-open"), false, "a desktop window made smaller");
 });
