@@ -9,23 +9,36 @@ const CHUNK = 1 << 20;
 
 export interface CallText { id: string; input: unknown; output: string | null; isError: boolean; cut: boolean }
 
+// One file is read at a time for the whole Server, so several presses do not read several large files side by side. A press for a call that is already waiting joins that
+// one; one whose read has begun does not (the chat may have written more since).
+let last: Promise<unknown> = Promise.resolve();
+const waiting = new Map<string, Promise<CallText | null>>();
+export function readCall(agent: Pick<Cli, "reader">, file: string, callId: string): Promise<CallText | null> {
+  const key = JSON.stringify([file, callId]), had = waiting.get(key); if (had) return had;
+  const read = last.then(() => { waiting.delete(key); return readNow(agent, file, callId); });
+  waiting.set(key, read); last = read.catch(() => null);
+  return read;
+}
+
+// A result a reader wrote itself, for a call that was cut off (base.ts closeRunning): the CLI's own can still follow.
+const CLOSED = new Set(["Interrupted", "Session ended"]);
+const callIn = (items: any[], callId: string): any => { for (const it of items) for (const b of it.blocks || []) if (b.type === "tool_use" && b.id === callId) return b; return null; };
+
 /** null: the file cannot be read, or has no such call. input is what the call was given; as text when it is over the limit. output: null while there is no result. */
-export async function readCall(agent: Pick<Cli, "reader">, file: string, callId: string): Promise<CallText | null> {
+async function readNow(agent: Pick<Cli, "reader">, file: string, callId: string): Promise<CallText | null> {
   const norm = agent.reader({ keep: callId });
   let fh: fs.promises.FileHandle; try { fh = await fs.promises.open(file, "r"); } catch { return null; }
   try {
     const b = Buffer.alloc(CHUNK);
-    for (;;) { const { bytesRead } = await fh.read(b, 0, b.length, null); if (!bytesRead) break; norm.push(b.subarray(0, bytesRead)); }
+    for (;;) { const { bytesRead } = await fh.read(b, 0, b.length, null); if (!bytesRead) break;       const blk = callIn(norm.push(b.subarray(0, bytesRead)), callId);
+      if (blk && blk.result && !CLOSED.has(String(blk.result.text))) break;      // the call and its result are whole: a CLI writes a result once, as one line
+    }
     norm.flush();
   } finally { await fh.close(); }
-  for (const item of norm.items() as any[]) {
-    const blk = (item.blocks || []).find((x: any) => x.type === "tool_use" && x.id === callId);
-    if (!blk) continue;
-    let input: unknown = MASK.maskDeep(blk.input), output: string | null = blk.result ? MASK.mask(String(blk.result.text || "")) : null, cut = false;
-    const json = JSON.stringify(input) || "";
-    if (json.length > MAX_CALL_TEXT) { input = json.slice(0, MAX_CALL_TEXT); cut = true; }
-    if (output !== null && output.length > MAX_CALL_TEXT) { output = output.slice(0, MAX_CALL_TEXT); cut = true; }
-    return { id: callId, input, output, isError: !!(blk.result && blk.result.isError), cut };
-  }
-  return null;
+  const blk = callIn(norm.items() as any[], callId); if (!blk) return null;
+  let input: unknown = MASK.maskDeep(blk.input), output: string | null = blk.result ? MASK.mask(String(blk.result.text || "")) : null, cut = false;
+  const json = JSON.stringify(input) || "";
+  if (json.length > MAX_CALL_TEXT) { input = json.slice(0, MAX_CALL_TEXT); cut = true; }
+  if (output !== null && output.length > MAX_CALL_TEXT) { output = output.slice(0, MAX_CALL_TEXT); cut = true; }
+  return { id: callId, input, output, isError: !!(blk.result && blk.result.isError), cut };
 }

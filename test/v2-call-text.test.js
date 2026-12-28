@@ -62,3 +62,23 @@ test("the route: 200 with no-store, 404 for an unknown chat or call, 400 without
   const none = await ask("/api/v2/term/t1/call?call=nope"); assert.equal(none.status, 404); assert.equal(none.body.code, "no_such_call");
   for (const q of ["", "?call=", "?call=" + "x".repeat(201), "?call=a%00b"]) assert.equal((await ask("/api/v2/term/t1/call" + q)).status, 400, q);
 });
+
+test("one file is read at a time, presses that wait for the same call share one read, and reading stops once the result is there", async (t) => {
+  const f = file(t, "claude", "ok", "ls"), first = fs.readFileSync(f, "utf8"), filler = JSON.stringify({ type: "user", uuid: "z", message: { content: "x".repeat(1000) } }) + "\n";
+  fs.writeFileSync(f, first + filler.repeat(5000));      // about five chunks after the result
+  let open = 0, most = 0, made = 0, pushes = 0;
+  const counting = { reader: (o) => { const n = CLAUDE.createNormalizer(o); made++; open++; most = Math.max(most, open); return { push: (b) => { pushes++; return n.push(b); }, flush: () => { open--; return n.flush(); }, items: () => n.items() }; } };
+  assert.equal((await readCall(counting, f, "call1")).output, "ok"); assert.equal(pushes, 1, "the rest of the file is not read");
+  const got = await Promise.all([readCall(counting, f, "call1"), readCall(counting, f, "none"), readCall(counting, f, "none"), readCall(counting, f, "call1")]);
+  assert.deepEqual(got.map((r) => r && r.output), ["ok", null, null, "ok"]);
+  assert.equal(most, 1); assert.equal(made, 3, "one read alone, then one for each call that waited");
+  const bad = { reader: () => { throw new Error("x"); } };
+  await assert.rejects(readCall(bad, f, "call1")); assert.equal((await readCall(counting, f, "call1")).output, "ok", "a read that failed does not hold up the next");
+});
+
+test("a result the reader wrote for a call that was cut off does not end the reading: the CLI's own can follow", async (t) => {
+  const f = file(t, "codex", "the real output", "ls"), [call, out] = fs.readFileSync(f, "utf8").trim().split("\n");
+  const stop = JSON.stringify({ type: "event_msg", timestamp: at, payload: { type: "turn_aborted" } }), pad = JSON.stringify({ type: "event_msg", payload: { type: "x", v: "y".repeat(2 << 20) } });
+  fs.writeFileSync(f, [call, stop, pad, out].join("\n") + "\n");
+  assert.equal((await readCall(agent("codex"), f, "call1")).output, "the real output");
+});
