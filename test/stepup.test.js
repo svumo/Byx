@@ -205,6 +205,8 @@ test("cookieNameFor: one name per data folder, the same through a link, another 
   assert.equal(cookieNameFor(a + path.sep), name); assert.equal(cookieNameFor(link), name);
   assert.notEqual(cookieNameFor(copy), name);
   if (process.platform === "win32") assert.equal(cookieNameFor(a.toUpperCase()), cookieNameFor(a.toLowerCase()));
+  // the folder's own name in another case: one folder on Windows and macOS, two on Linux
+  const same = cookieNameFor(path.join(root, "DATA")) === cookieNameFor(path.join(root, "data")); assert.equal(same, process.platform === "win32" || process.platform === "darwin");
 });
 
 test("the unlock cookie is read by its exact name, and its signature covers the name", () => {
