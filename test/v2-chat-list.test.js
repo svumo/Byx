@@ -104,6 +104,18 @@ test("chatList: Running, Needs you, Recent (empty groups left out); Recent cut a
   assert.deepEqual([...L.readClosed('["recent","nope"]')], ["recent"]); assert.deepEqual([...L.readClosed("{bad")], []); assert.deepEqual([...L.readClosed(null)], []);
 });
 
+test("chatList: pinned chats form the first group, in pin order, never cut, and are left out of the other groups", async () => {
+  const L = await lib("lib/chatList.js");
+  const c = (id, o = {}) => ({ id, name: id, alive: true, cstatus: "idle", lastAt: NOW, started: NOW, ...o });
+  const chats = [c("t1"), c("t2", { cstatus: "running", running: true }), c("t3", { cstatus: "needs_you" }), c("t4", { lastAt: NOW - MIN, started: NOW - MIN }), c("srv~t1", { loc: { id: "srv" } })];
+  const ids = (gs) => gs.map((g) => [g.key, g.chats.map((s) => s.id)]);
+  const gs = L.chatGroups(chats, { max: 1, pinned: ["srv/t1", "t2", "gone"] });
+  assert.deepEqual(ids(gs), [["pinned", ["srv~t1", "t2"]], ["needs", ["t3"]], ["recent", ["t1"]]]);
+  assert.deepEqual([gs[0].name, gs[0].count, gs[0].more], ["Pinned", 2, 0]);
+  assert.deepEqual(L.chatGroups(chats, { pinned: ["gone"] }), L.chatGroups(chats), "no visible pinned chat: as before");
+  assert.deepEqual([...L.readClosed('["pinned","recent","x"]')], ["pinned", "recent"]);
+});
+
 test("tiles: a destination's count (Fleet: need you, else working), an extra entry's own count", async () => {
   const N = await lib("ui/sidebarNav.js");
   const fleet = { dest: "fleet" };
@@ -162,6 +174,31 @@ test("sidebar: Running (with a chat whose only work left is a monitor), Needs yo
     (await lib("components.js")).closeMenu(); assert.equal(more.getAttribute("aria-expanded"), "false", "closed again");
     assert.ok(!/in a tab/.test(rows[2].querySelector(".srow-sub").textContent), "not open in a tab: not said");
   } finally { r.bits.restore(); restore(); }
+});
+
+test("sidebar: the pin button and the menu pin and unpin; pinning unfolds Pinned and restores an archived chat; archiving unpins in one save", async () => {
+  const restore = dom.install();
+  const bits = browserBits({ "byx.v2.sidebar.chatGroupsClosed": '["pinned"]' });
+  const { createSidebar } = await lib("ui/sidebar.js"), C = await lib("components.js");
+  let cur = baseState({ sessions: [chat(1), chat(2), chat(3, { cstatus: "running", running: true })], sidebar: { collapsed: [], order: [], archived: ["t:t3"] } });
+  const saves = [];
+  const sb = createSidebar({ store: { get: () => cur }, nav() {}, newChat() {}, refreshLists() {}, createProject() {}, setLayout: (p) => { saves.push(p); cur = { ...cur, sidebar: { ...cur.sidebar, ...p } }; sb.draw(cur); } });
+  try {
+    sb.draw(cur);
+    const row = (n) => sb.el.querySelectorAll(".sb-block--recent .srow").find((x) => x.querySelector(".srow-t").textContent === n);
+    const pick = (n, label) => { click(row(n).querySelector(".srow-more")); click(document.body.querySelectorAll(".menu button").find((b) => b.textContent.startsWith(label))); C.closeMenu(); };
+    assert.equal(row("Chat 2").querySelector(".srow-pin").getAttribute("aria-label"), "Pin Chat 2");
+    click(row("Chat 2").querySelector(".srow-pin"));
+    assert.deepEqual(heads(sb.el), ["Pinned 1", "Running 1", "Recent 1"]);
+    assert.deepEqual(listed(sb.el), ["Chat 2", "Chat 3", "Chat 1"], "unfolded");
+    assert.equal(row("Chat 2").querySelector(".srow-pin").getAttribute("aria-label"), "Unpin Chat 2");
+    pick("Chat 3", "Pin");
+    assert.deepEqual(saves.at(-1), { pinned: ["t3", "t2"], archived: [] });
+    pick("Chat 2", "Archive");
+    assert.deepEqual(saves.at(-1), { archived: ["t:t2"], pinned: ["t3"] });
+    pick("Chat 3", "Unpin");
+    assert.deepEqual(heads(sb.el), ["Running 1", "Recent 1"]);
+  } finally { bits.restore(); restore(); }
 });
 
 test("sidebar: a chat open in a tab says so on its second line (not the accent edge); a group folds and the fold is kept; a search shows folded groups' matches", async () => {

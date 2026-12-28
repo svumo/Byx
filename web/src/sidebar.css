@@ -453,6 +453,11 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
   .srow--two > .srow-more { grid-area: 1 / 4; justify-self: end; align-self: center; margin: -4px -4px -4px 0; opacity: 0; pointer-events: none; }      /* on the title's line, where the time is (was centred on the whole row, below the title) */
   .srow--two:hover > .srow-more, .srow--two:focus-within > .srow-more, .srow--two > .srow-more[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
   .srow--two:hover > .srow-m, .srow--two:focus-within > .srow-m { visibility: hidden; }
+  /* the pin: left of ..., laid over the end of the title (and the machine icon) so nothing moves; the row's own colour behind it */
+  .srow--two > .srow-pin { position: absolute; grid-area: 1 / 4 / 2 / 5; right: 28px; top: 50%; width: 26px; height: 26px; margin: -13px 0 0; background: var(--bg1); opacity: 0; pointer-events: none; }
+  .srow--two.on > .srow-pin { background: var(--accbg); }
+  .srow--two > .srow-pin:hover { background: var(--bg3); }
+  .srow--two:hover > .srow-pin, .srow--two:focus-within > .srow-pin, .srow--two:has(> .srow-more[aria-expanded="true"]) > .srow-pin { opacity: 1; pointer-events: auto; }
 }
 .srow--two .srow-t { font-size: 13.5px; font-weight: 600; color: var(--tx); }
 .srow-sub { font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -464,7 +469,7 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .srow--two.srow--split { box-shadow: none; }      /* open in a tab: the second line says so (the redesign), not the accent edge of split.css */
 .srow--two .srow-m { flex: none; font-size: 11.5px; }
 .srow--two .srow-more { width: 26px; height: 26px; margin: 0; }
-@media not ((hover: hover) and (pointer: fine)) { .srow--two .srow-more { display: none; } }      /* touch: the long press opens the same menu */
+@media not ((hover: hover) and (pointer: fine)) { .srow--two .srow-more, .srow--two .srow-pin { display: none; } }      /* touch: the long press opens the same menu */
 .sb-foot .acct-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-foot .acct-main > * { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }      /* the name and any line under it end with "..." before the icons */
 .sb-foot .acct > .iconbtn { flex: none; }

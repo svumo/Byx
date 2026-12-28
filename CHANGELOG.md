@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Pin chats to the top of the sidebar: the pin button on a chat (mouse), or Pin in its menu (right click or long press). Pinned chats stay in a Pinned group until you unpin them.
+
 ## [2.10.0] - 2026-12-27
 
 ### Added

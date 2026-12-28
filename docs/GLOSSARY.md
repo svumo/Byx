@@ -36,6 +36,10 @@ _Avoid_: Remote agent
 A local group of chats on this login, listed in the sidebar's Spaces section, where its row folds open to them. A chat is in one space at most. A space can have a colour, which tints its folder icon. It is not a folder, a project or a Fleet folder.
 _Avoid_: Workspace, tag, folder
 
+**Pinned chat**:
+A chat kept in the Pinned group at the top of the sidebar's chat list, until you unpin it. The last pinned is first. Pins are per login and kept on this computer (or this Server).
+_Avoid_: Favourite, starred chat
+
 **Local session**:
 A session whose PTY runs on the Byx Desktop's own machine, under that machine's CLI login.
 _Avoid_: Offline session, desktop chat

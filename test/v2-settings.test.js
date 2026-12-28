@@ -52,6 +52,12 @@ test("sidebar layout: the server order, folders, filing and project colours are 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("sidebar pinned: a known list of up to 500", () => {
+  const list = (n) => Array.from({ length: n }, (_, i) => "t" + i);
+  assert.equal(S.validate({ sidebar: { pinned: list(500) } }).ok, true);
+  assert.equal(S.validate({ sidebar: { pinned: list(501) } }).ok, false);
+});
+
 test("sidebar spaces: up to 3000 short entries; the other lists keep their 500", () => {
   const list = (n) => Array.from({ length: n }, (_, i) => "c\tt" + i + "\ta");
   assert.equal(S.validate({ sidebar: { spaces: list(3000) } }).ok, true);
