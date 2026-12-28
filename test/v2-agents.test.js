@@ -82,6 +82,14 @@ test("a Claude Code workflow is one job under its own name", () => {
   assert.deepEqual(r.sum().work.map((w) => [w.kind, w.name]), [["job", "review-all"]]);
 });
 
+test("a sub-agent in the turn whose result never came ends at the last write of its file, not when it started", () => {
+  const r = rig(); r.add(use("toolu_1", "Agent", { description: "Call 1" })); agentFile(r.sub, "a1", { description: "Agent 1", toolUseId: "toolu_1" });
+  const last = (T0 + 40000) / 1000; fs.utimesSync(path.join(r.sub, "agent-a1.jsonl"), last, last); r.bridge.tick();
+  r.t.status = "idle"; r.bridge.tick();
+  const a = r.bridge.agents.list("t1").find((x) => x.id === "a1");
+  assert.deepEqual([a.state, a.endedAt], ["stopped", T0 + 40000]); assert.ok(a.endedAt > a.startedAt);
+});
+
 test("a refused stop, or one of work that ended before, does not change how it ended", () => {
   const r = rig(); r.add(...launch(1, "a1"), ...launch(2, "a2"), ...launch(3, "a3"));
   for (const n of [1, 2, 3]) agentFile(r.sub, "a" + n, { description: "Agent " + n, toolUseId: "toolu_" + n });
