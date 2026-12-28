@@ -105,3 +105,21 @@ test("live times run on one timer, and a job with only subagent messages still s
   log.reset(); log.sync([{ kind: "tools", key: "tools:q", steps: [], src: [], side: 2 }], null);
   assert.equal(q(".job").textContent.includes("+2 subagent"), true);
 });
+
+test("Show all gives the whole of a long edit, held by the page or fetched", async (t) => {
+  const restore = dom.install(); t.after(restore);
+  const { createTermLog } = await imp("ui/termChat.js");
+  const content = Array.from({ length: 500 }, (_, i) => "row " + i).join("\n"), asked = [];
+  const log = createTermLog({ media: () => {}, fullCall: async (id) => { asked.push(id); return { ok: true, input: { file_path: "/w/a.txt", content }, output: "ok", cut: false }; } });
+  log.el.isConnected = true;
+  const q = (s) => log.el.querySelector(s), tick = () => new Promise((r) => setTimeout(r, 0));
+  for (const [id, extra, held] of [["1", {}, content], ["2", { truncated: true }, content.slice(0, 900)]]) {
+    log.reset(); log.sync([entry(use(id, "Write", { file_path: "/w/a.txt", content: held }, extra))], null);
+    q(".job-top").click(); q(".jstep-top").click();
+    assert.doesNotMatch(q(".tdiff").textContent, /row 499/);
+    q(".jall").click(); await tick();
+    assert.match(q(".tdiff").textContent, /row 499/);
+    assert.equal(q(".jall"), null);
+  }
+  assert.deepEqual(asked, ["2"]);
+});

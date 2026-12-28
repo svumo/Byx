@@ -53,3 +53,34 @@ test("file, search, web, agent and edit tools are said in words, and none says w
   assert.equal(of("WebFetch", { url: "https://example.com/a" }), "Reads a web page on example.com");
   assert.equal(of("Task", { description: "Look around" }), "Hands a task to a helper agent");
 });
+
+test("PowerShell and cmd options are never counted as files", async () => {
+  const { describe } = await lib();
+  const says = (c, name = "PowerShell") => (describe(bash(c, {}, name)) || {}).text || null;
+  assert.equal(says("Get-Content C:\\w\\log.txt -Tail 20"), "Shows the end of log.txt");
+  assert.equal(says("get-content -TotalCount 5 C:\\w\\log.txt"), "Shows the start of log.txt");
+  assert.equal(says("Get-Content -Path C:\\w\\a.txt -Encoding utf8"), "Shows what is in a.txt");
+  assert.equal(says("cat a.txt -Tail 3", "shell"), "Shows the end of a.txt");
+  assert.equal(says("Get-ChildItem C:\\w -Filter *.js"), "Lists the files in w");
+  assert.equal(says("Get-ChildItem -Path C:\\w -Recurse -Filter *.js"), "Lists the files in w");
+  assert.equal(says("Get-ChildItem -Recurse -Depth 2"), "Lists the files in this folder");
+  assert.equal(says("gci -Recurse"), null);
+  assert.equal(says("Get-ChildItem -LiteralPath C:\\w -Directory"), "Lists the folders in w");
+  for (const c of ["dir /s /b", "dir /s /b C:\\w", "ls src test", "ls -la", "Get-Content a.txt -Wait", "Get-Content a.txt, b.txt", "Get-Content -Tail 5", "Get-ChildItem C:\\w *.js"]) assert.equal(says(c), null, c);
+  assert.equal(says("ls -la src", "Bash"), "Lists the files in src");
+});
+
+test("curl's joined and bundled options are read before saying what it does", async () => {
+  const { describe } = await lib();
+  const says = (c) => (describe(bash("curl " + c)) || {}).text || null;
+  const url = " https://a.com/x";
+  assert.equal(says("-XPOST" + url), "Sends a POST request to a.com");
+  assert.equal(says("-sXDELETE" + url), "Sends a delete request to a.com");
+  assert.equal(says("--request=DELETE" + url), "Sends a delete request to a.com");
+  for (const o of ["-d@body", "-sd a=1", "--data=a=1", "-Ffile=@a", "-sT a.txt", "--request=PUT --json {}"]) assert.equal(says(o + url), "Sends data to a.com", o);
+  assert.equal(says("-sLo f" + url), "Downloads a file from a.com");
+  assert.equal(says("-sS -o /dev/null -w %{http_code}" + url), "Reads from a.com");
+  assert.equal(says("-G -d q=1" + url), "Reads from a.com");
+  assert.equal(says("-sI" + url), "Reads from a.com");
+  for (const c of ["-K cfg" + url, "--made-up" + url, "-sM" + url, "https://a.com https://b.com"]) assert.equal(says(c), null, c);
+});

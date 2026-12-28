@@ -49,7 +49,7 @@ test("Learning redraws the words in place; a tool is explained once in each job"
   assert.equal(q(".job-t").textContent, "Ran 2 commands");
   q(".job-top").click(); q(".jstep-top").click();
   const step = q(".jstep");
-  log.sync(entries, null, { learning: true });
+  log.sync(entries, null, { learning: true, who: "Claude" });
   assert.equal(q(".jstep"), step); assert.equal(q(".jstep-top").getAttribute("aria-expanded"), "true");
   assert.equal(q(".job-t").textContent, "Claude ran 2 commands");
   assert.deepEqual(texts(".jstep-w"), ["Shows which files have changed", "Shows the lines that changed"]);
@@ -72,7 +72,13 @@ test("a registered sentence source: nothing, a throw, a rejection or a late answ
   assert.equal(await draw(() => Promise.reject(new Error("x"))), built);
   assert.equal(await draw(() => ({ title: "Looked at the changes" })), "Looked at the changes");
   let late; await draw(() => new Promise((r) => { late = r; }));
-  registerJobSentences(null); log.sync([entry(a, use("2", "Bash", { command: "git diff" }))], null, { learning: true });
+  registerJobSentences(null); log.sync([entry(a, use("2", "Bash", { command: "git diff" }))], null, { learning: true, who: "Claude" });
   late({ title: "Stale" }); await tick();
   assert.equal(q(".job-t").textContent, "Claude ran 2 commands");
+});
+
+test("a job's sentence names the tool the chat runs", async (t) => {
+  const { log, q } = await setup(t);
+  log.sync([entry(use("1", "shell", { command: "git status" }), use("2", "shell", { command: "git diff" }))], null, { learning: true, who: "Codex" });
+  assert.equal(q(".job-t").textContent, "Codex ran 2 commands");
 });

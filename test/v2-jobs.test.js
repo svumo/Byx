@@ -69,3 +69,16 @@ test("a job is running while a call runs or the chat is working in it; one call'
   assert.equal(jobView(two[0], { live: true }).title, "Running ls -la");
   assert.equal(jobView(two[0]).title, "Read 1 file, ran 1 command");
 });
+
+test("a waiting call never opens or keys a job, running or not; a failed one is shown", async () => {
+  const { jobsOf, jobView } = await imp("lib/jobs.js");
+  const running = { status: "running", result: null };
+  const jobs = jobsOf([script("s", { code: "x", description: "Check" }, { script: { state: "running" } }), inner("1", "Read", {}, "s"), use("p", "Poll", {}, running)]);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobView(jobs[0], { live: true, current: true }).title, "Check");
+  assert.deepEqual(jobsOf([use("p", "Poll", {}, running)]), []);
+  const keys = (search) => jobsOf([use("t", "ToolSearch", {}, search), use("2", "Read", {}, running)]).map((j) => j.key);
+  assert.deepEqual(keys(running), ["tools:2"]);
+  assert.deepEqual(keys({}), ["tools:2"]);
+  assert.equal(jobsOf([use("p", "Poll", {}, failed)]).length, 1);
+});

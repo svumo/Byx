@@ -256,12 +256,13 @@ test("sameEntry compares the stream objects by identity: an untouched row is not
   assert.ok(sameEntry({ kind: "turn", key: "t", ms: 5 }, { kind: "turn", key: "t", ms: 5 })); assert.ok(!sameEntry({ kind: "turn", key: "t", ms: 5 }, { kind: "turn", key: "t", ms: 6 }));
 });
 
-test("isQuietStep leaves a finished Poll out; planLabel shortens Claude Code's plan options", async () => {
+test("isQuietStep leaves a waiting call out; planLabel shortens Claude Code's plan options", async () => {
   const { planLabel } = await lib("termData.js");
   const { isQuietStep } = await lib("activityRows.js");
   const s = (name, input = {}, status = "done") => ({ name, input, status });
   assert.equal(isQuietStep(s("Poll")), true);
-  assert.equal(isQuietStep(s("Poll", {}, "running")), false, "a running Poll still shows");
+  assert.equal(isQuietStep(s("Poll", {}, "running")), true, "the live line covers the wait");
+  assert.equal(isQuietStep(s("Poll", {}, "error")), false, "a failed one shows");
   assert.equal(planLabel("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"), "Yes, and switch to Bypass permissions");
   assert.equal(planLabel("Yes, and bypass permissions"), "Yes, and switch to Bypass permissions");
   assert.equal(planLabel("Yes, manually approve edits"), "Yes, manually approve edits");

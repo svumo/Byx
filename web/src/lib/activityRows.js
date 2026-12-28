@@ -13,7 +13,8 @@ const KINDS = {
 const KIND_OF = new Map(Object.entries(KINDS).flatMap(([k, names]) => names.map((n) => [n, k])));
 
 const QUIET = new Set(["Poll", "ToolSearch"]);
-export const isQuietStep = (s) => QUIET.has(s.name) && s.status !== "running" && s.status !== "error";
+// A waiting call is no step, running or not (the live line under the chat covers the wait), so it never opens or keys a job. A failed one is shown.
+export const isQuietStep = (s) => QUIET.has(s.name) && s.status !== "error";
 /** A call that only waits or looks things up: it says what the chat is doing only when nothing else runs. */
 export const isIdleCall = (s) => QUIET.has(s.name);
 export const isScript = (s) => !!s.script || s.name === "REPL";

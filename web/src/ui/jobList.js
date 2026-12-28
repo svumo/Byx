@@ -57,12 +57,12 @@ function fillBody(rec) {
   const input = full ? full.input : s.input;
   const plan = s.name === "ExitPlanMode" && input && typeof input.plan === "string" && input.plan.trim() ? input.plan : "";
   if (plan) box.append(h("div", { class: "jio" }, h("div", { class: "jio-h" }, "Plan"), h("pre", { class: "tplan" }, h("code", null, plan))));
-  const diff = stepDiff(s.name, input);
+  const diff = stepDiff(s.name, input, rec.all ? Infinity : undefined);      // the Input block is left out beside a diff, so Show all must give the whole change
   if (diff) box.append(diffEl(diff, !full && s.truncated));
   const put = !ask && !plan && !diff ? inputText(s, input) : "";
   if (put) box.append(block((isScript(s) ? "Script" : "Input") + (!full && s.truncated ? " (shortened)" : ""), put));
   const short = !full && isShort(s);
-  let more = short;
+  let more = short || !!(diff && diff.more);
   if (res) {
     const got = full && full.output != null ? full.output : res.text;
     const held = got && got.trim() ? got : bad ? "(failed)" : "(no output)";
@@ -115,13 +115,13 @@ function openStep(rec, open) {
   if (open && !rec.box.firstChild) fillBody(rec);
 }
 
-/** One job. update(entry, { live, current, learning, now }) draws it; el._job.act(act, button) is what the log calls on a press. fullCall(callId): one call in full from the server
+/** One job. update(entry, { live, current, learning, who, now }) draws it; el._job.act(act, button) is what the log calls on a press. fullCall(callId): one call in full from the server
  *  (-> { ok, input, output, cut }, { gone: true } when it can't say, null when the request failed). */
 export function createJob({ fullCall = null } = {}) {
   const title = h("span", { class: "job-t" }), count = h("span", { class: "job-n" }), bad = h("span", { class: "job-bad" }), note = h("span", { class: "job-n" }), side = h("span", { class: "job-n" });
   const top = h("button", { class: "job-top", type: "button", dataset: { act: "job" } }, h("span", { class: "job-dot", "aria-hidden": "true" }), title, count, bad, note, side, h("span", { class: "job-chev", "aria-hidden": "true" }, icon("chevron", 14)));
   const box = h("div", { class: "job-steps" }), el = h("div", { class: "job" }, top, box), steps = new Map();
-  let learning = false, extra = null, asked = "";      // Learning, and the sentences another source gave for the job as it is (asked: what it was asked for)
+  let learning = false, who = "", extra = null, asked = "";      // Learning, the chat's tool ("Claude", "Codex"), and the sentences another source gave for the job as it is (asked: what it was asked for)
   // picked: the person's own open or closed. touched: they opened a step, so the job does not fold by itself when its work ends.
   let picked = null, touched = false, shut = true, view = null, entry = null, ticking = false;
 
@@ -131,7 +131,7 @@ export function createJob({ fullCall = null } = {}) {
     let text = view.title;
     if (learning && !view.described) {
       const only = view.items.length === 1 ? describe(view.items[0].step) : null;
-      text = sentence(extra && extra.title) || (only && only.text) || (view.items.length && view.state !== "running" ? "Claude " + text[0].toLowerCase() + text.slice(1).replace(/, ([^,]*)$/, " and $1") : text);
+      text = sentence(extra && extra.title) || (only && only.text) || (who && view.items.length && view.state !== "running" ? who + " " + text[0].toLowerCase() + text.slice(1).replace(/, ([^,]*)$/, " and $1") : text);
     }
     setText(title, text); title.setAttribute("title", text);
   }
@@ -180,8 +180,8 @@ export function createJob({ fullCall = null } = {}) {
     if (!shut) paintSteps();      // steps are built when the job is first open
   }
 
-  function update(e, { live = false, current = false, learning: on = false, now = Date.now() } = {}) {
-    entry = e; view = jobView(e, { live, current, now }); ticking = view.ticking; learning = on; ask();
+  function update(e, { live = false, current = false, learning: on = false, who: tool = "", now = Date.now() } = {}) {
+    entry = e; view = jobView(e, { live, current, now }); ticking = view.ticking; learning = on; who = tool; ask();
     if (el.getAttribute("data-state") !== view.state) { el.setAttribute("data-state", view.state); el.className = "job job--" + view.state + (shut ? " job--shut" : ""); }
     paintTitle();
     const n = view.items.length;

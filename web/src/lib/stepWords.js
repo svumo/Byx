@@ -100,7 +100,16 @@ const COMMANDS = {
     if (a.some((x) => x.startsWith("-i") || x.startsWith("--in-place"))) return "Changes text inside " + fileWords(f);
     return a.includes("-n") ? "Shows part of " + fileWords(f) : null;
   },
-  ls(a) { const f = plain(a); return "Lists the files in " + (f.length ? fileWords(f) : "this folder"); },
+  ls(a) { const f = plain(a); return f.length > 1 ? null : "Lists the files in " + (f.length ? base(f[0]) : "this folder"); },      // several paths can be files or folders
+  "get-content"(a) {
+    const p = powershell(a); if (!p || !p.files.length || p.files.length > 1) return null;
+    const has = (...names) => names.some((n) => p.params.has(n));
+    return (has("-tail", "-last") ? "Shows the end of " : has("-totalcount", "-head", "-first") ? "Shows the start of " : "Shows what is in ") + base(p.files[0]);
+  },
+  "get-childitem"(a) {
+    const p = powershell(a); if (!p || p.files.length > 1) return null;      // a second plain word is a filter, not another folder
+    return "Lists the " + (p.params.has("-directory") ? "folders" : "files") + " in " + (p.files.length ? base(p.files[0]) : "this folder");
+  },
   gh(a) { const k = a[0] + " " + a[1]; return Object.hasOwn(GH, k) ? GH[k] : null; },
   node(a) {
     if (a.includes("--test")) return "Runs the tests";
@@ -128,28 +137,96 @@ const COMMANDS = {
     return a[0] && !a[0].startsWith("-") ? "Runs the program " + base(a[0]) : null;
   },
   curl(a) {
-    const w = plain(a, ["-H", "-X", "-d", "-o", "-F", "-T", "-u", "-A", "-m", "-b", "-c", "-w", "--header", "--request", "--data", "--data-raw", "--data-binary", "--output", "--user", "--max-time", "--form", "--form-string", "--upload-file"]);
-    const host = hostOf(w.find((x) => x.includes("://")) || w[0] || ""); if (!host) return null;
-    const method = a[a.findIndex((x) => x === "-X" || x === "--request") + 1] || "";
-    if (a.some((x) => /^(-d|-F|-T|--data.*|--form.*|--upload-file|--json)$/.test(x)) || (a.some((x) => x === "-X" || x === "--request") && !/^(GET|HEAD)$/i.test(method))) return "Sends data to " + host;
-    return (a.some((x) => x === "-o" || x === "-O" || x === "--output") ? "Downloads a file from " : "Reads from ") + host;
+    const c = curlCall(a); if (!c) return null;
+    const host = hostOf(c.url); if (!host) return null;
+    if (c.method === "DELETE") return "Sends a delete request to " + host;
+    if (c.sends) return "Sends data to " + host;
+    if (c.method && c.method !== "GET" && c.method !== "HEAD") return "Sends a " + c.method + " request to " + host;
+    return (c.saves ? "Downloads a file from " : "Reads from ") + host;
   },
 };
+
+// PowerShell's parameters, whatever their case: those that name the files, those with a value that is not a file, and switches.
+const PS_PATH = new Set(["-path", "-literalpath"]);
+const PS_VALUE = new Set(["-tail", "-totalcount", "-head", "-first", "-last", "-encoding", "-filter", "-include", "-exclude", "-depth", "-delimiter", "-readcount", "-erroraction"]);
+const PS_SWITCH = new Set(["-recurse", "-force", "-raw", "-name", "-file", "-directory", "-hidden"]);
+const isPsParam = (x) => { const k = x.toLowerCase(); return PS_PATH.has(k) || PS_VALUE.has(k) || PS_SWITCH.has(k); };
+/** -> { files, params } or null when something in it is not understood. */
+function powershell(args) {
+  const files = [], params = new Set();
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i], k = a.toLowerCase();
+    if (a.includes(",")) return null;      // a list
+    if (!a.startsWith("-")) { files.push(a); continue; }
+    if (!isPsParam(a)) return null;
+    params.add(k);
+    if (PS_SWITCH.has(k)) continue;
+    const v = args[++i];
+    if (v === undefined || v.includes(",")) return null;
+    if (PS_PATH.has(k)) files.push(v);
+  }
+  return { files, params };
+}
+
+// curl's options as curl reads them: -XPOST, -sXDELETE, -d@file, -sLo out and --request=POST. An option not listed here may take a value, so the call is not understood.
+const CURL_VALUE = "XdFTHoubcmAweDrxECyYz";      // short options with a value: the rest of the word, else the next one
+const CURL_SWITCH = "sSLfiIvkOGgnNqJR46#";
+const CURL_SHORT = { X: "request", d: "data", F: "form", T: "upload-file", o: "output", O: "remote-name", G: "get", I: "head" };
+const CURL_DATA = new Set(["data", "data-raw", "data-binary", "data-urlencode", "data-ascii", "json", "form", "form-string", "upload-file"]);
+const CURL_LONG_VALUE = new Set([...CURL_DATA, "request", "output", "url", "header", "user", "max-time", "connect-timeout", "user-agent", "cookie", "cookie-jar", "write-out", "referer", "retry", "retry-delay", "proxy", "cacert", "cert", "key"]);
+const CURL_LONG_SWITCH = new Set(["silent", "show-error", "location", "fail", "fail-with-body", "include", "head", "verbose", "insecure", "compressed", "get", "remote-name", "no-buffer", "globoff", "http1.1", "http2"]);
+/** -> { url, method, sends, saves } or null. */
+function curlCall(args) {
+  const urls = []; let method = "", data = false, upload = false, get = false, head = false, saves = false;
+  const set = (name, value) => {
+    if (name === "request") method = value.toUpperCase();
+    else if (name === "upload-file") upload = true;
+    else if (CURL_DATA.has(name)) data = true;
+    else if (name === "output") saves = saves || !/^(\/dev\/null|nul|-)$/i.test(value);
+    else if (name === "remote-name") saves = true;
+    else if (name === "url") urls.push(value);
+    else if (name === "get") get = true;
+    else if (name === "head") head = true;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a.startsWith("--")) {
+      const eq = a.indexOf("="), name = a.slice(2, eq < 0 ? undefined : eq);
+      if (CURL_LONG_SWITCH.has(name) && eq < 0) set(name, "");
+      else if (CURL_LONG_VALUE.has(name)) { const v = eq < 0 ? args[++i] : a.slice(eq + 1); if (v === undefined) return null; set(name, v); }
+      else return null;
+    } else if (a.length > 1 && a.startsWith("-")) {
+      for (let j = 1; j < a.length; j++) {
+        const c = a[j];
+        if (CURL_VALUE.includes(c)) { const v = a.slice(j + 1) || args[++i]; if (v === undefined) return null; set(CURL_SHORT[c] || "", v); break; }
+        if (!CURL_SWITCH.includes(c)) return null;
+        set(CURL_SHORT[c] || "", "");
+      }
+    } else urls.push(a);
+  }
+  if (urls.length !== 1) return null;
+  return { url: urls[0], method: method || (head ? "HEAD" : ""), sends: upload || (data && !get), saves };
+}
 function searches(a) {
   const takes = ["-A", "-B", "-C", "-m", "-g", "-t", "-f", "--glob", "--type", "--max-count"];
   const w = plain(a, takes);
   if (!w.length) return null;
   return "Searches " + (w.length > 1 ? fileWords(w.slice(1)) : "the files") + " for “" + line(w[0]) + "”";
 }
-const ALIAS = { "get-content": "cat", "get-childitem": "ls", dir: "ls", python: "python3" };
+const ALIAS = { dir: "ls", python: "python3" };
+const PS_NAMES = { cat: "get-content", ls: "get-childitem", dir: "get-childitem" };      // in PowerShell these are its own commands
+const TOOL_OF = { "get-content": "cat", "get-childitem": "ls" };      // one explanation for both names
 
-function command(cmd) {
+/** ps: the call ran in PowerShell. */
+function command(cmd, ps) {
   const text = String(cmd || "").trim();
   if (!text || !isClear(text)) return null;
   const [first, ...args] = split(text), name = base(first).toLowerCase().replace(/\.(exe|cmd)$/, ""), tool = ALIAS[name] || name;
-  if (!Object.hasOwn(COMMANDS, tool)) return null;
-  const said = COMMANDS[tool](args);
-  return said ? { text: said, tool, explain: EXPLAIN[tool] } : null;
+  if (name === "dir" && args.some((x) => /^\/[a-z?](:\S*)?$/i.test(x))) return null;      // cmd's switches, not folders
+  const rule = Object.hasOwn(PS_NAMES, name) && (ps || args.some(isPsParam)) ? PS_NAMES[name] : tool;
+  if (!Object.hasOwn(COMMANDS, rule)) return null;
+  const said = COMMANDS[rule](args), known = TOOL_OF[rule] || rule;
+  return said ? { text: said, tool: known, explain: EXPLAIN[known] } : null;
 }
 
 /** A call in words: { text, tool, explain }, or null when there is nothing safe to say (scripts, unclear commands, other tools). */
@@ -157,7 +234,7 @@ export function describe(s) {
   if (!s || isScript(s)) return null;
   const kind = kindOf(s), i = inputOf(s), say = (tool, text) => ({ text, tool, explain: EXPLAIN[tool] });
   const file = () => { const p = i.file_path || i.path || i.notebook_path || (Array.isArray(s.files) && s.files[0]); return p ? base(p) : ""; };
-  if (kind === "run") return command(typeof i.command === "string" ? i.command : i.cmd);
+  if (kind === "run") return command(typeof i.command === "string" ? i.command : i.cmd, /^powershell$/i.test(s.name));
   if (kind === "read") { const f = file(); return f ? say("read", (s.name === "view_image" ? "Looks at the picture " : "Reads the file ") + f) : null; }
   if (kind === "edit") {
     const f = file(); if (!f) return null;

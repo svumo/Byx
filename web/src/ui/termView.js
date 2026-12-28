@@ -267,7 +267,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     const entries = shown.entries;
     const live = s.status === "running";
     if (live) runTail.set({ since: runningSince(doc.items), step: runningStep(doc.items) });
-    log.sync(entries, live ? runTail.el : null, { live: live || s.status === "needs_you", learning: learning() });      // waiting on a permission is still running: a call with no result has not been lost
+    log.sync(entries, live ? runTail.el : null, { live: live || s.status === "needs_you", learning: learning(), who: who(s) });      // waiting on a permission is still running: a call with no result has not been lost
     const none = !entries.length;
     empty.hidden = !none;
     if (none) {
