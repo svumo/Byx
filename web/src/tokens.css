@@ -17,6 +17,7 @@
   --rest: #8a8e9c;   /* idle */
   --warn: #f5b94a;   /* needs you */
   --err: #ff6b6b;    /* failed */
+  --pin: #ff4545;    /* a pinned chat */
   --info: #8ea6ff;   /* ready, question forms, info callouts */
   /* the tint each status sits on (pills, banners, callouts) */
   --warnbg: #382b12; --errbg: #3a1c1c; --infobg: #1c2440;
@@ -75,7 +76,7 @@
   --tx: #1c1b19; --tx2: #55534d; --tx3: #64625c;
   /* the Byx green on light: a darker green (the logo's) with white text; links and the focus ring one step darker so they read on every surface (lib/accent.js) */
   --acc: #1b8046; --accl: #187440; --accbg: #e3f8ea; --run: #187440;
-  --live: #187440; --rest: #64625c; --warn: #8f5b00; --err: #b83838; --info: #3a5bd0;
+  --live: #187440; --rest: #64625c; --warn: #8f5b00; --err: #b83838; --pin: #d42a2a; --info: #3a5bd0;
   --warnbg: #fcefd4; --errbg: #fbe4e4; --infobg: #e7ecfc;
   --proj: #0e8a80; --skill: #bf3a98;
   --c-read: #2f6fc4; --c-find: #7a52c7; --c-edit: #a86200; --c-run: #0f8a48; --c-mcp: #b03a86;
@@ -95,7 +96,7 @@
     --tx: #1c1b19; --tx2: #55534d; --tx3: #64625c;
     /* the Byx green on light: a darker green (the logo's) with white text; links and the focus ring one step darker so they read on every surface (lib/accent.js) */
     --acc: #1b8046; --accl: #187440; --accbg: #e3f8ea; --run: #187440;
-    --live: #187440; --rest: #64625c; --warn: #8f5b00; --err: #b83838; --info: #3a5bd0;
+    --live: #187440; --rest: #64625c; --warn: #8f5b00; --err: #b83838; --pin: #d42a2a; --info: #3a5bd0;
     --warnbg: #fcefd4; --errbg: #fbe4e4; --infobg: #e7ecfc;
     --proj: #0e8a80; --skill: #bf3a98;
     --c-read: #2f6fc4; --c-find: #7a52c7; --c-edit: #a86200; --c-run: #0f8a48; --c-mcp: #b03a86;

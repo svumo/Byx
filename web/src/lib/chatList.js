@@ -3,8 +3,9 @@
 // Pure (no DOM), unit-tested in test/v2-chat-list.test.js.
 import { statusOf, recentChats } from "./group.js";
 import { activityOf, runningText } from "./activity.js";
+import { chatKey } from "./spaces.js";
 
-export const GROUPS_CLOSED_KEY = "byx.v2.sidebar.chatGroupsClosed";      // the folded groups ("running", "needs", "recent"), JSON array, kept in this browser
+export const GROUPS_CLOSED_KEY = "byx.v2.sidebar.chatGroupsClosed";      // the folded groups ("pinned", "running", "needs", "recent"), JSON array, kept in this browser
 export const GROUPS = [["running", "Running"], ["needs", "Needs you"], ["recent", "Recent"]];
 
 /** The group a chat goes in: running (also with only background work left, lib/activity.js), needs (waiting on you), or recent (the rest). */
@@ -15,10 +16,17 @@ export function groupOf(s) {
 
 /**
  * chats: the rows (sidebar sessions). keep(s): the filter (chips, search). -> [{ key, name, chats, more }] in GROUPS order, empty groups left out.
+ * pinned (chatKey() values, lib/pins.js): those chats make a first group "Pinned", in pin order and never cut, and are in no other group.
  * Running and Needs you are newest first and never cut; Recent shows the `max` newest (more: how many past it), unless all is set.
  */
-export function chatGroups(chats, { keep = () => true, max = 8, all = false } = {}) {
-  const pool = (chats || []).filter((s) => s && keep(s)), out = [];
+export function chatGroups(chats, { keep = () => true, max = 8, all = false, pinned = [] } = {}) {
+  let pool = (chats || []).filter((s) => s && keep(s));
+  const out = [], byKey = new Map(pool.map((s) => [chatKey(s), s])), top = [...new Set(pinned)].map((k) => byKey.get(k)).filter(Boolean);
+  if (top.length) {
+    out.push({ key: "pinned", name: "Pinned", chats: top, count: top.length, more: 0 });
+    const taken = new Set(top);
+    pool = pool.filter((s) => !taken.has(s));
+  }
   for (const [key, name] of GROUPS) {
     const mine = pool.filter((s) => groupOf(s) === key);
     if (!mine.length) continue;
@@ -52,5 +60,5 @@ export function chipKeeps(chip, s, projectKey) {
 
 /** The folded groups kept in this browser -> a Set (a bad value: none folded). */
 export function readClosed(raw) {
-  try { const v = JSON.parse(raw || "[]"); return new Set(Array.isArray(v) ? v.filter((x) => GROUPS.some(([k]) => k === x)) : []); } catch { return new Set(); }
+  try { const v = JSON.parse(raw || "[]"); return new Set(Array.isArray(v) ? v.filter((x) => x === "pinned" || GROUPS.some(([k]) => k === x)) : []); } catch { return new Set(); }
 }

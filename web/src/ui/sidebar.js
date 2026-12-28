@@ -11,9 +11,11 @@ import { sidebarEmptyNote } from "../lib/earlierChats.js";
 import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { isTermId } from "../lib/termData.js";
 import { isRemoteId } from "../lib/machines.js";
-import { visibleChats } from "../lib/archive.js";
+import { visibleChats, termKey, setArchived } from "../lib/archive.js";
+import { setPinned } from "../lib/pins.js";
+import { chatKey } from "../lib/spaces.js";
 import { isLive, groupSessions, projectCut, recentChats, filterGroups, filterLive, projectItems, applyOrder, sessionTitle, RECENT_MAX, PROJECT_MAX } from "../lib/group.js";
-import { chatGroups, chatChips, chipKeeps, GROUPS_CLOSED_KEY, readClosed } from "../lib/chatList.js";
+import { chatGroups, chatChips, chipKeeps, groupOf, GROUPS_CLOSED_KEY, readClosed } from "../lib/chatList.js";
 import { projColor } from "../lib/projColor.js";
 import { showLinkCard, linkDismissed, dismissLink, LINK_HIDE_EVENT, LINK_COPY, searchKeyLabel, isSearchKey } from "../lib/sidebarPrefs.js";
 import { button } from "../components.js";
@@ -50,13 +52,24 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   // The chat list (the redesign): Running / Needs you / Recent, each folded on its own (kept in this browser); the search button shows the filter chips and the search box.
   let searchOpen = false, chip = "all";
   let groupsClosed = readClosed(null); try { groupsClosed = readClosed(localStorage.getItem(GROUPS_CLOSED_KEY)); } catch { /* none folded */ }
-  const flipGroup = (k) => { if (groupsClosed.has(k)) groupsClosed.delete(k); else groupsClosed.add(k); try { localStorage.setItem(GROUPS_CLOSED_KEY, JSON.stringify([...groupsClosed])); } catch { /* not kept */ } draw(store.get()); };
+  const keepClosed = () => { try { localStorage.setItem(GROUPS_CLOSED_KEY, JSON.stringify([...groupsClosed])); } catch { /* not kept */ } };
+  const flipGroup = (k) => { if (groupsClosed.has(k)) groupsClosed.delete(k); else groupsClosed.add(k); keepClosed(); draw(store.get()); };
+  let focusNext = null;      // after a pin used by keyboard: the chat whose row or button gets the focus back once the list is rebuilt
+  /** Pins or unpins chat s. from: the row or the button of it that has the keyboard's focus and gets it again, null after a mouse. */
+  function pinChat(s, on, from) {
+    const key = chatKey(s), patch = { pinned: setPinned(layout().pinned, key, on) };
+    if (on && groupsClosed.delete("pinned")) keepClosed();      // or the chat would seem to vanish
+    const arch = layout().archived || [];
+    if (on && !s.loc && arch.includes(termKey(s.id))) patch.archived = setArchived(arch, [termKey(s.id)], false);      // shown only while it runs or needs you: its pin would vanish with it
+    focusNext = from ? { key, button: [".srow-pin", ".srow-more"].find((c) => from.matches(c)) || "", block: ["spaces", "projects"].find((id) => from.closest(".sb-block--" + id)) || "recent", group: on ? "pinned" : groupOf(s) } : null;
+    setLayout(patch);
+  }
   const redraw = () => draw(store.get());
   const layout = () => store.get().sidebar || { collapsed: [], order: [] };       // saved per login on the server, cached in localStorage (app.js)
   const toggles = createSidebarToggles({ q: () => q, redraw });
   const scroll = h("div", { class: "sb-scroll" });
   // What the parts are given: the state they read (q, reorder, the sections on screen) and the actions they call.
-  const sb = { store, layout, setLayout, newChat, refreshLists, openBeside, keepChat, setChatProject, createProject, machines, redraw, scroll, toggles, q: () => q, reorder: () => reorder, visibleSecs: () => visibleSecs, archBtn: null, groups: null };
+  const sb = { store, layout, setLayout, pinChat, newChat, refreshLists, openBeside, keepChat, setChatProject, createProject, machines, redraw, scroll, toggles, q: () => q, reorder: () => reorder, visibleSecs: () => visibleSecs, archBtn: null, groups: null };
   const rows = createSidebarRows(sb);
   sb.archBtn = rows.archBtn;                         // the groups put the same archive box on earlier and archived chats
   const groups = createSidebarGroups(sb);
@@ -191,7 +204,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     }
     const needle = q.trim().toLowerCase(), keep = (s) => chipKeeps(searchOpen ? chip : "all", s, pkey) && (!needle || sessionTitle(s).toLowerCase().includes(needle) || (groupName.get(s.id) || "").includes(needle));
     const listPool = pool.filter((s) => flt === "all" || (flt === "local" ? !s.loc : !!s.loc && s.loc.id === flt));
-    const gs = chatGroups(listPool, { keep, max: RECENT_MAX, all: recentAll });
+    const gs = chatGroups(listPool, { keep, max: RECENT_MAX, all: recentAll, pinned: layout().pinned || [] });
     if (recCount || grouped || !liveOn || needle) {
       const fltM = flt !== "all" && flt !== "local" ? mlist.find((m) => m.id === flt) : null, fltOff = !!fltM && fltM.status !== "connected";      // a Server that is away has no chats to show
       const fltName = flt === "all" ? "All" : flt === "local" ? LOCAL_NAME : (mlist.find((m) => m.id === flt) || {}).name || "All";
@@ -291,6 +304,12 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     for (const id of visibleSecs) scroll.append(id === "recent" ? blocks[id] : grips.wrap(id, blocks[id], !!q));      // the chat list has its own group folds, no grip
     if (typingSpace) spacesSec.refocus();
     if (headAt) { const again = [...scroll.querySelectorAll(".ph")].find((r) => r.getAttribute(headAt[0]) === headAt[1]), nb = again && again.querySelector(".ph-name"); if (nb) nb.focus({ preventScroll: true }); }
+    if (focusNext) {      // in the section it was used in: a row in Projects or Spaces stays where it is. In Chats it may not be drawn (a folded group, past the Recent cut): then the head of the group it went to
+      const { key, button: cls, block, group } = focusNext; focusNext = null;
+      const row = [...blocks[block].querySelectorAll("[data-chat]")].find((r) => r.getAttribute("data-chat") === key);
+      const to = (row && ((cls && row.querySelector(cls)) || row)) || scroll.querySelector(".sb-ghead--" + group);
+      if (to) to.focus({ preventScroll: true });
+    }
     if (emptyText && !saidNone) (!q && blocks.recent.parentNode ? blocks.recent : scroll).append(h("p", { class: "empty-note sbe" }, emptyText));      // no chats yet: the note sits in the Chats section (concept #states)
     if (noneLive) scroll.append(h("div", { class: "empty-note empty-note--live", role: "status" }, h("span", null, q ? "No live chats match " + q : "No chats are live right now."), h("button", { class: "sb-more sb-showall", type: "button", onClick: () => toggles.setLiveOnly(false) }, "Show all")));
     visibleSecs.forEach((id, i) => { const up = blocks[id].querySelector(".sec-up"), dn = blocks[id].querySelector(".sec-dn"); if (up) up.disabled = i === 0; if (dn) dn.disabled = i === visibleSecs.length - 1; });
