@@ -5,8 +5,8 @@ import { icon } from "../lib/icons.js";
 import { decisionLabel, askView } from "../lib/termData.js";
 import { kindOf, isScript } from "../lib/activityRows.js";
 import { jobView } from "../lib/jobs.js";
-import { stepText, describe } from "../lib/stepWords.js";
-import { askJobSentences } from "../lib/jobSentences.js";
+import { stepText, describeAll } from "../lib/stepWords.js";
+import { askJobSentences, hasJobSentences } from "../lib/jobSentences.js";
 import { stepDiff } from "../lib/diff.js";
 
 export function dur(ms) {
@@ -30,7 +30,8 @@ function diffEl(d, shortened) {
     d.more ? h("div", { class: "tdiff-m" }, d.more + " more line" + (d.more > 1 ? "s" : "")) : null);
 }
 const linesEl = (l) => h("span", { class: "jlines" }, h("span", { class: "jadd" }, "+" + l.add), " ", h("span", { class: "jdel" }, "−" + l.del));
-const block = (label, text, bad) => h("div", { class: "jio" + (bad ? " bad" : "") }, h("div", { class: "jio-h" }, label), h("pre", null, h("code", null, text)));
+const pre = (cls, text) => h("pre", { class: cls }, h("code", null, text));
+const LONG_MS = 5000;      // a step that took longer shows its time without being pointed at
 
 // What was put in: the script's code, a command, else the input as JSON.
 function inputText(s, input) {
@@ -56,24 +57,24 @@ function fillBody(rec) {
     q.answer != null ? h("div", { class: "task-a" }, "→ ", h("b", null, q.answer)) : h("div", { class: "tpend" }, "Waiting for your answer")))));
   const input = full ? full.input : s.input;
   const plan = s.name === "ExitPlanMode" && input && typeof input.plan === "string" && input.plan.trim() ? input.plan : "";
-  if (plan) box.append(h("div", { class: "jio" }, h("div", { class: "jio-h" }, "Plan"), h("pre", { class: "tplan" }, h("code", null, plan))));
+  if (plan) box.append(pre("jin tplan", plan));
   const diff = stepDiff(s.name, input, rec.all ? Infinity : undefined);      // the Input block is left out beside a diff, so Show all must give the whole change
   if (diff) box.append(diffEl(diff, !full && s.truncated));
   const put = !ask && !plan && !diff ? inputText(s, input) : "";
-  if (put) box.append(block((isScript(s) ? "Script" : "Input") + (!full && s.truncated ? " (shortened)" : ""), put));
+  if (put) box.append(pre("jin", put));
   const short = !full && isShort(s);
-  let more = short || !!(diff && diff.more);
+  let more = short || !!(diff && diff.more), lines = 0;
   if (res) {
     const got = full && full.output != null ? full.output : res.text;
     const held = got && got.trim() ? got : bad ? "(failed)" : "(no output)";
     const text = rec.all ? held : peek(held);
-    if (text !== held) more = true;
-    box.append(block("Output" + (bad ? " · failed" : "") + (short && res.truncated ? " (shortened)" : ""), text, bad));
+    if (text !== held) { more = true; if (!short) lines = held.replace(/\n+$/, "").split("\n").length; }
+    box.append(pre("jout" + (bad ? " bad" : ""), text));
   } else if (item.state !== "done") box.append(h("div", { class: "tpend" }, item.state === "noresult" ? "No result" : "Waiting for the result"));
   if (full && full.cut) box.append(h("div", { class: "jnote" }, "Cut at 1,000,000 characters: the rest is only in the session file."));
   if (short && rec.gone) box.append(h("div", { class: "jnote" }, "Shortened: the rest can't be shown here."));
-  else if (short && rec.failed) box.append(h("div", { class: "jnote", role: "status" }, "Could not load the rest. This is shortened."), h("button", { class: "btn btn--sm jall", type: "button", dataset: { act: "all" } }, "Try again"));
-  else if (more) box.append(h("button", { class: "btn btn--sm jall", type: "button", dataset: { act: "all" }, disabled: rec.loading ? true : null }, rec.loading ? "Loading…" : "Show all"));
+  else if (short && rec.failed) box.append(h("div", { class: "jnote", role: "status" }, "Could not load the rest. This is shortened."), h("button", { class: "jall", type: "button", dataset: { act: "all" } }, "Try again"));
+  else if (more) box.append(h("button", { class: "jall", type: "button", dataset: { act: "all" }, disabled: rec.loading ? true : null }, rec.loading ? "Loading…" : lines > PEEK_LINES ? "Show all " + lines + " lines" : "Show all"));
 }
 
 // Show all: the held text in full, and when that was shortened, the whole of it from the server. A late answer lands on the step it was asked for, which a chat that
@@ -91,48 +92,48 @@ function showAll(rec, fullCall) {
 function makeStep(item) {
   const s = item.step, kind = isScript(s) ? "run" : kindOf(s), dec = s.result && s.result.decision !== "once" ? decisionLabel(s.result.decision) : "";      // "allowed once" on every row was noise
   const words = h("span", { class: "jstep-w" }), time = h("span", { class: "jt", "aria-live": "off" }), box = h("div", { class: "jbody", hidden: true });
-  const top = h("button", { class: "jstep-top", type: "button", "aria-expanded": "false", dataset: { act: "step" } }, icon("act-" + kind, 16), words,
+  const top = h("button", { class: "jstep-top", type: "button", "aria-expanded": "false", dataset: { act: "step" } }, icon("act-" + kind, 16), words, h("span", { class: "jstep-chev", "aria-hidden": "true" }, icon("chevron", 14)),
     item.state === "failed" ? h("span", { class: "jsr" }, "failed") : null,
     dec ? h("span", { class: "tdec" + (s.result.decision === "denied" ? " tdec--no" : "") }, dec) : null,
     item.note && item.state === "done" ? h("span", { class: "jnote" }, item.note) : null,      // what the output itself states: "6 matches" on a search
     item.lines ? linesEl(item.lines) : null, time);
-  const why = h("div", { class: "jstep-x", hidden: true });
-  const el = h("div", { class: "jstep" + (item.state === "failed" ? " bad" : ""), dataset: { id: s.id } }, top, why, box);
-  const rec = { el, top, words, explain: why, time, box, item, open: false, all: false, full: null, loading: false, failed: false, gone: false };
+  const el = h("div", { class: "jstep" + (item.state === "failed" ? " bad" : ""), dataset: { id: s.id } }, top, box);
+  const rec = { el, top, words, time, box, item, open: false, all: false, full: null, loading: false, failed: false, gone: false };
   el._step = rec;
   return rec;
 }
 
-// words: { learning, extra (a sentence from lib/jobSentences.js), explain (the tool's one line, or "") }
-function paintStep(rec, item, { learning = false, extra = "", explain = "" } = {}) {
+// words: { learning, extra (a sentence from lib/jobSentences.js) }
+function paintStep(rec, item, { learning = false, extra = "" } = {}) {
   rec.item = item;
   setText(rec.words, stepText(item, { learning, extra })); rec.words.setAttribute("title", rec.words.textContent);
-  setText(rec.explain, explain); rec.explain.hidden = !explain;
   setText(rec.time, item.state === "noresult" ? "No result" : item.state === "stopped" ? "Stopped" : item.state === "running" ? secs(item.time) || "running" : item.time == null ? "" : dur(item.time));
+  rec.time.className = "jt" + (item.state === "noresult" || item.state === "stopped" || item.time > LONG_MS ? " jt--long" : "");
 }
 function openStep(rec, open) {
   rec.open = open; rec.top.setAttribute("aria-expanded", String(open)); rec.box.hidden = !open;
   if (open && !rec.box.firstChild) fillBody(rec);
 }
 
-/** One job. update(entry, { live, current, learning, who, now }) draws it; el._job.act(act, button) is what the log calls on a press. fullCall(callId): one call in full from the server
+/** One job. update(entry, { live, current, learning, earlier, now }) draws it; el._job.act(act, button) is what the log calls on a press. fullCall(callId): one call in full from the server
  *  (-> { ok, input, output, cut }, { gone: true } when it can't say, null when the request failed). */
 export function createJob({ fullCall = null } = {}) {
   const title = h("span", { class: "job-t" }), count = h("span", { class: "job-n" }), bad = h("span", { class: "job-bad" }), note = h("span", { class: "job-n" }), side = h("span", { class: "job-n" });
-  const top = h("button", { class: "job-top", type: "button", dataset: { act: "job" } }, h("span", { class: "job-dot", "aria-hidden": "true" }), title, count, bad, note, side, h("span", { class: "job-chev", "aria-hidden": "true" }, icon("chevron", 14)));
+  const top = h("button", { class: "job-top", type: "button", dataset: { act: "job" } }, h("span", { class: "job-dot", "aria-hidden": "true" }), title, count, h("span", { class: "job-chev", "aria-hidden": "true" }, icon("chevron", 14)), bad, note, side);
   const box = h("div", { class: "job-steps" }), el = h("div", { class: "job" }, top, box), steps = new Map();
-  let learning = false, who = "", extra = null, asked = "";      // Learning, the chat's tool ("Claude", "Codex"), and the sentences another source gave for the job as it is (asked: what it was asked for)
+  let learning = false, earlier = () => [], extra = null, asked = "";      // Learning, the titles above this job, and the sentences another source gave for the job as it is (asked: what it was asked for)
   // picked: the person's own open or closed. touched: they opened a step, so the job does not fold by itself when its work ends.
   let picked = null, touched = false, shut = true, view = null, entry = null, ticking = false;
 
   const sentence = (v) => (typeof v === "string" ? v.trim().slice(0, 300) : "");
-  // The job's line: Claude's description; in Learning also the sentence of a single step, or the built words as a sentence.
+  // The job's line: Claude's description, else words built from the steps. In Learning: another source's sentence first, and the built words are the steps' own.
+  function builtTitle() {
+    if (view.described) return view.title;
+    const calls = view.items.filter((i) => i.step !== entry.script), busy = calls.filter((i) => i.state === "running");
+    return describeAll(view.state === "running" && busy.length ? busy : calls.length ? calls : view.items) || (view.state === "running" ? "Working" : view.title);
+  }
   function paintTitle() {
-    let text = view.title;
-    if (learning && !view.described) {
-      const only = view.items.length === 1 ? describe(view.items[0].step) : null;
-      text = sentence(extra && extra.title) || (only && only.text) || (who && view.items.length && view.state !== "running" ? who + " " + text[0].toLowerCase() + text.slice(1).replace(/, ([^,]*)$/, " and $1") : text);
-    }
+    const text = learning ? sentence(extra && extra.title) || builtTitle() : view.title;
     setText(title, text); title.setAttribute("title", text);
   }
   function ask() {
@@ -140,15 +141,15 @@ export function createJob({ fullCall = null } = {}) {
     const sig = JSON.stringify(view.items.map((i) => [i.id, i.state]));
     if (sig === asked) return;
     asked = sig; extra = null;
-    if (view.state === "running") return;
-    askJobSentences({ title: view.title, state: view.state }, view.items.map((i) => i.step), (v) => {
+    if (view.state === "running" || !hasJobSentences()) return;
+    askJobSentences({ title: builtTitle(), state: view.state, earlier: earlier() }, view.items.map((i) => i.step), (v) => {
       if (sig !== asked || !learning) return;      // the job changed, or Learning went off, while it was on its way
       extra = v; paintTitle(); if (!shut) paintSteps();
     });
   }
 
   function paintSteps() {
-    let prev = null; const keep = new Set(), seen = new Set();
+    let prev = null; const keep = new Set();
     for (const item of view.items) {
       keep.add(item.id);
       let rec = steps.get(item.id);
@@ -162,9 +163,7 @@ export function createJob({ fullCall = null } = {}) {
         }
         rec = next; steps.set(item.id, rec);
       }
-      const said = learning ? describe(item.step) : null, first = !!said && !seen.has(said.tool);
-      if (said) seen.add(said.tool);
-      paintStep(rec, item, { learning, extra: sentence(extra && extra.steps && extra.steps[item.id]), explain: first ? said.explain || "" : "" });
+      paintStep(rec, item, { learning, extra: sentence(extra && extra.steps && extra.steps[item.id]) });
       const want = prev ? prev.nextSibling : box.firstChild;
       if (rec.el !== want) box.insertBefore(rec.el, want);
       prev = rec.el;
@@ -180,8 +179,8 @@ export function createJob({ fullCall = null } = {}) {
     if (!shut) paintSteps();      // steps are built when the job is first open
   }
 
-  function update(e, { live = false, current = false, learning: on = false, who: tool = "", now = Date.now() } = {}) {
-    entry = e; view = jobView(e, { live, current, now }); ticking = view.ticking; learning = on; who = tool; ask();
+  function update(e, { live = false, current = false, learning: on = false, earlier: above = () => [], now = Date.now() } = {}) {
+    entry = e; view = jobView(e, { live, current, now }); ticking = view.ticking; learning = on; earlier = above; ask();
     if (el.getAttribute("data-state") !== view.state) { el.setAttribute("data-state", view.state); el.className = "job job--" + view.state + (shut ? " job--shut" : ""); }
     paintTitle();
     const n = view.items.length;
@@ -201,7 +200,7 @@ export function createJob({ fullCall = null } = {}) {
     if (what === "all") { showAll(rec, fullCall); rec.top.focus(); }
   }
 
-  const api = { el, update, act, get ticking() { return ticking && !shut; }, get shut() { return shut; }, get entry() { return entry; } };
+  const api = { el, update, act, get title() { return title.textContent; }, get ticking() { return ticking && !shut; }, get shut() { return shut; }, get entry() { return entry; } };
   el._job = api;
   return api;
 }

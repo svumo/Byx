@@ -213,43 +213,58 @@ pre code { background: none; padding: 0; }
 .job-top { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; min-height: 34px; padding: 5px 10px; border: 0; border-radius: var(--r-m); background: none; color: var(--tx3); font: 13px var(--font); text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .job-top:hover:not(:disabled) { background: var(--bg1); }
 .job-top:disabled { cursor: default; }
-.job-top:focus-visible, .jstep-top:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+.job-top:focus-visible, .jstep-top:focus-visible, .jall:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
 .job-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--tx3); }
 .job--running .job-dot { background: var(--live); animation: pulse 1.4s ease-in-out infinite; }
 .job--failed .job-dot { background: var(--err); }
-.job-t { min-width: 0; color: var(--tx); font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
+.job-t { min-width: 0; color: var(--tx); font-size: 14px; font-weight: 400; overflow-wrap: anywhere; }
 .job-n, .job-bad { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .job-bad { color: var(--err); }
+.job-bad::before { content: "· "; color: var(--tx3); }
 .job-n:empty, .job-bad:empty { display: none; }
-.job-chev { display: inline-flex; flex: none; margin-left: auto; transform: rotate(180deg); transition: transform .12s ease; }
-.job--shut .job-chev { transform: none; }
+.job-chev { display: inline-flex; flex: none; transition: transform .12s ease; }
+.job--shut .job-chev { transform: rotate(-90deg); }
 .job-top:disabled .job-chev { visibility: hidden; }
 .job-steps { margin: 2px 0 6px 13px; padding-left: 8px; border-left: 1px solid var(--line2); }
 .job-steps[hidden], .jbody[hidden] { display: none; }
-.jstep-top { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--tx2); font: 13px var(--font); text-align: left; cursor: pointer; }
+.jstep-top { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--tx); font: 14px var(--font); text-align: left; cursor: pointer; }
 .jstep-top:hover { background: var(--bg1); }
 .jstep-top > svg { flex: none; color: var(--tx3); }
 .jstep.bad > .jstep-top > svg, .jstep.bad .jstep-w { color: var(--err); }
-.jstep-w { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.jstep-w { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.jstep-chev { display: inline-flex; flex: none; color: var(--tx3); transform: rotate(-90deg); visibility: hidden; }
+.jstep-top:hover .jstep-chev, .jstep-top:focus-visible .jstep-chev { visibility: visible; }
+.jstep-top[aria-expanded="true"] .jstep-chev { transform: none; visibility: visible; }
 .jt, .jlines { flex: none; color: var(--tx3); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jt { margin-left: auto; }
 .jt:empty { display: none; }
+.jt:not(.jt--long) { visibility: hidden; }
+.jstep-top:hover .jt, .jstep-top:focus-visible .jt { visibility: visible; }
 .jadd { color: var(--live); } .jdel { color: var(--err); }
-.jstep-x { margin: 0 8px 4px 33px; color: var(--tx3); font-size: 12px; overflow-wrap: anywhere; }
-.jstep-x[hidden] { display: none; }
-/* the header's Learning switch (ui/termHead.js): green when on */
-.chd-learn { flex: none; }
-.chd-learn[aria-pressed="true"] { background: var(--accbg); color: var(--accl); border-color: var(--accl); }
+/* the header's Learning switch (ui/termHead.js): a soft green pill when on, plain grey when off */
+.chd-learn { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; background: none; color: var(--tx3); }
+.chd-learn[aria-pressed="true"] { background: var(--accbg); color: var(--accl); }
 @media (max-width: 899px) { .chd-learn { min-height: 44px; min-width: 44px; } }
 .jsr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .jnote { flex: none; font-size: 12px; color: var(--tx3); }
-.jbody { margin: 0 0 8px 33px; min-width: 0; }
-.jbody .tdiff { margin-left: 0; max-height: 320px; overflow: auto; }
-.jbody .tpend { padding-left: 0; }
-.jio-h { font-size: 12px; color: var(--tx3); }
-.jio.bad .jio-h { color: var(--err); }
-.jbody pre { max-height: 320px; overflow: auto; margin: 3px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; overscroll-behavior: contain; }
+/* an opened step: one quiet box, the command bright, its output dim under it */
+.jbody { margin: 2px 0 8px 33px; min-width: 0; padding: 8px 12px; border-radius: var(--r-m); background: var(--bg1); }
+.jbody:empty { display: none; }
+.jbody .tdiff { margin: 0 0 6px; border: 0; max-height: 320px; overflow: auto; }
+.jbody .task { margin-left: 0; }
+.jbody .tpend { padding: 0; }
+.jbody pre { max-height: 320px; overflow: auto; margin: 0 0 6px; padding: 0; border: 0; border-radius: 0; background: none; font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; overscroll-behavior: contain; }
+.jbody pre:last-child, .jbody .tdiff:last-child { margin-bottom: 0; }
+.jbody pre code { padding: 0; border: 0; background: none; font: inherit; color: inherit; }
+.jbody .jin { color: var(--tx); }
+.jbody .jout { color: var(--tx3); }
+.jbody .jout.bad { color: var(--err); }
 .jbody > .jnote { display: block; margin-bottom: 4px; }
-@media (max-width: 899px) { .job-top, .jstep-top, .jall { min-height: 44px; } .job-steps { margin-left: 6px; padding-left: 4px; } .jbody, .jstep-x { margin-left: 8px; } .job-top { flex-wrap: wrap; row-gap: 2px; } .job-t { flex: 1 1 60%; } }
+.jall { display: block; padding: 2px 0; border: 0; background: none; color: var(--tx2); font: 13px var(--font); text-align: left; cursor: pointer; }
+.jall:hover { color: var(--tx); }
+.jall:disabled { cursor: default; }
+@media (max-width: 899px) { .job-top, .jstep-top, .jall { min-height: 44px; } .job-steps { margin-left: 6px; padding-left: 4px; } .jbody { margin-left: 8px; } .job-top { flex-wrap: wrap; row-gap: 2px; } .job-t { flex: 1 1 60%; } }
+@media (hover: none) { .jstep-chev { visibility: visible; } .jt:not(.jt--long), .jstep-top:hover .jt:not(.jt--long), .jstep-top:focus-visible .jt:not(.jt--long) { display: none; } .jlines { margin-left: auto; } }
 @media (prefers-reduced-motion: reduce) { .job--running .job-dot { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .trun-dot::after, .trun-w, .trun-w.in { animation: none; } .trun-w { color: var(--tx2); background: none; } }
 

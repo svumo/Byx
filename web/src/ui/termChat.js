@@ -68,8 +68,9 @@ export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
 
   return {
     el,
-    /** entries: from buildTimeline. tailEl: node kept last (the "Running on ..." line) or null. live: the chat is running. learning: words in sentences (lib/stepWords.js). who: the chat's tool, named in them. */
-    sync(entries, tailEl, { live = false, learning = false, who = "" } = {}) {
+    /** entries: from buildTimeline. tailEl: node kept last (the "Running on ..." line) or null. live: the chat is running. learning: words in sentences (lib/stepWords.js). */
+    sync(entries, tailEl, { live = false, learning = false } = {}) {
+      const titles = [];      // the jobs' lines from the top down, for lib/jobSentences.js
       const stick = pinned; const keep = new Set(); let prev = null, dirty = false, current = "", turn = entries.length;
       while (turn > 0 && entries[turn - 1].kind !== "user" && entries[turn - 1].kind !== "turn") turn--;      // where this turn begins: a call an earlier one left without a result is not running, even when the chat is
       for (let i = entries.length - 1; i >= 0; i--) { const k = entries[i].kind; if (k === "shots" || k === "note") continue; if (k === "tools") current = entries[i].key; break; }      // the job the chat is working in: nothing came after it
@@ -77,7 +78,8 @@ export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
         keep.add(e.key);
         let r = rows.get(e.key);
         if (e.kind === "tools") {
-          const at = { live: live && i >= turn, current: e.key === current, learning, who };
+          const above = titles.length;
+          const at = { live: live && i >= turn, current: e.key === current, learning, earlier: () => titles.slice(0, above) };
           if (!r) { r = { e, at, job: createJob({ fullCall }) }; r.el = r.job.el; r.job.update(e, at); rows.set(e.key, r); dirty = true; }
           else if (!sameEntry(r.e, e) || r.at.live !== at.live || r.at.current !== at.current || r.at.learning !== learning) {
             // A job above what the person reads folds by itself (its work ended): the rows under it would jump up. The view keeps its place: the scroll moves by how far the
@@ -88,6 +90,7 @@ export function createTermLog({ media = mediaSrc, fullCall = null } = {}) {
             if (above && r.job.shut) el.scrollTop += r.el.getBoundingClientRect().bottom - box.bottom;
           }
           else r.e = e;
+          titles.push(r.job.title);
         } else if (!r || !sameEntry(r.e, e)) {                    // by identity of the stream objects: no JSON of every tool output on every update
           const n = build(e, media);
           if (r && r.el.parentNode) r.el.replaceWith(n);

@@ -66,7 +66,7 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     const chp = lv === 1 ? null : h("button", { class: "chd-zoomchip", type: "button", "aria-label": "Zoom " + pct(lv) + ", click to reset to 100%", title: "Back to 100%", onClick: () => v.doZoom("reset") }, pct(lv));
     // Learning, directly left of zoom: the chats' jobs and steps in plain sentences (lib/stepWords.js)
     const on = !!(v.learning && v.learning());
-    const learn = v.toggleLearning ? h("button", { class: "btn chd-learn", type: "button", "aria-pressed": String(on), title: "Learning: say in plain sentences what each step does (all chats)", onClick: v.toggleLearning }, "Learning") : null;
+    const learn = v.toggleLearning ? h("button", { class: "btn chd-learn", type: "button", "aria-pressed": String(on), title: "Learning: say in plain sentences what each step does (all chats)", onClick: v.toggleLearning }, icon("cap", 16), "Learning") : null;
     return [learn, chp, btn];
   }
   function draw(s) {

@@ -41,44 +41,48 @@ async function setup(t) {
   return { log, q: (s) => log.el.querySelector(s), texts: (s) => log.el.querySelectorAll(s).map((e) => e.textContent) };
 }
 
-test("Learning redraws the words in place; a tool is explained once in each job", async (t) => {
+test("Learning redraws the words in place, a job nobody described says what its steps did, and no tool is explained", async (t) => {
   const { log, q, texts } = await setup(t);
-  const one = entry(use("1", "Bash", { command: "git status" }), use("2", "Bash", { command: "git diff" })), two = entry(use("3", "Bash", { command: "git log" }));
-  const entries = [one, { kind: "text", key: "x", text: "a" }, two];
+  const entries = [entry(use("1", "Bash", { command: "git status" }), use("2", "Bash", { command: "git diff" }))];
   log.sync(entries, null);
   assert.equal(q(".job-t").textContent, "Ran 2 commands");
   q(".job-top").click(); q(".jstep-top").click();
   const step = q(".jstep");
-  log.sync(entries, null, { learning: true, who: "Claude" });
+  log.sync(entries, null, { learning: true });
   assert.equal(q(".jstep"), step); assert.equal(q(".jstep-top").getAttribute("aria-expanded"), "true");
-  assert.equal(q(".job-t").textContent, "Claude ran 2 commands");
-  assert.deepEqual(texts(".jstep-w"), ["Shows which files have changed", "Shows the lines that changed"]);
-  assert.equal(texts(".jstep-x").filter(Boolean).length, 1);
-  log.el.querySelectorAll(".job-top")[1].click();
-  assert.equal(texts(".jstep-x").filter(Boolean).length, 2, "a new job explains git again");
+  assert.equal(q(".job-t").textContent, "Checked which files changed, then looked at the lines that changed");
+  assert.deepEqual(texts(".jstep-w"), ["Checked which files changed", "Looked at the lines that changed"]);
+  assert.equal(q(".jstep-x"), null);
   log.sync(entries, null, { learning: false });
-  assert.equal(q(".job-t").textContent, "Ran 2 commands"); assert.equal(texts(".jstep-x").filter(Boolean).length, 0);
+  assert.equal(q(".job-t").textContent, "Ran 2 commands");
 });
 
-test("a registered sentence source: nothing, a throw, a rejection or a late answer leaves the built-in words", async (t) => {
+test("a registered sentence source: its sentences come first; nothing, a throw, a rejection or a late answer leaves the built-in words", async (t) => {
   const { log, q } = await setup(t);
   const { registerJobSentences } = await imp("lib/jobSentences.js"); t.after(() => registerJobSentences(null));
-  const a = use("1", "Bash", { command: "git status" });
+  const a = use("1", "Bash", { command: "git status", description: "Check the tree" });
   const draw = async (source) => { registerJobSentences(source); log.reset(); log.sync([entry(a)], null, { learning: true }); await tick(); return q(".job-t").textContent; };
-  const built = "Shows which files have changed";
+  const built = "Check the tree";
   assert.equal(await draw(null), built);
   assert.equal(await draw(() => null), built);
   assert.equal(await draw(() => { throw new Error("x"); }), built);
   assert.equal(await draw(() => Promise.reject(new Error("x"))), built);
-  assert.equal(await draw(() => ({ title: "Looked at the changes" })), "Looked at the changes");
+  assert.equal(await draw(() => ({ title: "Looked at the changes", steps: { 1: "Looked at what changed" } })), "Looked at the changes");
+  q(".job-top").click();
+  assert.equal(q(".jstep-w").textContent, "Looked at what changed");
   let late; await draw(() => new Promise((r) => { late = r; }));
-  registerJobSentences(null); log.sync([entry(a, use("2", "Bash", { command: "git diff" }))], null, { learning: true, who: "Claude" });
+  registerJobSentences(null); log.sync([entry(a, use("2", "Bash", { command: "git diff" }))], null, { learning: true });
   late({ title: "Stale" }); await tick();
-  assert.equal(q(".job-t").textContent, "Claude ran 2 commands");
+  assert.equal(q(".job-t").textContent, "Checked which files changed, then looked at the lines that changed");
 });
 
-test("a job's sentence names the tool the chat runs", async (t) => {
-  const { log, q } = await setup(t);
-  log.sync([entry(use("1", "shell", { command: "git status" }), use("2", "shell", { command: "git diff" }))], null, { learning: true, who: "Codex" });
-  assert.equal(q(".job-t").textContent, "Codex ran 2 commands");
+test("a sentence source gets the titles shown earlier in the chat", async (t) => {
+  const { log } = await setup(t);
+  const { registerJobSentences } = await imp("lib/jobSentences.js"); t.after(() => registerJobSentences(null));
+  const seen = [];
+  registerJobSentences((job) => { seen.push(job.earlier); return { title: "Sentence " + seen.length }; });
+  const one = entry(use("1", "Bash", { command: "git status" })), two = entry(use("2", "Bash", { command: "git log" }));
+  log.sync([one, { kind: "text", key: "x", text: "a" }], null, { learning: true }); await tick();
+  log.sync([one, { kind: "text", key: "x", text: "a" }, two], null, { learning: true });
+  assert.deepEqual(seen, [[], ["Sentence 1"]]);
 });
