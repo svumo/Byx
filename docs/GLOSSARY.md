@@ -52,9 +52,13 @@ _Avoid_: Outbox (in words a person reads)
 A message Claude never took (Stop, or its terminal ended) that goes back into the message box as a draft. It is never sent by itself.
 _Avoid_: Retry, resend
 
-**Activity card**:
-The block in a terminal chat that stands for a run of tool calls: a headline and one row per kind of work.
-_Avoid_: Steps group, tool group
+**Job**:
+One plain line in a chat for a piece of work: a script Claude wrote together with the calls it made, or neighbouring calls on their own. It opens to its steps. Not a background job, and not a Workflow run.
+_Avoid_: Activity card, steps group, tool group
+
+**Step (chat)**:
+One call inside a job, shown as one line that opens to what it was given and what came back. Not a Workflow step.
+_Avoid_: Row, tool row
 
 **Input target**:
 Who a Claude Code terminal's input line talks to: the main conversation, or a background agent when the line shows "Message @<name>…". Read off the screen by `v2/screen-target.js` (that placeholder, or the ● row of the agent list under the footer). A message sent from Chat must reach main, so Byx first switches the line back through the agent list (Down, Down, Enter on main), or refuses.

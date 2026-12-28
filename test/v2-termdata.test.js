@@ -237,13 +237,13 @@ test("buildTimeline: an empty thinking block (Claude Code keeps only its signatu
   const { buildTimeline } = await lib("termData.js");
   const tu = (id, name) => ({ type: "tool_use", id, name, label: id, input: {}, status: "done", result: { text: "" } });
   const items = [
-    { type: "message", id: "a1", role: "assistant", at: 1, blocks: [tu("k1", "REPL"), tu("k2", "Poll")] },
+    { type: "message", id: "a1", role: "assistant", at: 1, blocks: [tu("k1", "Read"), tu("k2", "Poll")] },
     { type: "message", id: "a2", role: "assistant", at: 2, blocks: [{ type: "thinking", text: "" }] },
     { type: "message", id: "a3", role: "assistant", at: 3, blocks: [tu("k3", "Bash"), { type: "thinking", text: "Now check the CSS." }] },
   ];
   const tl = buildTimeline(items);
   assert.deepEqual(tl.map((e) => e.kind), ["tools", "thinking"]);
-  assert.equal(tl[0].steps.length, 3, "one summary item for the whole run"); assert.equal(tl[1].text, "Now check the CSS.");
+  assert.equal(tl[0].steps.length, 2, "one job for the whole run; the finished Poll is not a step"); assert.equal(tl[1].text, "Now check the CSS.");
 });
 
 test("sameEntry compares the stream objects by identity: an untouched row is not rebuilt, a replaced tool call is", async () => {
@@ -256,12 +256,13 @@ test("sameEntry compares the stream objects by identity: an untouched row is not
   assert.ok(sameEntry({ kind: "turn", key: "t", ms: 5 }, { kind: "turn", key: "t", ms: 5 })); assert.ok(!sameEntry({ kind: "turn", key: "t", ms: 5 }, { kind: "turn", key: "t", ms: 6 }));
 });
 
-test("isQuietStep leaves a finished Poll out; planLabel shortens Claude Code's plan options", async () => {
+test("isQuietStep leaves a waiting call out; planLabel shortens Claude Code's plan options", async () => {
   const { planLabel } = await lib("termData.js");
   const { isQuietStep } = await lib("activityRows.js");
   const s = (name, input = {}, status = "done") => ({ name, input, status });
   assert.equal(isQuietStep(s("Poll")), true);
-  assert.equal(isQuietStep(s("Poll", {}, "running")), false, "a running Poll still shows");
+  assert.equal(isQuietStep(s("Poll", {}, "running")), true, "the live line covers the wait");
+  assert.equal(isQuietStep(s("Poll", {}, "error")), false, "a failed one shows");
   assert.equal(planLabel("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"), "Yes, and switch to Bypass permissions");
   assert.equal(planLabel("Yes, and bypass permissions"), "Yes, and switch to Bypass permissions");
   assert.equal(planLabel("Yes, manually approve edits"), "Yes, manually approve edits");
@@ -303,12 +304,12 @@ test("userEvent: Claude Code's own user lines (interrupt, slash command, its out
   assert.equal(cmd[0].sub, "keep the plan");
 });
 
-test("buildTimeline: a tool's pictures (result.images) are a shots row right under its tool group; the calls after it start a new group", async () => {
+test("buildTimeline: a tool's pictures (result.images) are a shots row right under its job; they do not split it", async () => {
   const { buildTimeline, sameEntry } = await lib("termData.js");
   const shot = { type: "tool_use", id: "s1", name: "mcp__byx-browser__screenshot", status: "done", result: { text: "[image]", isError: false, images: [{ name: "t1-123-abcdef.png", mediaType: "image/png" }, { name: 5 }], imagesLeft: 2 } };
   const items = [{ type: "message", id: "a1", role: "assistant", at: 1, blocks: [{ type: "tool_use", id: "r0", name: "Bash", status: "done", result: { text: "ok" } }, shot, { type: "tool_use", id: "r2", name: "Read", status: "running", result: null }] }];
   const rows = buildTimeline(items);
-  assert.deepEqual(rows.map((r) => r.kind + ":" + r.key), ["tools:tools:r0", "shots:shots:s1", "tools:tools:r2"]);
+  assert.deepEqual(rows.map((r) => r.kind + ":" + r.key), ["tools:tools:r0", "shots:shots:s1"]);
   assert.deepEqual(rows[1].names, ["t1-123-abcdef.png"], "only a name that is a string"); assert.equal(rows[1].left, 2); assert.equal(rows[1].tool, "mcp__byx-browser__screenshot");
   assert.ok(sameEntry(rows[1], buildTimeline(items)[1]), "the same stream object: the row is kept");
   assert.equal(buildTimeline([{ ...items[0], blocks: [{ ...shot, result: { text: "[image]" } }] }]).length, 1, "no pictures: no shots row");
@@ -351,7 +352,7 @@ test("the first message of a new chat: parked, shown as the person's own pending
   box.park("t4", { text: "c" }); box.prune(["t9"]); assert.equal(box.get("t4"), null); box.park("t5", { text: "d" }); box.clear("t5"); assert.equal(box.get("t5"), null);
 });
 
-test("a finished script whose calls are listed is hidden across cards, and sameEntry notices", async () => {
+test("a script's linked calls join its job across text, and sameEntry notices", async () => {
   const { buildTimeline, sameEntry } = await lib("termData.js");
   const use = (id, name, extra = {}) => ({ type: "tool_use", id, name, input: {}, status: "done", ...extra });
   const msg = (id, ...blocks) => ({ type: "message", id, role: "assistant", blocks });
@@ -359,10 +360,11 @@ test("a finished script whose calls are listed is hidden across cards, and sameE
   const before = buildTimeline([script, text]);
   const after = buildTimeline([script, text, msg("m3", use("repl_1", "Read", { inner: true, scriptId: "s1" }))]);
   assert.deepEqual(before.map((e) => e.kind), ["tools", "text"]);
-  assert.deepEqual(after.map((e) => e.kind), ["text", "tools"], "the script's card has nothing left to show");
-  const same = buildTimeline([msg("m1", use("s1", "REPL", { script: { state: "ended" } }), use("r", "Read"))]);
-  assert.equal(sameEntry(same[0], { ...same[0], hide: ["s1"] }), false);
+  assert.deepEqual(after.map((e) => e.kind), ["tools", "text"], "the call joins the script's job");
+  assert.equal(after[0].key, before[0].key);
+  assert.equal(sameEntry(before[0], after[0]), false);
 });
+
 
 test("runningStep: the newest running call of this turn; one an earlier turn left without a result is not running", async () => {
   const { runningStep } = await lib("termData.js");

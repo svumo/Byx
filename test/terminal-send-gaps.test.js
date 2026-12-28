@@ -877,8 +877,10 @@ test("the same words twice in an idle chat: the first one's late line is not tak
   const S = await idleQueue(t), queueUp = S.h.onSubmit, typed = () => S.h.written.filter((w) => w === "\r").length;
   S.h.onSubmit = () => {}; await S.send("yes, go on"); assert.equal(typed(), 1);
   const again = () => S.call({ type: "v2_term_send", id: S.term.id, mid: "second", text: "yes, go on" });
-  let asked = false; S.h.onPaste = () => { S.prompt("yes, go on"); setTimeout(() => { asked = S.queue().waiting.length === 1; S.ev({ hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission" }); }, 150); };
-  assert.equal((await again()).code, "busy"); assert.equal(asked, true, "the line was the first one's: the second still waits"); assert.equal(typed(), 1);
+  // the first one's line and a question come while the second is in the box, before its Enter
+  S.h.onPaste = () => { S.prompt("yes, go on"); S.ev({ hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission" }); };
+  assert.equal((await again()).code, "busy"); assert.equal(typed(), 1);
+  assert.ok(await soon(() => S.term.owed.length === 0), "the line was the first one's");
   S.h.onPaste = null; S.h.onSubmit = queueUp; S.ev({ hook_event_name: "UserPromptSubmit", prompt: "yes, go on" }); await sleep(100);
   const second = await again(); assert.equal(second.type, "v2_term_ack", second.error); assert.equal(typed(), 2);
   assert.ok(await soon(() => S.queue().waiting.length === 1)); assert.deepEqual(S.term.owed, []);
