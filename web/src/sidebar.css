@@ -445,6 +445,10 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .srow--two > .srow-ic { grid-area: ic; display: inline-flex; align-items: center; gap: 4px; }
 .srow--two > .srow-ic:empty { display: none; }
 .srow--two > .srow-m { grid-area: m; }
+/* the pin is red with a thin line: an outline when the chat is not pinned, filled when it is. A pinned row keeps a small filled one beside the time */
+.srow-pinned { display: inline-flex; color: var(--pin); }
+.srow-pinned svg, .srow--two .srow-pin svg { stroke-width: 1.3; }
+.srow-pinned svg, .srow--two .srow-pin.on svg { fill: currentColor; }
 @media (hover: hover) and (pointer: fine) {
   /* a mouse: the time sits on the title's line, the second line gets the width, and the ... button takes the time's place while the row is hovered or focused */
   .srow.srow--two { position: relative; grid-template-columns: 10px minmax(0, 1fr) auto auto; grid-template-areas: "dot t ic m" "dot s s s"; column-gap: 6px; }
@@ -454,9 +458,10 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
   .srow--two:hover > .srow-more, .srow--two:focus-within > .srow-more, .srow--two > .srow-more[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
   .srow--two:hover > .srow-m, .srow--two:focus-within > .srow-m { visibility: hidden; }
   /* the pin: left of ..., laid over the end of the title (and the machine icon) so nothing moves; the row's own colour behind it */
-  .srow--two > .srow-pin { position: absolute; grid-area: 1 / 4 / 2 / 5; right: 28px; top: 50%; width: 26px; height: 26px; margin: -13px 0 0; background: var(--bg1); opacity: 0; pointer-events: none; }
+  .srow--two > .srow-pin { position: absolute; grid-area: 1 / 4 / 2 / 5; right: 28px; top: 50%; width: 26px; height: 26px; margin: -13px 0 0; background: var(--bg1); color: var(--pin); opacity: 0; pointer-events: none; }
   .srow--two.on > .srow-pin { background: var(--accbg); }
-  .srow--two > .srow-pin:hover { background: var(--bg3); }
+  .srow--two > .srow-pin:hover { background: var(--bg3); color: var(--pin); }
+  .srow--two:hover .srow-pinned, .srow--two:focus-within .srow-pinned, .srow--two:has(> .srow-more[aria-expanded="true"]) .srow-pinned { visibility: hidden; }      /* the button shows instead */
   .srow--two:hover > .srow-pin, .srow--two:focus-within > .srow-pin, .srow--two:has(> .srow-more[aria-expanded="true"]) > .srow-pin { opacity: 1; pointer-events: auto; }
 }
 .srow--two .srow-t { font-size: 13.5px; font-weight: 600; color: var(--tx); }

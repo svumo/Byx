@@ -115,6 +115,10 @@ test("pin a chat (1280 px, mouse): hover moves no title, keyboard keeps the focu
     await p.ev(first + ".querySelector('.srow-pin').click(), true");
     await p.until("document.querySelector('.sidebar .sb-ghead-t').textContent === 'Pinned'", "the Pinned group");
     assert.equal(await p.ev("document.activeElement.getAttribute('aria-label')"), "Unpin " + title);
+    const fill = (sel) => p.ev("getComputedStyle(document.querySelector(" + JSON.stringify(".sidebar " + sel + " svg") + ")).fill");
+    assert.equal(await fill(".srow-pin:not(.on)"), "none", "an outline while not pinned");
+    assert.notEqual(await fill(".srow-pin.on"), "none", "filled once pinned");
+    assert.equal(await p.ev("document.querySelectorAll('.sidebar .srow-pinned').length"), 1, "the pinned row keeps its mark");
     assert.deepEqual(await p.ev(sideways), { page: false, sidebar: false });
     assert.deepEqual(p.errors, []);
   } finally { await p.close(); }
