@@ -170,6 +170,23 @@ test("pin a chat with the keyboard (1280 px): the focus stays on the chat's butt
   } finally { await p.close(); }
 });
 
+test("pin from a row in Projects with the keyboard's menu (1280 px): the focus stays on that row, not on the chat's row in Chats", { skip: SKIP, timeout: 60000 }, async () => {
+  const p = await listPage(1280, false, "t6", {}, mouse);
+  try {
+    const ROW = "document.querySelector('.sidebar .sb-block--projects [data-chat]')", key = await p.ev(ROW + ".getAttribute('data-chat')");
+    const here = "[!!document.activeElement.closest('.sb-block--projects'), document.activeElement.getAttribute('data-chat')]";
+    for (const word of ["Pin", "Unpin"]) {
+      await p.ev(ROW + ".focus({ focusVisible: true }), " + ROW + ".dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })), true");
+      await p.until("!!document.querySelector('.menu')", "the menu");
+      for (let i = 0; i < 12 && !(await p.ev("new RegExp('^" + word + "').test(document.activeElement.textContent)")); i++) await press(p, "ArrowDown");
+      await press(p, "Enter");
+      await p.until("(document.querySelector('.sidebar .sb-ghead-t').textContent === 'Pinned') === " + (word === "Pin"), word + " took effect");
+      assert.deepEqual(await p.ev(here), [true, key], "after " + word);
+    }
+    assert.deepEqual(p.errors, []);
+  } finally { await p.close(); }
+});
+
 test("touch (390 px): every row shows its pin and its ... button; a tap pins, a long press opens the same menu", { skip: SKIP, timeout: 60000 }, async () => {
   const p = await listPage(390, true, "t6", {}, touch);
   try {

@@ -54,14 +54,14 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   let groupsClosed = readClosed(null); try { groupsClosed = readClosed(localStorage.getItem(GROUPS_CLOSED_KEY)); } catch { /* none folded */ }
   const keepClosed = () => { try { localStorage.setItem(GROUPS_CLOSED_KEY, JSON.stringify([...groupsClosed])); } catch { /* not kept */ } };
   const flipGroup = (k) => { if (groupsClosed.has(k)) groupsClosed.delete(k); else groupsClosed.add(k); keepClosed(); draw(store.get()); };
-  let focusNext = null;      // after a pin used by keyboard: the chat whose button gets the focus back once the list is rebuilt
-  /** Pins or unpins chat s. refocus: the class of the row's button to focus again (keyboard), "" after a mouse. */
-  function pinChat(s, on, refocus) {
+  let focusNext = null;      // after a pin used by keyboard: the chat whose row or button gets the focus back once the list is rebuilt
+  /** Pins or unpins chat s. from: the row or the button of it that has the keyboard's focus and gets it again, null after a mouse. */
+  function pinChat(s, on, from) {
     const key = chatKey(s), patch = { pinned: setPinned(layout().pinned, key, on) };
     if (on && groupsClosed.delete("pinned")) keepClosed();      // or the chat would seem to vanish
     const arch = layout().archived || [];
     if (on && !s.loc && arch.includes(termKey(s.id))) patch.archived = setArchived(arch, [termKey(s.id)], false);      // shown only while it runs or needs you: its pin would vanish with it
-    focusNext = refocus ? { key, button: refocus, group: on ? "pinned" : groupOf(s) } : null;
+    focusNext = from ? { key, button: [".srow-pin", ".srow-more"].find((c) => from.matches(c)) || "", block: ["spaces", "projects"].find((id) => from.closest(".sb-block--" + id)) || "recent", group: on ? "pinned" : groupOf(s) } : null;
     setLayout(patch);
   }
   const redraw = () => draw(store.get());
@@ -304,12 +304,11 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     for (const id of visibleSecs) scroll.append(id === "recent" ? blocks[id] : grips.wrap(id, blocks[id], !!q));      // the chat list has its own group folds, no grip
     if (typingSpace) spacesSec.refocus();
     if (headAt) { const again = [...scroll.querySelectorAll(".ph")].find((r) => r.getAttribute(headAt[0]) === headAt[1]), nb = again && again.querySelector(".ph-name"); if (nb) nb.focus({ preventScroll: true }); }
-    if (focusNext) {      // its row may not be drawn (a folded group, past the Recent cut): then the head of the group it went to
-      const { key, button: cls, group } = focusNext; focusNext = null;
-      const row = [...scroll.querySelectorAll(".srow--two")].find((r) => r.getAttribute("data-chat") === key);
-      const to = (row && row.querySelector(cls)) || scroll.querySelector(".sb-ghead--" + group);
+    if (focusNext) {      // in the section it was used in: a row in Projects or Spaces stays where it is. In Chats it may not be drawn (a folded group, past the Recent cut): then the head of the group it went to
+      const { key, button: cls, block, group } = focusNext; focusNext = null;
+      const row = [...blocks[block].querySelectorAll("[data-chat]")].find((r) => r.getAttribute("data-chat") === key);
+      const to = (row && ((cls && row.querySelector(cls)) || row)) || scroll.querySelector(".sb-ghead--" + group);
       if (to) to.focus({ preventScroll: true });
-      if (row && document.activeElement !== to) row.focus({ preventScroll: true });      // a touch screen with a keyboard: the row's buttons are hidden there (sidebar.css), the row itself takes it
     }
     if (emptyText && !saidNone) (!q && blocks.recent.parentNode ? blocks.recent : scroll).append(h("p", { class: "empty-note sbe" }, emptyText));      // no chats yet: the note sits in the Chats section (concept #states)
     if (noneLive) scroll.append(h("div", { class: "empty-note empty-note--live", role: "status" }, h("span", null, q ? "No live chats match " + q : "No chats are live right now."), h("button", { class: "sb-more sb-showall", type: "button", onClick: () => toggles.setLiveOnly(false) }, "Show all")));

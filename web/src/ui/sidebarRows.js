@@ -48,7 +48,7 @@ export function createSidebarRows(sb) {
     const meta = loc && !opts.inServer && !opts.oneList && !(loc.reach && st === "needs") ? "" : w ? w.word : relTime(s.lastAt || s.started);
     const mx = sb.store.get().mux, inSplit = isMulti(mx) && muxAll(mx).includes(s.id);
     // dragged into the split view: onto a window's tab row it becomes a tab there, onto a side of a window it opens there (ui/mux.js)
-    const row = h("a", { class: "srow" + (opts.square ? " srow--rec" : "") + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : st === "ready" ? sessionTitle(s) + ": finished, waiting for you to view it" : null, href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
+    const row = h("a", { "data-chat": chatKey(s), class: "srow" + (opts.square ? " srow--rec" : "") + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : st === "ready" ? sessionTitle(s) + ": finished, waiting for you to view it" : null, href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
       onDragstart: (e) => { e.stopPropagation(); setDragChat(s.id); try { e.dataTransfer.setData("application/x-byx-chat", s.id); e.dataTransfer.effectAllowed = "copyMove"; } catch { /* ignore */ } },
       onDragend: () => setDragChat("") },
       opts.square ? h("span", { class: "psq", "aria-hidden": "true", style: { background: opts.square } }) : chatDot(st, s), h("span", { class: "srow-t" }, sessionTitle(s)), loc && !opts.inServer ? (opts.oneList ? oneTag(loc) : locTag(loc)) : null, meta === "" ? null : h("span", { class: "srow-m" + (w ? " " + w.cls : "") }, meta),
@@ -93,7 +93,7 @@ export function createSidebarRows(sb) {
       onClick: (e) => { e.preventDefault(); e.stopPropagation(); const r = more.getBoundingClientRect(); more.setAttribute("aria-expanded", "true"); chatMenu(more, s, { x: r.left, y: r.bottom }, { loc, inSplit, st, onClose: () => more.setAttribute("aria-expanded", "false") }); } }, icon("dots", 16));      // shown while its menu is open (sidebar.css)
     const pinned = isPinned(sb.layout().pinned, chatKey(s)), pinWords = (pinned ? "Unpin " : "Pin ") + sessionTitle(s);
     const pin = h("button", { class: "srow-x srow-pin" + (pinned ? " on" : ""), type: "button", title: pinWords, "aria-label": pinWords,
-      onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.pinChat(s, !pinned, byKeyboard(pin) ? ".srow-pin" : ""); } }, icon("pin", 16));      // with a mouse it shows on hover, on touch always (sidebar.css)
+      onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.pinChat(s, !pinned, byKeyboard(pin) ? pin : null); } }, icon("pin", 16));      // with a mouse it shows on hover, on touch always (sidebar.css)
     const row = h("a", { "data-chat": chatKey(s), class: "srow srow--two" + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
       title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : null,
       onDragstart: (e) => { e.stopPropagation(); setDragChat(s.id); try { e.dataTransfer.setData("application/x-byx-chat", s.id); e.dataTransfer.effectAllowed = "copyMove"; } catch { /* ignore */ } },
@@ -130,7 +130,7 @@ export function createSidebarRows(sb) {
       if (it.value === "new") sb.newChat(folder, { ...(inSpace ? { space: inSpace } : {}), ...(s.loc ? { on: s.loc.id } : {}) });
       else if (it.value === "beside") sb.openBeside(s.id);
       else if (it.value === "keep") sb.keepChat && sb.keepChat(s.id);
-      else if (it.value === "pin" || it.value === "unpin") sb.pinChat(s, it.value === "pin", byKeyboard(anchor) ? ".srow-more" : "");      // the menu gave the focus back to its anchor
+      else if (it.value === "pin" || it.value === "unpin") sb.pinChat(s, it.value === "pin", byKeyboard(anchor) ? anchor : null);      // the menu gave the focus back to its anchor
       else if (it.value === "rename") renameAsk(s);
       else if (it.value === "project") openProjectPicker({ at, projects: store.projects || [], current: s.project || "", title: "Move \u201c" + sessionTitle(s) + "\u201d to", onPick: (name) => sb.setChatProject(s.id, name), onCreate: sb.createProject });
       else if (it.value === "space") spaceAsk(anchor, s, at);
