@@ -841,7 +841,7 @@ test("Stop with an attachment note on one of the waiting messages: all come back
     assert.match(S.h.box, /\[Byx note\]/);
     const back = await S.call({ type: "v2_term_returned", id: S.term.id }); assert.deepEqual(back.returned.map((m) => [m.text, m.note]), [["first queued message", ""], ["second queued message", ""]]);
     await S.call({ type: "v2_term_returned", id: S.term.id, done: back.returned.map((m) => m.key) });
-    assert.equal((await S.send("now go on")).type, "v2_term_ack");
+    const next = await S.send("now go on"); assert.equal(next.type, "v2_term_ack", next.error + " box " + S.h.box);
     assert.match(S.h.written.findLast((w) => w.startsWith("\x1b[200~")), /^\x1b\[200~\[Byx note\][^]*now go on/, "the note goes with the next message, and nothing else does");
   }
 });
@@ -864,4 +864,42 @@ test("a message sent before Claude Code has said that the turn began is kept too
   await S.call({ type: "v2_term_interrupt", id: S.term.id });
   assert.ok(await soon(() => S.queue().returned === 2), JSON.stringify(S.queue()));
   assert.equal((await S.send("now go on")).type, "v2_term_ack");
+});
+
+// an idle chat whose session file is written by hand
+async function idleQueue(t) {
+  const S = await withQueue(t); S.ev({ hook_event_name: "Stop" }); assert.ok(await soon(() => S.m.info(S.term).status === "idle"));
+  const line = (o) => fs.appendFileSync(S.term.transcript, JSON.stringify({ timestamp: new Date().toISOString(), ...o }) + "\n");
+  return { ...S, line, prompt: (content) => line({ type: "user", uuid: "p-" + Math.random(), promptSource: "typed", message: { role: "user", content } }) };
+}
+
+test("the same words twice in an idle chat: the first one's late line is not taken for the second, which is typed when it is tried again", async (t) => {
+  const S = await idleQueue(t), queueUp = S.h.onSubmit, typed = () => S.h.written.filter((w) => w === "\r").length;
+  S.h.onSubmit = () => {}; await S.send("yes, go on"); assert.equal(typed(), 1);
+  const again = () => S.call({ type: "v2_term_send", id: S.term.id, mid: "second", text: "yes, go on" });
+  let asked = false; S.h.onPaste = () => { S.prompt("yes, go on"); setTimeout(() => { asked = S.queue().waiting.length === 1; S.ev({ hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission" }); }, 150); };
+  assert.equal((await again()).code, "busy"); assert.equal(asked, true, "the line was the first one's: the second still waits"); assert.equal(typed(), 1);
+  S.h.onPaste = null; S.h.onSubmit = queueUp; S.ev({ hook_event_name: "UserPromptSubmit", prompt: "yes, go on" }); await sleep(100);
+  const second = await again(); assert.equal(second.type, "v2_term_ack", second.error); assert.equal(typed(), 2);
+  assert.ok(await soon(() => S.queue().waiting.length === 1)); assert.deepEqual(S.term.owed, []);
+});
+
+test("two ! commands in an idle chat: no turn starts, so the second is not kept as waiting", async (t) => {
+  const S = await idleQueue(t);
+  S.h.onSubmit = (p) => S.line({ type: "user", uuid: "b-" + p, message: { role: "user", content: "<bash-input>" + p.replace(/^!/, "") + "</bash-input>" } });
+  for (const c of ["!ls", "!pwd"]) { assert.equal((await S.send(c)).type, "v2_term_ack"); assert.deepEqual(S.queue(), { waiting: [], returned: 0 }); }
+  assert.ok(await soon(() => S.term.owed.length === 0)); assert.equal(S.term.sentAt || 0, 0);
+});
+
+test("messages Claude had taken and a Stop put back together: known as Byx's own, so the next message goes; two Stops at once press Esc once", async (t) => {
+  const S = await withQueue(t), line = (o) => fs.appendFileSync(S.term.transcript, JSON.stringify({ timestamp: new Date().toISOString(), ...o }) + "\n");
+  for (const text of ["say the first word", "say the second word"]) { await S.send(text); line({ type: "attachment", uuid: "a-" + text, attachment: { type: "queued_command", commandMode: "prompt", prompt: text, origin: { kind: "human" } } }); line({ type: "queue-operation", operation: "remove", content: text }); }
+  assert.ok(await soon(() => S.queue().waiting.length === 0)); S.h.hint = ""; S.h.draw(); await sleep(100);
+  const stop = () => S.call({ type: "v2_term_interrupt", id: S.term.id }); await Promise.all([stop(), stop()]);
+  assert.equal(S.h.written.filter((w) => w === "\x1b").length, 1);
+  S.h.box = "say the second word\nsay the first word"; S.h.draw(); await sleep(100);
+  const next = await S.send("now go on"); assert.equal(next.type, "v2_term_ack", next.error); assert.equal(S.queue().returned, 0);
+  // the person's own words among them are never cleared
+  await stop(); await sleep(1100); S.h.box = "say the first word, please"; S.h.draw(); await sleep(100);
+  assert.match((await S.send("another")).error, /unsent text/); assert.equal(S.h.box, "say the first word, please");
 });

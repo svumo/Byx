@@ -2,13 +2,16 @@
 // "queue-operation" enqueue; it is taken by "remove" (mid-turn, with a queued_command attachment just before or after it) or "dequeue" (after the turn, followed by a user
 // line), and "popAll" puts the queue back into the input box. Stop pressed before Claude answered a message it took mid-turn: Claude Code enqueues that one again by itself. Lines have no id, so order, then text, tells entries apart. Docs: docs/adr/0009-claude-queue.md.
 import { unwrapPasted } from "../transcript/claude.ts";
+import { oneWay } from "../text.ts";
 
 /** again: Claude Code queued it a second time by itself; the chat shows it already, so it is not shown as waiting. sent: Byx typed it, no line for it yet. waiting: in Claude's queue. inbox: Claude Code put it back into its input box. returned: to become a draft again. */
 export interface QueueItem { key: string; mid: string; text: string; typed: string; images: string[]; files: string[]; at: number; state: "sent" | "waiting" | "inbox" | "returned"; note: string; claimed: number; again?: boolean; /** Byx is typing it now (this run only): its Enter may not be pressed yet, so only a line with exactly its text is about it */ typing?: boolean }
 export interface MirrorEntry { key: string | null; text?: string }
 /** mirror: every entry of Claude's queue in order, hidden ones too (a dequeue line has neither text nor id). gone: taken by "remove" or "dequeue", whose second line is still to come.
- *  unanswered: taken mid-turn and nothing from Claude since (not kept on disk). cut: Stop was pressed and nothing from Claude since: a line with an unanswered text is Claude Code's own second enqueue. */
-export interface QueueState { items: QueueItem[]; mirror: MirrorEntry[]; gone: string[]; unanswered: string[]; seq: number; cut?: boolean }
+ *  unanswered: taken mid-turn and nothing from Claude since (not kept on disk). cut: Stop was pressed and nothing from Claude since: a line with an unanswered text is Claude Code's own second enqueue.
+ *  owed: messages Byx typed that no entry stands for and whose line has not come yet (this run only): that line is theirs, not a later entry's with the same words.
+ *  lately: the last texts Claude took (this run only): a Stop before the answer puts them back into the input box, several at once and in any order. */
+export interface QueueState { items: QueueItem[]; mirror: MirrorEntry[]; gone: string[]; unanswered: string[]; seq: number; cut?: boolean; owed?: { text: string }[]; lately?: string[] }
 export interface QueueView { waiting: { key: string; text: string; images: number; files: number }[]; returned: number }
 
 export const LOST_NOTE = "Byx cannot tell whether Claude got this message. Check the chat before you send it again.";
@@ -19,8 +22,9 @@ export const sizeOf = (i: { text: string; typed: string }): number => i.text.len
 export const hasRoom = (q: QueueState, m: { text: string; typed: string }): boolean => q.items.length < MAX_ENTRIES && q.items.reduce((n, i) => n + sizeOf(i), sizeOf(m)) <= MAX_CHARS;
 export const emptyState = (): QueueState => ({ items: [], mirror: [], gone: [], unanswered: [], seq: 0 });
 
-// Text as it can be compared: Claude Code may turn a picture's path into "[Image #1]", and wraps a paste.
-export const norm = (s: string): string => unwrapPasted(String(s || "")).replace(/\[Image #\d+\]/g, "").replace(/^\[(?:image|file): [^\n]*\]$/gm, "").replace(/\s+/g, "");
+// Text as it can be compared: Claude Code may turn a picture's path into "[Image #1]", wraps a paste, writes accents and joined characters its own way (oneWay), and keeps
+// a "!" command without its "!" (in <bash-input> when it ran as a prompt).
+export const norm = (s: string): string => oneWay(unwrapPasted(String(s || "").replace(/^\s*<bash-input>([^]*)<\/bash-input>\s*$/, "$1")).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").replace(/\[Image #\d+\]/g, "").replace(/^\[(?:image|file): [^\n]*\]$/gm, "").replace(/\s+/g, "")).replace(/^!(?=.)/, "");
 const matches = (item: QueueItem, text: string): boolean => {
   const a = norm(item.typed), b = norm(text);
   return a === b || (a.length >= 12 && b.includes(a)) || (b.length >= 12 && a.includes(b));
@@ -31,7 +35,7 @@ const about = (item: QueueItem, text: string): boolean => (item.typing ? exact(i
 const linesOf = (s: string): string => "\n" + unwrapPasted(String(s || "")).split("\n").map(norm).filter(Boolean).join("\n") + "\n";
 const wholeLines = (prompt: string, typed: string): boolean => linesOf(typed).length > 2 && linesOf(prompt).includes(linesOf(typed));
 // As the input box shows a text (spaces gone, so picture and file lines are cut out wherever they stand).
-const squash = (s: string): string => unwrapPasted(String(s || "")).replace(/\[(?:image|file): ?[^\]\n]*\]|\[Image ?#\d+\]/g, "").replace(/\s+/g, "");
+const squash = (s: string): string => oneWay(unwrapPasted(String(s || "")).replace(/\[(?:image|file): ?[^\]\n]*\]|\[Image ?#\d+\]/g, "").replace(/\s+/g, ""));
 /** Does the input box hold these entries' texts, joined in order? Short ones only when the box holds nothing else (a few letters could be part of the person's own words). */
 export function inBox(box: string | null, items: readonly QueueItem[]): boolean {
   const b = squash(box || ""), all = items.map((i) => squash(i.typed)).join("");
@@ -48,10 +52,28 @@ export function add(q: QueueState, m: { mid: string; text: string; typed: string
 const textOf = (c: unknown): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b: any) => (b && b.type === "text" ? String(b.text || "") : "")).filter(Boolean).join("\n") : "");
 const open = (i: QueueItem): boolean => i.state !== "returned" || !i.claimed;      // one a page already has is the page's
 function drop(q: QueueState, item: QueueItem): void { q.items.splice(q.items.indexOf(item), 1); }
+/** The texts, in the order the box shows them, when the input box holds nothing but some of these (each at most once); else null. */
+export function madeOf(box: string | null, texts: readonly string[]): string[] | null {
+  const b = squash(box || ""), all = [...new Set(texts)].map((t) => ({ t, s: squash(t) })).filter((x) => x.s); let steps = 0;
+  const go = (at: number, left: typeof all): string[] | null => {
+    if (at === b.length) return [];
+    for (const x of left) { if (++steps > 2000) return null; if (b.startsWith(x.s, at)) { const rest = go(at + x.s.length, left.filter((y) => y !== x)); if (rest) return [x.t, ...rest]; } }
+    return null;
+  };
+  return b ? go(0, all) : null;
+}
+const noteTaken = (q: QueueState, text: string): void => { q.lately = [...(q.lately || []), unwrapPasted(text)].slice(-12); };
+/** Is this line the one an earlier message still owes? Then it is used up. An entry with a line of its own already (waiting, or back in the box) goes before it. */
+function paid(q: QueueState, text: string, enqueue = false): boolean {
+  const n = norm(text), i = (q.owed || []).findIndex((o) => norm(o.text) === n);
+  if (i < 0 || (!enqueue && q.items.some((x) => x.state !== "sent" && open(x) && exact(x, text)))) return false;
+  q.owed!.splice(i, 1); return true;
+}
 /** The line that says Claude has it (the attachment, or a user line marked queued): consumed by the "remove" or "dequeue" before it, else it takes the entry itself.
  *  removeToCome: the entry keeps its place in the order, by its text, for the "remove" line that follows. */
 function arrived(q: QueueState, text: string, removeToCome = false): boolean {
   const n = norm(text), g = q.gone.indexOf(n); if (g >= 0) { q.gone.splice(g, 1); return true; }
+  if (paid(q, text)) return true;
   const item = q.items.find((i) => open(i) && about(i, text)); if (!item) return false;
   drop(q, item); q.mirror = removeToCome ? q.mirror.map((e) => (e.key === item.key ? { key: null, text: n } : e)) : q.mirror.filter((e) => e.key !== item.key); return true;
 }
@@ -72,7 +94,7 @@ export function apply(q: QueueState, j: any, room: (m: { text: string; typed: st
       if (content === null) { q.mirror.push({ key: null }); return true; }
       // Byx's own message first: one with an attachment note in front starts like a hidden one
       const hidden = HIDDEN(content), sent = q.items.filter((i) => i.state === "sent"), known = q.unanswered.indexOf(norm(content));
-      let item = q.cut && known >= 0 ? undefined : sent.find((i) => exact(i, content)) || (hidden ? undefined : sent.find((i) => matches(i, content)));
+      let item = (q.cut && known >= 0) || paid(q, content, true) ? undefined : sent.find((i) => exact(i, content)) || (hidden ? undefined : sent.find((i) => matches(i, content)));
       if (!item && hidden) { q.mirror.push({ key: null, text: norm(content) }); return true; }
       const again = item ? -1 : known, typed = { text: unwrapPasted(content), typed: content };
       if (!item && norm(content) && !room(typed)) { q.mirror.push({ key: null, text: norm(content) }); return true; }      // (over the limit: it is only in Claude Code's queue, as typed there)
@@ -98,13 +120,15 @@ export function apply(q: QueueState, j: any, room: (m: { text: string; typed: st
   if (j.type === "attachment") {
     const a = j.attachment || {};
     if (a.type !== "queued_command" || a.commandMode !== "prompt" || !a.origin || a.origin.kind !== "human") return false;
-    const text = textOf(a.prompt); if (norm(text)) q.unanswered = [...q.unanswered, norm(text)].slice(-20);
+    const text = textOf(a.prompt); if (norm(text)) noteTaken(q, text); if (norm(text)) q.unanswered = [...q.unanswered, norm(text)].slice(-20);
     return arrived(q, text, true);
   }
   if (j.type !== "user" || j.isMeta || (j.origin && j.origin.kind && j.origin.kind !== "human") || j.promptSource === "system") return false;      // (a system prompt may quote a person's words)
   const text = textOf(j.message && j.message.content); if (!norm(text)) return false;
+  if (!/^\[Request interrupted by user/.test(text)) noteTaken(q, text);
   if (j.promptSource === "queued") return arrived(q, text);
   if (!/^\[Request interrupted by user/.test(text)) { q.unanswered = []; q.cut = false; }      // another prompt: what was taken before it is not queued again
+  if (paid(q, text)) return true;
   // typed as an ordinary prompt: the turn had ended when it arrived, or the person sent what was in the input box (several messages at once, too)
   // (an older prompt with the same words is never seen here: of a file with history only the lines written since are read, queue-store.ts)
   // what Claude Code put back into its box goes as one prompt, the texts joined: however short they are

@@ -29,6 +29,7 @@ export interface OpsDeps {
   queues: Any;
 }
 
+const SAME_STOP_MS = 1000;
 export function createOps(d: OpsDeps) {
   const { terms, sn, notes, restarts, formOpts, now, sleep, bad, need, update, serial, images, files: attached, queues } = d;
   const held = (msg: string) => Object.assign(bad(msg, "busy"), { hold: true });      // hold: the page shows these words next to the message that waits
@@ -38,9 +39,12 @@ export function createOps(d: OpsDeps) {
   function stopTurn(t: Any, w: Any, opts: Any): Promise<unknown> | void {
     const press = () => { terms.interrupt(t.id, opts); };
     if (!queues || w.cop) return press();
+    // The same Stop from a second device: one Esc is enough. A second one would also cut off the messages Claude Code goes on with by itself after the first.
+    const twice = w.stopRun || now() - (w.stopAt || -Infinity) < SAME_STOP_MS;
     terms.stopping?.(t.id);
     queues.markStop(t);
-    if (w.stopRun) return w.stopRun;      // Stop on a second device while the first one's keys go in: one Up and one Esc for both
+    if (twice) return w.stopRun || undefined;
+    w.stopAt = now();
     const taking = queues.waiting(t.id) ? terms.takeQueue?.(t.id) : null;
     if (taking) return (w.stopRun = taking.then(press, press).finally(() => { w.stopRun = null; }));
     press();
@@ -61,6 +65,7 @@ export function createOps(d: OpsDeps) {
     if (cmd && cname !== "btw" && !w.cop && queues?.waiting(t.id)) throw held("A command waits until Claude has taken the messages in its queue.");
     const fpaths = attached.resolve(t.id, m.files);                      // the chat's own uploads (bridge/files.ts): refused before anything is saved or typed
     // Held back for now (text left in the input box, a question on the screen): said before a picture is saved or a turn is stopped, as the page tries again every few seconds.
+    if (!w.cop && queues && (t.interruptedAt || queues.stopOf(t))) update(w);      // a Stop put messages back into the box: known as Byx's own first (terminal-bridge.js followStop)
     const why = typeof terms.blocked === "function" ? terms.blocked(t.id) : ""; if (why) throw held(why);
     const files = images.saveImages(t.id, m.images);
     const body = images.withImages(files, attached.withFiles(fpaths, text));      // image lines, then file lines, then the text (the transcript reads them back in that order)
@@ -96,9 +101,9 @@ export function createOps(d: OpsDeps) {
           if (kept && out.noted) queues.onReturn(kept, out.failed);
         }
         if (!w.cop && (t.stops || 0) !== stops) throw bad(STOPPED, "failed");
-        await terms.submit(t.id, out.full, { mid, stops });
+        await terms.submit(t.id, out.full, { mid, stops, kept: !!kept });
       });
-    } catch (e) { if (kept) { queues.remove(t.id, kept); queues.typed(kept); } out.failed(); if (!w.cop && (t.stops || 0) !== stops && ["busy", "stopped"].includes((e as Any)?.code)) throw bad(STOPPED, "failed"); if (e && (e as Any).code === "busy") throw (e as Any).hold ? held(String((e as Error).message)) : bad(String((e as Error).message), "busy"); throw e; }      // held back (input.ts): the page keeps the message and sends it again
+    } catch (e) { if (kept) { queues.remove(t.id, kept, mid); queues.typed(kept); } out.failed(); if (!w.cop && (t.stops || 0) !== stops && ["busy", "stopped"].includes((e as Any)?.code)) throw bad(STOPPED, "failed"); if (e && (e as Any).code === "busy") throw (e as Any).hold ? held(String((e as Error).message)) : bad(String((e as Error).message), "busy"); throw e; }      // held back (input.ts): the page keeps the message and sends it again
     if (kept) queues.typed(kept);
     if (again) out.failed(); else out.sent();
     setImmediate(() => update(w)); return { op: "send", ...(out.noted ? { noted: true } : {}), ...(interrupted ? { interrupted: true } : {}) };

@@ -417,3 +417,30 @@ test("the words of a message Claude took leave the file also when the line that 
   r.append(JSON.stringify({ type: "user", uuid: "u-9", promptSource: "queued", timestamp: "2026-01-01T10:00:09.000Z", message: { role: "user", content: "keep these words private" } }) + "\n"); r.tick(); await r.bridge._queues.flushed();
   assert.match(stored(r), /m-9/); assert.doesNotMatch(stored(r), /keepthesewords|keep these words/);
 });
+
+const queueRules = () => import(pathToFileURL(path.join(__dirname, "..", "src", "terminals", "bridge", "claude-queue.ts")).href);
+test("accents, characters without a width and the \"!\" of a command are compared the way Claude Code stores them", async () => {
+  const Q = await queueRules(), M = { mid: "", images: [], files: [], at: 1 };
+  for (const [typed, stored] of [["cafe\u0301 now", "caf\u00e9 now"], ["go\u200b on\u2060", "go on"], ["fine \u2764\ufe0f", "fine \u2764"], ["!npm test", "npm test"], ["!npm test", "<bash-input>npm test</bash-input>"]]) {
+    const q = Q.emptyState(); Q.add(q, { ...M, text: typed, typed }).typing = true;
+    Q.apply(q, JSON.parse(op("enqueue", stored))); assert.deepEqual(q.items.map((i) => i.state), ["waiting"], stored);
+    Q.apply(q, JSON.parse(op("remove", stored))); assert.equal(q.items.length, 0, stored);
+    Q.add(q, { ...M, text: typed, typed }).typing = true; q.gone = []; Q.apply(q, JSON.parse(human(stored))); assert.equal(q.items.length, 0, "as a prompt: " + stored);
+  }
+  assert.notEqual(Q.norm("!"), "");
+});
+
+test("emoji with a variation selector or a joiner are known in the box after Stop", async () => {
+  const Q = await queueRules(), item = (typed) => ({ typed });
+  assert.equal(Q.inBox("\u2764\ud83d\udc69\ud83d\udcbb", [item("\u2764\ufe0f \ud83d\udc69\u200d\ud83d\udcbb")]), true);
+  assert.equal(Q.inBox("ok\u2764", [item("ok \u2764\ufe0f")]), true); assert.equal(Q.inBox("ok", [item("ok \u2764\ufe0f")]), false);
+});
+
+test("a send that was held back is forgotten whatever a line with its words said meanwhile", async () => {
+  for (const lines of [human("yes, go on", "x-1"), op("enqueue", "yes, go on"), op("enqueue", "yes, go on") + op("dequeue")]) {
+    const r = rig(); r.open(); let n = 0;
+    r.terms.submit = async (id, text) => { if (++n === 1) { r.append(lines); r.tick(); throw Object.assign(new Error("a question"), { code: "busy", hold: true }); } r.writes.push(text); };
+    assert.equal((await send(r, "yes, go on", "m-1")).code, "busy");
+    assert.equal((await send(r, "yes, go on", "m-1")).type, "v2_term_ack"); assert.deepEqual(r.writes, ["yes, go on"]);
+  }
+});

@@ -85,6 +85,11 @@ function createBridge(o) {
     queues.watch(t);
     queues.read(t, w.norm && w.trFile === t.transcript ? w.trOff : undefined);
     followStop(w, t);
+    // A Stop before the answer also puts back what Claude had taken already (the chat shows it): Byx's own to clear, like a single prompt that Stop put back
+    if (t.interruptedAt && !t.typing && typeof terms.boxText === "function") {
+      const box = terms.boxText(t.id), made = box && box !== w.madeBox ? queues.madeOf(t, box) : null; w.madeBox = box;
+      if (made) terms.restored?.(t.id, made.join("\n"));
+    }
     // no queue lines (another Claude Code version): idle, an empty input box and nothing shown as queued for a while means it will never be said
     const rows = queues.waiting(t.id) && t.status === "idle" && !t.needsInput && !lockTail.has(t.id) && typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null;
     if (!rows || notStarted(t) || rows.some((r) => /queued message/i.test(r)) || (typeof terms.blocked === "function" && terms.blocked(t.id))) { w.lostAt = 0; return; }

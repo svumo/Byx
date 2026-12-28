@@ -2,7 +2,7 @@
 // program to be at an empty prompt (getting past Claude Code's one-time folder-trust dialog on the way, with BYX_AUTO_TRUST=1).
 import READING from "../../v2/screen-reading.js";
 import MASK from "../../server/credential-mask.js";
-import { PASTED, cleanInput, fail, nows, sleep, stripAnsi } from "./text.ts";
+import { PASTED, cleanInput, fail, nows, oneWay, sleep, stripAnsi } from "./text.ts";
 import { unwrapPasted } from "./transcript/claude.ts";
 import type { Agent } from "./agents/types.ts";
 import type { Core, Term } from "./types.ts";
@@ -50,11 +50,11 @@ const LOOK_MS = 5000;                 // how long to look for Claude Code's inpu
 const KEY_LAG_MS = 1000;              // a key pressed this shortly before a paste may be drawn after it
 const GONE_MS = 3000;                // the box is empty again after Byx's text was in it: how long to wait for the hook that says it was sent (the hook runs after the box empties)
 const LATE_MS = 15000;               // the longest wait for something that may never come: a paste that was never seen (a dialog came first), or an input box that cannot be read
+const START_MS = 60000;              // how late the hook that says a turn began may be
 const SETTLED_KEEP_MS = 60 * 60000;  // how long what became of a held-back message is remembered for that same message when it is tried again
 // does the input box hold the pasted text: Claude Code's "[Pasted text #1 +n lines]" placeholder, or the start or the end of the text itself
 const holds = (box: string | null, head: string, tail: string): boolean => !!box && (PASTED.test(box) || (!!head && box.includes(head)) || (!!tail && box.includes(tail)));
-// whitespace removed, and written one way: Claude Code joins a letter and its accent into one character, and the emulator may leave out joiners
-const plain = (s: string): string => nows(s).normalize("NFC").replace(/[\u200b-\u200d\ufe0e\ufe0f]/g, "");
+const plain = (s: string): string => oneWay(nows(s));
 const same = (s: string): string => plain(s).replace(/-\d{10,15}-[0-9a-f]{6}(?=\.)/g, "");      // a picture is saved again when its message is sent again: its file's time and random part do not count
 const breaks = (s: string): number => (s.match(/\n/g) || []).length;      // (one at the end counts too, as in Claude Code's own number)
 // Claude Code turns the path of a picture that exists into "[Image #1]" when the path has a line to itself or stands among other paths, and puts those in front of the rest
@@ -116,8 +116,10 @@ export function promptTaken(t: Term, prompt: unknown, at: unknown = 0): void {
   if (!p) { if (l) l.seen = true; return; }
   t.lastTyped = { typed: text, text: p, raw: shownAs(text), head: nows(text).slice(0, 12), at: Number(at) || Date.now() };
   if (t.firstNote && t.firstNote.text && isPrompt(text, t.firstNote.text)) t.firstNote = null;      // (it went in after all)
+  // the late word on the message before, not on the one with the same words that is still in the box
+  const s = t.starting, before = !!s && Date.now() - s.at < START_MS && isPrompt(text, s.text); if (before) t.starting = null;
   if (!l) return;
-  if (!l.restored && isPrompt(text, l.typed)) settle(t, true);      // (the person may have written more around it: it still went)
+  if (!before && !l.restored && isPrompt(text, l.typed)) settle(t, true);      // (the person may have written more around it: it still went)
   else l.prompted = true;
 }
 
@@ -137,7 +139,7 @@ export function forgetTaken(t: Term): void {
 }
 
 /** A message went into an idle chat and Claude Code has not said yet that its turn began (its hook can be many seconds late on a busy machine): another message now lands in its queue. */
-export const notStarted = (t: Pick<Term, "sentAt" | "turnStart">, now = Date.now()): boolean => !!t.sentAt && (t.turnStart || 0) < t.sentAt && now - t.sentAt < 60000;
+export const notStarted = (t: Pick<Term, "sentAt" | "turnStart">, now = Date.now()): boolean => !!t.sentAt && (t.turnStart || 0) < t.sentAt && now - t.sentAt < START_MS;
 
 export function createInput(d: InputDeps) {
   const { get, core } = d, log = core.log;
@@ -473,11 +475,17 @@ export function createInput(d: InputDeps) {
   }
   // Type a message into a terminal and press Enter without waiting for the answer (the phone "send" box).
   // mid: the message's id, the same when it is tried again after "busy" (clearToType). One that went in is not typed again (the page's answer got lost and the person pressed Retry).
+  // kept: it is kept as a message for Claude Code's queue (bridge/queue-store.ts). One that is not still owes its line in the session file (owed), so that line is not taken for a later message with the same words.
   // again: this id may come back for another message (the attachment notes, which have none of their own).
-  async function submit(id: unknown, text: unknown, { mid = "", again = false, stops }: { mid?: string; again?: boolean; stops?: number } = {}): Promise<void> {
+  async function submit(id: unknown, text: unknown, { mid = "", again = false, stops, kept = false }: { mid?: string; again?: boolean; stops?: number; kept?: boolean } = {}): Promise<void> {
     const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); if (!String(text).trim()) throw fail("empty message"); if (String(text).length > 100000) throw fail("message too large");
     t.typing = (t.typing || 0) + 1;      // (capacity.ts: a terminal being typed into is never closed to make room)
-    try { if (mid && t.took && t.took.includes(mid)) return; const cuts = t.cuts, at = Date.now(), first = t.status !== "busy" && !/^\s*\//.test(String(text)); await sendPrompt(t, text, mid, stops ?? (t.stops || 0)); if (first && !notStarted(t)) t.sentAt = at; if (mid && !again && t.cuts === cuts) t.took = [...(t.took || []), mid].slice(-100); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
+    try { if (mid && t.took && t.took.includes(mid)) return; const cuts = t.cuts, at = Date.now(), first = t.status !== "busy" && !/^\s*[\/!]/.test(String(text));      // (a /command and a "!" command start no turn that a hook tells of)
+      const owes = kept || /^\s*\//.test(String(text)) ? null : { text: String(text), at };
+      const starts = first && !notStarted(t) ? { text: String(text), at } : null; if (starts) t.starting = starts;
+      if (owes) t.owed = [...(t.owed || []), owes].slice(-20);
+      try { await sendPrompt(t, text, mid, stops ?? (t.stops || 0)); } catch (e) { if (owes) t.owed = (t.owed || []).filter((x) => x !== owes); if (starts && t.starting === starts) t.starting = null; throw e; }
+      if (first && !notStarted(t)) t.sentAt = at; if (mid && !again && t.cuts === cuts) t.took = [...(t.took || []), mid].slice(-100); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
   }
   /** Is it already known what became of this message (it went in, or Byx cannot tell)? Then nothing is stopped for it ("Send now", bridge/ops.ts): the turn that runs may be its answer. */
   function known(id: unknown, mid: string): boolean {

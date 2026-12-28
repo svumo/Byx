@@ -8,6 +8,7 @@ import * as Q from "./claude-queue.ts";
 
 export const QUEUE_FILE = "term-queue.json";
 const READ_MAX = 8 << 20;
+const OWED_MS = 2 * 60000;        // how long a message typed without an entry here may still owe its line
 const TAKEN_MS = 10 * 60000;      // how long the id of a message Claude took is remembered, so a late retry of it is not typed again
 /** A Stop that is not finished: the entries waiting when it was pressed. box: the text Claude Code put back into its input box, Byx's own to clear while it is there. */
 export interface Stop { keys: string[]; at: number; box?: string }
@@ -15,7 +16,7 @@ export interface Stop { keys: string[]; at: number; box?: string }
  *  since `took` (the oldest waiting message) for a line that says Claude has one. readAt: when the file was last read. lineAt: the newest line's own time. */
 interface Chat extends Q.QueueState { born: number; readAt: number; lineAt: number; old?: { upTo: number; from: number; took: number }; createdAt: number; sid: string; file: string; off: number; taken: { mid: string; at: number }[]; stop?: Stop }
 /** The part of a terminal record read here. */
-interface T { id: string; createdAt: number; sid?: string; transcript: string | null }
+interface T { owed?: { text: string; at: number }[]; id: string; createdAt: number; sid?: string; transcript: string | null }
 
 /** All chats together, in characters of text (one chat: claude-queue.ts). */
 export const MAX_TOTAL = 10_000_000;
@@ -38,7 +39,7 @@ export function createQueueStore({ dataDir, log = () => {}, now = Date.now }: { 
   async function writeNow(): Promise<void> {
     const keep = [...chats].filter(([, c]) => { c.taken = recent(c); return c.items.length || c.taken.length || c.stop; });
     if (!keep.length) { await fs.promises.unlink(file).catch((e) => { if (e.code !== "ENOENT") throw e; }); return; }
-    await SECURE.writeSecretFileAsync(file, JSON.stringify({ version: 1, chats: Object.fromEntries(keep.map(([id, c]) => [id, { ...c, unanswered: undefined, mirror: c.mirror.map((e) => ({ key: e.key })) }])) }));
+    await SECURE.writeSecretFileAsync(file, JSON.stringify({ version: 1, chats: Object.fromEntries(keep.map(([id, c]) => [id, { ...c, unanswered: undefined, owed: undefined, lately: undefined, mirror: c.mirror.map((e) => ({ key: e.key })) }])) }));
   }
   let tail: Promise<void> = Promise.resolve(), pending: Promise<void> | null = null;
   /** Resolves once the state as it is now is on disk. */
@@ -94,6 +95,8 @@ export function createQueueStore({ dataDir, log = () => {}, now = Date.now }: { 
   function read(t: T, upTo?: number): void {
     const c = of(t); if (!c) return;
     const before = printOf(c), had = c.items.slice();
+    if (t.owed) t.owed = t.owed.filter((o) => Date.now() - o.at < OWED_MS);
+    c.owed = t.owed;
     if (t.transcript && t.transcript !== c.file) { const first = !c.file; readFile(c); c.file = t.transcript; startOver(c, sizeOf(c.file), first); c.sid = t.sid || ""; c.mirror = []; }
     readFile(c, upTo); c.readAt = now();
     for (const i of had) if (i.mid && !c.items.includes(i)) c.taken.push({ mid: i.mid, at: now() });
@@ -125,10 +128,13 @@ export function createQueueStore({ dataDir, log = () => {}, now = Date.now }: { 
     },
     typed(key: string): void { typing.delete(key); for (const c of chats.values()) for (const i of c.items) if (i.key === key) delete i.typing; },
     onReturn(key: string, fn: () => void): void { onReturn.set(key, fn); },
-    /** It was not typed after all (also when it was returned meanwhile and no page has it yet). */
-    remove(id: string, key: string): void {
+    /** It was not typed after all (also when it was returned meanwhile and no page has it yet). Its id is forgotten whatever a line said meanwhile, so it is typed when it is
+     *  tried again. (Did the person press Enter on it in the Terminal tab? input.ts knows that by itself, and does not type it again.) */
+    remove(id: string, key: string, mid = ""): void {
       const c = chats.get(id); if (!c) return;
-      const i = c.items.findIndex((x) => x.key === key && (x.state === "sent" || (x.state === "returned" && !x.claimed))); if (i < 0) return;
+      if (mid) c.taken = c.taken.filter((x) => x.mid !== mid);
+      const claimed = c.items.find((x) => x.key === key && (x.state === "waiting" || x.state === "inbox")); if (claimed) claimed.mid = "";      // another message with the same words is in Claude's queue: it stays shown
+      const i = c.items.findIndex((x) => x.key === key && (x.state === "sent" || (x.state === "returned" && !x.claimed))); if (i < 0) return trySave();
       c.items.splice(i, 1); onReturn.delete(key); trySave();
     },
     /** What is known of the message with this id: kept here (and how far it got), taken by Claude a short while ago, or nothing. */
@@ -151,6 +157,8 @@ export function createQueueStore({ dataDir, log = () => {}, now = Date.now }: { 
       const keys = c.items.filter((i) => i.state !== "returned").map((i) => i.key); if (!keys.length) return;
       c.stop = { keys: [...(c.stop && !c.stop.box ? c.stop.keys : []), ...keys], at: now() }; trySave();
     },
+    /** After a Stop: the texts the input box is made of, when they are all ones Claude had taken or that waited. */
+    madeOf: (t: T, box: string | null): string[] | null => { const c = of(t); return c ? Q.madeOf(box, [...(c.lately || []), ...c.items.map((i) => i.typed)]) : null; },
     stopOf: (t: T): Stop | null => of(t)?.stop || null,
     stopBox(t: T, box: string): void { const c = of(t); if (c && c.stop) { c.stop.box = box; c.stop.at = now(); trySave(); } },
     endStop(t: T): void { const c = of(t); if (c && c.stop) { delete c.stop; trySave(); } },
