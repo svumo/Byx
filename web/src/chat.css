@@ -93,6 +93,7 @@ pre code { background: none; padding: 0; }
   .chat-head { padding: 8px 10px; gap: 8px; flex-wrap: wrap; }
   .chat-head .hu { display: none; }
   .log { padding: 16px 12px 8px; }
+  .tchat > .tbody { overflow: clip; }      /* with little room (the keyboard is up) the transcript ends at the message box, never under it */
   .row, .log > * { max-width: 100%; }
   .tools > summary, .tstep > summary, .tio > summary { min-height: 44px; display: flex; align-items: center; }
 }
