@@ -76,13 +76,14 @@ function build({ root = ROOT, force = false, env = process.env, run = runTool, l
   if (was === "no-source" || (was === "ok" && !force)) return 0;
   const web = webDir(root), childEnv = scrubEnv(env), vite = path.join(web, "node_modules", "vite", "bin", "vite.js");
   const must = (what, r) => { if (r.status !== 0) throw new Error(what + " failed (" + (r.error ? r.error.message : "exit " + r.status) + ")"); };
-  let tmp = "";
+  let tmp = "", hint = "Connect to the network and run  npm ci  again.";
   try {
     const now = hashes(root);      // read before the build: an edit made while it runs leaves it out of date
     if (!fs.existsSync(vite) || readStamp(root).lock !== now.lock) {
       log("Byx: installing the console's build tools...");
       must("installing the build tools", run({ tool: "npm", args: ["ci", "--prefix", web, "--include=dev", "--include=optional", "--no-audit", "--no-fund"], cwd: web, env: childEnv }));
     }
+    hint = "Fix the error above, then run  npm ci  again.";      // the tools are there: no download is at fault
     fs.mkdirSync(path.join(root, "build"), { recursive: true });
     tmp = fs.mkdtempSync(path.join(root, "build", "console-"));
     log("Byx: building the console...");
@@ -92,7 +93,7 @@ function build({ root = ROOT, force = false, env = process.env, run = runTool, l
     fs.writeFileSync(stampFile(root), JSON.stringify(now) + "\n");
     return 0;
   } catch (e) {
-    log("Byx: the console was not built: " + String((e && e.message) || e).split("\n")[0].slice(0, 200) + ". Connect to the network and run  npm ci  again.");
+    log("Byx: the console was not built: " + String((e && e.message) || e).split("\n")[0].slice(0, 200) + ". " + hint);
     return 1;
   } finally {
     if (tmp) try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* left under build/, which git ignores */ }

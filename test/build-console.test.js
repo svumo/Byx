@@ -74,7 +74,8 @@ test("a failed Vite, or one that writes no page, leaves the old build and stamp 
     const before = snapshot(root);
     put(root, "web/src/main.js", "three\n");
     const res = build(root, runner(root, o));
-    assert.equal(res.code, 1); assert.match(res.lines.at(-1), /not built.*network.*npm ci/);
+    assert.equal(res.code, 1); assert.match(res.lines.at(-1), /not built.*error above.*npm ci/);
+    assert.doesNotMatch(res.lines.at(-1), /network/, "a broken source is not a network fault");
     assert.deepEqual(snapshot(root), before);
   }
 });
@@ -97,7 +98,9 @@ test("a changed lockfile installs before it builds; a failed install builds noth
   assert.deepEqual(tools(r), ["npm", "vite", "npm", "vite"]);
   put(root, "web/package-lock.json", "lock-3\n");
   const bad = runner(root, { npmFails: true });
-  assert.equal(build(root, bad).code, 1); assert.deepEqual(tools(bad), ["npm"]);
+  const res = build(root, bad);
+  assert.equal(res.code, 1); assert.deepEqual(tools(bad), ["npm"]);
+  assert.match(res.lines.at(-1), /not built.*network.*npm ci/);
 });
 
 test("--check exits 1 for a missing or stale build and builds nothing", (t) => {
