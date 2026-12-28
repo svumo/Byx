@@ -475,10 +475,13 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .srow--two .srow-m { flex: none; font-size: 11.5px; }
 .srow--two .srow-more { width: 26px; height: 26px; margin: 0; }
 @media not ((hover: hover) and (pointer: fine)) {
-  /* touch: no hover, so every row shows its pin beside the time (a 44 px target around a 16 px pin); the long press opens the ... menu */
-  .srow.srow--two { grid-template-columns: 10px minmax(0, 1fr) auto 16px auto; grid-template-areas: "dot t ic p m" "dot s ic p m"; }
-  .srow--two .srow-more, .srow-pinned { display: none; }
-  .srow--two > .srow-pin { grid-area: p; place-self: center; width: 44px; height: 44px; margin: -2px -14px; background: none; color: var(--pin); }
+  /* touch: no hover, so every row shows its pin and its ... button (44 px targets side by side around 16 px icons); the time goes to the end of the second line. A long press opens the same menu */
+  .srow.srow--two { grid-template-columns: 10px minmax(0, 1fr) auto auto 30px 26px; grid-template-areas: "dot t t t p d" "dot s ic m p d"; }
+  .srow--two > .srow-m { justify-self: end; }
+  .srow-pinned { display: none; }
+  .srow--two > .srow-pin, .srow--two > .srow-more { place-self: center end; width: 44px; height: 44px; margin: -2px 0; background: none; }
+  .srow--two > .srow-pin { grid-area: p; color: var(--pin); }
+  .srow--two > .srow-more { grid-area: d; margin-right: -8px; }
 }
 .sb-foot .acct-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-foot .acct-main > * { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }      /* the name and any line under it end with "..." before the icons */
