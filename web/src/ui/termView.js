@@ -113,6 +113,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   const noFiles = (e) => { if (dragHasFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "none"; } };      // read only: a file dropped here is not attached, and the browser does not open it either
   const viewOfAgent = () => { if (!agentView) { agentView = createAgentView({ media: net.mediaSrc, fullCall, onBack: backToMain }); body.insertBefore(agentView.el, rawPane); for (const x of [agentView.el, offBox]) for (const k of ["dragover", "drop"]) x.addEventListener(k, noFiles); } return agentView; };
   const agentRow = createAgentRow({ onBack: backToMain, list: listAgents });
+  for (const k of ["dragover", "drop"]) agentRow.el.addEventListener(k, noFiles);
   const offBox = h("div", { class: "composer rchat-composer off agoff", "aria-disabled": "true", hidden: true }, h("span", { class: "rchat-ph" }, "You are reading a sub-agent. Go back to write to Claude."));
   const body = h("div", { class: "chat-body tbody" }, chatPane, rawPane);
   const flashEl = h("div", { class: "tflash", role: "status", hidden: true });
@@ -326,10 +327,10 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   function showAgent(next) {
     if (next === agentId) return;
     const was = agentId, l = log.el;
+    if (next && tab !== "chat") setTab("chat");      // first, so the main chat's place is read while it is in sight
+    if (next && !was) kept = { top: l.scrollTop, end: l.scrollHeight - l.scrollTop - l.clientHeight < 8 };
     unsubscribe(); agentId = next;
     if (next) {
-      if (!was) kept = { top: l.scrollTop, end: l.scrollHeight - l.scrollTop - l.clientHeight < 8 };
-      if (tab !== "chat") setTab("chat");
       viewOfAgent().start(next); subscribe();
     }
     draw();
@@ -477,6 +478,8 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     },
     hide() { if (curId) { close(); curId = null; agentId = ""; } },
     focus: () => composer.focus(),
+    /** Files' "use in chat": into the main chat's box, which is brought back when a sub-agent is open over it. */
+    insert(text) { if (agentId) backToMain(); composer.insertText(text); },
     flashFor, attachNote,
   };
 }

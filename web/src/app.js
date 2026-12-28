@@ -254,7 +254,7 @@ export function start(root) {
   setAttachOpener(openAttach);      // the composer's "+ Attach" (R9)
   const panelActions = createPanelActions({ ws, bus, nav });      // the details panel's Compact now, Carry on, New chat in this folder and Copy path
   const inSplit = () => app.classList.contains("app--mux");      // the panel follows the split view's focused window (its Files' "use in chat" goes there too)
-  const panel = createPanel({ openAttach, useFile: (rel) => { if (inSplit()) views.mux.insertFocused(atPath(rel)); else views.term.composer.insertText(atPath(rel)); }, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, tabPrefs, actions: panelActions, refreshAttach });
+  const panel = createPanel({ openAttach, useFile: (rel) => { if (inSplit()) views.mux.insertFocused(atPath(rel)); else views.term.insert(atPath(rel)); }, onAgent: (id) => { setSheet(false); if (inSplit()) muxCb.onTab(id, "chat"); }, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, tabPrefs, actions: panelActions, refreshAttach });
   const togglePanel = () => { const v = !store.get().panel; ls.set("byx.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
   // the split view has its own switch for the panel (off until turned on there; remembered apart from the single chat's)
   const toggleSplitPanel = () => { const v = !store.get().splitPanel; ls.set("byx.v2.splitPanel", v ? "1" : "0"); store.set({ splitPanel: v }); };
@@ -326,7 +326,7 @@ export function start(root) {
   panel.head.append(sheetClose);
   // A chat on a Linked Server gets its own details panel, pointed at that Server (its Files and Terminate go there; no Browser tab: that is this computer's live browser).
   // One panel shows at a time, in the same place; the drawer's close button moves with it.
-  const rpanel = createPanel({ useFile: (rel) => views.remote.composer.insertText(atPath(rel)), net: views.remote.net, omit: ["web"] });
+  const rpanel = createPanel({ useFile: (rel) => views.remote.insert(atPath(rel)), onAgent: () => setSheet(false), net: views.remote.net, omit: ["web"] });
   let shownPanel = panel;
   const usePanel = (p) => { if (shownPanel === p) return; shownPanel.el.replaceWith(p.el); p.head.append(sheetClose); shownPanel = p; };
   const app = h("div", { class: "app" }, sidebar.el, scrim, main, sheetScrim, panel.el, toasts.el);

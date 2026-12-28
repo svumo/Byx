@@ -55,8 +55,9 @@ export function createMux({ session, getState, nav, refreshTerms, openAttach, we
     const w = { id: "", u: "", tab: "chat", lastTab: "", strip: "" };
     w.view = createTermView({ session, getState: () => scoped(w.id), nav, refreshTerms, compact: true, outbox, setLearning, setStats: (id, stats) => { statsById.set(id, stats); } });
     // Files' "use in chat": the chat's own window (a panel window has no composer: the window showing its chat takes it, if there is one)
-    const useFile = (rel) => { const to = panelOf(w.id) ? winOf(chatOf(w.id)) : w; if (!to) return; to.view.composer.insertText(atPath(rel)); cb.onTab(to.id, "chat"); };
-    w.tc = createTabContent({ openAttach, useFile, web, actions, refreshAttach, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
+    const useFile = (rel) => { const to = panelOf(w.id) ? winOf(chatOf(w.id)) : w; if (!to) return; to.view.insert(atPath(rel)); cb.onTab(to.id, "chat"); };
+    const onAgent = () => { const to = panelOf(w.id) ? winOf(chatOf(w.id)) : w; if (to) cb.onTab(to.id, "chat"); };      // a sub-agent picked on the Overview tab opens on the Chat tab
+    w.tc = createTabContent({ openAttach, useFile, web, actions, refreshAttach, onAgent, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
     w.gap = h("span", { class: "grow mwin-gap", title: "Drag to move this window and all its tabs" });
     w.tabList = h("div", { class: "mwin-tl", role: "tablist", "aria-label": "What this window shows" });
     w.meta = h("span", { class: "mmeta" }); w.metaSig = "";      // the chat's project tag and account chip, at the end of the panel tab row (concept .mmeta)
@@ -336,7 +337,7 @@ export function createMux({ session, getState, nav, refreshTerms, openAttach, we
       drawPanelBtn();
     },
     /** The details panel's "use in chat" (Files): the focused window's chat box, or the window showing that panel window's chat. */
-    insertFocused(text) { const f = mux && winOf(mux.focus), to = f && panelOf(f.id) ? winOf(chatOf(f.id)) : f; if (!to || isRemoteId(to.id)) return false; to.view.composer.insertText(text); cb.onTab(to.id, "chat"); return true; },
+    insertFocused(text) { const f = mux && winOf(mux.focus), to = f && panelOf(f.id) ? winOf(chatOf(f.id)) : f; if (!to || isRemoteId(to.id)) return false; to.view.insert(text); cb.onTab(to.id, "chat"); return true; },
     hide() { for (const w of [...wins.values()]) release(w); mux = null; treeSig = ""; sized = []; grid.replaceChildren(); },
     focusWindow(id) { const w = winOf(id); if (w) w.view.focus(); },
     openIds: () => [...wins.values()].map((w) => w.id),

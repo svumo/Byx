@@ -82,6 +82,13 @@ test("a Claude Code workflow is one job under its own name", () => {
   assert.deepEqual(r.sum().work.map((w) => [w.kind, w.name]), [["job", "review-all"]]);
 });
 
+test("a very long task is cut on top with a sign, and stays whole among the messages", () => {
+  const r = rig(); seven(r); const task = "Start " + "z".repeat(30000) + " end";
+  agentFile(r.sub, "long", { description: "Long" }, [j({ type: "user", uuid: "long-u", isSidechain: true, timestamp: ts(3), message: { role: "user", content: task } })]);
+  const s = r.bridge.agents.snapshot("t1", "long", 300);
+  assert.equal(s.task, task.slice(0, 20000) + "…"); assert.ok(JSON.stringify(s.items).includes(task));
+});
+
 test("a large agent file opens on its newest part with the task apart; ids and links that leave the folder are not found", () => {
   const r = rig(); seven(r);
   const line = (i) => j({ type: "assistant", uuid: "x" + i, isSidechain: true, timestamp: ts(4), message: { id: "mx" + i, role: "assistant", content: [{ type: "text", text: "line " + i + " " + "y".repeat(1000) }] } });

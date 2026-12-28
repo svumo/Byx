@@ -11,7 +11,7 @@ import { readTail, type TailState } from "./transcript-tail.ts";
 
 type Any = any;
 export const WORK_MAX = 40, DONE_MAX = 100, NOW_MAX = 20;
-export const AGENT_FIRST_BYTES = 4 << 20, TASK_BYTES = 1 << 20;
+export const AGENT_FIRST_BYTES = 4 << 20, TASK_BYTES = 1 << 20, TASK_MAX = 20000;
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const FILE = /^agent-([A-Za-z0-9_-]{1,80})\.jsonl$/;
 
@@ -21,7 +21,6 @@ interface Disk { id: string; file: string; meta: Any; start: number }
 export interface AgentScan { dir: string; sig: string; count: number | null; at: number; list: Disk[]; metas: Map<string, { key: string; meta: Any }>; starts: Map<string, number> }
 
 // Masked before any cut, a line end included: a value lying across a cut (a credential of two lines) would no longer be recognised.
-const clean = (s: unknown, max: number) => MASK.mask(String(s || "")).slice(0, max);
 const firstLine = (s: unknown) => MASK.mask(String(s || "")).trim().split("\n")[0]!.trim().slice(0, 80);
 const folderOf = (transcript: string) => path.join(path.dirname(transcript), path.basename(transcript, ".jsonl"), "subagents");
 
@@ -139,7 +138,8 @@ export function taskOf(file: string): { id: string; text: string } {
     let e: Any; try { e = JSON.parse(l); } catch { continue; }
     if (!e || e.type !== "user" || !e.message) continue;
     const c = e.message.content, text = typeof c === "string" ? c : Array.isArray(c) ? c.filter((b: Any) => b && b.type === "text").map((b: Any) => b.text).join("\n") : "";
-    return { id: String(e.uuid || ""), text: clean(text, 20000) };
+    const all = MASK.mask(text);
+    return all.length > TASK_MAX ? { id: "", text: all.slice(0, TASK_MAX) + "…" } : { id: String(e.uuid || ""), text: all };      // a longer one is cut on top, and stays whole among the messages (no id: notTask keeps it)
   }
   return { id: "", text: "" };
 }

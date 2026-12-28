@@ -50,7 +50,7 @@ async function page(w, h, { touch = false, split = null, theme = "" } = {}) {
   const down = (key, repeat = false) => S("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode: KEYS[key], autoRepeat: repeat, ...(key === "Enter" ? { text: "\r" } : {}) }), up = (key) => S("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: KEYS[key] });
   const click = async (sel) => { const at = await ev("(() => { const e = " + sel + "; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()"); for (const type of ["mousePressed", "mouseReleased"]) await S("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 }); };
   const sent = (type) => ev("window.__sent.filter((m) => m.type === " + JSON.stringify(type) + ").length");
-  return { ev, until, go, down, up, click, sent, key: async (k) => { await down(k); await up(k); }, reload: async () => { await S("Page.reload"); await sleep(500); await until("!!document.querySelector('.agrow:not([hidden]) .agchip')"); }, close: () => cdp.send("Target.closeTarget", { targetId }) };
+  return { size: (nw, nh) => S("Emulation.setDeviceMetricsOverride", { width: nw, height: nh, deviceScaleFactor: 1, mobile: touch }), ev, until, go, down, up, click, sent, key: async (k) => { await down(k); await up(k); }, reload: async () => { await S("Page.reload"); await sleep(500); await until("!!document.querySelector('.agrow:not([hidden]) .agchip')"); }, close: () => cdp.send("Target.closeTarget", { targetId }) };
 }
 
 // The strip's two buttons, and any that is not wholly inside it.
@@ -260,5 +260,59 @@ test("the sidebar folds 7 sub-agents into one line and each opens its own; the s
     await p.go("#/sessions/t90"); await p.until("document.querySelectorAll('.jagent').length === 2");
     assert.match(await p.ev("[...document.querySelectorAll('.jagent')].map((b) => b.textContent).join('|')"), /^Show 7 sub-agents\|Open sub-agent$/);
     await p.click("[...document.querySelectorAll('.jagent')][1]"); await p.until("/Write the release note/.test((document.querySelector('.agbar') || {}).textContent)");
+  } finally { await p.close(); }
+});
+
+// ---- where the list is opened from, and what moves under it
+const SPLIT = { ids: ["t90", "t91"], groups: [{ u: "t90", chats: ["t90"], active: "t90" }, { u: "t91", chats: ["t91"], active: "t91" }], focus: "t90", tree: null, tabs: {} };
+const IN_SIGHT = "(() => { const b = [...document.querySelectorAll('.agback')].find((x) => x.offsetHeight); if (!b) return false; const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && (e === b || b.contains(e)); })()";
+
+test("a sub-agent picked in Details is in sight: the slide-over closes, and a split window leaves its Overview tab", { skip: SKIP, timeout: 90000 }, async () => {
+  const p = await page(390, 844, { touch: true });
+  try {
+    await p.ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true, bubbles: true }))");
+    await p.until("!!document.querySelector('.app--sheet .ov-press')"); await sleep(400);
+    await p.ev("document.querySelector('.app--sheet .ov-press').click()"); await p.until("!!document.querySelector('.agpop button.agli')");
+    await p.click("document.querySelector('.agpop button.agli')"); await p.until(IN_SIGHT);
+    assert.equal(await p.ev("!!document.querySelector('.app--sheet')"), false);
+  } finally { await p.close(); }
+  const q = await page(1600, 900, { split: SPLIT });
+  try {
+    await q.click("document.querySelector('.mwin--focus .mtab[data-tab=context]')"); await q.until("!!document.querySelector('.mwin--focus .mwin-tab .ov-press')");
+    await q.ev("document.querySelector('.mwin--focus .mwin-tab .ov-press').click()"); await q.until("!!document.querySelector('.agpop button.agli')");
+    await q.click("document.querySelector('.agpop button.agli')"); await q.until(IN_SIGHT);
+    assert.equal(await q.ev("document.querySelector('.mwin--focus .mtab.on').dataset.tab"), "chat");
+  } finally { await q.close(); }
+});
+
+test("a sub-agent opened from the Terminal tab gives the main chat's place back, and a file dropped on the strip is not opened", { skip: SKIP, timeout: 90000 }, async () => {
+  const p = await page(1440, 420);
+  try {
+    await p.ev("document.querySelector('.tpane .log').scrollTop = 7"); await sleep(300);
+    await p.ev("[...document.querySelectorAll('[role=tab]')].find((b) => b.offsetHeight && b.textContent.trim() === 'Terminal').click()"); await sleep(400);
+    await p.go("#/sessions/t90?agent=a1"); await p.until(IN_SIGHT); await p.key("Escape"); await p.until("!" + IN_SIGHT); await sleep(300);
+    assert.equal(await p.ev("document.querySelector('.tpane .log').scrollTop"), 7);
+    assert.ok(await p.ev("(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'n.txt')); const x = document.querySelector('.agrow .agwork'); return ['dragover', 'drop'].every((k) => !x.dispatchEvent(new DragEvent(k, { dataTransfer: d, bubbles: true, cancelable: true }))); })()"));
+  } finally { await p.close(); }
+});
+
+test("the open list stays on the strip when the strip moves", { skip: SKIP, timeout: 90000 }, async () => {
+  const p = await page(390, 500, { touch: true });
+  const gap = "(() => { const b = document.querySelector('.agpop').getBoundingClientRect(), r = document.querySelector('.agrow').getBoundingClientRect(); return Math.round(r.top - b.bottom); })()";
+  try {
+    await p.ev("document.querySelector('.agwork').click()"); await p.until("!!document.querySelector('.agpop button.agli')"); await sleep(300);
+    const before = await p.ev(gap); assert.ok(before >= 0 && before <= 12, "gap " + before);
+    await p.size(390, 844); await sleep(600);
+    assert.equal(await p.ev(gap), before, "after the keyboard closed");
+  } finally { await p.close(); }
+});
+
+test("the focus stays in the open list when the sub-agent that had it ends", { skip: SKIP, timeout: 90000 }, async () => {
+  const p = await page(1440, 900);
+  try {
+    await p.ev("document.querySelector('.agwork').focus()"); await p.key("Enter"); await p.until("!!document.querySelector('.agpop button.agli[data-agent=a3]')");
+    await p.ev("document.querySelector('.agpop button.agli[data-agent=a3]').focus()");
+    await fakeDo({ end: "a3", state: "finished" }); await p.until("!document.querySelector('.agpop button.agli[data-agent=a3]')"); await sleep(200);
+    assert.ok(await p.ev("document.activeElement.classList.contains('agli-more')"));
   } finally { await p.close(); }
 });

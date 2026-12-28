@@ -43,10 +43,14 @@ export function createAgentRow({ onBack, list }) {
 /** The list of a chat's work, one line each: what runs, and the finished work folded under one row. net: the chat's (lib/net.js); id: its terminal id; onOpen(agentId). */
 export function openAgentList(anchor, { net, id, onOpen }) {
   const strip = anchor.closest(".agrow"), box = h("div", { class: "aglist" }, h("p", { class: "agnote" }, "Loading…"));
-  const pop = popover(anchor, box, { label: "Sub-agents and background work", cls: "agpop" + (strip ? " agpop--box" : ""), up: !!strip, on: strip || anchor });      // on the strip: above it and as wide as the message box, which stays free
+  const pop = popover(anchor, box, { label: "Sub-agents and background work", cls: "agpop" + (strip ? " agpop--box" : ""), up: !!strip, on: strip || anchor, onClose: () => { removeEventListener("resize", fit); if (sizes) sizes.disconnect(); } });      // on the strip: above it and as wide as the message box, which stays free
   const fit = () => { if (strip && strip.offsetWidth) pop.el.style.width = strip.offsetWidth + "px"; pop.place(); };
+  // the strip moves when a phone's keyboard comes or goes, and when what stands under it changes
+  const sizes = strip && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => fit()) : null;
+  if (sizes) for (const x of [strip.closest(".dock"), strip.closest(".chat")]) if (x) sizes.observe(x);      // the chat gets its new height a moment after the window does
+  addEventListener("resize", fit);
   // Rows are built again only when the entries change; the times and what an agent does now are written into them, so the list stays where it was scrolled.
-  let timer = 0, sig = null, height = -1, all = false, last = [];
+  let timer = 0, sig = null, height = "", all = false, last = [];
   const parts = new Map();      // entry id -> the two texts of its row that change
   const time = (e) => (e.startedAt ? duration(Math.max(0, (e.state === "running" ? Date.now() : e.endedAt || Date.now()) - e.startedAt)) : "");
   const about = (e) => (e.state === "failed" || e.state === "stopped" ? [STATE_WORD[e.state], time(e)].filter(Boolean).join(" · ") : time(e));
@@ -72,11 +76,13 @@ export function openAgentList(anchor, { net, id, onOpen }) {
       if (all) box.append(...done.map(row));
     }
     for (const e of entries) { const p = parts.get(e.id); if (!p) continue; setText(p.about, about(e)); setText(p.now, (e.state === "running" && e.now) || ""); }
-    if (box.offsetHeight !== height) { height = box.offsetHeight; fit(); }
+    const now = box.offsetHeight + "|" + (strip ? Math.round(strip.getBoundingClientRect().top) : "");
+    if (now !== height) { height = now; fit(); }
     if (!rebuild) return;
     pop.el.scrollTop = top;
     // the first load focuses the first row; a later one only gives back the focus a rebuilt row had
-    const to = [...box.querySelectorAll("button[data-agent]")].find((b) => first || b.getAttribute("data-agent") === at);
+    const rows = [...box.querySelectorAll("button[data-agent]")];
+    const to = rows.find((b) => first || b.getAttribute("data-agent") === at) || rows.find((b) => b.getAttribute("data-agent") === "finished") || rows[0];      // one that ended went under "N finished"
     if (to && (at !== null || first)) to.focus({ preventScroll: true });
   }
   fit();
