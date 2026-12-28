@@ -59,7 +59,7 @@ const ROW = "(() => { const row = document.querySelector('.agrow'), r = row.getB
 const LIST = "(() => { const p = document.querySelector('.agpop'); if (!p) return null; const b = p.getBoundingClientRect(), rows = [...p.querySelectorAll('.agli')];" +
   " return { rows: rows.length, seen: rows.filter((x) => { const c = x.getBoundingClientRect(); return c.top >= b.top - 0.5 && c.bottom <= b.bottom + 0.5; }).length, inside: b.top >= 0 && b.left >= 0 && b.right <= innerWidth && b.bottom <= innerHeight, top: p.scrollTop }; })()";
 
-for (const [w, h] of [[390, 844], [1440, 900]]) {
+for (const [w, h] of [[390, 844], [820, 1100], [1440, 900]]) {
   test("at " + w + " px both buttons of the strip are inside it, with and without a sub-agent open", { skip: SKIP, timeout: 90000 }, async () => {
     const p = await page(w, h);
     try {
