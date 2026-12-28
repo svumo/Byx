@@ -4,6 +4,9 @@
 import { createFollowQueue } from "./termQueue.js";
 import { createNoteBox } from "./termData.js";
 
+/** Does a message go straight into the tool's own queue while it works? The Engine says so on a chat's summary (level 15, Claude Code only). */
+export const directChat = (/** @type {any} */ s) => !!s && s.directSend === true;
+
 const plain = (/** @type {any} */ r) => (r && r.error) || "the server did not answer";
 
 /**
@@ -87,7 +90,7 @@ export function createOutbox({ session, errText = plain, onFail = () => {}, now 
       for (const id of going()) {
         const s = by.get(id); if (!s) continue;
         queue.noteStatus(id, s.status);
-        const it = queue.next(id, { status: s.status, held: held(id) });
+        const it = queue.next(id, { status: s.status, held: held(id), direct: directChat(s) });
         if (it && queue.begin(id, it.qid)) { tell(id, { type: "sending" }); deliver(id, it); }
       }
     }
@@ -97,7 +100,7 @@ export function createOutbox({ session, errText = plain, onFail = () => {}, now 
   function arm() { if (queue.ids().some((id) => !born.has(id))) stamp(terms()); if (!timer && going().length) timer = setTimer(pump, 1000); }
 
   return {
-    queue, deliver, pump, arm,
+    queue, deliver, pump, arm, held,
     /** A message sent straight from the box of a chat that is no longer on screen was not sent: the app says so, and the first view that shows the chat (refused). since: the chat's createdAt, as its id may be another chat's by then. */
     unsent(/** @type {string} */ id, /** @type {string} */ why, since = 0) { refused.park(id, { text: why, since }); onFail(id, why, false); },
     refused,

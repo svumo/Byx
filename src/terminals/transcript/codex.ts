@@ -14,7 +14,7 @@
 // event_msg user_message / agent_message are mirrors of the response_item messages in some Codex versions and are ignored, so nothing shows twice.
 // Never forwarded: encrypted reasoning, turn_context, world_state, session_meta (base instructions are huge).
 // Shapes: public descriptions of the rollout files and the open-source codex-rs sources, codex-cli 0.171. Unknown record types are skipped, never an error.
-import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, dataUrlPicture, first, mcpFromName, str, textBlocks, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
+import { MAX_COMPACT, strBase as base, cleanStr as clean, clip, createNormalizer as makeNormalizer, dataUrlPicture, first, mcpFromName, resultClip, str, textBlocks, toolInput, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
 import type { Block, Hooks, J, Normalizer, ReaderOptions, Store } from "./base.ts";
 
 // What Codex puts in the conversation as a "user" message that the person did not type.
@@ -54,7 +54,11 @@ export function toolLabel(name: string, args: unknown, input?: unknown): string 
     default: return claudeLabel(name, a);
   }
 }
-const parseArgs = (s: unknown): J => { if (s && typeof s === "object") return s as J; try { const j = JSON.parse(str(s)); return j && typeof j === "object" ? j : { value: j }; } catch { return { raw: clip(str(s), 4000) }; } };
+// cut: the arguments were not JSON and only their start is kept (whole: all of them, Show all)
+const parseArgs = (s: unknown, whole: boolean): { args: J; cut: boolean } => {
+  if (s && typeof s === "object") return { args: s as J, cut: false };
+  try { const j = JSON.parse(str(s)); return { args: j && typeof j === "object" ? j : { value: j }, cut: false }; } catch { const raw = str(s); return { args: { raw: whole ? raw : clip(raw, 4000) }, cut: !whole && raw.length > 4000 }; }
+};
 
 /** A tool's output as { text, isError }: a plain string, a JSON string { output, metadata: { exit_code } } (older Codex), or a list of content items. */
 function outputOf(o: unknown): { text: string; isError: boolean } {
@@ -79,10 +83,10 @@ function codexHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   const touch = s.touch;
   const nid = (p: string): string => p + "-" + (++seq);
 
-  function toolMessage(j: J, callId: string, name: string, args: J, input?: string, namespace?: string): void {
-    const { input: inp, truncated } = clampInput(args);
+  function toolMessage(j: J, callId: string, name: string, args: J, input?: string, namespace?: string, cut = false): void {
+    const { input: inp, truncated } = toolInput(args, callId, opts.keep);
     const b: Block = { type: "tool_use", id: callId, name, label: toolLabel(name, args, input), input: inp, status: "running", result: null };
-    if (truncated) b.truncated = true;
+    if (truncated || cut) b.truncated = true;
     const at = ts(j); if (at) b.startedAt = at;
     // A server is named only when the file names it: an "mcp__server__tool" name or namespace here, or the mcp_tool_call event below. Unverified against a live Codex session.
     const mcp = mcpFromName(name) || (namespace && namespace.startsWith("mcp__") ? { server: namespace.slice(5).replace(/__$/, ""), tool: name } : null);
@@ -93,8 +97,8 @@ function codexHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   }
   function toolDone(j: J, callId: string, output: unknown): void {
     const endedAt = ts(j);
-    const o = outputOf(output), res: J = withImages({ text: clip(o.text, MAX_RESULT), isError: o.isError, decision: null }, outputPictures(output), opts.image);      // its pictures by file name (base.ts resultImages)
-    if (o.text.length > MAX_RESULT) res.truncated = true;
+    const o = outputOf(output), text = resultClip(o.text, callId, opts.keep), res: J = withImages({ text, isError: o.isError, decision: null }, outputPictures(output), opts.image);      // its pictures by file name (base.ts resultImages)
+    if (text.length < o.text.length) res.truncated = true;
     s.setBlock(callId, (b) => ({ ...b, status: o.isError ? "error" : "done", result: res, ...(endedAt ? { endedAt } : {}) }));
   }
 
@@ -148,8 +152,14 @@ function codexHooks(s: Store, opts: ReaderOptions = {}): Hooks {
           switch (p.type) {
             case "message": return message(j, p);
             case "reasoning": return reasoning(j, p);
-            case "function_call": return toolMessage(j, str(p.call_id) || nid("call"), str(p.name), parseArgs(p.arguments), undefined, str(p.namespace));
-            case "custom_tool_call": return toolMessage(j, str(p.call_id) || nid("call"), str(p.name), p.name === "apply_patch" ? { input: str(p.input) } : { input: clip(str(p.input), 4000) }, str(p.input));
+            case "function_call": {
+              const id = str(p.call_id) || nid("call"), { args, cut } = parseArgs(p.arguments, opts.keep === id);
+              return toolMessage(j, id, str(p.name), args, undefined, str(p.namespace), cut);
+            }
+            case "custom_tool_call": {
+              const id = str(p.call_id) || nid("call"), raw = str(p.input), all = p.name === "apply_patch" || opts.keep === id;
+              return toolMessage(j, id, str(p.name), { input: all ? raw : clip(raw, 4000) }, raw, undefined, !all && raw.length > 4000);
+            }
             case "local_shell_call": return toolMessage(j, str(p.call_id) || nid("call"), "shell", { command: p.action && p.action.command });
             case "web_search_call": {      // no output line follows: the call's own status says it is over
               const id = nid("search"); toolMessage(j, id, "web_search", { query: p.action && p.action.query });

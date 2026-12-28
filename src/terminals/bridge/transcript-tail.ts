@@ -22,7 +22,7 @@ export function movedOnAt(items: readonly any[], since: number, tool = "", look 
     const at = Number(it.at) || 0; if (at <= since) continue;
     if (it.type === "turn_end" || it.type === "compact") return at;
     if (it.type !== "message" || !Array.isArray(it.blocks)) continue;
-    if (it.role === "user" && it.blocks.some((b: any) => b && b.type === "text" && String(b.text || "").trim())) return at;
+    if (it.role === "user" && !it.midTurn && it.blocks.some((b: any) => b && b.type === "text" && String(b.text || "").trim())) return at;
     if (it.role === "assistant" && !it.blocks.some((b: any) => b && b.type === "tool_use" && b.status === "running" && (!tool || b.name === tool))) return at;
   }
   return 0;
@@ -31,7 +31,7 @@ export function movedOnAt(items: readonly any[], since: number, tool = "", look 
 /** When the newest main-thread message is Claude Code's "[Request interrupted by user" line, its time; else 0. Esc and a "No" in the terminal fire no Stop hook. */
 export function interruptedAt(items: readonly any[]): number {
   for (let i = (items || []).length - 1; i >= 0; i--) {
-    const it = items[i]; if (!it || it.sidechain || it.type !== "message" || !Array.isArray(it.blocks)) continue;
+    const it = items[i]; if (!it || it.sidechain || it.midTurn || it.type !== "message" || !Array.isArray(it.blocks)) continue;
     return it.role === "user" && it.blocks.some((b: any) => b && b.type === "text" && /^\[Request interrupted by user/.test(String(b.text || ""))) ? Number(it.at) || 0 : 0;
   }
   return 0;

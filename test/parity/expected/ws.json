@@ -78,6 +78,7 @@
    "account": "string",
    "createdAt": "number",
    "cwd": "string",
+   "directSend": "boolean",
    "exitCode": "null",
    "failure": "null",
    "id": "string",

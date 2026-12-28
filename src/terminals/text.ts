@@ -11,5 +11,7 @@ export type TermError = Error & { code?: string; noRetry?: boolean; pid?: number
 export const fail = (msg: string, extra?: { code?: string; noRetry?: boolean; pid?: number }): TermError => Object.assign(new Error(msg), extra);
 // Text that goes into the TUI as if typed: no escape sequences (they could close the paste early or drive the UI), no NULs.
 export const cleanInput = (s: unknown): string => String(s).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+/** Written one way: Claude Code joins a letter and its accent into one character and leaves out characters without a width, and the emulator may leave out joiners. */
+export const oneWay = (s: string): string => s.normalize("NFC").replace(/[\u200b-\u200d\u2060\ufe0e\ufe0f\ufeff]/g, "");
 /** whitespace removed, escape codes too: how a TUI's output is compared with a text (spaces there are cursor moves) */
 export const nows = (s: unknown): string => stripAnsi(s).replace(/\s+/g, "");

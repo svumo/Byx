@@ -8,6 +8,7 @@
 //   perm     asks for permission to run "npm test" through Byx's own PermissionRequest hook (the command in the --settings overlay), prints the decision
 //   busy     starts a turn that only ends on Escape (an interrupt)
 //   anything else: "you said: <line>", one turn
+// A line typed while a turn is busy waits, as in Claude Code's own queue: a "queue-operation" enqueue line.
 const fs = require("fs"), path = require("path"), cp = require("child_process");
 // `claude auth status` (the server asks per account, no terminal): no answer, exit 1, so the sign-in state stays unknown. Running on here left the agent and its child
 // behind for good when the test server was killed first.
@@ -65,7 +66,7 @@ process.stdin.on("data", (d) => {
   if (s === "\x1b") { if (busy && !hook) turnEnd("interrupted"); return; }
   s = s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
   for (const ch of s) {
-    if (ch === "\r" || ch === "\n") { const l = typed; typed = ""; if (!busy) line(l); }
+    if (ch === "\r" || ch === "\n") { const l = typed; typed = ""; if (!busy) line(l); else if (l.trim()) { tr({ type: "queue-operation", operation: "enqueue", content: l.trim() }); prompt(); } }
     else if (ch === "\x03") bye();
     else if (ch >= " ") { typed += ch; out(ch); }
   }

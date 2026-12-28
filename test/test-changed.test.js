@@ -204,6 +204,7 @@ const NOT_A_SCANNER = {
     "test/design-tokens.test.js": "walks public/, and names the two files of web/src it reads",
     "test/desktop-config.test.js": "lists the desktop app's Rust files",
     "test/desktop-features.test.js": "lists docs/ (it is in the table for that) and a temp folder",
+    "test/desktop-remote-chat.test.js": "lists a chat's session folder in its temp home, and imports the two files of web/src it names",
     "test/discover.test.js": "stands in for readdirSync on temp folders",
     "test/v2-library-editor-web.test.js": "names the files it reads",
     "test/v2-model-lists.test.js": "lists a temp folder",

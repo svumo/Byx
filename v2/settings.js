@@ -100,6 +100,7 @@ function validate(patch) {
     else if (k === "notify") { const r = validateNotify(v); if (!r.ok) return r; value.notify = r.value; }
     else if (k === "panelTabs") { const r = validatePanelTabs(v); if (!r.ok) return r; value.panelTabs = r.value; }
     else if (k === "tabs") { const r = validateTabs(v); if (!r.ok) return r; value.tabs = r.value; }
+    else if (k === "learning") { if (typeof v !== "boolean") return { ok: false, error: "learning must be true or false" }; value.learning = v; }      // the chats' Learning switch; not in DEFAULTS: missing means off
     else if (k === "accent") { if (typeof v !== "string" || !HEX.test(v)) return { ok: false, error: "accent must be a #rrggbb colour" }; value.accent = v.toLowerCase(); }
     else if (ENUMS[k]) { if (!ENUMS[k].includes(v)) return { ok: false, error: k + " must be one of " + ENUMS[k].join(", ") }; value[k] = v; }
     else return { ok: false, error: "unknown setting: " + String(k).slice(0, 40) };
@@ -116,7 +117,7 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
   } catch (e) { if (e.code !== "ENOENT") log("settings: could not read " + file + ": " + e.message); }
   function pick(v) {            // keep only values that still validate, so a hand-edited file cannot inject anything
     const out = {}; if (!v || typeof v !== "object") return out;
-    for (const k of ["accent", "theme", "density", "notify", "sidebar", "panelTabs", "tabs"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
+    for (const k of ["accent", "theme", "density", "learning", "notify", "sidebar", "panelTabs", "tabs"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
     if (Number.isFinite(v.updatedAt)) out.updatedAt = v.updatedAt;
     return out;
   }
@@ -145,8 +146,8 @@ const archivedTerms = (settings) => ((settings && settings.sidebar && Array.isAr
 // A list that is in none of them is left out for such a device (a test asks for every one of SIDEBAR_KEYS).
 const SIDEBAR_HOLDS = { folders: ["collapsed", "order", "projectColors"], skills: ["archivedSkills"], ids: ["archived", "serverOrder", "serverFolders", "serverIn", "machineOrder", "machineTree", "fleetTree", "names", "spaces", "pinned"] };
 /** A login's settings as a Read only device gets them. folder(key): whether that project's key is one it may be told of; skill(id) the same. */
-function reducedSettings({ accent, theme, density, notify, sidebar, panelTabs, tabs, updatedAt }, { folder, skill }) {
-  const all = { accent, theme, density, notify, panelTabs, tabs, updatedAt }, out = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+function reducedSettings({ accent, theme, density, learning, notify, sidebar, panelTabs, tabs, updatedAt }, { folder, skill }) {
+  const all = { accent, theme, density, learning, notify, panelTabs, tabs, updatedAt }, out = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
   if (!sidebar) return out;
   const keep = (k, v) => (SIDEBAR_HOLDS.folders.includes(k) ? v.filter((x) => folder(k === "projectColors" ? x.slice(0, x.lastIndexOf("=")) : x)) : SIDEBAR_HOLDS.skills.includes(k) ? v.filter(skill) : v);
   const known = [...Object.values(SIDEBAR_HOLDS).flat(), ...Object.keys(SIDEBAR_WIDTHS), ...SIDEBAR_FLAGS, "sectionOrder"];

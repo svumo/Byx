@@ -16,6 +16,7 @@ const { changeCount, SLOW_MS } = require("../src/lib/file-changes.ts");      // 
 const { createScheduler, slotOf } = require("../src/terminals/scheduler.ts");      // the per-terminal work spread over the period, on one timer with the terminals'
 const { failureOf } = require("../server/turn-failure");
 const TR = require("./transcript");
+const MASK = require("../server/credential-mask");
 const ACC = require("../server/accounts");
 const { isInside: inside } = require("../server/paths");        // the one "is this path inside that folder" rule
 const { createTold } = require("./term-attach");
@@ -37,7 +38,11 @@ const { createOps } = require("../src/terminals/bridge/ops.ts");                
 const { createCreate, allowedFolder } = require("../src/terminals/bridge/create.ts");       // a new chat, Continue in Claude Code, Carry on in a new chat
 const { createImages } = require("../src/terminals/bridge/images.ts");                      // chat images
 const { createFiles } = require("../src/terminals/bridge/files.ts");                        // files attached to a message (any type), uploaded first
+const { createQueueStore } = require("../src/terminals/bridge/queue-store.ts");            // messages waiting in Claude Code's own queue, kept on disk
+const { LOST_NOTE, inBox } = require("../src/terminals/bridge/claude-queue.ts");
+const { notStarted } = require("../src/terminals/input.ts");
 const { createHttp } = require("../src/terminals/bridge/http.ts");                          // /api/v2/term*
+const { readCall } = require("../src/terminals/bridge/call-text.ts");                        // Show all: one call in full
 
 const ID = /^t\d{1,8}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -71,6 +76,57 @@ function createBridge(o) {
   const { summaryOf, pushFor, settleFinish } = createSummaries({ terms, told, sn, projectOf, push, now, log });      // the summary every list shows, and when a change is worth a notification
   const images = createImages({ dataDir, now, bad });
   const files = createFiles({ dataDir: dataDir || "", now, bad, log });
+  const queues = createQueueStore({ dataDir: dataDir || "", now, log });
+  const lostMs = o.lostMs != null ? o.lostMs : 5000, stopReturnMs = o.stopReturnMs != null ? o.stopReturnMs : 8000;      // stopReturnMs: how long a Stop looks for proof before it says it cannot tell
+  const queueOf = (w) => { const t = terms.get(w.id); return t && !w.cli ? MASK.maskDeep(queues.view(t)) : { waiting: [], returned: 0 }; };
+  // Claude's queue of one chat, from its session file. A terminal that ended took its queue with it: what Claude had not taken is returned.
+  function followQueue(w, t) {
+    if (w.cli || restarts.busy(t.id)) return;
+    if (!t.p) { if (queues.open(t.id)) queues.returnAll(t); queues.endStop(t); return; }
+    queues.watch(t);
+    queues.read(t, w.norm && w.trFile === t.transcript ? w.trOff : undefined);
+    followStop(w, t);
+    // A Stop before the answer also puts back what Claude had taken already (the chat shows it): Byx's own to clear, like a single prompt that Stop put back
+    if (t.interruptedAt && !t.typing && typeof terms.boxText === "function") {
+      const box = terms.boxText(t.id), made = box && box !== w.madeBox ? queues.madeOf(t, box) : null; w.madeBox = box;
+      if (made) terms.restored?.(t.id, made.join("\n"));
+    }
+    // no queue lines (another Claude Code version): idle, an empty input box and nothing shown as queued for a while means it will never be said
+    const rows = queues.waiting(t.id) && t.status === "idle" && !t.needsInput && !lockTail.has(t.id) && typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null;
+    if (!rows || notStarted(t) || rows.some((r) => /queued message/i.test(r)) || (typeof terms.blocked === "function" && terms.blocked(t.id))) { w.lostAt = 0; return; }
+    w.lostAt = w.lostAt || now();
+    if (now() - w.lostAt >= lostMs) { queues.read(t); queues.returnAll(t, LOST_NOTE); w.lostAt = 0; }
+  }
+  const BOX_MS = 3000;
+  // A Stop with messages in Claude Code's queue. One comes back only on proof that it left the queue: the session file says the queue was put into the input box
+  // ("popAll"), or the box shows the texts. What Claude takes is dropped by its lines as ever. With no proof, once Claude is idle and the screen shows no queue for a
+  // while, it comes back saying that Byx cannot tell. The note is on disk (queue-store.ts), so a restart finishes it, and finds the box's text to be Byx's own again.
+  function followStop(w, t) {
+    const stop = queues.stopOf(t); if (!stop) return;
+    const box = typeof terms.boxText === "function" ? terms.boxText(t.id) : null;
+    if (stop.box) {      // returned; what is left is Claude Code's copy in the input box (it may be drawn a moment after the line that says so)
+      if (box && !w.recalled && inBox(box, [{ typed: stop.box }])) { w.recalled = true; terms.restored?.(t.id, stop.box); }
+      else if (box === "" && now() - stop.at >= BOX_MS) queues.endStop(t);
+      return;
+    }
+    w.recalled = false;
+    const mine = queues.pending(t, new Set(stop.keys));
+    if (!mine.length) { if (!stop.keys.some((k) => queues.view(t).waiting.some((x) => x.key === k))) queues.endStop(t); return; }
+    // all of them when the box shows them all: a line may be missing for one. Some said to be put back: the box, drawn a moment later, may still show the rest.
+    const popped = mine.filter((i) => i.state === "inbox"), proven = inBox(box, mine) ? mine : popped;
+    if (popped.length && popped.length < mine.length && proven === popped && box !== null && now() - stop.at < BOX_MS) return;
+    let out = proven, note = "";
+    if (!out.length) {
+      const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null;
+      if (now() - stop.at < stopReturnMs || t.status === "busy" || t.needsInput || (rows && rows.some((r) => /queued message/i.test(r)))) return;
+      out = mine; note = LOST_NOTE;
+    }
+    const typed = out.map((i) => i.typed).join("\n");
+    queues.returnAll(t, note, new Set(out.map((i) => i.key)));
+    if (box === null) return;      // no box is read here
+    queues.stopBox(t, typed);
+    if (box) { w.recalled = true; terms.restored?.(t.id, typed); }      // (input.ts clears it only when the box holds just that; a "[Pasted text]" stand-in too)
+  }
   // ---- watchers: one per terminal terminals.js knows about
   function watcherFor(id) {
     let w = W.get(id); if (w) return w;
@@ -80,7 +136,7 @@ function createBridge(o) {
       markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "", modeSeen: createTwice(),
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
     w.image = (buf, type) => images.saveToolImage(id, buf, type);      // a tool's pictures in its transcript: saved next to the pasted ones, served by name (bridge/images.ts)
-    w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") return dropWatcher(id); setImmediate(() => update(w)); };
+    w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") { queues.remove_chat(id); return dropWatcher(id); } setImmediate(() => update(w)); };
     try { t.subs.add(w.hook); } catch {}
     W.set(id, w); return w;
   }
@@ -167,7 +223,11 @@ function createBridge(o) {
       settleFromTranscript(w, t);
       if (r && w.subs.size) { if (r.reset) { const snap = snapshotOf(w, 300); toSubs(w, { type: "v2_term_snapshot", id: w.id, summary: summaryOf(w, t), ...snap }); } else items = r.changed; }
     } else { if (w.norm) { w.norm = null; w.trFile = null; w.trOff = 0; } scanTitle(w, t.transcript, now()); }
-    if (items.length && w.subs.size) toSubs(w, { type: "v2_term_items", id: w.id, upserts: items, stats: statsOf(w) });
+    try { followQueue(w, t); } catch (e) { log("terminal bridge: " + w.id + ": queue: " + e.message); }
+    // the queue goes in the same message as the items, so a taken message neither disappears nor shows twice
+    const queue = w.subs.size ? queueOf(w) : null, qkey = queue ? JSON.stringify(queue) : "", moved = !!queue && qkey !== (w.queueKey || '{"waiting":[],"returned":0}');
+    if (queue) w.queueKey = qkey;
+    if ((items.length || moved) && w.subs.size) toSubs(w, { type: "v2_term_items", id: w.id, upserts: items, stats: statsOf(w), ...(moved ? { queue } : {}) });
     const s = summaryOf(w, t), json = JSON.stringify(s);
     try { settleFinish(w, s); } catch (e) { log("terminal bridge: " + w.id + ": finish: " + e.message); }      // a held "Finished" (bridge/status.ts), checked on every update
     if (notes.owes(w.id)) {
@@ -186,7 +246,7 @@ function createBridge(o) {
     if (slice === 0) {
       const ids = new Set(); for (const i of terms.list()) { ids.add(i.id); watcherFor(i.id); }
       for (const id of [...W.keys()]) if (!ids.has(id)) dropWatcher(id);
-      if (ids.size) notes.forget(ids);                                  // a removed terminal takes its record with it
+      if (ids.size) { notes.forget(ids); queues.forget(ids); }          // a removed terminal takes its records with it
     }
     for (const w of W.values()) { if (slices > 1 && slotOf(w.id, slices) !== slice) continue; try { if (w.subs.size && typeof terms.viewed === "function") terms.viewed(w.id); update(w, lazy); } catch (e) { log("terminal bridge: " + w.id + ": " + e.message); } }      // (viewed: a chat open in a browser is not closed for being idle)
   }
@@ -206,9 +266,10 @@ function createBridge(o) {
     return { ...ctx, ...(w.cop ? {} : { spend: spendOf(all, PRICES) }), title: w.title || null, partial: w.partialRead };
   }
   function snapshotOf(w, limit) {
-    const t = terms.get(w.id); if (t) syncTranscript(w, t);
+    const t = terms.get(w.id); if (t) { syncTranscript(w, t); try { followQueue(w, t); } catch (e) { log("terminal bridge: " + w.id + ": queue: " + e.message); } }
+    const queue = queueOf(w); if (queue.waiting.length || queue.returned) w.queueKey = "?";      // the next update says how it stands, also when that is "nothing"
     const all = TR.mergeMarkers(w.norm ? w.norm.items() : [], w.markers), snap = TR.snapshot(all, limit);
-    return { items: snap.items, truncatedBefore: snap.truncatedBefore, stats: statsOf(w) };
+    return { items: snap.items, truncatedBefore: snap.truncatedBefore, stats: statsOf(w), queue };
   }
   function snapshot(id, limit) {
     const w = watcherFor(id); if (!w) throw bad("no such terminal", "no_such_terminal");
@@ -248,11 +309,11 @@ function createBridge(o) {
 
   // ---- the model and mode chips: v2/term-restarts.js. A model is typed into the idle TUI as /model, a mode restarts the terminal with a new launch flag.
   const hasTranscript = (t) => { try { return !!t.transcript && fs.existsSync(t.transcript); } catch { return false; } };
-  const restarts = createRestarts({ terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs,
+  const restarts = createRestarts({ queuedInClaude: (id) => queues.waiting(id) > 0, terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs,
     notify: (w, msg) => toSubs(w, msg), statusNow: (w, t) => statusOf(w, t), watcher: (id) => watcherFor(id), footerMode: (t) => { const r = readingOf(typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null); return r ? r.mode : null; },
     ...(o.pendTickMs != null ? { pendTickMs: o.pendTickMs } : {}), ...(o.liveStepMs != null ? { liveStepMs: o.liveStepMs } : {}) });
   // the cap and idle closing (src/terminals/capacity.ts) never close a terminal something here is about to type into
-  if (typeof terms.setQueued === "function") terms.setQueued((id) => lockTail.has(id) || notes.owes(id) || restarts.busy(id));
+  if (typeof terms.setQueued === "function") terms.setQueued((id) => lockTail.has(id) || notes.owes(id) || restarts.busy(id) || queues.waiting(id) > 0);
   const capacity = () => (typeof terms.capacity === "function" ? terms.capacity() : undefined);      // "N of 4 running"
   async function opModel(m) { const { t, w } = need(m.id, { running: true }); return restarts.model(t, w, m, statusOf(w, t)); }
   // Bypass picked while Claude waits on a permission request: the request is allowed first (that is what bypass would have done), then the mode goes in live.
@@ -275,17 +336,35 @@ function createBridge(o) {
     return { ok: true, project };
   }
 
+  // A page takes over returned messages: the first call claims them, `done` confirms they are in its box and only then are they deleted.
+  function opReturned(m) {
+    const { t, w } = need(m.id);
+    if (Array.isArray(m.done)) { queues.confirm(t, m.done.filter((k) => typeof k === "string")); setImmediate(() => update(w)); return { op: "returned" }; }
+    const room = m.room || {}, n = (v, max) => (Number.isInteger(v) && v >= 0 && v <= max ? v : max);
+    const returned = queues.claim(t, { images: n(room.images, 4), files: n(room.files, 10) }).map((i) => {
+      const missing = [], pictures = [], uploaded = [];
+      for (const f of i.images) { try { pictures.push({ data: fs.readFileSync(f).toString("base64"), mimeType: "image/" + path.extname(f).slice(1).replace("jpg", "jpeg") }); } catch { missing.push("a picture"); } }
+      for (const fid of i.files) { try { const [p] = files.resolve(t.id, [fid]); uploaded.push({ id: fid, name: path.basename(p), size: fs.statSync(p).size }); } catch { missing.push("a file"); } }
+      return { key: i.key, text: i.text, images: pictures, files: uploaded, note: [i.note, missing.length ? "Could not bring back " + missing.join(" and ") + "." : ""].filter(Boolean).join(" ") };
+    });
+    return { op: "returned", returned };
+  }
+
   // ---- the operations on a running chat (src/terminals/bridge/ops.ts) and starting one (create.ts). Each returns the ws reply (without rid) or throws a BridgeError.
-  const { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop } = createOps({ terms, sn, notes, restarts, formOpts, now, sleep, interruptMs, forceWaitMs, bad, need, update, serial, images, files });
+  const { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop } = createOps({ terms, sn, notes, restarts, formOpts, now, sleep, interruptMs, forceWaitMs, bad, need, update, serial, images, files, queues });
   const { opCreate, continueOnce, carryOnce, syncedOnce } = createCreate({ afterStart: (t, w, mode) => restarts.started(t, w, mode), terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, files, serial, watcherFor, update, need, snapshotOf });
 
   // ---- ws: the v2_term_* messages, one handler per type (v2/term-ws.js, typed against src/protocol.ts). ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
-  const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, opProject, bad, BridgeError, CODES, log });
+  const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opReturned, opModel, opMode, opProject, bad, BridgeError, CODES, log });
 
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
-  const { routes } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), summaries, capacity, accountRows, modeList, snapshot, BridgeError });
+  async function callText(id, callId) {
+    const t = terms.get(id), w = t && watcherFor(id); if (!w) throw bad("no such terminal", "no_such_terminal");
+    return t.transcript ? readCall(w.agent, t.transcript, callId).catch((e) => { throw bad("could not read the call: " + e.message, "failed"); }) : null;
+  }
+  const { routes } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), callText, summaries, capacity, accountRows, modeList, snapshot, BridgeError });
 
-  return { start, stop, tick, chats, attachmentsChanged, credentialsChanged: notes.credentialsChanged, projectFor: notes.projectFor, pendingNotes, handleWs, routes, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _parseDialog: parseDialog };
+  return { start, stop, tick, chats, attachmentsChanged, credentialsChanged: notes.credentialsChanged, projectFor: notes.projectFor, pendingNotes, handleWs, routes, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _queues: queues, _parseDialog: parseDialog };
 }
 
 module.exports = { createBridge, allowedFolder, parseDialog, pickOption, screenText, failureOf, classify };

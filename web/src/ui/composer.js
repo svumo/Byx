@@ -248,6 +248,15 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     /** The pictures in the box, and putting a kept draft's back. */
     pictures: () => images.slice(), setPictures(list) { images = (list || []).slice(); drawPreviews(); },
     hasContent, insertText,
+    /** How many more pictures and files the box takes. */
+    room: () => ({ images: MAX_IMAGES - images.length, files: MAX_FILES - files.length }),
+    /** Returned messages come back as a draft, in front of what is in the box: their text, pictures and already uploaded files. Nothing is sent. */
+    putBack({ text = "", images: pics = [], files: ups = [] }) {
+      ta.value = [text, ta.value].filter((x) => x.trim()).join("\n\n");
+      images = [...pics, ...images];
+      files = [...ups.map((u) => ({ key: ++seq, name: u.name, size: u.size, state: /** @type {"ok"} */ ("ok"), pct: 1, id: u.id, error: "", abort: () => {} })), ...files];
+      drawPreviews(); drawFiles(); if (reply) paintSend(); grow();
+    },
     menus: { mention, slash },
     clear() { ta.value = ""; images = []; files = []; drawPreviews(); drawFiles(); grow(); },
     /** A sent message's text leaves the box; what was written behind it stays, with the caret where it was. Other text, or an edited one, is left as it is. */

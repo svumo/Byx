@@ -87,6 +87,17 @@ test("Full control: a chat on the Server opened from the Desktop: transcript, se
   await waitFor(() => (session.terms().find((x) => x.id === term) || {}).status !== "stopped", 15000);
   // the transcript over HTTP (Show earlier), through the device's token
   const tr = await session.net.getJson("/api/v2/term/" + term + "/transcript?limit=10"); assert.equal(tr && tr.ok, true, JSON.stringify(tr));
+  // Show all on that Server: one call in full, from this chat's own session file only, through the device's token
+  const kept = path.join(s.home, "projects", "app", ".parity"), sess = fs.readdirSync(kept).find((f) => f.endsWith(".jsonl")), whole = "line\n".repeat(4000) + "the end";
+  const row = (o) => fs.appendFileSync(path.join(kept, sess), JSON.stringify({ timestamp: new Date().toISOString(), ...o }) + "\n");
+  row({ type: "assistant", uuid: "long1", message: { id: "mlong", role: "assistant", content: [{ type: "tool_use", id: "calllong", name: "Bash", input: { command: "cat big.txt" } }] } });
+  row({ type: "user", uuid: "long2", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "calllong", content: whole }] } });
+  const full = await session.net.request("/api/v2/term/" + term + "/call?call=calllong", { cache: "no-store" }), fullJson = await full.json();
+  assert.equal(full.status, 200, JSON.stringify(fullJson).slice(0, 300)); assert.equal(fullJson.output, whole); assert.deepEqual(fullJson.input, { command: "cat big.txt" });
+  const two = await store.startChat("byx", { text: "", name: "Remote two", project: "app" }); assert.equal(two.ok, true, JSON.stringify(two));
+  const second = M.parseRemoteId(two.id).term, other = await session.net.request("/api/v2/term/" + second + "/call?call=calllong");
+  assert.equal(other.status, 404); assert.equal((await other.json()).code, "no_such_call", "a call of another chat is not found");
+  await s.req("POST", "/api/terminals/kill", J, JSON.stringify({ id: second }));
   // the Terminal tab: a ticketed /term-ws through the remote net, typing with that socket's own CSRF token
   const tws = await new Promise((resolve, reject) => session.net.openSocket("/term-ws?id=" + term, resolve, () => reject(new Error("no ticket"))));
   const out = []; let csrf = ""; tws.on("message", (d) => { const m = JSON.parse(String(d)); if (m.type === "csrf") csrf = m.token; out.push(m); });

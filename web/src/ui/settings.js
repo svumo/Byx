@@ -37,7 +37,7 @@ import { createProjectFolders } from "./settingsProjects.js";
 // onProjects(list): the project list after Settings › Project folders changed it (app.js puts it in the store).
 // updates: the update notice (lib/updateNotice.js; Byx Desktop only): the Updates section's switch for the automatic check.
 // panelTabs: { tp, existing } (app.js): the Panel tabs card under General (ui/settingsPanelTabs.js), which tabs a new chat shows; none = no card.
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null, onProjects = () => {}, updates: updateNotice = null, onFlows = () => {} }) {
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null, onProjects = () => {}, updates: updateNotice = null, onFlows = () => {}, getLearning = () => false, onLearning = null }) {
   const navEl = h("nav", { class: "snav", "aria-label": "Settings sections" });
   const slot = h("div", { class: "set-slot" }), linkSlot = h("div", { class: "set-linkslot" });
   const main = h("div", { class: "set-main" }, slot, linkSlot);
@@ -45,7 +45,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const el = h("section", { class: "page" }, topbar({ title: "Settings" }), body);
   let gate = gateCtx(null);
 
-  const general = createGeneral({ getAccent, onAccent, getTheme, onTheme, ...(desktop === undefined ? {} : { desktop }) });
+  const general = createGeneral({ getAccent, onAccent, getTheme, onTheme, getLearning, onLearning, ...(desktop === undefined ? {} : { desktop }) });
   const ptabs = panelTabs ? createPanelTabsSettings(panelTabs) : null;
   const generalEl = ptabs ? h("div", { class: "set-gen" }, general.el, ptabs.el) : general.el;
   const logins = createLogins({ ws, bus, nav, onChanged: onAccountsChanged });      // the logins of Claude Code, Copilot and Codex: v2/account-store.js

@@ -5,7 +5,14 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
-- Pin chats to the top of the sidebar: the pin button on a chat (mouse), or Pin in its menu (right click or long press). Pinned chats stay in a Pinned group until you unpin them.
+- Pin chats to the top of the sidebar: press the pin on a chat (it shows when you point at the chat, and always on a touch screen), or Pin in its menu (right click or long press). Pinned chats stay in a Pinned group until you unpin them.
+- Chats: **Show all** on a step gives the whole input and output of a call, with credentials masked, up to 1,000,000 characters each.
+- Chats: a **Learning** switch (chat header, the ... menu on a phone, Settings → General) says in plain words what each step did, without showing the code (the step still opens to it). A chained command is read part by part. What is hard to undo (a delete, a force push, a change online) is named first, and what Byx cannot fully read is counted, not guessed. Off until you turn it on.
+
+### Changed
+- Chats show one plain line per job in place of the activity card. A job opens to its steps, and a step opens to what went in and what came out.
+- Claude Code chats: a message you send while Claude works goes straight into Claude Code's own queue. The chat shows it as waiting until Claude takes it, and it no longer depends on the page staying open. A slash command still waits in Byx until the turn ends.
+- If you press Stop, or the terminal ends (a restart of Byx on Windows), messages Claude had not taken come back into the message box as a draft. Nothing is sent until you press Send. If Byx cannot tell whether Claude got one, it says so.
 
 ## [2.10.0] - 2026-12-27
 

@@ -189,6 +189,7 @@ export function createStatus(d: StatusDeps) {
   // is remembered (takeInterrupted). settleMs: how long to wait for a Stop hook that never comes. onSettled: called after that wait, whatever it found.
   function pressEsc(t: Term, { person = false, settleMs = 2000, onSettled }: { person?: boolean; settleMs?: number; onSettled?: () => void } = {}): void {
     forgetTaken(t);
+    if (person) t.stops = (t.stops || 0) + 1;      // (input.ts: a message still being typed is not sent)
     const ts = t.turnStart; stoppedAsk(t, Date.now()); try { if (t.p) t.p.write(d.agentOf(t).interruptKey); } catch {}      // Copilot: Ctrl+C once stops a running turn (Esc does nothing there)
     if (person) { t.needsInput = null; t.interruptedAt = Date.now(); }
     const tm = setTimeout(() => {
