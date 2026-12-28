@@ -201,6 +201,22 @@ test("sidebar: the pin button and the menu pin and unpin; pinning unfolds Pinned
   } finally { bits.restore(); restore(); }
 });
 
+test("sidebar: the search, the chips and Pinned: a pinned chat is filtered like the others and its line still says its status; a fold of Pinned is kept", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true }), chat(3), chat(4, { cstatus: "running", running: true })], sidebar: { collapsed: [], order: [], pinned: ["t3", "t2", "gone"] } }));
+  try {
+    assert.deepEqual(heads(r.el), ["Pinned 2", "Running 1", "Recent 1"]); assert.deepEqual(listed(r.el), ["Chat 3", "Chat 2", "Chat 4", "Chat 1"]);
+    assert.match(r.el.querySelectorAll(".sb-block--recent .srow")[1].querySelector(".srow-sub").textContent, /Running/);
+    const search = r.el.querySelector(".sb-search"), type = (v) => { search.value = v; search.dispatchEvent(dom.makeEvent("input")); };
+    search.dispatchEvent(dom.makeEvent("focus"));
+    click(r.el.querySelectorAll(".sb-chip")[1]); assert.deepEqual(heads(r.el), ["Pinned 1", "Running 1"], "the Running chip finds the pinned running chat"); assert.deepEqual(listed(r.el), ["Chat 2", "Chat 4"]);
+    click(r.el.querySelectorAll(".sb-chip")[0]); type("Chat 1"); assert.deepEqual(heads(r.el), ["Recent 1"], "no pinned match: no Pinned group");
+    type("Chat 3"); assert.deepEqual(heads(r.el), ["Pinned 1"]);
+    type(""); click(r.el.querySelector(".sb-ghead--pinned"));
+    assert.deepEqual(listed(r.el), ["Chat 4", "Chat 1"]); assert.equal(r.bits.store["byx.v2.sidebar.chatGroupsClosed"], '["pinned"]');
+  } finally { r.bits.restore(); restore(); }
+});
+
 test("sidebar: a chat open in a tab says so on its second line (not the accent edge); a group folds and the fold is kept; a search shows folded groups' matches", async () => {
   const restore = dom.install();
   const mux = { ids: ["t1", "t2"], groups: [{ u: "t1", chats: ["t1"], active: "t1" }, { u: "t2", chats: ["t2"], active: "t2" }], focus: "t1", tree: null, tabs: {} };

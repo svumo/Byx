@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 const DOT = "\u00b7";
 
-let fake, cdp, mouse, origin;
+let fake, cdp, mouse, touch, origin;
 const launched = [];      // { proc, dir, cdp } per Chrome
 async function launch(flags) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-chatlist-test-"));
@@ -35,11 +35,13 @@ test.before(async () => {
   await new Promise((res, rej) => { let s = ""; fake.stdout.on("data", (d) => { s += d; if (s.includes("fake Byx on")) res(); }); fake.on("exit", (c) => rej(new Error("fake server exited " + c))); });
   origin = "http://127.0.0.1:" + port;
   cdp = await launch([]);
-  mouse = await launch(["--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"]);      // headless Chrome may report no mouse: the pin button only shows with one
+  // the machine decides what a headless Chrome reports (a Linux container has no mouse, a Windows or Mac machine has one): say it, so the runs are the same everywhere
+  mouse = await launch(["--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"]);
+  touch = await launch(["--blink-settings=primaryHoverType=1,availableHoverTypes=1,primaryPointerType=2,availablePointerTypes=2"]);
 });
 test.after(() => { for (const b of launched) { try { b.cdp && b.cdp.close && b.cdp.close(); } catch { /* gone */ } try { b.proc.kill(); } catch { /* gone */ } try { fs.rmSync(b.dir, { recursive: true, force: true }); } catch { /* busy */ } } try { fake && fake.kill(); } catch { /* gone */ } });
 
-/** A fresh tab at width w on chat `id`, the sidebar (or the phone drawer) showing. -> { ev, until, errors, close } */
+/** A fresh tab at width w on chat `id`, the sidebar (or the phone drawer) showing. -> { S, ev, until, reload, errors, close } */
 async function listPage(w, phone, id, storage = {}, chrome = cdp) {
   const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
@@ -59,7 +61,8 @@ async function listPage(w, phone, id, storage = {}, chrome = cdp) {
   await until("!!document.querySelector('.sidebar .srow--two')", "the chat list");
   if (phone) await ev("document.querySelector('.app').classList.add('app--drawer'), true");
   await sleep(300);
-  return { ev, until, errors, close: () => chrome.send("Target.closeTarget", { targetId }) };
+  const reload = async () => { await load(() => S("Page.reload")); await until("!!document.querySelector('.sidebar .srow--two')", "the chat list again"); await sleep(300); };
+  return { S, ev, until, reload, errors, close: () => chrome.send("Target.closeTarget", { targetId }) };
 }
 const GROUPS = "[...document.querySelectorAll('.sidebar .sb-ghead')].map((g) => g.querySelector('.sb-ghead-t').textContent)";
 const ROWS = (key) => "[...document.querySelectorAll('.sidebar .sb-block--recent .srow--two')].map((r) => ({ t: r.querySelector('.srow-t').textContent, sub: r.querySelector('.srow-sub').textContent, h: r.getBoundingClientRect().height }))";
@@ -101,32 +104,85 @@ for (const [label, w, phone] of [["1280 px, mouse", 1280, false], ["390 px, phon
   });
 }
 
-test("pin a chat (1280 px, mouse): hover moves no title, keyboard keeps the focus, a 200 px sidebar does not overflow", { skip: SKIP, timeout: 60000 }, async () => {
-  const p = await listPage(1280, false, "t6", { "byx.v2.sidebar": JSON.stringify({ width: 200 }) }, mouse);
+const FIRST = "document.querySelector('.sidebar .sb-block--recent .srow--two')";
+const FOCUS = "document.activeElement.getAttribute('aria-label') || document.activeElement.className";
+const press = async (p, key) => { for (const type of ["keyDown", "keyUp"]) await p.S("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: { Enter: 13, ArrowDown: 40 }[key], ...(key === "Enter" && type === "keyDown" ? { text: "\r" } : {}) }); };
+const at = (p, sel) => p.ev("(() => { const r = " + FIRST + (sel ? ".querySelector('" + sel + "')" : "") + ".getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+
+for (const theme of ["light", "dark"]) {
+  test("pin a chat with the mouse (200 px sidebar, " + theme + "): hover moves no title, the click does not open the chat, the pin is there after a reload", { skip: SKIP, timeout: 60000 }, async () => {
+    const p = await listPage(1280, false, "t6", { "byx.v2.sidebar": JSON.stringify({ width: 200 }), "byx.v2.theme": theme }, mouse);
+    try {
+      const box = "(() => { const r = " + FIRST + ".querySelector('.srow-t').getBoundingClientRect(); return [r.x, r.y, r.width]; })()";
+      const opacity = () => p.ev("getComputedStyle(" + FIRST + ".querySelector('.srow-pin')).opacity");
+      assert.equal(await p.ev("document.documentElement.getAttribute('data-theme')"), theme);
+      await p.S("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 400 });
+      const before = await p.ev(box), hash = await p.ev("location.hash");
+      assert.equal(await opacity(), "0", "no pin button at rest");
+      await p.S("Input.dispatchMouseEvent", { type: "mouseMoved", ...(await at(p, "")) });
+      await p.until("getComputedStyle(" + FIRST + ".querySelector('.srow-pin')).opacity === '1'", "the pin button on hover");
+      assert.deepEqual(await p.ev(box), before, "the title does not move when the buttons show");
+      const [pin, more] = await p.ev("['.srow-pin', '.srow-more'].map((c) => { const r = " + FIRST + ".querySelector(c).getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width }; })");
+      assert.ok(pin.w === 26 && pin.r <= more.l + 0.5, "side by side: " + JSON.stringify([pin, more]));
+      assert.deepEqual(await p.ev(sideways), { page: false, sidebar: false }, "hovered");
+      const title = await p.ev(FIRST + ".querySelector('.srow-t').textContent"), spot = await at(p, ".srow-pin");
+      for (const type of ["mousePressed", "mouseReleased"]) await p.S("Input.dispatchMouseEvent", { type, ...spot, button: "left", clickCount: 1 });
+      const pinned = "document.querySelector('.sidebar .sb-ghead-t').textContent === 'Pinned'";
+      await p.until(pinned, "the Pinned group");
+      assert.equal(await p.ev("location.hash"), hash, "the chat was not opened");
+      const fill = (sel) => p.ev("getComputedStyle(document.querySelector(" + JSON.stringify(".sidebar " + sel + " svg") + ")).fill");
+      assert.equal(await fill(".srow-pin:not(.on)"), "none", "an outline while not pinned");
+      assert.notEqual(await fill(".srow-pin.on"), "none", "filled once pinned");
+      assert.equal(await p.ev("document.querySelectorAll('.sidebar .srow-pinned').length"), 1, "the pinned row keeps its mark");
+      assert.deepEqual(await p.ev(sideways), { page: false, sidebar: false }, "pinned");
+      await p.reload();
+      assert.ok(await p.ev(pinned), "still pinned after a reload"); assert.equal(await p.ev(FIRST + ".querySelector('.srow-t').textContent"), title);
+      assert.deepEqual(p.errors, []);
+    } finally { await p.close(); }
+  });
+}
+
+test("pin a chat with the keyboard (1280 px): the focus stays on the chat's button, also from the menu, and goes to the group's head when the row is folded away", { skip: SKIP, timeout: 60000 }, async () => {
+  const p = await listPage(1280, false, "t6", {}, mouse);
   try {
-    const first = "document.querySelector('.sidebar .sb-block--recent .srow--two')";
-    const box = "(() => { const r = " + first + ".querySelector('.srow-t').getBoundingClientRect(); return [r.x, r.y, r.width]; })()";
-    const before = await p.ev(box);
-    await p.ev(first + ".querySelector('.srow-pin').focus({ focusVisible: true }), true");
-    assert.deepEqual(await p.ev(box), before, "the title does not move when the buttons show");
-    const [pin, more] = await p.ev("['.srow-pin', '.srow-more'].map((c) => { const r = " + first + ".querySelector(c).getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width }; })");
-    assert.ok(pin.w === 26 && pin.r <= more.l + 0.5, "side by side: " + JSON.stringify([pin, more]));
-    const title = await p.ev(first + ".querySelector('.srow-t').textContent");
-    await p.ev(first + ".querySelector('.srow-pin').click(), true");
+    const title = await p.ev(FIRST + ".querySelector('.srow-t').textContent"), row = await p.ev(FIRST + ".getAttribute('data-chat')");
+    const group = await p.ev("document.querySelector('.sidebar .sb-ghead').className.match(/sb-ghead--(\\w+)/)[1]");
+    await p.ev(FIRST + ".querySelector('.srow-pin').focus({ focusVisible: true }), true");
+    assert.equal(await p.ev(FOCUS), "Pin " + title);
+    await press(p, "Enter");
     await p.until("document.querySelector('.sidebar .sb-ghead-t').textContent === 'Pinned'", "the Pinned group");
-    assert.equal(await p.ev("document.activeElement.getAttribute('aria-label')"), "Unpin " + title);
-    const fill = (sel) => p.ev("getComputedStyle(document.querySelector(" + JSON.stringify(".sidebar " + sel + " svg") + ")).fill");
-    assert.equal(await fill(".srow-pin:not(.on)"), "none", "an outline while not pinned");
-    assert.notEqual(await fill(".srow-pin.on"), "none", "filled once pinned");
-    assert.equal(await p.ev("document.querySelectorAll('.sidebar .srow-pinned').length"), 1, "the pinned row keeps its mark");
-    assert.deepEqual(await p.ev(sideways), { page: false, sidebar: false });
+    assert.equal(await p.ev(FOCUS), "Unpin " + title);
+    // the ... menu: down to Unpin, Enter
+    await p.ev(FIRST + ".querySelector('.srow-more').focus({ focusVisible: true }), true");
+    await press(p, "Enter");
+    await p.until("!!document.querySelector('.menu')", "the chat's menu");
+    for (let i = 0; i < 12 && !(await p.ev("/^Unpin/.test(document.activeElement.textContent)")); i++) await press(p, "ArrowDown");
+    await press(p, "Enter");
+    await p.until("document.querySelector('.sidebar .sb-ghead-t').textContent !== 'Pinned'", "no Pinned group");
+    assert.deepEqual(await p.ev("[document.activeElement.classList.contains('srow-more'), document.activeElement.closest('.srow--two').getAttribute('data-chat')]"), [true, row]);
+    // pin again, fold the group it came from, unpin: its row is not drawn, so the focus is on that group's head
+    await p.ev(FIRST + ".querySelector('.srow-pin').click(), document.querySelector('.sidebar .sb-ghead--" + group + "').click(), true");
+    await p.ev("document.querySelector('.sidebar .srow-pin.on').focus({ focusVisible: true }), true");
+    await press(p, "Enter");
+    await p.until("document.querySelector('.sidebar .sb-ghead-t').textContent !== 'Pinned'", "no Pinned group again");
+    assert.ok(await p.ev("document.activeElement.classList.contains('sb-ghead--" + group + "')"), "on the group's head: " + (await p.ev(FOCUS)));
     assert.deepEqual(p.errors, []);
   } finally { await p.close(); }
 });
 
-test("the pin button is not shown on touch (390 px)", { skip: SKIP, timeout: 60000 }, async () => {
-  const p = await listPage(390, true, "t6");
-  try { assert.equal(await p.ev("getComputedStyle(document.querySelector('.sidebar .srow-pin')).display"), "none"); } finally { await p.close(); }
+test("touch (390 px): no pin button; a long press offers Pin", { skip: SKIP, timeout: 60000 }, async () => {
+  const p = await listPage(390, true, "t6", {}, touch);
+  try {
+    assert.equal(await p.ev("getComputedStyle(document.querySelector('.sidebar .srow-pin')).display"), "none");
+    await p.ev("document.querySelector('.app').classList.remove('app--drawer'), document.dispatchEvent(new CustomEvent('byx:sidebar')), true");      // the drawer opened the real way: listPage only sets its class, which leaves the sidebar inert to touches
+    await p.until("!document.querySelector('.sidebar').inert && " + FIRST + ".getBoundingClientRect().left >= 0", "the drawer");
+    await p.S("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await at(p, "")] });
+    await p.until("!!document.querySelector('.menu')", "the long press menu");
+    await p.S("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await p.ev("[...document.querySelectorAll('.menu button')].find((b) => b.querySelector('.menu-l').textContent === 'Pin').click(), true");
+    await p.until("document.querySelector('.sidebar .sb-ghead-t').textContent === 'Pinned'", "the Pinned group");
+    assert.deepEqual(await p.ev(sideways), { page: false, sidebar: false });
+  } finally { await p.close(); }
 });
 
 test("the chat header's pill says what still runs after the main turn ended (1280 px)", { skip: SKIP, timeout: 60000 }, async () => {
