@@ -78,3 +78,42 @@ test("parity: a restart of Byx (killed outright): terminals " + AFTER + " afterw
   const pidsNow = rows.map((r) => P.agentPids(s.home, r.sid)).filter(Boolean);
   await P.until(() => pidsNow.every((p) => !P.alive(p.agent) && !P.alive(p.kid)), 15000, "every agent and child to end");
   await P.until(() => sessions().length === 0, 10000, "no tmux session left");});
+
+test("parity: a restart of Byx with a message waiting in Claude's queue: terminals " + AFTER + ", so it " + (AFTER === "running" ? "keeps waiting" : "comes back as a draft") + ", and nothing is typed", { skip: SKIP, timeout: 170000 }, async (t) => {
+  const env = {};
+  if (BACKEND === "tmux") {
+    const sock = "byxparq" + process.pid + Math.random().toString(36).slice(2, 6), tmpdir = shortTmp("byxq-");
+    Object.assign(env, { BYX_TMUX: "1", BYX_TMUX_BIN: TMUX, BYX_TMUX_SOCKET: sock, TMUX_TMPDIR: tmpdir });
+    const tmuxEnv = { ...process.env, TMUX_TMPDIR: tmpdir }; delete tmuxEnv.TMUX;
+    t.after(() => { try { cp.execFileSync(TMUX, ["-L", sock, "kill-server"], { stdio: "ignore", env: tmuxEnv }); } catch { /* no server */ } fs.rmSync(tmpdir, { recursive: true, force: true }); });
+  }
+  let s = await P.boot(t, { prefix: "byx-par-q-", env });
+  let c = await P.console(s);
+  const made = await c.ask({ type: "v2_term_create", project: "~", account: "default", name: "q" }, "v2_term_created"); assert.equal(made.type, "v2_term_created", JSON.stringify(made));
+  const id = made.terminal.id, x = await P.termWhere(s, id, (y) => y.live && y.status === "idle", 30000, "the chat to start");
+  assert.equal((await c.ask({ type: "v2_term_send", id, text: "busy" }, "v2_term_ack")).type, "v2_term_ack");
+  await P.termWhere(s, id, (y) => y.status === "busy", 15000, "a turn that goes on");
+  assert.equal((await c.ask({ type: "v2_term_send", id, mid: "m-q", text: "waiting message" }, "v2_term_ack")).type, "v2_term_ack");
+  const trFile = require("path").join(made.terminal.cwd, ".parity", x.sid + ".jsonl");
+  const typed = () => fs.readFileSync(trFile, "utf8").split("\n").filter((l) => l.includes('"waiting message"')).length;
+  await P.until(() => typed() === 1, 15000, "it waits in the agent's queue");
+  const queueNow = async () => (await c.ask({ type: "v2_term_open", id }, "v2_term_snapshot")).queue;
+  await P.until(async () => (await queueNow()).waiting.length === 1, 10000, "shown as waiting");
+  c.close(); await P.sleep(700);
+
+  s = await s.restart({ kill: true });
+  c = await P.console(s); t.after(() => c.close());
+  if (AFTER === "running") {
+    await P.termWhere(s, id, (y) => y.live, 20000, "re-attached");
+    await P.sleep(1500);
+    const q = await queueNow(); assert.deepEqual([q.waiting.map((w) => w.text), q.returned], [["waiting message"], 0]);
+  } else {
+    await P.until(async () => (await queueNow()).returned === 1, 15000, "it comes back");
+    assert.equal((await c.ask({ type: "v2_term_resume", id }, "v2_term_ack")).op, "resume");
+    await P.termWhere(s, id, (y) => y.live && y.status === "idle", 30000, "resumed");
+    const back = await c.ask({ type: "v2_term_returned", id }, "v2_term_ack"); assert.deepEqual(back.returned.map((m) => m.text), ["waiting message"]);
+  }
+  await P.sleep(1000);
+  assert.equal(typed(), 1, "nothing was typed on start, re-attach or resume");
+  assert.equal((await s.req("POST", "/api/terminals/kill-all", {})).status, 200);
+});

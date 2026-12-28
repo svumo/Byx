@@ -143,7 +143,7 @@ export function buildTimeline(items, { sidechain = false } = {}) {
         const ev = userEvent(text);
         if (ev && !ev.hide) push({ kind: "event", key: it.id + "#ev", tone: ev.tone, label: ev.label, sub: ev.sub || "", at: it.at });
         const rest = ev ? ev.rest || "" : text;
-        if (rest || images || fileNames.length) push({ kind: "user", key: it.id, text: rest, images, imageNames: imgs.filter((b) => b.name).map((b) => b.name), ...(fileNames.length ? { fileNames } : {}), at: it.at, src: [it] });
+        if (rest || images || fileNames.length) push({ kind: "user", key: it.id, text: rest, images, imageNames: imgs.filter((b) => b.name).map((b) => b.name), ...(fileNames.length ? { fileNames } : {}), at: it.at, ...(it.midTurn ? { midTurn: true } : {}), src: [it] });
         for (const n of notes) push({ kind: "note", key: it.id + "#r" + n.toolUseId, text: n.text, bad: !!n.isError });
         continue;
       }
@@ -212,7 +212,7 @@ export function runningSince(items) {
   let since = null;
   for (const it of items || []) {
     if (it.type === "turn_end") since = null;
-    else if (it.type === "message" && it.role === "user" && !it.sidechain && textOf(it.blocks)) since = it.at || null;
+    else if (it.type === "message" && it.role === "user" && !it.sidechain && !it.midTurn && textOf(it.blocks)) since = it.at || null;
   }
   return since;
 }
@@ -230,7 +230,7 @@ export function withoutStaleNeeds(s, items) {
   for (let i = list.length - 1, n = 0; i >= 0 && n < 60 && !moved; i--, n++) {
     const it = list[i]; if (!it || it.sidechain || !((Number(it.at) || 0) > since)) continue;
     if (it.type === "turn_end" || it.type === "compact") { moved = it.at; ended = it.type === "turn_end"; }
-    else if (it.type === "message" && it.role === "user" && textOf(it.blocks)) moved = it.at;
+    else if (it.type === "message" && it.role === "user" && !it.midTurn && textOf(it.blocks)) moved = it.at;
     else if (it.type === "message" && it.role === "assistant" && !(it.blocks || []).some((b) => b.type === "tool_use" && b.status === "running" && (!tool || b.name === tool))) moved = it.at;
   }
   return moved ? { ...s, status: ended ? "idle" : "running", needs: null } : s;
@@ -242,7 +242,7 @@ export function runningStep(items) {
   for (let i = (items || []).length - 1; i >= 0; i--) {
     const it = items[i];
     if (it.type === "turn_end") return idle;
-    if (it.type !== "message" || it.sidechain) continue;
+    if (it.type !== "message" || it.sidechain || it.midTurn) continue;
     if (it.role === "user" && it.blocks.some((b) => b.type === "text")) return idle;
     if (it.role !== "assistant") continue;
     for (let j = it.blocks.length - 1; j >= 0; j--) { const b = it.blocks[j]; if (b.type !== "tool_use" || !isRunning(b)) continue; if (!isIdleCall(b)) return b; idle = idle || b; }

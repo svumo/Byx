@@ -6,7 +6,7 @@
 import { onLists } from "../lib/modelList.js";
 import { h, clear } from "../lib/dom.js";
 import { segmented, menuButton, openLayers } from "../components.js";
-import { createOutbox } from "../lib/outbox.js";
+import { createOutbox, directChat } from "../lib/outbox.js";
 import { createSendMessage, errText } from "../lib/sendMessage.js";
 import { createComposer } from "./composer.js";
 import { createTermLog, createRunTail } from "./termChat.js";
@@ -150,7 +150,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   function send(message) {
     const s = summary(); if (!s) return;
     const key = keyNow(), from = box();
-    const chat = { id: curId, status: s.status, who: who(s), tool: toolOfKind(accountKind(s.account || "")), readOnly: readOnly(), feedback: planFbOn(s) ? planFb.n : null };
+    const chat = { id: curId, status: s.status, who: who(s), tool: toolOfKind(accountKind(s.account || "")), readOnly: readOnly(), feedback: planFbOn(s) ? planFb.n : null, direct: directChat(s) };
     return sendMessage(message, chat, (o) => {
       const here = key === keyNow();
       if (o.kind === "answered" && here) planFb = null;
@@ -264,7 +264,8 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   function drawLog(s) {
     const shown = withPendingFirst(buildTimeline(doc.items), doc.loaded ? pendingFirst.get(keyNow()) : null, { status: s.status, answered: needs.answered(s) });      // the first message of a new chat shows at once, "sending…", until Claude has it
     if (shown.settled) pendingFirst.clear(keyNow());
-    const entries = shown.entries;
+    // what waits in Claude Code's own queue, at the end, as the person's own message with no buttons
+    const entries = [...shown.entries, ...((doc.queue && doc.queue.waiting) || []).map((w) => ({ kind: "user", key: "queue:" + w.key, text: w.text, images: w.images, ...(w.files ? { fileCount: w.files } : {}), waiting: true }))];
     const live = s.status === "running";
     if (live) runTail.set({ since: runningSince(doc.items), step: runningStep(doc.items) });
     log.sync(entries, live ? runTail.el : null, { live: live || s.status === "needs_you", learning: learning() });      // waiting on a permission is still running: a call with no result has not been lost
@@ -303,17 +304,44 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     chatPane.hidden = tab !== "chat"; rawPane.hidden = tab !== "term"; dock.hidden = tab !== "chat";
     replayParked();
     header.draw(s); bannerView.draw(s); chips.draw(s); needs.draw(s); drawLog(s);
-    composer.setRunning(s.status === "running");        // a message sent now is queued (follow-up) and goes in when the turn is over
+    const direct = directChat(s);
+    composer.setRunning(s.status === "running" && !direct);        // a message sent now is queued (follow-up) and goes in when the turn is over; a direct chat just says "Send"
     if (planFb && !planFbOn(s.status === "needs_you" ? s : null)) planFb = null;      // answered in the Terminal tab, or Claude moved on: back to the buttons
-    composer.setPlaceholder(readOnly() ? (narrow.matches ? "Read only on this device" : readOnly()) : s.status === "needs_you" && planFb ? (narrow.matches ? "What should change?" : "Tell " + who(s) + " what to change") : s.status === "needs_you" ? (narrow.matches ? "Answer above first" : "Answer the question above first") : s.status === "stopped" ? (narrow.matches ? "Resume to message" : "Resume the terminal to message it") : s.status === "running" ? (narrow.matches ? "Queue a follow-up" : compact ? "Follow up (sent when done)" : who(s) + " is working. Type a follow-up: it is sent when " + who(s) + " finishes") : "Message " + who(s));
-    box().pump(); followUps.draw(); drawNotes();
+    composer.setPlaceholder(readOnly() ? (narrow.matches ? "Read only on this device" : readOnly()) : s.status === "needs_you" && planFb ? (narrow.matches ? "What should change?" : "Tell " + who(s) + " what to change") : s.status === "needs_you" ? (narrow.matches ? "Answer above first" : "Answer the question above first") : s.status === "stopped" ? (narrow.matches ? "Resume to message" : "Resume the terminal to message it") : s.status === "running" && direct ? (narrow.matches ? "Message " + who(s) : who(s) + " is working. Your message goes into its queue") : s.status === "running" ? (narrow.matches ? "Queue a follow-up" : compact ? "Follow up (sent when done)" : who(s) + " is working. Type a follow-up: it is sent when " + who(s) + " finishes") : "Message " + who(s));
+    box().pump(); followUps.draw(); drawNotes(); claimReturned();
+  }
+
+  // Messages Claude never took (Stop, or the terminal ended) come back into the box as a draft: claim, put in, then confirm. Only a view that shows the chat on its Chat tab claims.
+  const putIn = new Set();      // chat key + entry key: already in the box, only the confirm is owed
+  let claiming = false, claimSig = "", claimTimer = 0;
+  async function claimReturned() {
+    const n = (doc.queue && doc.queue.returned) || 0;
+    if (!n) { claimSig = ""; return; }
+    if (claiming || readOnly() || !noticeSeen() || !session.open()) return;
+    const id = curId, key = keyNow(), room = composer.room(), sig = JSON.stringify([key, n, room]);
+    if (sig === claimSig) return;
+    claiming = true; claimSig = sig;
+    clearTimeout(claimTimer); claimTimer = setTimeout(() => { claimSig = ""; claimReturned(); }, 31000);      // one claimed elsewhere and never confirmed is offered again
+    try {
+      const r = await session.call({ type: "v2_term_returned", id, room });
+      const got = r && r.type === "v2_term_ack" && Array.isArray(r.returned) ? r.returned : [];
+      if (!got.length || key !== keyNow()) return;      // (not confirmed: offered again)
+      const fresh = got.filter((x) => !putIn.has(key + " " + x.key));
+      if (fresh.length) {
+        composer.putBack({ text: fresh.map((x) => x.text).filter(Boolean).join("\n\n"), images: fresh.flatMap((x) => x.images || []), files: fresh.flatMap((x) => x.files || []) });
+        for (const x of fresh) putIn.add(key + " " + x.key);
+        const notes = [...new Set(fresh.map((x) => x.note).filter(Boolean))];      // a note may say Byx cannot tell: then "Nothing was sent" is not claimed
+        flash("", ["Your waiting messages are back in the message box.", ...(notes.length ? notes : ["Nothing was sent."])].join(" "));
+      }
+      await session.call({ type: "v2_term_returned", id, done: got.map((x) => x.key) });
+    } finally { claiming = false; }
   }
 
   // ---- server events
   const mine = (m) => m && m.id === curId;
   const heard = {
-    v2_term_snapshot: (m) => { if (!mine(m)) return; doc = { items: m.items || [], truncatedBefore: m.truncatedBefore || 0, stats: m.stats || null, loaded: true, error: "" }; setStats(curId, doc.stats); draw(); log.scrollEnd(); },
-    v2_term_items: (m) => { if (!mine(m)) return; doc = { ...doc, items: upsertItems(doc.items, m.upserts), stats: m.stats || doc.stats }; if (m.stats) setStats(curId, doc.stats); draw(); },      // fresh totals ride with every update: the Context tab reads them
+    v2_term_snapshot: (m) => { if (!mine(m)) return; doc = { items: m.items || [], truncatedBefore: m.truncatedBefore || 0, stats: m.stats || null, queue: m.queue || null, loaded: true, error: "" }; claimSig = ""; setStats(curId, doc.stats); draw(); log.scrollEnd(); },
+    v2_term_items: (m) => { if (!mine(m)) return; doc = { ...doc, items: upsertItems(doc.items, m.upserts), stats: m.stats || doc.stats, queue: m.queue || doc.queue }; if (m.stats) setStats(curId, doc.stats); draw(); },      // fresh totals ride with every update: the Context tab reads them
     v2_term_status: (m) => { if (mine(m)) draw(); },
     v2_term_created: (m) => { carry.created(m); },
     v2_term_mode_note: (m) => { if (mine(m) && m.notAvailable) flash("", changeNote({ op: "mode", mode: m.mode, notAvailable: true, wanted: m.wanted }, m.wanted)); },      // Auto that did not take (a change queued while it worked, a chat started in Auto, Auto dropped late): no ack carries it

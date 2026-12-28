@@ -2,7 +2,7 @@
 // call of a job. ui/jobList.js draws them; lib/termData.js buildTimeline sorts them with groupCalls.
 import { kindOf, isScript, isInner, isRunning, isQuietStep, workOf, nowText, itemOf, pathsOf, mcpOf, line } from "./activityRows.js";
 
-const BOUNDS = new Set(["user", "turn"]);      // where a turn ends
+const ends = (e) => e.kind === "turn" || (e.kind === "user" && !e.midTurn);      // where a turn ends (a message Claude took while it worked does not end it: a script goes on above it)
 
 /**
  * entries: the timeline with each call on its own ({ kind: "call", b, side? }) and a call's pictures after it ({ kind: "shots", call }). -> the same with each
@@ -11,7 +11,7 @@ const BOUNDS = new Set(["user", "turn"]);      // where a turn ends
 export function groupCalls(entries) {
   const out = []; let turn = [];
   const flush = () => { out.push(...sortTurn(turn)); turn = []; };
-  for (const e of entries) { if (BOUNDS.has(e.kind)) { flush(); out.push(e); } else turn.push(e); }
+  for (const e of entries) { if (ends(e)) { flush(); out.push(e); } else turn.push(e); }
   flush();
   return out;
 }

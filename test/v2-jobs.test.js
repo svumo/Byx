@@ -82,3 +82,15 @@ test("a waiting call never opens or keys a job, running or not; a failed one is 
   assert.deepEqual(keys({}), ["tools:2"]);
   assert.equal(jobsOf([use("p", "Poll", {}, failed)]).length, 1);
 });
+
+test("a message Claude took while it worked does not end the turn: the script's later calls stay in its job above it, plain calls after it are a new job", async () => {
+  const { groupCalls } = await imp("lib/jobs.js"), call = (b) => ({ kind: "call", b });
+  const ids = (list) => groupCalls(list).map((e) => (e.kind === "tools" ? e.steps.map((s) => s.id).join("+") : e.key));
+  const mid = { kind: "user", key: "mid", midTurn: true };
+  assert.deepEqual(ids([call(script("s1")), call(inner("1", "Read", {}, "s1")), mid, call(inner("2", "Read", {}, "s1")), call(use("p", "Bash", {}))]), ["s1+1+2", "mid", "p"]);
+  assert.deepEqual(ids([call(use("a", "Read", {})), mid, call(use("b", "Read", {}))]), ["a", "mid", "b"], "in the order it happened");
+  assert.deepEqual(ids([call(script("s1")), { kind: "user", key: "u" }, call(inner("1", "Read", {}, "s1"))]), ["s1", "u", "1"], "a prompt of its own still ends it");
+  const { buildTimeline } = await imp("lib/termData.js"), msg = (id, role, blocks, extra) => ({ type: "message", id, role, blocks, ...extra });
+  const tl = buildTimeline([msg("a1", "assistant", [script("s1")]), msg("m", "user", [{ type: "text", text: "also this" }], { midTurn: true }), msg("a2", "assistant", [inner("1", "Read", {}, "s1")])]);
+  assert.deepEqual(tl.map((e) => e.kind), ["tools", "user"]); assert.equal(tl[0].steps.length, 2);
+});

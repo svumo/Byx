@@ -23,7 +23,7 @@
 
 export const WS_MAX_PAYLOAD = 12 << 20;            // /ws: pictures go over it (v2_term_send, v2_term_create, v2_term_attach_image)
 export const TERM_WS_MAX_PAYLOAD = 128 << 10;      // /term-ws: keystrokes and resizes only
-export const PROTOCOL_LEVEL = 14;                 // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none); 7: answer on v2_term_answer with choice "trust" (the folder-trust card's two buttons; an older engine refuses the choice); 8: one field that was always null here left the chat summary (an older client or engine is unaffected); 9: notAvailable / wanted on the v2_term_ack of a mode change, v2_term_mode_note, and a `modes` list on each account of v2_term_list (an older client ignores them; an older engine sends none, so a linked chat is offered only its server's own list); 10: turns on v2_term_state (the done sound tells one finish of a chat from the next by it; an older client ignores it, an older engine sends none); 11: activity on a chat's summary and v2_term_state (sub-agents, background jobs and monitors still running; an older client shows the chat idle); 12: v2_models / v2_models_refresh and their v2_models answer (each account's own model list; an older engine is never sent them), and resumeNote and picked on a chat's summary (an older client shows neither; an older engine sends no picked, so the running model counts as the pick); also undelivered on the v2_term_ack of an answer with a note, and needs.notes on a permission card whose engine types the note itself (an older engine sends neither: the page queues a screen prompt's note as before); and label and sig on v2_term_answer with choice "option" (the answer's words and the signature of the dialog the page shows, checked before anything is pressed; an older client sends the number alone, which means the list it was last sent; an older engine ignores them); and hold on v2_term_error (an older client keeps the message queued without showing the reason), mid on v2_term_send (the message's own id; without it a held-back message the person sent themselves comes back as failed) and firstNote on a chat's summary; 13: v2_accounts_changed (the account table changed or an account signed in: an older client ignores it and keeps its table until it reconnects; an older engine sends none) and signedIn: false on an account of GET /api/accounts (a Claude account whose folder holds no login; an older client shows no hint); 14: v2_flow_changed (a workflow run changed: the page reads it again; an older client ignores it, an older engine sends none)
+export const PROTOCOL_LEVEL = 15;                 // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none); 7: answer on v2_term_answer with choice "trust" (the folder-trust card's two buttons; an older engine refuses the choice); 8: one field that was always null here left the chat summary (an older client or engine is unaffected); 9: notAvailable / wanted on the v2_term_ack of a mode change, v2_term_mode_note, and a `modes` list on each account of v2_term_list (an older client ignores them; an older engine sends none, so a linked chat is offered only its server's own list); 10: turns on v2_term_state (the done sound tells one finish of a chat from the next by it; an older client ignores it, an older engine sends none); 11: activity on a chat's summary and v2_term_state (sub-agents, background jobs and monitors still running; an older client shows the chat idle); 12: v2_models / v2_models_refresh and their v2_models answer (each account's own model list; an older engine is never sent them), and resumeNote and picked on a chat's summary (an older client shows neither; an older engine sends no picked, so the running model counts as the pick); also undelivered on the v2_term_ack of an answer with a note, and needs.notes on a permission card whose engine types the note itself (an older engine sends neither: the page queues a screen prompt's note as before); and label and sig on v2_term_answer with choice "option" (the answer's words and the signature of the dialog the page shows, checked before anything is pressed; an older client sends the number alone, which means the list it was last sent; an older engine ignores them); and hold on v2_term_error (an older client keeps the message queued without showing the reason), mid on v2_term_send (the message's own id; without it a held-back message the person sent themselves comes back as failed) and firstNote on a chat's summary; 13: v2_accounts_changed (the account table changed or an account signed in: an older client ignores it and keeps its table until it reconnects; an older engine sends none) and signedIn: false on an account of GET /api/accounts (a Claude account whose folder holds no login; an older client shows no hint); 14: v2_flow_changed (a workflow run changed: the page reads it again; an older client ignores it, an older engine sends none); 15: Claude Code's own queue: directSend on a chat's summary, queue on v2_term_snapshot and v2_term_items, and v2_term_returned (an older client ignores the field; a page keeps its own queue on an older engine)
 export const MIN_CLIENT_LEVEL = 1;                // the oldest client level this engine serves
 
 /** What GET /api/hello and the first /ws message carry. features: what this engine offers beyond the level ("pairing": the device routes below, Servers only; "sync": the sync routes, unless BYX_SYNC=0). */
@@ -79,6 +79,8 @@ export interface TermSummary {
   id: string; name?: string; cwd: string; project: string | null; account: string; model: string; permissionMode?: string; source?: string;
   status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; live: boolean; pid: number | null; turns: number;
   sid: string | null; title: string | null; createdAt?: number; lastActiveAt: number | null; exitCode: number | null; outside: unknown; needsLogin: boolean;
+  /** Claude Code: a message sent while it works goes straight into its own queue */
+  directSend?: boolean;
   /** Byx closed it by itself (idle too long, to make room under the cap, or for memory): "closed (idle), resume to continue" */
   closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
   /** a tmux chat started by a Byx from before the live browser's key file: restart it to use its browser (B13) */
@@ -105,6 +107,7 @@ export interface TermCapacity { running: number; max: number; tmux?: boolean; me
 /** A transcript item (v2/transcript.js): a message, a tool call, a marker. */
 export interface TranscriptItem { type: string; [k: string]: unknown }
 /** The context window and the spend (terminal-bridge.js statsOf). */
+export interface TermQueue { waiting: { key: string; text: string; images: number; files: number }[]; returned: number }
 export interface TermStats { title: string | null; partial?: unknown; spend?: unknown; [k: string]: unknown }
 /** A picture the page sends (images.js checks it). */
 export interface ImageIn { [k: string]: unknown }
@@ -126,7 +129,7 @@ import type { Snapshot, MinutePoint } from "./sysstats/types.ts";
 export interface AttachNote { chat: string; file: null; at: number; text?: string; changes?: unknown[]; pending?: boolean; delivered?: boolean; cancelled?: boolean; [k: string]: unknown }
 
 // ---------------------------------------------------------------------------------------------------- /ws: the page to the server
-export type TermOp = "list" | "open" | "close" | "send" | "attach_image" | "interrupt" | "answer" | "create" | "continue" | "carry_on" | "resume" | "stop" | "model" | "mode";
+export type TermOp = "list" | "open" | "close" | "send" | "attach_image" | "interrupt" | "answer" | "create" | "continue" | "carry_on" | "resume" | "stop" | "model" | "mode" | "returned";
 export type WsClientMessage =
   | ({ type: "v2_sync" } & Req)
   | ({ type: "v2_models"; account: string } & Req)
@@ -145,6 +148,8 @@ export type WsClientMessage =
   | ({ type: "v2_term_project"; id: string; project: string } & Req)
   | ({ type: "v2_term_model"; id: string; model: string } & Req)
   | ({ type: "v2_term_resume"; id: string } & Req)
+  /** takes over returned messages (as many as the box has room for), or with done confirms they are in it */
+  | ({ type: "v2_term_returned"; id: string; done?: string[]; room?: { images?: number; files?: number } } & Req)
   | ({ type: "v2_term_stop"; id: string } & Req)
   | ({ type: "v2_web_open"; id: string; url?: string } & Req)
   | ({ type: "v2_web_sub"; id: string } & Req)
@@ -165,7 +170,7 @@ export type TermHandlers<X> = { [K in TermWsType]: (m: ClientMessageOf<K>, x: X)
 
 // ---------------------------------------------------------------------------------------------------- /ws: the server to the page
 type Answer = { rid?: Rid };
-export type TermAck = { type: "v2_term_ack"; id: string; op: TermOp; noted?: boolean; interrupted?: boolean; paths?: string[]; submitted?: boolean; n?: number; model?: string; mode?: string; changed?: boolean; restarted?: boolean; queued?: boolean; answered?: boolean; notAvailable?: boolean; wanted?: string; undelivered?: string } & Answer;
+export type TermAck = { type: "v2_term_ack"; id: string; op: TermOp; noted?: boolean; interrupted?: boolean; paths?: string[]; submitted?: boolean; n?: number; model?: string; mode?: string; changed?: boolean; restarted?: boolean; queued?: boolean; answered?: boolean; notAvailable?: boolean; wanted?: string; undelivered?: string; returned?: { key: string; text: string; images: ImageIn[]; files: { id: string; name: string; size: number }[]; note: string }[] } & Answer;
 /** A mode the chat was told it would be in is not the one Claude Code is really in (Auto on an account or version without it): sent to the chat's subscribers when no ack carries it (a change queued while it worked, a chat started in Auto, Auto dropped late). */
 export type TermModeNote = { type: "v2_term_mode_note"; id: string; mode: string; wanted: string; notAvailable: true };
 export type TermCreated = { type: "v2_term_created"; terminal: TermSummary; worktree: { branch: string; dir: string } | null; handoff?: { from: string; turns: number; folderFellBack: boolean; cwd: string; compacted?: boolean } } & Answer;
@@ -185,10 +190,10 @@ export type WsServerMessage =
   | { type: "attach_pending"; pending: AttachNote[] }
   | ({ type: "attach_note" } & AttachNote)
   | ({ type: "v2_term_list"; terminals: TermSummary[]; accounts: { name: string; modes?: string[] }[]; modes: string[]; capacity?: TermCapacity } & Answer)
-  | ({ type: "v2_term_snapshot"; id: string; summary: TermSummary; items: TranscriptItem[]; truncatedBefore: number; stats: TermStats } & Answer)
+  | ({ type: "v2_term_snapshot"; id: string; summary: TermSummary; items: TranscriptItem[]; truncatedBefore: number; stats: TermStats; queue?: TermQueue } & Answer)
   | ({ type: "v2_term_status"; id: string; summary: TermSummary } & Answer)
   | { type: "v2_term_state"; id: string; status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; turns: number; name?: string; project: string | null; activity?: TermActivity | null }
-  | { type: "v2_term_items"; id: string; upserts: TranscriptItem[]; stats: TermStats }
+  | { type: "v2_term_items"; id: string; upserts: TranscriptItem[]; stats: TermStats; queue?: TermQueue }
   | TermCreated
   | TermAck
   | TermModeNote
@@ -241,6 +246,7 @@ const WS_CLIENT = {
   v2_term_project: { readOnly: false, fields: { ...ID, project: "string" } },
   v2_term_model: { readOnly: false, fields: { ...ID, model: "string" } },
   v2_term_resume: { readOnly: false, fields: ID },
+  v2_term_returned: { readOnly: false, fields: { ...ID, done: "array", room: "object" } },
   v2_term_stop: { readOnly: false, fields: ID },
   v2_web_open: { readOnly: false, fields: { ...ID, url: "string" } },
   v2_web_sub: { readOnly: true, fields: ID },
