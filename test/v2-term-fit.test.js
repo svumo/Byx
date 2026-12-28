@@ -174,6 +174,8 @@ test("startViewportHeight: a phone that shrinks its window for the keyboard has 
   const q = start(true); q.a.win.document.activeElement = q.field; q.both(468); q.a.win.visualViewport.width = 852; q.both(180); q.both(181);
   assert.ok(q.a.classes.has("kb-open"), "turned with it up, to a width not seen before");
   q.both(393); assert.equal(q.a.classes.has("kb-open"), false, "closed there"); q.both(180); assert.ok(q.a.classes.has("kb-open"), "and up again");
+  const r = start(true); r.a.win.document.activeElement = r.field; r.both(793); r.both(468); r.a.win.visualViewport.width = 852; r.both(393); r.both(180); assert.ok(r.a.classes.has("kb-open"), "turned, the keyboard back a moment later");
+  r.both(393); assert.equal(r.a.classes.has("kb-open"), false, "and closed");
   p.a.win.document.activeElement = null; p.a.win.visualViewport.width = 393; p.both(793); p.both(468); assert.equal(p.a.classes.has("kb-open"), false, "nothing is typed in");
   const d = start(false); d.a.win.document.activeElement = d.field; d.both(468); assert.equal(d.a.classes.has("kb-open"), false, "a desktop window made smaller");
 });

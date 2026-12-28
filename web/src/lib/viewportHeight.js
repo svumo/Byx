@@ -25,6 +25,7 @@ export function startViewportHeight(win, root, onKeyboard = () => {}) {
     if (w !== wide) { turned = kb && !most.has(w) ? vv.height : 0; wide = w; }      // turned with the keyboard up to a width not seen without it: still up, until much more shows or the field is left
     const top = Math.max(most.get(w) || 0, win.innerHeight || 0, vv.height); most.set(w, top);
     if (!(coarse && coarse.matches && typing())) { turned = 0; return own; }
+    if (turned) turned = Math.min(turned, vv.height);      // the first look after a turn may come before the keyboard is back
     if (turned && top - turned > KEYBOARD) turned = 0;
     return turned ? KEYBOARD + 1 : Math.max(own, top - vv.height);
   };
