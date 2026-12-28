@@ -64,6 +64,8 @@ On Windows a `claude.cmd` runs through `cmd.exe` with fixed arguments. On Window
 
 The same on Windows, Linux and macOS: it reads files beside the chat's session file. A linked file in an agent folder is refused on all three. Built and tested on Linux; not yet tried on Windows or macOS.
 
+Esc in a sub-agent's view counts once however long it is held. Some Linux webviews and browsers (WebKitGTK, the Linux Desktop's webview; some Firefox versions) report a repeated key as a new press, and some send a release before each repeat, so the page does not rely on the browser's repeat mark: after going back it ignores Escape until the key is let go. Tested with made-up key events; not tried on an affected webview.
+
 ## Model lists
 
 On Windows an npm-installed `codex` or `copilot` is a `.cmd` shim, which cannot run without a shell. Byx runs the package's own script with Node instead; if it cannot find it, the built-in list is shown.

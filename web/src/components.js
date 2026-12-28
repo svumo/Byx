@@ -339,10 +339,10 @@ export function placeBox(r, w, full, innerWidth, innerHeight, gap = 6) {      //
   const end = r.left + w > innerWidth - 8 && r.right - w >= 8;
   return { top: Math.max(8, above ? r.top - mh - gap : r.bottom + gap), left: Math.max(8, Math.min(end ? r.right - w : r.left, innerWidth - w - 8)), maxHeight: mh, side: above ? "top" : "bottom", align: end ? "end" : "start" };
 }
-function place(anchor, el, at) {
+function place(anchor, el, at, rect) {
   // the box is as tall as its rows and opens on the side with room for it (or the roomier side); only a very short screen shrinks it, and it then scrolls without a bar
   // at: { x, y }: open at that point (a right click or a long press) instead of under the anchor
-  const r = at ? { left: at.x, right: at.x, top: at.y, bottom: at.y } : anchor.getBoundingClientRect(), full = el.offsetHeight, mw = el.offsetWidth;
+  const r = at ? { left: at.x, right: at.x, top: at.y, bottom: at.y } : rect || anchor.getBoundingClientRect(), full = el.offsetHeight, mw = el.offsetWidth;
   const p = placeBox(r, mw, full, innerWidth, innerHeight), mh = p.maxHeight;
   el.style.maxHeight = mh + "px";
   el.style.top = p.top + "px"; el.style.left = p.left + "px";
@@ -432,7 +432,15 @@ export function popover(anchor, content, { label, cls, onClose } = {}) {
   const el = h("div", { class: "pop" + (cls ? " " + cls : ""), role: "dialog", "aria-label": label || null }, content);
   float(anchor, el, { onClose, keys: (e) => { if (e.key === "Tab") { const f = focusables(el); if (f.length && (e.shiftKey ? f.indexOf(document.activeElement) <= 0 : f.indexOf(document.activeElement) === f.length - 1)) closeMenu(); } } });
   const f = focusables(el); if (f[0]) f[0].focus({ preventScroll: true });
-  return { el, close: (back = true) => { if (openMenu && openMenu.el === el) closeMenu(back); } };
+  // Content that arrives or grows after the box opened: it is measured and placed again, else it keeps the height it had then. An anchor that has left the page since
+  // (its row was drawn again) has no rect: the last one it had stands.
+  let rect = anchor.getBoundingClientRect();
+  const again = () => {
+    if (!openMenu || openMenu.el !== el) return;
+    const now = anchor.getBoundingClientRect(); if (now.width || now.height) rect = now;
+    const top = el.scrollTop; el.style.maxHeight = ""; place(anchor, el, null, rect); el.scrollTop = top;
+  };
+  return { el, place: again, close: (back = true) => { if (openMenu && openMenu.el === el) closeMenu(back); } };
 }
 
 /**

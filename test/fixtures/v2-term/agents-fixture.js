@@ -1,6 +1,6 @@
 "use strict";
 // BYX_FAKE_AGENTS=1 (test/fixtures/v2-term/fake-server.js): one chat (t90) with 7 running sub-agents (one nested, one started by a script), one that failed, and 1 background job.
-// Every name is made up.
+// BYX_FAKE_AGENTS_MONITOR=1 adds a monitor. Every name is made up.
 const NAMES = ["Search the cart code", "Read the failing test", "Check the price rounding", "Look for hidden items", "Review the coupon rules", "Run the checkout tests", "Write the release note"];
 
 function create(now) {
@@ -10,11 +10,12 @@ function create(now) {
   const agents = NAMES.map((name, i) => ({ id: "a" + (i + 1), use: "ag" + (i + 1), kind: "agent", name, state: "running", startedAt: at(2 + i), step: i === 6 ? "ag-script" : "ag" + (i + 1), canOpen: true, ...(i === 5 ? { parent: "a2" } : {}) }));
   const job = { id: "b1", use: "ag-job", kind: "job", name: "npm run watch", state: "running", startedAt: at(1), step: "ag-job", canOpen: false };
   const failed = { id: "a8", use: "ag8", kind: "agent", name: "Measure the page load", state: "failed", startedAt: at(1), endedAt: at(30), step: "ag8", canOpen: true };
-  const all = [...agents, job, failed];
-  const work = [...agents, job].sort((a, b) => a.startedAt - b.startedAt);
+  const monitors = process.env.BYX_FAKE_AGENTS_MONITOR === "1" ? [{ id: "m1", use: "ag-mon", kind: "monitor", name: "Watch the build log", state: "running", startedAt: at(1), step: "ag-mon", canOpen: false }] : [];
+  const all = [...agents, job, ...monitors, failed];
+  const work = [...agents, job, ...monitors].sort((a, b) => a.startedAt - b.startedAt);
   const call_ = (a) => call(a.use, "Agent", { description: a.name, run_in_background: true }, a.state === "failed" ? "error" : "done", a.state === "failed" ? "The sub-agent failed." : "Started in the background.");
   const chat = { id: "t90", name: "Sub-agents", cwd: "C:\\Users\\you\\byx", project: "byx", account: "default", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", status: "idle", needs: null, failure: null, live: true, pid: 4190, turns: 1, sid: "agents", title: "Fix the cart total (sub-agents)", createdAt: at(0), lastActiveAt: now,
-    activity: { subagents: 7, background: 1, monitors: 0 }, work,
+    activity: { subagents: 7, background: 1, monitors: monitors.length }, work,
     items: [msg("ap1", "user", [{ type: "text", text: "The cart total counts hidden items. Look into it with a few sub-agents." }], 0),
       msg("ap2", "assistant", [{ type: "text", text: "Starting sub-agents, and a watcher in the background." }, ...[...agents.slice(0, 6), failed].map(call_), call("ag-job", "Bash", { command: "npm run watch", run_in_background: true }, "done", "Running in the background.")], 1),
       msg("ap3", "assistant", [{ ...call("ag-script", "REPL", { code: "await tools.Agent({})", description: "Start the writer from a script" }, "done", "ok"), script: { state: "ended" } }], 3)] };

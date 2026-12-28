@@ -23,21 +23,23 @@
 // bridge's side (it reads the file); the rest is pure. test/v2-activity.test.js.
 
 import fs from "node:fs";
+import MASK from "../../../server/credential-mask.js";
 type Any = any;
 export interface Activity { subagents: number; background: number; monitors: number }
 type Kind = keyof Activity;
 interface Open { kind: Kind; at: number; until: number; use: string }
 /** How a piece of work ended, from its end note or its own result. */
 export type Outcome = "completed" | "failed" | "stopped";
-/** One call that started work: what bridge/agents.ts names it by. id: the task or agent id, "" while a foreground sub-agent has none. name: as written, not yet masked or cut. */
+/** One call that started work: what bridge/agents.ts names it by. id: the task or agent id, "" while a foreground sub-agent has none. name: as written (a command with all its lines), not yet masked or cut: whoever shows it masks first. */
 export interface Call { use: string; kind: "agent" | "job" | "monitor"; name: string; at: number; id: string }
 const WORK_KIND = { subagents: "agent", background: "job", monitors: "monitor" } as const;
 const outcomeOf = (s: string): Outcome => (/^(completed|complete|done|finished|exited)$/i.test(s) ? "completed" : /^(failed|failure|error|errored|timeout|timed[_ ]out)$/i.test(s) ? "failed" : "stopped");
+const NAME_KEPT = 64 << 10;      // far longer than any credential
 function nameOf(tool: string, inp: Any): string {
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-  if (tool === "Workflow") return s(inp.name) || (/\bname\s*:\s*['"`]([^'"`]+)/.exec(s(inp.script)) || [])[1] || "Workflow";
+  if (tool === "Workflow") return s(inp.name) || (/\bname\s*:\s*['"`]([^'"`]+)/.exec(MASK.mask(s(inp.script))) || [])[1] || "Workflow";      // masked first: the pattern stops at a quote or could cut a value
   if (tool === "Agent" || tool === "Task") return s(inp.description) || s(inp.subagent_type);
-  return s(inp.description) || s(inp.command).split("\n")[0]!;
+  return s(inp.description) || s(inp.command).slice(0, NAME_KEPT);      // no cut at the line end here: a credential of two lines must be masked whole
 }
 
 const KIND_OF: Record<string, Kind> = { Agent: "subagents", Task: "subagents", Bash: "background", PowerShell: "background", Monitor: "monitors", Workflow: "background" };

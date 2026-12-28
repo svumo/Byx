@@ -620,6 +620,8 @@ pre code { background: none; padding: 0; }
 .agchip.on { border-color: var(--accent); background: var(--bg1); }
 .agchip:disabled { cursor: default; opacity: .7; }
 .agchip-t { overflow: hidden; text-overflow: ellipsis; }
+.agchip.agopen { flex: 0 1 auto; min-width: 44px; }      /* the open agent's chip never folds: on a very narrow row it shrinks */
+.agrow.agmeasure .agopen { flex: none; }
 .agbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 6px 14px; border-bottom: 1px solid var(--bd); background: var(--bg2); }
 .agbar-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .agneed { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 6px 14px; border-bottom: 1px solid var(--bd); color: var(--warn); }

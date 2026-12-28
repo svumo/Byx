@@ -13,15 +13,19 @@ export const jobsWord = (n) => n + " background job" + (n === 1 ? "" : "s");
 export const monitorsWord = (n) => n + " monitor" + (n === 1 ? "" : "s");
 
 /**
- * Which agent chips fit: widths in start order, room for them, the width of the "+N more" chip, and the chip that must stay (the open one, -1 for none).
- * -> the indexes shown, in order. Chips never change places.
+ * What fits in the one row beside "Main chat". widths: the agent chips in start order; room for them; moreWidth: the "+N more" chip; keep: the chip that must stay
+ * (the open one, -1 for none); extras: the widths of the job and monitor chips, in that order.
+ * -> { shown: the indexes of the agent chips shown, in order; extras: how many of the job and monitor chips stay, from the first }. Chips never change places.
+ * Agent chips fold first. A row still too narrow folds the monitor chip, then the job chip. The open chip never folds: it shrinks (chat.css).
  */
-export function fitChips(widths, room, moreWidth, keep = -1, gap = 6) {
-  const all = widths.reduce((n, w) => n + w + gap, 0);
-  if (all <= room) return widths.map((_w, i) => i);
-  let used = moreWidth + gap + (keep >= 0 ? widths[keep] + gap : 0); const shown = new Set(keep >= 0 ? [keep] : []);
+export function fitChips(widths, room, moreWidth, keep = -1, extras = [], gap = 6) {
+  const sum = (list) => list.reduce((n, w) => n + w + gap, 0);
+  if (sum(widths) + sum(extras) <= room) return { shown: widths.map((_w, i) => i), extras: extras.length };
+  let kept = extras.length, used = moreWidth + gap + (keep >= 0 ? widths[keep] + gap : 0) + sum(extras);
+  while (kept && used > room) used -= extras[--kept] + gap;
+  const shown = new Set(keep >= 0 ? [keep] : []);
   for (let i = 0; i < widths.length; i++) { if (i === keep) continue; if (used + widths[i] + gap > room) break; used += widths[i] + gap; shown.add(i); }
-  return [...shown].sort((a, b) => a - b);
+  return { shown: [...shown].sort((a, b) => a - b), extras: kept };
 }
 
 /** Which agent each chat window shows, kept for this browser tab. key: the chat's route id. */

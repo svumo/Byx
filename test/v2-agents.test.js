@@ -16,13 +16,13 @@ function agentFile(sub, id, meta, lines) {
   if (meta) fs.writeFileSync(path.join(sub, "agent-" + id + ".meta.json"), j(meta));
 }
 
-function rig({ live = true, status = "busy" } = {}) {
+function rig({ live = true, status = "busy", bcast = () => {} } = {}) {
   const B = require("../v2/terminal-bridge");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agt-")), transcript = path.join(dir, "s.jsonl"), eventsFile = path.join(dir, "e.jsonl"), sub = path.join(dir, "s", "subagents");
   fs.mkdirSync(sub, { recursive: true }); fs.writeFileSync(transcript, ""); fs.writeFileSync(eventsFile, "");
   const t = { id: "t1", name: "probe", cwd: dir, status, needsInput: null, p: live ? { pid: 42 } : null, subs: new Set(), eventsFile, transcript, account: "work", model: "", permissionMode: "default", source: "ui", createdAt: T0, turns: 1, sid: "s", launchedAt: T0 };
   const terms = { get: (id) => (id === "t1" ? t : null), list: () => [terms.info(t)], noteWork() {}, info: (x) => ({ ...x, live: !!x.p }) };
-  const bridge = B.createBridge({ terms, dataDir: dir, bcast() {}, accounts: ["work"], now: () => T0 + 60000, log: () => {} });
+  const bridge = B.createBridge({ terms, dataDir: dir, bcast, accounts: ["work"], now: () => T0 + 60000, log: () => {} });
   const add = (...lines) => fs.appendFileSync(transcript, lines.join("\n") + "\n");
   return { t, dir, sub, transcript, bridge, add, sum: () => bridge.summaries().find((s) => s.id === "t1") };
 }
@@ -102,5 +102,68 @@ test("a loaded credential is masked; two viewers share one reader that closes wi
     assert.equal(items.upserts.length, 1); assert.ok(!JSON.stringify(items).includes(loaded));
     r.bridge.handleWs({ type: "v2_term_agent_close", id: "t1", agent: "a1" }, { reply: one }); assert.equal(r.bridge.agents.readers(), 1);
     r.bridge.handleWs({ type: "v2_term_agent_close", id: "t1", agent: "a1" }, { reply: two }); assert.equal(r.bridge.agents.readers(), 0);
+  } finally { MASK._reset(); }
+});
+
+const said = (id, text, at = 9) => j({ type: "assistant", uuid: id, isSidechain: true, timestamp: ts(at), message: { id: "m" + id, role: "assistant", content: [{ type: "text", text }] } });
+
+test("a second viewer, or an HTTP read, before the next tick takes nothing away from the first one", () => {
+  const r = rig();
+  r.add(...launch(1, "a1")); agentFile(r.sub, "a1", { description: "One", toolUseId: "toolu_1" }); r.bridge.tick();
+  const got = [], open = (reply) => r.bridge.handleWs({ type: "v2_term_agent_open", id: "t1", agent: "a1" }, { reply });
+  open((m) => got.push(m)); got.length = 0;
+  const texts = () => JSON.stringify(got.filter((m) => m.type === "v2_term_agent_items"));
+  fs.appendFileSync(path.join(r.sub, "agent-a1.jsonl"), said("n1", "BEFORE-THE-SECOND") + "\n");
+  const second = []; open((m) => second.push(m));
+  assert.match(texts(), /BEFORE-THE-SECOND/);
+  assert.match(JSON.stringify(second), /BEFORE-THE-SECOND/);
+  fs.appendFileSync(path.join(r.sub, "agent-a1.jsonl"), said("n2", "BEFORE-THE-GET") + "\n");
+  r.add(note("a1", "toolu_1", "failed")); r.bridge.tick();
+  got.length = 0;
+  fs.appendFileSync(path.join(r.sub, "agent-a1.jsonl"), said("n3", "THIRD") + "\n");
+  r.bridge.agents.snapshot("t1", "a1");
+  assert.match(texts(), /THIRD/);
+});
+
+test("a viewer learns that the agent ended also when another one opened it first", () => {
+  const r = rig();
+  r.add(...launch(1, "a1")); agentFile(r.sub, "a1", { description: "One", toolUseId: "toolu_1" }); r.bridge.tick();
+  const got = [];
+  r.bridge.handleWs({ type: "v2_term_agent_open", id: "t1", agent: "a1" }, { reply: (m) => got.push(m) }); got.length = 0;
+  r.add(note("a1", "toolu_1", "failed")); r.bridge.tick();
+  r.bridge.handleWs({ type: "v2_term_agent_open", id: "t1", agent: "a1" }, { reply: () => {} });
+  assert.ok(got.some((m) => m.info && m.info.state === "failed"));
+});
+
+test("an agent open on a stopped chat does not make the Server read its session file again", () => {
+  const r = rig({ live: false, status: "idle" });
+  r.add(...launch(1, "a1")); agentFile(r.sub, "a1", { description: "One", toolUseId: "toolu_1" }); r.bridge.tick();
+  const real = fs.openSync; let reads = 0;
+  fs.openSync = (file, ...more) => { if (file === r.transcript) reads++; return real(file, ...more); };
+  try {
+    r.bridge.handleWs({ type: "v2_term_agent_open", id: "t1", agent: "a1" }, { reply: () => {} });
+    for (let i = 0; i < 5; i++) { r.bridge.tick(); r.bridge.agents.list("t1"); }
+    assert.equal(reads, 1);
+    r.add(note("a1", "toolu_1", "completed"));
+    assert.equal(r.bridge.agents.list("t1")[0].state, "finished", "a changed file is read again");
+    assert.equal(reads, 2);
+  } finally { fs.openSync = real; }
+});
+
+test("a credential of two lines shows no part of itself, in a name or in what an agent does now", () => {
+  const MASK = require("../server/credential-mask"), loaded = "made-up-first-line-111\nmade-up-second-line-222";
+  MASK.add("TWO", loaded);
+  try {
+    const states = [], r = rig({ bcast: (m) => states.push(m) });
+    r.add(use("toolu_job", "Bash", { command: "deploy --key '" + loaded + "'", run_in_background: true }), res("toolu_job", { backgroundTaskId: "b1" }),
+      use("toolu_w", "Workflow", { script: "export const meta = { name: `" + loaded + "` }" }), res("toolu_w", { status: "async_launched", taskId: "w1", taskType: "local_workflow" }), ...launch(1, "a1"), ...launch(2, "a2"));
+    const call = (id, input) => j({ type: "assistant", uuid: id, isSidechain: true, timestamp: ts(4), message: { id: "m" + id, role: "assistant", content: [input] } });
+    agentFile(r.sub, "a1", { toolUseId: "toolu_1", description: loaded }, [call("c1", { type: "tool_use", id: "x", name: "Bash", input: { command: "deploy --key '" + loaded + "'" } })]);
+    agentFile(r.sub, "a2", { toolUseId: "toolu_2", description: "Two" }, [call("c2", { type: "text", text: "Using " + loaded })]);
+    r.bridge.tick();
+    const shown = JSON.stringify([r.sum().work, r.bridge.agents.list("t1"), states]);
+    assert.ok(states.some((m) => m.type === "v2_term_state" && m.work), "v2_term_state was sent");
+    assert.ok(!shown.includes("made-up-first-line-111") && !shown.includes("made-up-second-line-222"), shown);
+    assert.match(shown, /deploy --key '\[credential TWO\]/);
   } finally { MASK._reset(); }
 });

@@ -31,7 +31,21 @@ const zoomStore = createZoomStore();      // one for the page: every split windo
 const zoomKeys = createZoomKeys();        // one for the page too: a single key listener picks the chat a zoom key acts on
 // Esc on a plan card's feedback step: one keydown listener per document however many chat views there are (a split window has several); each view adds a handler
 const planEsc = new Set(), planEscDocs = new WeakSet();
-function addPlanEsc(doc, fn) { planEsc.add(fn); if (!planEscDocs.has(doc)) { planEscDocs.add(doc); doc.addEventListener("keydown", (e) => { for (const f of planEsc) f(e); }); } }
+function addPlanEsc(doc, fn) {
+  planEsc.add(fn); if (planEscDocs.has(doc)) return;
+  planEscDocs.add(doc); doc.addEventListener("keydown", (e) => { for (const f of planEsc) f(e); });
+  doc.addEventListener("keyup", (e) => { if (e.key === "Escape" && escDown) escUp = Date.now(); }, true);
+  globalThis.window?.addEventListener?.("blur", () => { escDown = false; });
+}
+// The Esc that closed a sub-agent's view counts once, however long it is held: no view does anything more with Escape until the key is let go. KeyboardEvent.repeat
+// alone is not enough (some Linux webviews and browsers leave it false), and some send a release right before each repeated press: a press that soon is the same hold.
+const SAME_HOLD_MS = 50;
+let escDown = false, escUp = 0;
+function escHeld() {
+  if (!escDown) return false;
+  if (escUp && Date.now() - escUp > SAME_HOLD_MS) { escDown = false; return false; }
+  escUp = 0; return true;
+}
 
 /**
  * onTogglePanel: the details-panel button in the header (the panel itself is drawn by app.js).
@@ -262,7 +276,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   const chips = createTermChips({ id: chatId, key: keyNow, who, session, accounts, modelLink, narrow, compact, changed, call, flash, carry }, { composer });      // modelLink: where this chat's model lists are asked; null on a Linked Server below level 12
   const needs = createTermNeeds({ id: chatId, key: keyNow, who, summary, doc: () => doc, readOnly, call, lastErr: () => lastErr, flash, setTab, redraw, dropDraft, drawQueue: () => followUps.draw(), get queue() { return box().queue; },
     planFb: () => planFb, setPlanFb: (x) => { planFb = x; draw(); if (x) composer.focus(); } }, { needsHost, composer });
-  const followUps = createFollowUps({ id: chatId, who, summary, rawStatus, changed, flash, redraw, outbox: box, get queue() { return box().queue; } }, { queueHost });
+  const followUps = createFollowUps({ id: chatId, who, summary, rawStatus, changed, flash, redraw, outbox: box, agentOpen: () => !!agentId, get queue() { return box().queue; } }, { queueHost });
   for (const mq of compact ? [narrow] : [narrow, phone]) if (mq.addEventListener) mq.addEventListener("change", () => { if (curId) draw(); });
 
   function setTab(v) {
@@ -326,7 +340,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   function drawAgent(s) {
     const open = !!agentId, chat = tab === "chat";
     chatPane.hidden = !chat || open; if (agentView) agentView.el.hidden = !chat || !open;
-    composer.el.hidden = open; offBox.hidden = !open; needsHost.hidden = open; queueHost.hidden = open; notesHost.hidden = open;
+    composer.el.hidden = open; offBox.hidden = !open; needsHost.hidden = open; notesHost.hidden = open;      // the queue's box: termFollowUps.js
     agentRow.draw(s.work, agentId, agentView && agentView.info);
     if (open && agentView) agentView.update({ runs: (s.work || []).some((w) => w.id === agentId), needs: s.status === "needs_you", learning: learning() });
   }
@@ -407,19 +421,19 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   // Esc stops a running turn (the hint on Stop), on the Chat tab of the full-size chat only: the Terminal tab sends Esc to Claude Code itself, and an open
   // menu, sheet, popover, slide-over or drawer takes Esc first (those either stop the key or are checked here).
   if (!compact) document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented || e.repeat || agentId || !curId || tab !== "chat" || !el.isConnected || openLayers()) return;
+    if (e.key !== "Escape" || escHeld() || e.defaultPrevented || e.repeat || agentId || !curId || tab !== "chat" || !el.isConnected || openLayers()) return;
     if (el.closest("[hidden]") || document.querySelector(".app--sheet, .app--drawer")) return;
     const s = summary(); if (!s || s.status !== "running") return;
     e.preventDefault(); stop();
   });
   // In a sub-agent's view Esc only goes back (in a split: the window with the focus), and never stops Claude (the same one listener as below)
   addPlanEsc(document, (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented || e.repeat || !agentId || !focused || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]") || document.querySelector(".app--sheet, .app--drawer")) return;
-    e.preventDefault(); backToMain();
+    if (e.key !== "Escape" || escHeld() || e.defaultPrevented || e.repeat || !agentId || !focused || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]") || document.querySelector(".app--sheet, .app--drawer")) return;
+    e.preventDefault(); escDown = true; escUp = 0; backToMain();
   });
   // Esc on the plan card's feedback step goes back to the three buttons (the page's one listener, addPlanEsc above).
   addPlanEsc(document, (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented || agentId || !planFb || !curId || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]")) return;
+    if (e.key !== "Escape" || escHeld() || e.defaultPrevented || agentId || !planFb || !curId || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]")) return;
     e.preventDefault(); planFb = null; draw();
   });
 

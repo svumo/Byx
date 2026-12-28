@@ -18,9 +18,11 @@ const FILE = /^agent-([A-Za-z0-9_-]{1,80})\.jsonl$/;
 export interface WorkEntry { id: string; use: string; kind: "agent" | "job" | "monitor"; name: string; state: "running"; startedAt: number; parent?: string; step?: string; canOpen: boolean }
 export interface AgentEntry extends Omit<WorkEntry, "state"> { state: "running" | "finished" | "failed" | "stopped"; endedAt?: number; now?: string }
 interface Disk { id: string; file: string; meta: Any; start: number }
-export interface AgentScan { dir: string; count: number | null; at: number; list: Disk[]; metas: Map<string, { key: string; meta: Any }>; starts: Map<string, number> }
+export interface AgentScan { dir: string; sig: string; count: number | null; at: number; list: Disk[]; metas: Map<string, { key: string; meta: Any }>; starts: Map<string, number> }
 
-const clean = (s: unknown, max = 80) => MASK.mask(String(s || "")).slice(0, max);      // masked before the cut: a value lying across it would no longer be recognised
+// Masked before any cut, a line end included: a value lying across a cut (a credential of two lines) would no longer be recognised.
+const clean = (s: unknown, max: number) => MASK.mask(String(s || "")).slice(0, max);
+const firstLine = (s: unknown) => MASK.mask(String(s || "")).trim().split("\n")[0]!.trim().slice(0, 80);
 const folderOf = (transcript: string) => path.join(path.dirname(transcript), path.basename(transcript, ".jsonl"), "subagents");
 
 /** The folder's real path must be the session's own, and the file a regular file (not a link). */
@@ -38,11 +40,11 @@ function readPart(file: string, pos: number, len: number): string {
 /** The agents of one session's folder, read again only when something in it changed. */
 export function scanAgents(cache: AgentScan | null, transcript: string | null): AgentScan {
   const dir = transcript ? folderOf(transcript) : "";
-  const c: AgentScan = cache && cache.dir === dir ? cache : { dir, count: null, at: 0, list: [], metas: new Map(), starts: new Map() };
+  const c: AgentScan = cache && cache.dir === dir ? cache : { dir, sig: "", count: null, at: 0, list: [], metas: new Map(), starts: new Map() };
   if (!transcript) return c;
   const count = dirChangeCount(dir), now = Date.now();
   if (c.at && count !== null && count === c.count && now - c.at < SLOW_MS) return c;
-  c.count = count; c.at = now; c.list = [];
+  c.count = count; c.at = now; c.list = []; c.sig = "";
   if (!safeFolder(transcript)) return c;
   let entries: fs.Dirent[]; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return c; }
   const names = new Set(entries.filter((e) => e.isFile()).map((e) => e.name));
@@ -60,6 +62,7 @@ export function scanAgents(cache: AgentScan | null, transcript: string | null): 
     }
     c.list.push({ id, file, meta: (had && had.meta) || {}, start });
   }
+  c.sig = JSON.stringify(c.list.map((d) => [d.id, d.meta]));      // changes only when an agent or its info did
   return c;
 }
 
@@ -71,7 +74,7 @@ function entryOf(c: Call | null, d: Disk | null): WorkEntry {
   const meta = (d && d.meta) || {}, kind = c ? c.kind : "agent", id = (c && c.id) || (d && d.id) || (c ? c.use : ""), use = (c && c.use) || String(meta.toolUseId || "");
   const name = kind === "agent" ? meta.description || (c && c.name) || meta.agentType || "Sub-agent" : (c && c.name) || (kind === "job" ? "Background job" : "Monitor");
   const step = stepOf(use, meta);
-  return { id, use, kind, name: clean(name), state: "running", startedAt: (c && c.at) || (d && d.start) || 0, ...(meta.parentAgentId ? { parent: String(meta.parentAgentId) } : {}), ...(step ? { step } : {}), canOpen: kind === "agent" && !!d };
+  return { id, use, kind, name: firstLine(name), state: "running", startedAt: (c && c.at) || (d && d.start) || 0, ...(meta.parentAgentId ? { parent: String(meta.parentAgentId) } : {}), ...(step ? { step } : {}), canOpen: kind === "agent" && !!d };
 }
 /** The folder's agent a call started. */
 const diskFor = (c: Call, disk: Disk[]) => (c.kind !== "agent" ? null : disk.find((d) => d.id === c.id) || disk.find((d) => !!d.meta.toolUseId && d.meta.toolUseId === c.use) || null);
@@ -87,11 +90,11 @@ export function buildWork(act: ActivityLedger | null, disk: Disk[], o: { now: nu
   return out.sort((a, b) => a.startedAt - b.startedAt).slice(0, WORK_MAX);
 }
 
-/** Running work first, then the newest finished. */
-export function listEntries(act: ActivityLedger | null, disk: Disk[], work: WorkEntry[]): AgentEntry[] {
+/** Running work first, then the newest finished. only: that entry alone (no other agent's file is looked at). */
+export function listEntries(act: ActivityLedger | null, disk: Disk[], work: WorkEntry[], only?: string): AgentEntry[] {
   const running = new Set(work.map((w) => w.id)), done: AgentEntry[] = [], seen = new Set<string>();
   const finished = (e: WorkEntry, d: Disk | null) => {
-    if (running.has(e.id) || seen.has(e.id)) return;
+    if (running.has(e.id) || seen.has(e.id) || (only && e.id !== only)) return;
     seen.add(e.id);
     const out = act && (act.outcome(e.id) || (e.use ? act.outcome(e.use) : undefined));
     const state = out ? (out.outcome === "completed" ? "finished" : out.outcome) : d && d.meta.finished === true ? "finished" : "stopped";
@@ -102,7 +105,7 @@ export function listEntries(act: ActivityLedger | null, disk: Disk[], work: Work
   for (const c of act ? act.calls() : []) { const d = diskFor(c, disk); if (d) used.add(d.id); if (d || c.id) finished(entryOf(c, d), d); }
   for (const d of disk) if (!used.has(d.id)) finished(entryOf(null, d), d);
   done.sort((a, b) => (b.endedAt || b.startedAt) - (a.endedAt || a.startedAt));
-  return [...work, ...done.slice(0, DONE_MAX)];
+  return [...(only ? work.filter((w) => w.id === only) : work), ...done.slice(0, DONE_MAX)];
 }
 
 /** One line of what an agent does now, from the last 64 KB of its file. */
@@ -114,8 +117,8 @@ export function nowLine(file: string): string {
     if (!e || e.type !== "assistant" || !e.message || !Array.isArray(e.message.content)) continue;
     for (let k = e.message.content.length - 1; k >= 0; k--) {
       const b = e.message.content[k];
-      if (b && b.type === "tool_use") { const p = b.input || {}, what = p.description || p.command || p.file_path || p.pattern || ""; return clean((b.name + (what ? ": " + String(what) : "")).split("\n")[0]); }
-      if (b && b.type === "text" && String(b.text || "").trim()) return clean(String(b.text).trim().split("\n")[0]);
+      if (b && b.type === "tool_use") { const p = b.input || {}, what = p.description || p.command || p.file_path || p.pattern || ""; return firstLine(b.name + (what ? ": " + String(what) : "")); }
+      if (b && b.type === "text" && String(b.text || "").trim()) return firstLine(b.text);
     }
   }
   return "";
@@ -139,19 +142,29 @@ function ledgerOfFile(file: string): ActivityLedger {
   return act;
 }
 
-interface View extends TailState { id: string; name: string; file: string; subs: Set<(m: Any) => unknown>; task: { id: string; text: string }; info: string }
+interface View extends TailState { id: string; name: string; file: string; subs: Set<(m: Any) => unknown>; task: { id: string; text: string }; info: string; stamp: string }
 
 /**
- * The bridge's side. look(id): the chat's watcher and terminal (throws when there is none). Watchers carry act, work and agentScan.
+ * The bridge's side. look(id): the chat's watcher and terminal (throws when there is none). Watchers carry act, work, agentScan and stoppedAct.
  * One reader per agent, shared by every socket that views it; it goes with the last one.
  */
 export function createAgentViews(d: { look: (id: string) => { w: Any; t: Any }; bad: (msg: string, code?: string) => Error; image: (id: string) => TailState["image"]; snapshot: <T>(items: T[], limit: number) => { items: T[]; truncatedBefore: number } }) {
   const views = new Map<string, View>();
   const none = () => d.bad("no such sub-agent", "no_such_agent");
-  const listOf = (w: Any, t: Any): AgentEntry[] => {
+  /** What is known of the chat's work: a running chat's own ledger; a stopped one's is read from its session file, again only when that file changed. */
+  function ledgerOf(w: Any, t: Any): { key: string; act: ActivityLedger | null } {
+    if (t.p) w.stoppedAct = null;      // resumed: nothing to keep
+    if (t.p) return { key: [w.actFile, w.actOff, w.actBack ? 1 : 0].join(":"), act: w.act || null };
+    let st: fs.Stats | null = null; try { st = fs.statSync(t.transcript); } catch { /* gone */ }
+    const key = [t.transcript, st && st.size, st && st.mtimeMs].join(":");
+    if (!w.stoppedAct || w.stoppedAct.key !== key) w.stoppedAct = { key, act: ledgerOfFile(t.transcript) };
+    return w.stoppedAct;
+  }
+  const scanOf = (w: Any, t: Any): AgentScan => (w.agentScan = scanAgents(w.agentScan || null, t.transcript));
+  const listOf = (w: Any, t: Any, only?: string): AgentEntry[] => {
     if (w.cli || !t.transcript) return [];
-    w.agentScan = scanAgents(w.agentScan || null, t.transcript);
-    return listEntries(t.p ? w.act : ledgerOfFile(t.transcript), w.agentScan.list, w.work || []);
+    const scan = scanOf(w, t);
+    return listEntries(ledgerOf(w, t).act, scan.list, w.work || [], only);
   };
   /** The file of an agent of this chat, or not found. */
   function fileOf(id: string, agent: unknown): string {
@@ -165,17 +178,45 @@ export function createAgentViews(d: { look: (id: string) => { w: Any; t: Any }; 
   }
   function make(id: string, name: string, file: string): View {
     const { w } = d.look(id);
-    return { id, name, file, subs: new Set(), task: taskOf(file), info: "", agent: w.agent, image: d.image(id), norm: null, trFile: null, trOff: 0, partialRead: false, title: null, titleAt: 0, titleKey: "" };
+    const v: View = { id, name, file, subs: new Set(), task: taskOf(file), info: "", stamp: "", agent: w.agent, image: d.image(id), norm: null, trFile: null, trOff: 0, partialRead: false, title: null, titleAt: 0, titleKey: "" };
+    readTail(v, v.file, AGENT_FIRST_BYTES);
+    v.stamp = stampOf(v); v.info = JSON.stringify(infoOf(v));
+    return v;
   }
+  /** Changes when something the bar of a view shows may have changed, the agent's own new lines aside. */
+  const stampOf = (v: View) => {
+    const { w, t } = d.look(v.id);
+    if (w.cli || !t.transcript) return "";
+    return JSON.stringify([ledgerOf(w, t).key, scanOf(w, t).sig, (w.work || []).map((x: WorkEntry) => x.id)]);
+  };
   const infoOf = (v: View) => {
-    const { w, t } = d.look(v.id), e = listOf(w, t).find((x) => x.id === v.name);
+    const { w, t } = d.look(v.id), e = listOf(w, t, v.name).find((x) => x.id === v.name);
     return e ? { name: e.name, state: e.state, startedAt: e.startedAt, ...(e.endedAt ? { endedAt: e.endedAt } : {}) } : null;
   };
   const notTask = (v: View, items: Any[]) => items.filter((i) => !(i && i.id === v.task.id && i.role === "user"));
+  /** What the reader has read so far. It reads nothing itself: what is new belongs to everyone who views the agent (send). */
   function snapshotOf(v: View, limit: number) {
-    readTail(v, v.file, AGENT_FIRST_BYTES);
-    const all = notTask(v, (v.norm ? v.norm.items() : []) as Any[]), s = d.snapshot(all, limit), info = infoOf(v);
-    return { agent: v.name, items: MASK.maskDeep(s.items) as Any[], truncatedBefore: s.truncatedBefore, partial: v.partialRead, task: v.task.text, info };
+    const all = notTask(v, (v.norm ? v.norm.items() : []) as Any[]), s = d.snapshot(all, limit);
+    return { agent: v.name, items: MASK.maskDeep(s.items) as Any[], truncatedBefore: s.truncatedBefore, partial: v.partialRead, task: v.task.text, info: JSON.parse(v.info) };
+  }
+  /** New lines and a changed state, to everyone who views this agent. false: its file is gone, and so is the reader. */
+  function send(key: string, v: View): boolean {
+    const id = v.id, tell = (m: Any) => { for (const fn of [...v.subs]) if (fn(m) === false) v.subs.delete(fn); };
+    const r = regular(v.file) ? readTail(v, v.file, AGENT_FIRST_BYTES) : null;
+    if (!r) { tell({ type: "v2_term_error", id, op: "agent_open", error: "no such sub-agent", code: "no_such_agent" }); views.delete(key); return false; }
+    const stamp = stampOf(v);
+    let moved = false;
+    if (r.reset || r.changed.length || stamp !== v.stamp) { const json = JSON.stringify(infoOf(v)); moved = json !== v.info; v.info = json; v.stamp = stamp; }
+    if (r.reset) tell({ type: "v2_term_agent_snapshot", id, ...snapshotOf(v, 300) });
+    else if (r.changed.length || moved) tell({ type: "v2_term_agent_items", id, agent: v.name, upserts: notTask(v, r.changed as Any[]), info: JSON.parse(v.info) });
+    return true;
+  }
+  /** The reader of this agent: the shared one, brought up to date for its viewers first, or a new one. */
+  function readerOf(id: string, agent: unknown): { key: string; v: View } {
+    const file = fileOf(id, agent), key = id + " " + agent, v = views.get(key);
+    if (!v) return { key, v: make(id, String(agent), file) };
+    if (!send(key, v)) throw none();
+    return { key, v };
   }
   return {
     list(id: string): AgentEntry[] {
@@ -183,31 +224,17 @@ export function createAgentViews(d: { look: (id: string) => { w: Any; t: Any }; 
       return listOf(w, t).map((e) => (e.state === "running" && e.canOpen && now++ < NOW_MAX ? { ...e, now: nowLine(path.join(folderOf(t.transcript), "agent-" + e.id + ".jsonl")) } : e));
     },
     fileOf,
-    snapshot(id: string, agent: unknown, limit = 300) {
-      const file = fileOf(id, agent);
-      return snapshotOf(views.get(id + " " + agent) || make(id, String(agent), file), limit);
-    },
+    snapshot(id: string, agent: unknown, limit = 300) { return snapshotOf(readerOf(id, agent).v, limit); },
     open(id: string, agent: unknown, reply: (m: Any) => unknown, limit?: number) {
-      const file = fileOf(id, agent), key = id + " " + agent, v = views.get(key) || make(id, String(agent), file);
-      const snap = snapshotOf(v, limit || 300);
-      v.info = JSON.stringify(snap.info); v.subs.add(reply); views.set(key, v);
+      const { key, v } = readerOf(id, agent), snap = snapshotOf(v, limit || 300);
+      v.subs.add(reply); views.set(key, v);
       return snap;
     },
     close(id: string, agent: unknown, reply: (m: Any) => unknown) { const key = id + " " + agent, v = views.get(key); if (v) { v.subs.delete(reply); if (!v.subs.size) views.delete(key); } },
     drop(reply: (m: Any) => unknown) { for (const [k, v] of views) { v.subs.delete(reply); if (!v.subs.size) views.delete(k); } },
     remove(id: string) { for (const [k, v] of views) if (v.id === id) views.delete(k); },
-    /** New lines and a changed state, to whoever views an agent of this chat. */
     update(id: string) {
-      for (const [key, v] of views) {
-        if (v.id !== id) continue;
-        const tell = (m: Any) => { for (const fn of [...v.subs]) if (fn(m) === false) v.subs.delete(fn); };
-        const r = regular(v.file) ? readTail(v, v.file, AGENT_FIRST_BYTES) : null;
-        if (!r) { tell({ type: "v2_term_error", id, op: "agent_open", error: "no such sub-agent", code: "no_such_agent" }); views.delete(key); continue; }
-        const info = infoOf(v), json = JSON.stringify(info), moved = json !== v.info; v.info = json;
-        if (r.reset) tell({ type: "v2_term_agent_snapshot", id, ...snapshotOf(v, 300) });
-        else if (r.changed.length || moved) tell({ type: "v2_term_agent_items", id, agent: v.name, upserts: notTask(v, r.changed as Any[]), info });
-        if (!v.subs.size) views.delete(key);
-      }
+      for (const [key, v] of [...views]) if (v.id === id && send(key, v) && !v.subs.size) views.delete(key);
     },
     readers: () => views.size,
   };
