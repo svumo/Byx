@@ -91,7 +91,7 @@ export function createSidebarGroups(sb) {
   function drawArchive(st, route, box) {
     const arch = sb.layout().archived || [], rows = st.sessions || [];
     const aT = archivedChats(rows, arch), aP = archivedEarlier(st.earlierChats || [], arch);
-    const sweepT = staleTermKeys(rows, arch), sweepP = staleEarlierKeys(st.earlierChats || [], arch);
+    const sweepT = staleTermKeys(rows, arch, { pinned: sb.layout().pinned }), sweepP = staleEarlierKeys(st.earlierChats || [], arch);
     const n = aT.length + aP.length, sweep = sweepT.length + sweepP.length;
     if (!n && !sweep) return;
     const open = !sb.toggles.closed.has("archive");      // a search does not open it: it filters nothing here

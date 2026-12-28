@@ -1,6 +1,7 @@
 // Inline stroke icons (24px grid). Built from constant strings below, never from user text, and parsed only by svgEl() (lib/dom.js), which checks them.
 import { svgEl } from "./dom.js";
 const P = {
+  pin: '<path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6zM12 15v5"/>',
   archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8M10 12h4"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',

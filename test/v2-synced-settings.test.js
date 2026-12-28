@@ -21,7 +21,7 @@ function rig(saved = {}, { dark = true } = {}) {
 
 test("first paint: the cached accent is on the page before anything draws, and the app state starts from the cached sidebar and panel tabs", async () => {
   const S = await lib("syncedSettings.js"), A = await lib("accent.js");
-  const r = rig({ "byx.v2.accent": "#3a5bd0", "byx.v2.theme": "light", "byx.v2.sidebar": JSON.stringify({ collapsed: ["/w/a", 7], order: ["/w/b"], machineOrder: ["s3", "s1"], width: 5000, hidden: true, junk: 1 }), "byx.v2.panelTabs": JSON.stringify({ def: ["web"], chats: { t1: ["files"] } }) });
+  const r = rig({ "byx.v2.accent": "#3a5bd0", "byx.v2.theme": "light", "byx.v2.sidebar": JSON.stringify({ collapsed: ["/w/a", 7], order: ["/w/b"], machineOrder: ["s3", "s1"], pinned: ["srv/t1", 4, "t2"], width: 5000, hidden: true, junk: 1 }), "byx.v2.panelTabs": JSON.stringify({ def: ["web"], chats: { t1: ["files"] } }) });
   r.root.attrs["data-theme"] = "light";      // main.js applied the stored theme before the app started
   const s = r.start(S);
   assert.equal(r.root.props["--acc"], A.tok("#3a5bd0", "light").acc, "tinted for the theme that shows");
@@ -29,6 +29,7 @@ test("first paint: the cached accent is on the page before anything draws, and t
   const c = s.cached();
   assert.deepEqual(c.sidebar.collapsed, ["/w/a"], "only strings are kept"); assert.deepEqual(c.sidebar.order, ["/w/b"]);
   assert.deepEqual(c.sidebar.machineOrder, ["s3", "s1"], "the Linked Server order is read back");
+  assert.deepEqual(c.sidebar.pinned, ["srv/t1", "t2"], "the pinned chats are there on first paint");
   assert.equal(c.sidebar.width, 420, "a saved width is clamped"); assert.equal(c.sidebar.hidden, true); assert.equal("junk" in c.sidebar, false); assert.equal("panelWidth" in c.sidebar, false, "a size that was never saved is left out");
   assert.deepEqual(c.panelTabs, { def: ["web"], chats: { t1: ["files"] } });
   assert.deepEqual(r.posts, [], "reading the cache sends nothing"); assert.deepEqual(r.sets, []);

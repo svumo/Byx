@@ -104,6 +104,18 @@ test("chatList: Running, Needs you, Recent (empty groups left out); Recent cut a
   assert.deepEqual([...L.readClosed('["recent","nope"]')], ["recent"]); assert.deepEqual([...L.readClosed("{bad")], []); assert.deepEqual([...L.readClosed(null)], []);
 });
 
+test("chatList: pinned chats form the first group, in pin order, never cut, and are left out of the other groups", async () => {
+  const L = await lib("lib/chatList.js");
+  const c = (id, o = {}) => ({ id, name: id, alive: true, cstatus: "idle", lastAt: NOW, started: NOW, ...o });
+  const chats = [c("t1"), c("t2", { cstatus: "running", running: true }), c("t3", { cstatus: "needs_you" }), c("t4", { lastAt: NOW - MIN, started: NOW - MIN }), c("srv~t1", { loc: { id: "srv" } })];
+  const ids = (gs) => gs.map((g) => [g.key, g.chats.map((s) => s.id)]);
+  const gs = L.chatGroups(chats, { max: 1, pinned: ["srv/t1", "t2", "gone"] });
+  assert.deepEqual(ids(gs), [["pinned", ["srv~t1", "t2"]], ["needs", ["t3"]], ["recent", ["t1"]]]);
+  assert.deepEqual([gs[0].name, gs[0].count, gs[0].more], ["Pinned", 2, 0]);
+  assert.deepEqual(L.chatGroups(chats, { pinned: ["gone"] }), L.chatGroups(chats), "no visible pinned chat: as before");
+  assert.deepEqual([...L.readClosed('["pinned","recent","x"]')], ["pinned", "recent"]);
+});
+
 test("tiles: a destination's count (Fleet: need you, else working), an extra entry's own count", async () => {
   const N = await lib("ui/sidebarNav.js");
   const fleet = { dest: "fleet" };
@@ -138,7 +150,7 @@ async function build(st, saved) {
   let cur = st;
   const sb = createSidebar({ store: { get: () => cur }, nav() {}, newChat() {}, refreshLists() {}, setLayout: (p) => { cur = { ...cur, sidebar: { ...cur.sidebar, ...p } }; sb.draw(cur); }, createProject() {} });
   sb.draw(cur);
-  return { sb, el: sb.el, bits, set(next) { cur = next; sb.draw(cur); } };
+  return { sb, el: sb.el, bits, saved: () => cur.sidebar, set(next) { cur = next; sb.draw(cur); } };
 }
 const click = (n) => n.dispatchEvent(dom.makeEvent("click"));
 const listed = (el) => el.querySelectorAll(".sb-block--recent .srow").map((r) => r.querySelector(".srow-t").textContent);
@@ -161,6 +173,87 @@ test("sidebar: Running (with a chat whose only work left is a monitor), Needs yo
     click(more); assert.equal(more.getAttribute("aria-expanded"), "true", "open: the ... stays shown (sidebar.css)"); assert.ok(document.body.querySelector(".menu"));
     (await lib("components.js")).closeMenu(); assert.equal(more.getAttribute("aria-expanded"), "false", "closed again");
     assert.ok(!/in a tab/.test(rows[2].querySelector(".srow-sub").textContent), "not open in a tab: not said");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("sidebar: the pin button and the menu pin and unpin; pinning unfolds Pinned and restores an archived chat; archiving unpins in one save", async () => {
+  const restore = dom.install();
+  const bits = browserBits({ "byx.v2.sidebar.chatGroupsClosed": '["pinned"]' });
+  const { createSidebar } = await lib("ui/sidebar.js"), C = await lib("components.js");
+  let cur = baseState({ sessions: [chat(1), chat(2), chat(3, { cstatus: "running", running: true })], sidebar: { collapsed: [], order: [], archived: ["t:t3"] } });
+  const saves = [];
+  const sb = createSidebar({ store: { get: () => cur }, nav() {}, newChat() {}, refreshLists() {}, createProject() {}, setLayout: (p) => { saves.push(p); cur = { ...cur, sidebar: { ...cur.sidebar, ...p } }; sb.draw(cur); } });
+  try {
+    sb.draw(cur);
+    const row = (n) => sb.el.querySelectorAll(".sb-block--recent .srow").find((x) => x.querySelector(".srow-t").textContent === n);
+    const pick = (n, label) => { click(row(n).querySelector(".srow-more")); click(document.body.querySelectorAll(".menu button").find((b) => b.textContent.startsWith(label))); C.closeMenu(); };
+    assert.equal(row("Chat 2").querySelector(".srow-pin").getAttribute("aria-label"), "Pin Chat 2");
+    click(row("Chat 2").querySelector(".srow-pin"));
+    assert.deepEqual(heads(sb.el), ["Pinned 1", "Running 1", "Recent 1"]);
+    assert.deepEqual(listed(sb.el), ["Chat 2", "Chat 3", "Chat 1"], "unfolded");
+    assert.equal(row("Chat 2").querySelector(".srow-pin").getAttribute("aria-label"), "Unpin Chat 2");
+    pick("Chat 3", "Pin");
+    assert.deepEqual(saves.at(-1), { pinned: ["t3", "t2"], archived: [] });
+    pick("Chat 2", "Archive");
+    assert.deepEqual(saves.at(-1), { archived: ["t:t2"], pinned: ["t3"] });
+    pick("Chat 3", "Unpin");
+    assert.deepEqual(heads(sb.el), ["Running 1", "Recent 1"]);
+  } finally { bits.restore(); restore(); }
+});
+
+test("sidebar: Pinned with a Linked Server: its chat is told from a local one of the same id, the machine filter and Live only apply, and its pin outlives the Server being away", async () => {
+  const restore = dom.install();
+  const far = (o = {}) => chat(1, { id: "s1~t1", name: "Far 1", cwd: "~remote/w", loc: { id: "s1", name: "Studio", status: "connected", reach: true }, ...o });
+  const st = (sessions, o = {}) => baseState({ sessions, mode: "desktop", linked: true, switching: true, gate: { features: [], mode: "desktop" }, machines: [{ id: "s1", name: "Studio", status: "connected", chats: [], sshHosts: [], projects: [], sync: { on: false, images: true } }], ...o });
+  const S = await lib("ui/sidebar.js");
+  const r = await build(st([chat(1), chat(2, { alive: false }), far()]));
+  const pinsOf = () => r.saved().pinned, groups = (el) => heads(el).join(", ");
+  try {
+    const row = r.el.querySelectorAll(".sb-block--recent .srow").find((x) => x.querySelector(".srow-t").textContent === "Far 1");
+    click(row.querySelector(".srow-pin"));
+    assert.deepEqual(pinsOf(), ["s1/t1"]); assert.equal(groups(r.el), "Pinned 1, Recent 2"); assert.deepEqual(listed(r.el), ["Far 1", "Chat 1", "Chat 2"], "the local t1 is not pinned");
+    const sidebar = { collapsed: [], order: [], pinned: ["t2", "s1/t1"] };
+    r.set(st([chat(1), chat(2, { alive: false })], { sidebar: { ...sidebar, pinned: ["s1/t1"] }, machines: [] }));
+    assert.equal(groups(r.el), "Recent 2", "the Server's chats are not known now: no Pinned group");
+    click(r.el.querySelectorAll(".sb-block--recent .srow")[0].querySelector(".srow-pin")); assert.deepEqual(pinsOf(), ["t1", "s1/t1"], "its pin is kept through another save");
+    r.set(st([chat(1), far({ alive: false, cstatus: "stopped", loc: { id: "s1", name: "Studio", status: "offline", reach: false } })], { sidebar: { ...sidebar, pinned: pinsOf() } }));
+    assert.deepEqual(listed(r.el), ["Chat 1", "Far 1"], "offline, with its last copy: still pinned");
+    for (const [key, value, want] of [[S.CHATS_FILTER_KEY, "local", ["Chat 2", "Chat 1"]], [S.CHATS_FILTER_KEY, "s1", ["Far 1"]], ["byx.v2.sidebar.liveOnly", "1", ["Far 1", "Chat 1"]]]) {
+      const one = await build(st([chat(1), chat(2, { alive: false }), far()], { sidebar }), { [key]: value });
+      try { assert.deepEqual(listed(one.el), want, key + " " + value); assert.match(groups(one.el), /^Pinned 1/); } finally { one.bits.restore(); }
+    }
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("sidebar: the old-chats button counts and archives no pinned chat; restoring a chat does not pin it again; new activity leaves the pin order", async () => {
+  const restore = dom.install();
+  const old = { alive: false, cstatus: "stopped", lastAt: NOW - 90 * 24 * 60 * MIN, started: NOW - 90 * 24 * 60 * MIN };
+  const sessions = [chat(1, old), chat(2, old), chat(3, old)], sidebar = { collapsed: [], order: [], pinned: ["t3", "t2"] };
+  const r = await build(baseState({ sessions, sidebar }), { "byx.v2.sidebar.closed": '{"archive":false}' });
+  try {
+    r.set(baseState({ sessions: [chat(1, old), chat(2, { ...old, lastAt: NOW }), chat(3, old)], sidebar }));
+    assert.deepEqual(listed(r.el), ["Chat 3", "Chat 2", "Chat 1"], "the newest activity does not move a pin");
+    const sweep = r.el.querySelector(".sb-sweep"); assert.match(sweep.textContent, /^Archive 1 old chat /);
+    click(sweep); assert.deepEqual(r.saved().archived, ["t:t1"]); assert.deepEqual(r.saved().pinned, ["t3", "t2"]);
+    r.set(baseState({ sessions, sidebar: { ...sidebar, archived: ["t:t3"], pinned: ["t2"] } }));
+    click(r.el.querySelector(".sb-block--archive .srow .srow-x"));
+    assert.deepEqual(r.saved().archived, []); assert.deepEqual(r.saved().pinned, ["t2"]);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("sidebar: the search, the chips and Pinned: a pinned chat is filtered like the others and its line still says its status; a fold of Pinned is kept", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "running", running: true }), chat(3), chat(4, { cstatus: "running", running: true })], sidebar: { collapsed: [], order: [], pinned: ["t3", "t2", "gone"] } }));
+  try {
+    assert.deepEqual(heads(r.el), ["Pinned 2", "Running 1", "Recent 1"]); assert.deepEqual(listed(r.el), ["Chat 3", "Chat 2", "Chat 4", "Chat 1"]);
+    assert.match(r.el.querySelectorAll(".sb-block--recent .srow")[1].querySelector(".srow-sub").textContent, /Running/);
+    const search = r.el.querySelector(".sb-search"), type = (v) => { search.value = v; search.dispatchEvent(dom.makeEvent("input")); };
+    search.dispatchEvent(dom.makeEvent("focus"));
+    click(r.el.querySelectorAll(".sb-chip")[1]); assert.deepEqual(heads(r.el), ["Pinned 1", "Running 1"], "the Running chip finds the pinned running chat"); assert.deepEqual(listed(r.el), ["Chat 2", "Chat 4"]);
+    click(r.el.querySelectorAll(".sb-chip")[0]); type("Chat 1"); assert.deepEqual(heads(r.el), ["Recent 1"], "no pinned match: no Pinned group");
+    type("Chat 3"); assert.deepEqual(heads(r.el), ["Pinned 1"]);
+    type(""); click(r.el.querySelector(".sb-ghead--pinned"));
+    assert.deepEqual(listed(r.el), ["Chat 4", "Chat 1"]); assert.equal(r.bits.store["byx.v2.sidebar.chatGroupsClosed"], '["pinned"]');
   } finally { r.bits.restore(); restore(); }
 });
 
