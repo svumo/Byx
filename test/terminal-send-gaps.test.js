@@ -361,9 +361,10 @@ for (const cols of [120, 46]) test("pictures, files and long texts as Claude Cod
   const list = PASTES.filter((c) => c.cols === cols); assert.ok(list.length > 25 && list.some((c) => /^.\s\[Image #\d+\]\s*$/.test(c.box[0])));
   await Promise.all(list.map(async (c) => {
     const a = setup(t), sent = asCaptured(a, c); await ready(a); assert.equal(await send(a, c.typed), "ok", c.name); assert.deepEqual(sent, [c.name]); assert.equal(enters(a.h), 1, c.name); assert.ok(!/form of its own/.test(a.logs.join()), c.name + " is known by its look");
-    const b = setup(t), again = asCaptured(b, { ...c, dialog: true }); await ready(b); assert.equal(await send(b, c.typed), "busy", c.name); closeDialog(b.h); await sleep(80); b.term.left.shown = ""; assert.equal(b.m.blocked(b.term.id), "", c.name + ": Byx's own, not the person's");
+    const b = setup(t), again = asCaptured(b, { ...c, dialog: true }); await ready(b); assert.equal(await send(b, c.typed), "busy", c.name); closeDialog(b.h); await until(() => b.m.boxText(b.term.id), 10000); assert.ok(b.m.boxText(b.term.id), c.name + ": the box is back"); b.term.left.shown = ""; assert.equal(b.m.blocked(b.term.id), "", c.name + ": Byx's own, not the person's");
     b.h.onPaste = () => { b.h.box = c.box.map((r) => r.slice(2)).join("\n"); }; assert.equal(await send(b, c.typed), "ok", c.name); assert.deepEqual(again, [c.name]);
-    const h = setup(t), hand = asCaptured(h, { ...c, dialog: true }); await ready(h); assert.equal(await send(h, c.typed), "busy"); closeDialog(h.h); h.h.p.write("\r"); await sleep(120); const n = h.h.written.length;
+    const h = setup(t), hand = asCaptured(h, { ...c, dialog: true }); await ready(h); assert.equal(await send(h, c.typed), "busy"); closeDialog(h.h); h.h.p.write("\r");
+    await until(() => h.m.known(h.term.id, "m:" + c.typed), 10000); assert.ok(h.m.known(h.term.id, "m:" + c.typed), c.name + ": Byx has read that it went in"); const n = h.h.written.length;
     assert.equal(await send(h, c.typed), "ok", c.name); assert.equal(h.h.written.length, n, c.name + ": not again"); assert.deepEqual(hand, [c.name]);
   }));
 });
