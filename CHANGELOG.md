@@ -4,7 +4,15 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- Two Byx installs under one host name (different ports) no longer lock each other out: each now has its own unlock cookie. After this update, each browser has to unlock once more.
+
+## [2.11.0] - 2026-12-28
+
+Version 2.10.0 was built but not published, so this version also brings its changes (listed under 2.10.0 below).
+
 ### Added
+- Pin chats to the top of the sidebar: press the pin on a chat (it shows when you point at the chat, and always on a touch screen), or Pin in its menu (right click or long press). Pinned chats stay in a Pinned group until you unpin them. On a touch screen each chat also shows its ... button.
 - Chats: **Show all** on a step gives the whole input and output of a call, with credentials masked, up to 1,000,000 characters each.
 - Chats: a **Learning** switch (chat header, the ... menu on a phone, Settings → General) says in plain words what each step did, without showing the code (the step still opens to it). A chained command is read part by part. What is hard to undo (a delete, a force push, a change online) is named first, and what Byx cannot fully read is counted, not guessed. Off until you turn it on.
 
@@ -14,7 +22,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - If you press Stop, or the terminal ends (a restart of Byx on Windows), messages Claude had not taken come back into the message box as a draft. Nothing is sent until you press Send. If Byx cannot tell whether Claude got one, it says so.
 
 ### Fixed
-- Two Byx installs under one host name (different ports) no longer lock each other out: each now has its own unlock cookie. After this update, each browser has to unlock once more.
+- iPhone: with the keyboard open, the chat no longer runs under the message box and a long message no longer pushes the box under the keyboard. The chat stays at its newest line, and the model, permission and account row makes room while you type.
 
 ## [2.10.0] - 2026-12-27
 

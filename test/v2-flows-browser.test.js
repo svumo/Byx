@@ -155,7 +155,8 @@ async function journey() {
       ok(how + ": the dropped page has not heard of it", !(await p.ev(has("Approve to continue"))), await p.text());
       await back();
       ok(how + ": the question shows without leaving the page", await p.until(has("Approve to continue: Look"), 40000), await p.text());
-      cut(false); await p.click(".flw-ask button", "Refuse and stop"); await s.until(id, (r) => r.state === "stopped");
+      cut(false); await p.until("document.querySelector('.conn-bar').hidden");      // the "connection lost" bar above the page goes when it is back and everything moves up: a press measured before that lands beside the button
+      await p.click(".flw-ask button", "Refuse and stop"); await s.until(id, (r) => r.state === "stopped");
     }
   }
 

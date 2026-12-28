@@ -134,6 +134,8 @@ Node runs the engine's TypeScript files (`src/**/*.ts`) by stripping their types
 
 Spaces (the sidebar section) are not an environment variable. They are kept with the sidebar settings of your login, under the key `sidebar.spaces` in `<data>/settings.json`: up to **3000** short entries (one per space, one per space colour and one per placed chat; past the limit the chats placed longest ago go first; the other sidebar lists hold 500, `archived` and `archivedSkills` 3000). They stay on this computer (or this Server): a Linked Server's chat placed in a space is noted here, never sent to that Server. Which spaces are folded open is remembered by the browser.
 
+Pinned chats are kept the same way, under `sidebar.pinned`: up to **500** entries per login on this computer (or this Server), the last pinned first; past the limit the oldest pins drop off. A Linked Server's chat can be pinned here, and nothing is sent to that Server.
+
 ## Byx Desktop's engine
 
 Byx Desktop runs the same Byx engine inside its app, on your own computer only, with no Tailscale and no second factor. The app sets these variables itself when it starts the engine; you never set them for a Server. Unset, or `server`, everything on this page works exactly as before.

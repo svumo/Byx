@@ -435,7 +435,7 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sb-ghead svg { flex: none; transition: transform .15s; }
 .sb-ghead[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .sb-ghead-n { font-weight: 500; color: var(--tx3); font-variant-numeric: tabular-nums; }
-/* a row is a grid: the dot | the title over the second line | the icons (machine) | the time | ... (a mouse only: touch has the long press).
+/* a row is a grid: the dot | the title over the second line | the icons (machine) | the time | the pin and ... (on hover with a mouse, always on touch).
    With a mouse the time sits on the title's line, so the icons and ... keep the right edge and the second line gets the width (build choice). */
 .srow.srow--two { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; grid-template-areas: "dot t ic m" "dot s ic m"; align-items: center; column-gap: 10px; row-gap: 1px; min-height: 52px; padding: 6px 8px 6px 10px; border-radius: 12px; color: var(--tx); }
 .srow--two.on { background: var(--accbg); }
@@ -445,6 +445,10 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .srow--two > .srow-ic { grid-area: ic; display: inline-flex; align-items: center; gap: 4px; }
 .srow--two > .srow-ic:empty { display: none; }
 .srow--two > .srow-m { grid-area: m; }
+/* the pin is red with a thin line: an outline when the chat is not pinned, filled when it is. A pinned row keeps a small filled one beside the time */
+.srow-pinned { display: inline-flex; color: var(--pin); }
+.srow-pinned svg, .srow--two .srow-pin svg { stroke-width: 1.3; }
+.srow-pinned svg, .srow--two .srow-pin.on svg { fill: currentColor; }
 @media (hover: hover) and (pointer: fine) {
   /* a mouse: the time sits on the title's line, the second line gets the width, and the ... button takes the time's place while the row is hovered or focused */
   .srow.srow--two { position: relative; grid-template-columns: 10px minmax(0, 1fr) auto auto; grid-template-areas: "dot t ic m" "dot s s s"; column-gap: 6px; }
@@ -453,6 +457,12 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
   .srow--two > .srow-more { grid-area: 1 / 4; justify-self: end; align-self: center; margin: -4px -4px -4px 0; opacity: 0; pointer-events: none; }      /* on the title's line, where the time is (was centred on the whole row, below the title) */
   .srow--two:hover > .srow-more, .srow--two:focus-within > .srow-more, .srow--two > .srow-more[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
   .srow--two:hover > .srow-m, .srow--two:focus-within > .srow-m { visibility: hidden; }
+  /* the pin: left of ..., laid over the end of the title (and the machine icon) so nothing moves; the row's own colour behind it */
+  .srow--two > .srow-pin { position: absolute; grid-area: 1 / 4 / 2 / 5; right: 28px; top: 50%; width: 26px; height: 26px; margin: -13px 0 0; background: var(--bg1); color: var(--pin); opacity: 0; pointer-events: none; }
+  .srow--two.on > .srow-pin { background: var(--accbg); }
+  .srow--two > .srow-pin:hover { background: var(--bg3); color: var(--pin); }
+  .srow--two:hover .srow-pinned, .srow--two:focus-within .srow-pinned, .srow--two:has(> .srow-more[aria-expanded="true"]) .srow-pinned { visibility: hidden; }      /* the button shows instead */
+  .srow--two:hover > .srow-pin, .srow--two:focus-within > .srow-pin, .srow--two:has(> .srow-more[aria-expanded="true"]) > .srow-pin { opacity: 1; pointer-events: auto; }
 }
 .srow--two .srow-t { font-size: 13.5px; font-weight: 600; color: var(--tx); }
 .srow-sub { font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -464,7 +474,17 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .srow--two.srow--split { box-shadow: none; }      /* open in a tab: the second line says so (the redesign), not the accent edge of split.css */
 .srow--two .srow-m { flex: none; font-size: 11.5px; }
 .srow--two .srow-more { width: 26px; height: 26px; margin: 0; }
-@media not ((hover: hover) and (pointer: fine)) { .srow--two .srow-more { display: none; } }      /* touch: the long press opens the same menu */
+@media not ((hover: hover) and (pointer: fine)) {
+  /* touch: no hover, so every row shows its pin and its ... button (44 px targets side by side around 16 px icons); the time follows the status on the second line ("Running · 8h"). A long press opens the same menu */
+  .srow.srow--two { grid-template-columns: 10px minmax(0, max-content) auto auto minmax(0, 1fr) 30px 26px; grid-template-areas: "dot t t t t p d" "dot s m ic . p d"; }
+  .srow--two > .srow-m { justify-self: start; margin-left: -6px; font-size: 12px; }
+  .srow--two > .srow-ic:empty + .srow-m { margin-right: -20px; }      /* no machine tag: the empty columns' gaps go to the status */
+  .srow--two > .srow-m::before { content: "\b7  "; }
+  .srow-pinned { display: none; }
+  .srow--two > .srow-pin, .srow--two > .srow-more { place-self: center end; width: 44px; height: 44px; margin: -2px 0; background: none; }
+  .srow--two > .srow-pin { grid-area: p; color: var(--pin); }
+  .srow--two > .srow-more { grid-area: d; margin-right: -8px; }
+}
 .sb-foot .acct-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-foot .acct-main > * { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }      /* the name and any line under it end with "..." before the icons */
 .sb-foot .acct > .iconbtn { flex: none; }
