@@ -50,7 +50,7 @@ pre code { background: none; padding: 0; }
 .md-copy { border: 0; background: none; color: var(--tx3); font: 11.5px var(--font); padding: 3px 8px; border-radius: 6px; cursor: pointer; }
 .md-copy:hover { background: var(--bg3); color: var(--tx); }
 .md-code pre { margin: 0; border: 0; border-radius: 0; background: none; padding: 10px 14px; }
-/* the read-only log's tool groups (ui/chat.js); .tstep and .tio are also the activity card's opened calls */
+/* the read-only log's tool groups (ui/chat.js); .tstep and .tio are its opened calls */
 .tools { margin: 6px auto; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg1); }
 .tools > summary { cursor: pointer; padding: 6px 10px; border-radius: var(--r-s); font-size: 12.5px; color: var(--tx3); }
 .tools > summary:hover { color: var(--tx2); }
@@ -184,7 +184,7 @@ pre code { background: none; padding: 0; }
 .tthink > summary::-webkit-details-marker { display: none; }
 .tthink > summary:hover { background: var(--bg1); color: var(--tx2); }
 .tthink-l { flex: none; font-style: italic; }
-.tthink-p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }
+.tthink-p { flex: 1; min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; opacity: .75; }
 .tthink[open] .tthink-p { display: none; }
 .tthink-b { margin: 4px 0 6px 10px; padding: 6px 14px; border-left: 2px solid var(--line2); color: var(--tx2); font-style: italic; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow: auto; }
 .tturn { margin: -10px auto 10px; text-align: left; font-size: 11px; color: var(--tx3); opacity: .6; font-variant-numeric: tabular-nums; }
@@ -208,43 +208,44 @@ pre code { background: none; padding: 0; }
 @keyframes trun-shine { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @keyframes trun-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 .trun-t { color: var(--tx3); font-size: 12px; font-variant-numeric: tabular-nums; }
-/* the activity card (ui/termChat.js createActivityCard): its own classes, so the read-only log's .tools rules are left alone */
-.tact { margin: 6px auto; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg0); min-width: 0; }
-.tact-top { display: flex; align-items: center; gap: 9px; padding: 9px 13px; font-size: 13px; color: var(--tx3); min-width: 0; }
-.tact-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--tx3); }
-.tact--working .tact-dot { background: var(--live); animation: pulse 1.4s ease-in-out infinite; }
-.tact--failed .tact-dot { background: var(--err); }
-.tact-head { color: var(--tx); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.tact-sub, .tact-side { white-space: nowrap; }
-.tact-top > .tact-t { margin-left: auto; }
-.tact-top { cursor: pointer; border-radius: var(--r-m); -webkit-tap-highlight-color: transparent; }      /* the headline folds and opens its rows (ui/termChat.js) */
-.tact-top:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
-.tact-sub { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.tact-chev { display: inline-flex; flex: none; transform: rotate(180deg); transition: transform .12s ease; }
-.tact--shut .tact-chev { transform: none; }
-.tact--shut > .tact-row { display: none; }
-.tact-top--none { cursor: default; } .tact-top--none .tact-chev { display: none; }
-.tact-t { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--tx3); }
-.tact-row { border-top: 1px solid var(--line); --k: var(--tx3); }
-.tact-row--read { --k: var(--c-read); } .tact-row--find { --k: var(--c-find); } .tact-row--edit { --k: var(--c-edit); } .tact-row--run { --k: var(--c-run); } .tact-row--mcp { --k: var(--c-mcp); }
-.tact-row.bad { --k: var(--err); }
-.tact-row > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 18px minmax(0, max-content) minmax(0, 1fr) auto; gap: 9px; align-items: center; min-height: 36px; padding: 5px 13px; font-size: 13.5px; }
-.tact-row > summary::-webkit-details-marker { display: none; }
-.tact-row > summary:hover { background: var(--bg2); }
-.tact-row > summary > svg { width: 18px; height: 18px; color: var(--k); }
-.tact-word { font-weight: 600; min-width: 56px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tact-names { color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tact-count { color: var(--tx3); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.tact-row.bad .tact-word, .tact-row.bad .tact-count { color: var(--err); }
-.tact-add { color: var(--live); } .tact-del { color: var(--err); }
-.tact-items { padding: 2px 6px 8px 34px; }
-.tact-items .tstep > summary .tlab { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.tact-items .tstep > summary > .tact-t { margin-left: auto; }
-.tact-note { flex: none; font-size: 12px; color: var(--tx3); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.tact-items pre, .tact-items .tdiff { scrollbar-width: thin; overscroll-behavior: contain; }
-.tact-items .tdiff { max-height: 320px; overflow: auto; }
-@media (max-width: 899px) { .tact-row > summary { min-height: 44px; } .tact-items { padding-left: 12px; } .tact-top { min-height: 44px; box-sizing: border-box; } }
-@media (prefers-reduced-motion: reduce) { .tact--working .tact-dot { animation: none; } }
+/* the jobs of a chat (ui/jobList.js): one line per job, its steps under it. Its own classes, so the read-only log's .tools rules are left alone */
+.job { margin: 4px auto; min-width: 0; }
+.job-top { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; min-height: 34px; padding: 5px 10px; border: 0; border-radius: var(--r-m); background: none; color: var(--tx3); font: 13px var(--font); text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.job-top:hover:not(:disabled) { background: var(--bg1); }
+.job-top:disabled { cursor: default; }
+.job-top:focus-visible, .jstep-top:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+.job-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--tx3); }
+.job--running .job-dot { background: var(--live); animation: pulse 1.4s ease-in-out infinite; }
+.job--failed .job-dot { background: var(--err); }
+.job-t { min-width: 0; color: var(--tx); font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
+.job-n, .job-bad { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.job-bad { color: var(--err); }
+.job-n:empty, .job-bad:empty { display: none; }
+.job-chev { display: inline-flex; flex: none; margin-left: auto; transform: rotate(180deg); transition: transform .12s ease; }
+.job--shut .job-chev { transform: none; }
+.job-top:disabled .job-chev { visibility: hidden; }
+.job-steps { margin: 2px 0 6px 13px; padding-left: 8px; border-left: 1px solid var(--line2); }
+.job-steps[hidden], .jbody[hidden] { display: none; }
+.jstep-top { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--tx2); font: 13px var(--font); text-align: left; cursor: pointer; }
+.jstep-top:hover { background: var(--bg1); }
+.jstep-top > svg { flex: none; color: var(--tx3); }
+.jstep.bad > .jstep-top > svg, .jstep.bad .jstep-w { color: var(--err); }
+.jstep-w { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.jt, .jlines { flex: none; color: var(--tx3); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jt:empty { display: none; }
+.jadd { color: var(--live); } .jdel { color: var(--err); }
+.jstep-x { margin: 0 8px 4px 33px; color: var(--tx3); font-size: 12px; overflow-wrap: anywhere; }
+.jsr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.jnote { flex: none; font-size: 12px; color: var(--tx3); }
+.jbody { margin: 0 0 8px 33px; min-width: 0; }
+.jbody .tdiff { margin-left: 0; max-height: 320px; overflow: auto; }
+.jbody .tpend { padding-left: 0; }
+.jio-h { font-size: 12px; color: var(--tx3); }
+.jio.bad .jio-h { color: var(--err); }
+.jbody pre { max-height: 320px; overflow: auto; margin: 3px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; overscroll-behavior: contain; }
+.jbody > .jnote { display: block; margin-bottom: 4px; }
+@media (max-width: 899px) { .job-top, .jstep-top, .jall { min-height: 44px; } .job-steps { margin-left: 6px; padding-left: 4px; } .jbody, .jstep-x { margin-left: 8px; } .job-top { flex-wrap: wrap; row-gap: 2px; } .job-t { flex: 1 1 60%; } }
+@media (prefers-reduced-motion: reduce) { .job--running .job-dot { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .trun-dot::after, .trun-w, .trun-w.in { animation: none; } .trun-w { color: var(--tx2); background: none; } }
 
 /* header: account trail */

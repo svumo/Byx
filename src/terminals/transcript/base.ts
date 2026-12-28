@@ -55,6 +55,7 @@ export function clampInput(input: unknown): { input: unknown; truncated: boolean
   let json = ""; try { json = JSON.stringify(input); } catch { return { input: {}, truncated: true }; }
   if (json.length > MAX_INPUT_JSON) {      // too large: the start of it as text, and the file it is about (the page counts and names files by these)
     const kept: J = {}; if (!Array.isArray(input)) for (const k of PATH_KEYS) { const v = (input as J)[k]; if (typeof v === "string" && v && v.length <= 1000) kept[k] = v; }
+    const about = (input as J).description; if (typeof about === "string" && about) kept.description = clip(about, 1000);      // and what Claude said a large script does: the job's title (web/src/lib/jobs.js)
     return { input: { ...kept, preview: clip(json, 2000) }, truncated: true };
   }
   let truncated = false; const out: J = Array.isArray(input) ? [...input] : { ...(input as J) };

@@ -1,7 +1,7 @@
-// The activity card's fold in a REAL headless Chrome (skipped when no Chrome or Edge is installed, or the console is not built). It serves the built public/v2 with the
-// fake server (test/fixtures/v2-term/fake-server.js, BYX_FAKE_CARDS=1, chat t83), so nothing live is touched. test/v2-activity-card.test.js checks the card in the mini DOM;
-// this one checks what only a browser can: a card that folds above what the person reads does not move the text, with scroll anchoring (Chrome keeps the place itself, so
-// nothing may be added a second time) and without it (overflow-anchor: none, which is how Safari behaves), and the CSS that hides a folded card's rows.
+// A job's fold in a REAL headless Chrome (skipped when no Chrome or Edge is installed, or the console is not built). It serves the built public/v2 with the
+// fake server (test/fixtures/v2-term/fake-server.js, BYX_FAKE_CARDS=1, chat t83), so nothing live is touched. test/v2-job-list.test.js checks the jobs in the mini DOM;
+// this one checks what only a browser can: a job that folds above what the person reads does not move the text, with scroll anchoring (Chrome keeps the place itself, so
+// nothing may be added a second time) and without it (overflow-anchor: none, which is how Safari behaves), and the CSS that hides a folded job's steps.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -47,38 +47,38 @@ async function page(route, w, h, mobile) {
 }
 // The log of the chat that shows, its cards, the open card that is not the last (A), and the marker line under it
 const LOG = "[...document.querySelectorAll('.tlog')].find((x) => x.getBoundingClientRect().height > 0)";
-const A = "(() => { const c = " + LOG + ".querySelectorAll('.tact'); return c[c.length - 2]; })()";
+const A = "(() => { const c = " + LOG + ".querySelectorAll('.job'); return c[c.length - 2]; })()";
 const MARK = "[..." + LOG + ".querySelectorAll('.row.a .bub')].find((x) => x.textContent.startsWith('MARK-BELOW'))";
 const frames = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))";
 const step = (status) => "fetch('/fake/cards-step?id=t83&step=t83g&status=" + status + "').then((r) => r.ok)";
-const shut = A + ".classList.contains('tact--shut')";
+const shut = A + ".classList.contains('job--shut')";
 
 /** One fold: card A open, the log scrolled so A's top is at `top` px from the log's top (negative: above it), then A's last call ends. -> how far the marker moved, and A's box before. */
 async function foldAt(p, top) {
-  assert.equal(await p.ev(step("running")), true); assert.equal(await p.waitFor("!" + shut), true, "the card is open while its call runs");
+  assert.equal(await p.ev(step("running")), true); assert.equal(await p.waitFor("!" + shut), true, "the job is open while its call runs");
   await p.ev("(() => { const l = " + LOG + "; l.scrollTop += " + A + ".getBoundingClientRect().top - l.getBoundingClientRect().top - (" + top + "); })()"); await p.ev(frames); await sleep(150);
   const m = "(() => { const l = " + LOG + ".getBoundingClientRect(), a = " + A + ".getBoundingClientRect(); return { mark: " + MARK + ".getBoundingClientRect().top - l.top, top: a.top - l.top, bottom: a.bottom - l.top, left: " + LOG + ".scrollHeight - " + LOG + ".scrollTop - " + LOG + ".clientHeight }; })()";
   const before = await p.ev(m);
-  assert.ok(Math.abs(before.top - top) <= 1, "the card is where the case wants it: " + JSON.stringify(before)); assert.ok(before.left > 400, "the log is not at its end: " + JSON.stringify(before));
-  assert.equal(await p.ev(step("done")), true); assert.equal(await p.waitFor(shut), true, "the card folds when its work is over"); await p.ev(frames); await sleep(150);
+  assert.ok(Math.abs(before.top - top) <= 1, "the job is where the case wants it: " + JSON.stringify(before)); assert.ok(before.left > 400, "the log is not at its end: " + JSON.stringify(before));
+  assert.equal(await p.ev(step("done")), true); assert.equal(await p.waitFor(shut), true, "the job folds when its work is over"); await p.ev(frames); await sleep(150);
   const after = await p.ev(m);
   return { moved: after.mark - before.mark, before, after };
 }
 
 for (const [w, h, mobile] of [[390, 844, true], [1280, 900, false]]) {
   for (const anchoring of [true, false]) {
-    test(w + " px, scroll anchoring " + (anchoring ? "on" : "off (as in Safari)") + ": a card that folds above the view, or partly in it, leaves the line under it where it was", { skip: SKIP, timeout: 150000 }, async (t) => {
+    test(w + " px, scroll anchoring " + (anchoring ? "on" : "off (as in Safari)") + ": a job that folds above the view, or partly in it, leaves the line under it where it was", { skip: SKIP, timeout: 150000 }, async (t) => {
       const p = await page("#/sessions/t83", w, h, mobile);
       try {
-        await p.waitFor("!!(" + LOG + ") && " + LOG + ".querySelectorAll('.tact').length === 4 && !!(" + MARK + ")");
+        await p.waitFor("!!(" + LOG + ") && " + LOG + ".querySelectorAll('.job').length === 4 && !!(" + MARK + ")");
         if (!anchoring) await p.ev("document.head.append(Object.assign(document.createElement('style'), { textContent: '.tlog { overflow-anchor: none; }' }))");
         assert.equal(await p.ev("getComputedStyle(" + LOG + ").overflowAnchor"), anchoring ? "auto" : "none");
         assert.equal(await p.ev(step("running")), true); await p.waitFor("!" + shut);      // the fake server is shared: an earlier test left the call ended
-        const high = await p.ev(A + ".getBoundingClientRect().height"), rows = await p.ev(A + ".querySelectorAll('.tact-row').length");
-        assert.equal(rows, 5); assert.ok(high > 150, "open, the card shows its rows: " + high);
+        const high = await p.ev(A + ".getBoundingClientRect().height"), rows = await p.ev(A + ".querySelectorAll('.jstep').length");
+        assert.equal(rows, 5); assert.ok(high > 150, "open, the job shows its rows: " + high);
         const cases = [["wholly above, just", -high - 8], ["wholly above", -high - 100], ["wholly above, far", -high - 300], ["partly in view, the headline is out", -50], ["partly in view, half", -Math.round(high / 2)], ["partly in view, its last row only", -high + 20]];
         const got = [];
-        for (const [name, top] of cases) { const r = await foldAt(p, top); got.push([name, r.moved]); t.diagnostic(w + " px, anchoring " + (anchoring ? "on" : "off") + ", " + name + " (card top " + top + "): the marker moved " + r.moved + " px"); }
+        for (const [name, top] of cases) { const r = await foldAt(p, top); got.push([name, r.moved]); t.diagnostic(w + " px, anchoring " + (anchoring ? "on" : "off") + ", " + name + " (job top " + top + "): the marker moved " + r.moved + " px"); }
         for (const [name, moved] of got) assert.ok(Math.abs(moved) <= 1, name + ": the marker moved " + moved + " px (all: " + JSON.stringify(got) + ")");
         // at the end of the log nothing is kept in place: it follows the end as before
         assert.equal(await p.ev(step("running")), true); await p.waitFor("!" + shut);
@@ -90,23 +90,21 @@ for (const [w, h, mobile] of [[390, 844, true], [1280, 900, false]]) {
   }
 }
 
-test("a folded card hides its rows (the CSS, computed), an open one shows them, and the headline is 44 px tall on a phone", { skip: SKIP, timeout: 90000 }, async () => {
+test("a folded job hides its steps (the CSS, computed), an open one shows them, and the job line is 44 px tall on a phone", { skip: SKIP, timeout: 90000 }, async () => {
   for (const [w, h, mobile] of [[390, 844, true], [1280, 900, false]]) {
     const p = await page("#/sessions/t83", w, h, mobile);
     try {
-      await p.waitFor("!!(" + LOG + ") && " + LOG + ".querySelectorAll('.tact').length === 4");
+      await p.waitFor("!!(" + LOG + ") && " + LOG + ".querySelectorAll('.job').length === 4");
       assert.equal(await p.ev(step("running")), true); await p.waitFor("!" + shut);
-      const cards = await p.ev("[..." + LOG + ".querySelectorAll('.tact')].map((c) => ({ shut: c.classList.contains('tact--shut'), rows: [...c.querySelectorAll(':scope > .tact-row')].map((r) => [getComputedStyle(r).display, r.getBoundingClientRect().height]), top: c.querySelector('.tact-top').getBoundingClientRect().height, high: c.getBoundingClientRect().height }))");
-      assert.deepEqual(cards.map((c) => c.shut), [true, true, false, false], w + ": finished cards are folded, working ones are open");
-      for (const c of cards) {
-        assert.ok(c.rows.length > 0);
-        for (const [display, high] of c.rows) { if (c.shut) { assert.equal(display, "none", w + ": a folded card's row is not drawn"); assert.equal(high, 0); } else { assert.notEqual(display, "none"); assert.ok(high >= 36, w + ": an open card's row is drawn: " + high); } }
-        if (c.shut) assert.ok(c.high <= c.top + 3, w + ": folded, the card is its headline: " + JSON.stringify(c));
-        if (mobile) assert.ok(c.top >= 44, w + ": the headline is a 44 px tap target: " + c.top); else assert.ok(c.top < 44, w + ": on a desktop the headline keeps its own height: " + c.top);
+      const jobs = await p.ev("[..." + LOG + ".querySelectorAll('.job')].map((c) => ({ shut: c.classList.contains('job--shut'), box: getComputedStyle(c.querySelector('.job-steps')).display, top: c.querySelector('.job-top').getBoundingClientRect().height, high: c.getBoundingClientRect().height }))");
+      assert.deepEqual(jobs.map((c) => c.shut), [true, true, false, false], w + ": finished jobs are folded, working ones are open");
+      for (const c of jobs) {
+        if (c.shut) { assert.equal(c.box, "none", w + ": a folded job's steps are not drawn"); assert.ok(c.high <= c.top + 3, w + ": folded, the job is its line: " + JSON.stringify(c)); }
+        else assert.notEqual(c.box, "none");
+        if (mobile) assert.ok(c.top >= 44, w + ": the line is a 44 px tap target: " + c.top); else assert.ok(c.top < 44, w + ": on a desktop the line keeps its own height: " + c.top);
       }
-      // a tap on the headline opens a folded card: its rows are drawn again
-      await p.ev(LOG + ".querySelector('.tact--shut .tact-top').click()");
-      assert.notEqual(await p.ev("getComputedStyle(" + LOG + ".querySelector('.tact > .tact-row')).display"), "none", w + ": opened by a tap, the rows show");
+      await p.ev(LOG + ".querySelector('.job--shut .job-top').click()");
+      assert.notEqual(await p.ev("getComputedStyle(" + LOG + ".querySelector('.job .job-steps')).display"), "none", w + ": opened by a tap, the steps show");
     } finally { await p.close(); }
   }
 });

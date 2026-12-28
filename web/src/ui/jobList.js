@@ -1,0 +1,164 @@
+// The jobs of a chat (lib/jobs.js): one plain line per job, its steps under it, and under a step its command or input and the start of its output. Everything is updated
+// in place, so what the person opened, focused or scrolled stays. createTermLog (ui/termChat.js) listens once for every job's buttons. DOM nodes only, never innerHTML.
+import { h, clear } from "../lib/dom.js";
+import { icon } from "../lib/icons.js";
+import { decisionLabel, askView } from "../lib/termData.js";
+import { kindOf, isScript } from "../lib/activityRows.js";
+import { jobView } from "../lib/jobs.js";
+import { stepText } from "../lib/stepWords.js";
+import { stepDiff } from "../lib/diff.js";
+
+export function dur(ms) {
+  if (ms < 10000) return (ms / 1000).toFixed(1) + "s";
+  const s = Math.round(ms / 1000);      // rounded once, so no clock ever says "1m 60s"
+  return s >= 3600 ? Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m" : s >= 60 ? Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s" : s + "s";
+}
+export const secs = (ms) => (ms == null ? "" : dur(Math.floor(ms / 1000) * 1000).replace(/\.\ds$/, "s"));      // a running clock counts whole seconds
+
+const PEEK_LINES = 6, PEEK_CHARS = 1500;
+/** The start of an output: its first lines. */
+export const peek = (text) => String(text).split("\n", PEEK_LINES).join("\n").slice(0, PEEK_CHARS);
+
+const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+const DIFF_CLS = { "+": "tdiff-a", "-": "tdiff-d", " ": "tdiff-c" };
+function diffEl(d, shortened) {
+  return h("div", { class: "tdiff", role: "group", "aria-label": "Changes" + (d.file ? " to " + d.file : "") },
+    d.file ? h("div", { class: "tdiff-h" }, d.file) : null,
+    shortened ? h("div", { class: "tdiff-m" }, "Shortened: only the start of this change is shown") : null,
+    ...d.lines.map((l) => h("div", { class: DIFF_CLS[l.t] || "tdiff-c" }, l.t + l.s)),
+    d.more ? h("div", { class: "tdiff-m" }, d.more + " more line" + (d.more > 1 ? "s" : "")) : null);
+}
+const linesEl = (l) => h("span", { class: "jlines" }, h("span", { class: "jadd" }, "+" + l.add), " ", h("span", { class: "jdel" }, "−" + l.del));
+const block = (label, text, bad) => h("div", { class: "jio" + (bad ? " bad" : "") }, h("div", { class: "jio-h" }, label), h("pre", null, h("code", null, text)));
+
+// What was put in: the script's code, a command, else the input as JSON.
+function inputText(s, input) {
+  if (typeof input === "string") return input;
+  const i = input && typeof input === "object" ? input : {};
+  if (isScript(s) && typeof i.code === "string") return i.code;
+  const cmd = i.command != null ? i.command : i.cmd;
+  if (typeof cmd === "string") return cmd;
+  return Object.keys(i).length ? JSON.stringify(i, null, 2) : "";
+}
+
+// The inside of an opened step. full: { input, output, cut } once the person asked for all of it.
+function fillBody(rec) {
+  const { item, box, full } = rec, s = item.step, res = s.result, bad = !!(res && res.isError);
+  clear(box);
+  const ask = s.name === "AskUserQuestion" ? askView(s) : null;      // Claude's own questions and plan read as text
+  if (ask) box.append(h("div", { class: "task" }, ...ask.map((q) => h("div", { class: "task-q" },
+    h("div", { class: "task-t" }, q.header ? h("span", { class: "qf-chip" }, q.header) : null, q.question),
+    h("div", { class: "task-o" }, ...q.options.map((o) => h("span", { class: "task-opt" + (q.answer != null && q.answer.toLowerCase().includes(o.toLowerCase()) ? " on" : "") }, o))),
+    q.answer != null ? h("div", { class: "task-a" }, "→ ", h("b", null, q.answer)) : h("div", { class: "tpend" }, "Waiting for your answer")))));
+  const input = full ? full.input : s.input;
+  const plan = s.name === "ExitPlanMode" && input && typeof input.plan === "string" && input.plan.trim() ? input.plan : "";
+  if (plan) box.append(h("div", { class: "jio" }, h("div", { class: "jio-h" }, "Plan"), h("pre", { class: "tplan" }, h("code", null, plan))));
+  const diff = stepDiff(s.name, input);
+  if (diff) box.append(diffEl(diff, !full && s.truncated));
+  const put = !ask && !plan && !diff ? inputText(s, input) : "";
+  if (put) box.append(block((isScript(s) ? "Script" : "Input") + (!full && s.truncated ? " (shortened)" : ""), put));
+  let more = !full && !!s.truncated;
+  if (res) {
+    const held = full ? full.output : res.text && res.text.trim() ? res.text : bad ? "(failed)" : "(no output)";
+    const text = full || rec.all ? held : peek(held);
+    if (!full && (res.truncated || text !== held)) more = true;
+    box.append(block("Output" + (bad ? " · failed" : "") + (!full && res.truncated && rec.all ? " (shortened)" : ""), text, bad));
+  } else if (item.state !== "done") box.append(h("div", { class: "tpend" }, item.state === "noresult" ? "No result" : "Waiting for the result"));
+  if (full && full.cut) box.append(h("div", { class: "jnote" }, "Cut at 1,000,000 characters: the rest is only in the session file."));
+  if (more && !(rec.all && !s.truncated && !(res && res.truncated))) box.append(h("button", { class: "btn btn--sm jall", type: "button", dataset: { act: "all" }, disabled: rec.all ? true : null }, "Show all"));
+}
+
+function makeStep(item) {
+  const s = item.step, kind = isScript(s) ? "run" : kindOf(s), dec = s.result && s.result.decision !== "once" ? decisionLabel(s.result.decision) : "";      // "allowed once" on every row was noise
+  const words = h("span", { class: "jstep-w" }), time = h("span", { class: "jt", "aria-live": "off" }), box = h("div", { class: "jbody", hidden: true });
+  const top = h("button", { class: "jstep-top", type: "button", "aria-expanded": "false", dataset: { act: "step" } }, icon("act-" + kind, 16), words,
+    item.state === "failed" ? h("span", { class: "jsr" }, "failed") : null,
+    dec ? h("span", { class: "tdec" + (s.result.decision === "denied" ? " tdec--no" : "") }, dec) : null,
+    item.note && item.state === "done" ? h("span", { class: "jnote" }, item.note) : null,      // what the output itself states: "6 matches" on a search
+    item.lines ? linesEl(item.lines) : null, time);
+  const el = h("div", { class: "jstep" + (item.state === "failed" ? " bad" : ""), dataset: { id: s.id } }, top, box);
+  const rec = { el, top, words, time, box, item, open: false, all: false, full: null };
+  el._step = rec;
+  return rec;
+}
+
+function paintStep(rec, item) {
+  rec.item = item;
+  setText(rec.words, stepText(item)); rec.words.setAttribute("title", rec.words.textContent);
+  setText(rec.time, item.state === "noresult" ? "No result" : item.state === "stopped" ? "Stopped" : item.state === "running" ? secs(item.time) || "running" : item.time == null ? "" : dur(item.time));
+}
+function openStep(rec, open) {
+  rec.open = open; rec.top.setAttribute("aria-expanded", String(open)); rec.box.hidden = !open;
+  if (open && !rec.box.firstChild) fillBody(rec);
+}
+
+/** One job. update(entry, { live, current, now }) draws it; el._job.act(act, button) is what the log calls on a press. */
+export function createJob() {
+  const title = h("span", { class: "job-t" }), count = h("span", { class: "job-n" }), bad = h("span", { class: "job-bad" }), note = h("span", { class: "job-n" }), side = h("span", { class: "job-n" });
+  const top = h("button", { class: "job-top", type: "button", dataset: { act: "job" } }, h("span", { class: "job-dot", "aria-hidden": "true" }), title, count, bad, note, side, h("span", { class: "job-chev", "aria-hidden": "true" }, icon("chevron", 14)));
+  const box = h("div", { class: "job-steps" }), el = h("div", { class: "job" }, top, box), steps = new Map();
+  // picked: the person's own open or closed. touched: they opened a step, so the job does not fold by itself when its work ends.
+  let picked = null, touched = false, shut = true, view = null, entry = null, ticking = false;
+
+  function paintSteps() {
+    let prev = null; const keep = new Set();
+    for (const item of view.items) {
+      keep.add(item.id);
+      let rec = steps.get(item.id);
+      if (!rec || rec.item.step !== item.step || rec.item.state !== item.state) {
+        const next = makeStep(item);
+        if (rec) {      // what was open and focused in the old one carries over
+          const focused = rec.el.contains(document.activeElement);
+          next.all = rec.all; paintStep(next, item); openStep(next, rec.open);
+          rec.el.replaceWith(next.el);
+          if (focused) next.top.focus();
+        }
+        rec = next; steps.set(item.id, rec);
+      }
+      paintStep(rec, item);
+      const want = prev ? prev.nextSibling : box.firstChild;
+      if (rec.el !== want) box.insertBefore(rec.el, want);
+      prev = rec.el;
+    }
+    for (const [id, rec] of steps) if (!keep.has(id)) { rec.el.remove(); steps.delete(id); }
+  }
+
+  function fold() {
+    const n = view.items.length;
+    shut = !n || (picked != null ? picked : view.state !== "running" && !touched);
+    el.classList.toggle("job--shut", shut); box.hidden = shut; top.disabled = !n;
+    top.setAttribute("aria-expanded", String(!shut));
+    if (!shut) paintSteps();      // steps are built when the job is first open
+  }
+
+  function update(e, { live = false, current = false, now = Date.now() } = {}) {
+    entry = e; view = jobView(e, { live, current, now }); ticking = view.ticking;
+    if (el.getAttribute("data-state") !== view.state) { el.setAttribute("data-state", view.state); el.className = "job job--" + view.state + (shut ? " job--shut" : ""); }
+    setText(title, view.title); title.setAttribute("title", view.title);
+    const n = view.items.length;
+    setText(count, n ? n + (n === 1 ? " step" : " steps") : "");
+    setText(bad, view.failed ? view.failed + " didn't work" : "");
+    setText(note, view.state === "noresult" ? "No result" : view.state === "stopped" ? "Stopped" : "");
+    setText(side, e.side ? "+" + e.side + " subagent" : "");
+    if (e.side) side.setAttribute("title", e.side + " subagent message" + (e.side > 1 ? "s" : "") + " hidden");
+    fold();
+  }
+
+  function act(what, button) {
+    if (what === "job") { picked = !shut; fold(); return; }
+    const step = button.closest(".jstep"), rec = step && step._step; if (!rec) return;
+    touched = true;
+    if (what === "step") return openStep(rec, !rec.open);
+    if (what === "all") { rec.all = true; fillBody(rec); rec.top.focus(); }
+  }
+
+  const api = { el, update, act, get ticking() { return ticking && !shut; }, get shut() { return shut; }, get entry() { return entry; } };
+  el._job = api;
+  return api;
+}
+
+/** The one click listener of a log, for every job in it. */
+export function onJobClick(e) {
+  const button = e.target && e.target.closest ? e.target.closest("[data-act]") : null, job = button && button.closest(".job");
+  if (job && job._job) job._job.act(button.getAttribute("data-act"), button);
+}

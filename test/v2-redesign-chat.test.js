@@ -234,9 +234,9 @@ test("transcript look and header styles (spec 6.3) come from tokens: bubble, lin
   assert.match(css, /\.a \.bub \{[^}]*line-height: 1\.6;/);
   assert.match(css, /\.tools \{[^}]*border: 1px solid var\(--line\);[^}]*background: var\(--bg1\);/);
   assert.match(css, /\.tthink-l \{[^}]*font-style: italic;/);
-  assert.match(css, /@media \(max-width: 899px\) \{ \.tact-row > summary \{ min-height: 44px; \}/, "a card row is a whole tap target on a phone");
-  assert.match(css, /\.tact-names \{[^}]*text-overflow: ellipsis;/); assert.match(css, /\.tact-count \{[^}]*white-space: nowrap;/);
-  for (const sel of [".tchat .chat-head.chd", ".chd-sq", ".chd-sub", ".chd-acts", ".chd-acct", ".chd-kbd", ".ctabs", ".tdiff", ".tdiff .tdiff-a", ".tdiff .tdiff-d", ".tact", ".tact-row"]) assert.ok(css.includes(sel + " {") || css.includes(sel + " "), "rule for " + sel);
+  assert.match(css, /@media \(max-width: 899px\) \{ \.job-top, \.jstep-top, \.jall \{ min-height: 44px; \}/, "a job and a step are whole tap targets on a phone");
+  assert.match(css, /\.job-t \{[^}]*overflow-wrap: anywhere;/, "a long title wraps");
+  for (const sel of [".tchat .chat-head.chd", ".chd-sq", ".chd-sub", ".chd-acts", ".chd-acct", ".chd-kbd", ".ctabs", ".tdiff", ".tdiff .tdiff-a", ".tdiff .tdiff-d", ".job", ".jstep-top"]) assert.ok(css.includes(sel + " {") || css.includes(sel + " "), "rule for " + sel);
   const r7 = css.slice(css.indexOf("/* the desktop header (spec 6.3"), css.indexOf(".tdiff .tdiff-m"));
   assert.doesNotMatch(r7, /#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i, "colours only from tokens");
 });
