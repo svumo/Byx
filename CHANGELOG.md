@@ -6,7 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 - Chats: **Show all** on a step gives the whole input and output of a call, with credentials masked, up to 1,000,000 characters each.
-- Chats: a **Learning** switch (chat header, the ... menu on a phone, Settings → General) says in plain words what each step did, without showing the code (the step still opens to it). A chained command is read part by part, what changes something is named first, and what Byx cannot read is counted, not guessed. Off until you turn it on.
+- Chats: a **Learning** switch (chat header, the ... menu on a phone, Settings → General) says in plain words what each step did, without showing the code (the step still opens to it). A chained command is read part by part. What is hard to undo (a delete, a force push, a change online) is named first, and what Byx cannot fully read is counted, not guessed. Off until you turn it on.
 
 ### Changed
 - Chats show one plain line per job in place of the activity card. A job opens to its steps, and a step opens to what went in and what came out.

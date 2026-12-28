@@ -4,6 +4,8 @@
 //
 // An action: { rank, v, obj } or { rank, v, files, key, say } (actions with one key are merged, their files together), or { unknown: program name or "" }.
 // rank 0 changes something, 1 runs something whose effect is not known, 2 only reads. v: the verb as [done, running, after "Tried to"].
+// hard: a delete, a force push, a change on another computer or online, or another change that is hard to undo: a sentence always counts it apart (lib/stepWords.js).
+// Rank 2 is for what is known to read: a sub-command, an option or an expression that is not known, or that can write, makes the part unknown.
 
 export const V = {
   look: ["Looked at", "Looking at", "look at"], read: ["Read", "Reading", "read"], search: ["Searched", "Searching", "search"], list: ["Listed", "Listing", "list"],
@@ -19,7 +21,9 @@ export const V = {
 };
 
 const a = (rank, v, obj) => ({ rank, v: V[v], obj });
-const reads = (v, obj) => a(2, v, obj), runs = (obj) => a(1, "run", obj), changes = (v, obj) => a(0, v, obj);
+const reads = (v, obj) => a(2, v, obj), runs = (obj) => a(1, "run", obj), changes = (v, obj) => a(0, v, obj), hard = (x) => ({ ...x, hard: true });
+// words that say a part this file does not know may delete or change something for good ("kubectl delete", "psql -c 'DROP TABLE x'")
+const RISKY = /(^|[^a-z])(rm|rmi|rmdir|rimraf|delete\w*|del|destroy|drop|dropdb|purge|prune|remove\w*|uninstall|truncate|wipe|erase|unlink|shred|mkfs|dd|fdisk|reset|revoke|kill|terminate|force|overwrite|push|publish|deploy|apply)([^a-z]|$)/i;
 
 // ---- names that may stand in a sentence ----
 const SAFE = /^[\p{L}\p{N} _.,@+~()\[\]=-]{1,60}$/u;
@@ -51,14 +55,18 @@ export function siteName(url) {
 }
 
 // ---- splitting ----
-const ENV = /env|ssh-agent|direnv|fnm|nvm|pyenv/i;
-/** -> the command's parts in the order they would run: { words: [text], out: [files written to], piped, fed (text given to it on its input) }. Throws when it cannot be read. */
+const ENV = /^\s*(?:[\w.~/\\-]*[\\/])?(?:[\w-]*env(?:\.\w+)?|ssh-agent|fnm|nvm)(?:\s[^;|&<>$`()]*)?[)`]?$/i;      // one program that prints settings, and nothing beside it
+// PowerShell: methods that only give a value back. Any other method call is a part of its own that is not understood.
+const PS_VALUE_METHODS = new Set(["tostring", "trim", "trimstart", "trimend", "split", "substring", "tolower", "toupper", "contains", "containskey", "startswith", "endswith", "indexof", "lastindexof", "padleft", "padright", "gettype", "equals", "isnullorempty", "isnullorwhitespace", "getfilename", "getextension"]);
+/** -> the command's parts in the order they would run: { words: [text], out: [files written to], piped, fed (text given to it on its input), invoked (PowerShell's & in front) }. Throws when it cannot be read. */
+const UNREAD = () => ({ words: ["$_"], out: [], piped: false, fed: false, invoked: true });      // something runs here that is not read
 function parts(src, ps) {
   const segs = [];
   let i = 0;
-  function read(end, depth) {
+  // value: the inside of a PowerShell method's ( ): a value, in which only ( ), $( ) and { } hold commands
+  function read(end, depth, value = false) {
     if (depth > 8) throw new Error("too deep");
-    let words = [], out = [], from = "", append = false, word = null, piped = false, fed = false, want = "", heredocs = [];
+    let words = [], out = [], from = "", append = false, word = null, piped = false, fed = false, want = "", heredocs = [], invoked = false;
     const add = (c) => { word = (word || "") + c; };
     const endWord = () => {
       if (word === null) return;
@@ -67,8 +75,8 @@ function parts(src, ps) {
     };
     const endSeg = (pipe = false) => {
       endWord();
-      if (words.length || out.length) segs.push({ words, out, from, append, piped, fed });
-      words = []; out = []; from = ""; append = false; fed = false; piped = pipe; want = "";
+      if (!value && (words.length || out.length)) segs.push({ words, out, from, append, piped, fed, invoked });
+      words = []; out = []; from = ""; append = false; fed = false; piped = pipe; want = ""; invoked = false;
     };
     const nested = (close) => {
       const at = segs.length, start = i;
@@ -91,7 +99,7 @@ function parts(src, ps) {
             let e = src.indexOf("\n", i); if (e < 0) e = src.length;
             const l = src.slice(i, e).replace(/\r$/, ""); i = e + 1;
             if (l.replace(/^\t+/, "") === d.word) break;
-            if (!d.quoted && /\$\((?!\()/.test(l)) segs.push({ words: ["$_"], out: [], piped: false, fed: false });      // it runs something while being read
+            if (!d.quoted && /\$\((?!\()/.test(l)) segs.push(UNREAD());      // it runs something while being read
           }
         }
         heredocs = []; continue;
@@ -112,7 +120,7 @@ function parts(src, ps) {
         continue;
       }
       if (c === "$" && n === "(") {
-        if (src[i + 2] === "(") { const e = src.indexOf("))", i + 3); if (e < 0) throw new Error("sum"); add("0"); i = e + 2; continue; }
+        if (src[i + 2] === "(") { const e = src.indexOf("))", i + 3); if (e < 0) throw new Error("sum"); if (/\$\((?!\()|`/.test(src.slice(i + 3, e))) segs.push(UNREAD()); add("0"); i = e + 2; continue; }
         i += 2; nested(")"); continue;
       }
       if (!ps && c === "`") { i++; nested("`"); continue; }
@@ -136,10 +144,13 @@ function parts(src, ps) {
         want = "out"; continue;
       }
       if (c === ";") { endSeg(); i++; continue; }
-      if (c === "&") { endSeg(); i += n === "&" ? 2 : 1; continue; }
+      if (c === "&") { const call = ps && n !== "&" && word === null && !words.length; endSeg(); invoked = call; i += n === "&" ? 2 : 1; continue; }
       if (c === "|") { if (n === "|") { endSeg(); i += 2; } else { endSeg(true); i += n === "&" ? 2 : 1; } continue; }
       if (c === "(" || c === ")" || (ps && (c === "{" || c === "}"))) {
-        if (c === "(" && n === ")" && word !== null) { word = null; words = []; i += 2; continue; }      // a function's name
+        const method = ps && c === "(" && word !== null && /(?:\.|::)(\w+)$/.exec(word);
+        if (method) { if (!PS_VALUE_METHODS.has(method[1].toLowerCase())) segs.push(UNREAD()); i++; read(")", depth + 1, true); continue; }
+        if (value) { if (c === ")" || c === "}") throw new Error("unopened"); i++; read(c === "(" ? ")" : "}", depth + 1); add("$_"); continue; }
+        if (c === "(" && n === ")" && word !== null) { if (!/^[\w:-]+$/.test(word)) segs.push(UNREAD()); word = null; words = []; i += 2; continue; }      // a function's name
         endSeg(piped && !words.length); i++; continue;
       }
       add(c); i++;
@@ -170,46 +181,76 @@ function git(args, o) {
   while (i < args.length && args[i].startsWith("-")) i += args[i] === "-C" || args[i] === "-c" ? 2 : 1;
   const sub = args[i], r = args.slice(i + 1), p = plain(r);
   if (!sub) return null;
-  if (has(r, "--dry-run")) return null;
+  if (has(r, "--dry-run", "--output", "--open-files-in-pager") || (sub === "grep" && r.some((x) => /^-O/.test(x)))) return null;
+  const force = r.some((x) => /^--force|^-[a-z]*f[a-z]*$|^\+/.test(x));
   switch (sub) {
     case "status": return reads("check", "which files changed");
     case "diff": return reads("look", "the lines that changed");
-    case "log": case "shortlog": case "reflog": return reads("list", "recent changes");
+    case "log": case "shortlog": return reads("list", "recent changes");
+    case "reflog": return !p.length || p[0] === "show" || /^(HEAD|.*@\{.*\})$/.test(p[0]) ? reads("list", "recent changes") : /^(expire|delete|drop)$/.test(p[0]) ? hard(changes("del", "old entries of the project's history")) : null;
     case "show": { const at = p.find((x) => x.includes(":")); return at ? reads("look", "an earlier copy of " + nameOfPath(at.slice(at.indexOf(":") + 1))) : reads("look", "a saved change"); }
     case "blame": return reads("check", "who changed each line of " + named(p.length ? p.slice(-1) : ["a file"]));
     case "grep": return search(r, { git: true });
     case "add": return changes("mark", "files for the next save");
     case "commit": return changes("save", has(r, "--amend") ? "over the last saved change" : "the changes in the project's history");
-    case "push": return has(r, "-n") ? null : r.some((x) => /^--force|^-[a-z]*f[a-z]*$|^\+/.test(x)) ? changes("change", "the online copy by replacing its history") : has(r, "--delete", "-d") || p.slice(1).some((x) => x.startsWith(":")) ? changes("del", "a branch online") : changes("send", "the saved changes online");
+    case "push": return has(r, "-n") ? null : has(r, "--mirror", "--prune") ? hard(changes("change", "the online copy to match this one, deleting the rest")) : force ? hard(changes("change", "the online copy by replacing its history")) : has(r, "--delete", "-d") || p.slice(1).some((x) => x.startsWith(":")) ? changes("del", "a branch online") : hard(changes("send", "the saved changes online"));
     case "pull": return changes("bring", "changes from online");
-    case "fetch": return reads("get", "what is new online");
+    case "fetch": return p.some((x) => x.includes(":") && !/^\w+:\/\/|@/.test(x)) || force ? changes("change", "branches here to match the ones online") : has(r, "--prune", "-p", "-P", "--prune-tags") ? changes("get", "what is new online, and forgot branches that are gone there") : reads("get", "what is new online");
     case "clone": return changes("copy", "a project to this computer");
-    case "checkout": return r.includes("--") || r.includes(".") ? changes("put", "files back as they were") : has(r, "-b", "-B") ? changes("start", "a new branch") : p.length && hasExt(p[p.length - 1]) && !/^v?\d/.test(p[p.length - 1]) ? changes("put", "files back as they were") : changes("switch", "to another version");
-    case "switch": return changes("switch", "to another branch");
-    case "restore": return changes("put", "files back as they were");
-    case "reset": return has(r, "--hard") ? changes("put", "the project back to an earlier state") : changes("undo", "saved or marked changes");
+    case "checkout": {
+      const back = hard(changes("put", "files back as they were"));
+      if (r.includes("--") || r.includes(".") || has(r, "--ours", "--theirs", "-p", "--patch", "--pathspec-from-file")) return back;
+      if (has(r, "-b", "-B", "--orphan")) return changes("start", "a new branch");
+      if (force) return hard(changes("switch", "to another version, dropping unsaved changes"));
+      if (p.length > 1 && !has(r, "-t", "--track")) return back;
+      const last = p[0] || "";      // one name can be a branch or a file: app.js, fix/login.page
+      return hasExt(last) && !/^v?\d/.test(baseName(last)) ? hard(changes("switch", "to another version or put a file back")) : changes("switch", "to another version");
+    }
+    case "switch": return force || has(r, "--discard-changes") ? hard(changes("switch", "to another branch, dropping unsaved changes")) : changes("switch", "to another branch");
+    case "restore": return has(r, "--staged", "-S") && !has(r, "--worktree", "-W") ? changes("undo", "marked changes") : hard(changes("put", "files back as they were"));
+    case "reset": return has(r, "--hard", "--merge", "--keep") ? hard(changes("put", "the project back to an earlier state")) : changes("undo", "saved or marked changes");
     case "revert": return changes("undo", "an earlier change with a new one");
-    case "branch": return has(r, "-d", "-D", "--delete") ? changes("del", "a branch") : has(r, "-m", "-M", "--move") ? changes("change", "a branch's name") : p.length && !has(r, "--list", "--contains", "--merged", "--no-merged", "--points-at", "-a", "-r") ? changes("make", "a branch") : reads("list", "branches");
-    case "tag": return has(r, "-d", "--delete") ? changes("del", "a version tag") : p.length && !has(r, "-l", "--list", "--contains", "--points-at") ? changes("make", "a version tag") : reads("list", "version tags");
+    case "branch": {
+      const o = r.filter((x) => x.startsWith("-"));
+      if (o.some((x) => x === "--delete" || /^-[a-zA-Z]*[dD]/.test(x))) return changes("del", "a branch");
+      if (o.some((x) => x === "--move" || /^-[mM]$/.test(x))) return changes("change", "a branch's name");
+      if (o.some((x) => /^--force$|^-f$/.test(x))) return hard(changes("change", "where a branch points"));
+      if (o.some((x) => /^--(set-upstream-to|unset-upstream|edit-description)|^-u/.test(x))) return changes("change", "a branch's settings");
+      if (!o.every((x) => /^-[arvliq]+$|^--(all|remotes|list|verbose|show-current|contains|no-contains|merged|no-merged|points-at|sort|format|column|no-column|color|no-color|abbrev|no-abbrev|ignore-case|quiet|track|no-track)(=|$)/.test(x))) return null;
+      return p.length && !o.some((x) => /^-[arvl]+$|^--(all|remotes|list|contains|no-contains|merged|no-merged|points-at|sort|format)(=|$)/.test(x)) ? changes("make", "a branch") : reads("list", "branches");
+    }
+    case "tag": {
+      const o = r.filter((x) => x.startsWith("-"));
+      if (has(r, "-d", "--delete")) return changes("del", "a version tag");
+      if (force) return hard(changes("change", "where a version tag points"));
+      if (o.some((x) => /^-l$|^-n\d*$|^--(list|contains|no-contains|merged|no-merged|points-at|sort|format|column)(=|$)/.test(x)) || !r.length) return reads("list", "version tags");
+      return p.length ? changes("make", "a version tag") : null;
+    }
     case "merge": return has(r, "--abort") ? changes("stop", "a half-done merge") : changes("join", "another branch into this one");
     case "rebase": return has(r, "--abort") ? changes("stop", "a half-done rebase") : changes("move", "saved changes onto another branch");
     case "cherry-pick": return changes("copy", "a saved change onto this branch");
-    case "stash": return r[0] === "list" || r[0] === "show" ? reads("list", "changes that were put aside") : r[0] === "pop" || r[0] === "apply" ? changes("bring", "back changes that were put aside") : r[0] === "drop" || r[0] === "clear" ? changes("del", "changes that were put aside") : changes("put", "unsaved changes aside");
+    case "stash": return r[0] === "list" || r[0] === "show" ? reads("list", "changes that were put aside") : r[0] === "pop" || r[0] === "apply" ? changes("bring", "back changes that were put aside") : r[0] === "drop" || r[0] === "clear" ? changes("del", "changes that were put aside") : !r.length || r[0] === "push" || r[0] === "save" || r[0].startsWith("-") ? changes("put", "unsaved changes aside") : null;
     case "rm": return changes("del", "files from the project");
     case "mv": return changes("move", "files in the project");
     case "apply": return has(r, "--check", "--stat") ? reads("check", "a set of changes") : changes("change", "files from a set of changes");
     case "init": return changes("start", "a new project history");
     case "clean": return r.some((x) => /^-[a-z]*n/.test(x)) ? reads("list", "files a clean-up would delete") : changes("del", "files that are not saved in the history");
     case "worktree": return p[0] === "list" ? reads("list", "the project's working copies") : p[0] === "add" ? changes("make", "a separate working copy") : p[0] === "remove" || p[0] === "prune" ? changes("del", "a separate working copy") : null;
-    case "remote": return !p.length || p[0] === "show" || p[0] === "get-url" ? reads("check", "where the online copy is") : changes("change", "where the online copy is");
-    case "config": return has(r, "--get", "--list", "-l", "--get-all") || p.length === 1 ? reads("check", "a git setting") : changes("change", "a git setting");
-    case "rev-parse": case "describe": case "name-rev": case "symbolic-ref": return reads("check", "which version is in use");
+    case "remote": return !p.length || p[0] === "show" || p[0] === "get-url" ? reads("check", "where the online copy is") : /^(add|remove|rm|rename|set-url)$/.test(p[0]) ? changes("change", "where the online copy is") : null;
+    case "config": {
+      const w = plain(r, ["-f", "--file", "--blob", "--type", "--default"]), o = r.filter((x) => x.startsWith("-"));
+      const known = o.every((x) => /^(-z|-l|-f|--(null|list|get|get-all|get-regexp|get-urlmatch|global|local|system|worktree|file|blob|type|bool|int|path|default|show-origin|show-scope|includes|no-includes|name-only))(=|$)/.test(x));
+      if (known && (o.some((x) => /^-l$|^--(list|get)/.test(x)) || w[0] === "get" || w[0] === "list" || (w.length === 1 && w[0].includes(".")))) return reads("check", "a git setting");
+      return changes("change", "a git setting");
+    }
+    case "symbolic-ref": return p.length === 1 && !has(r, "-d", "--delete") ? reads("check", "which version is in use") : changes("change", "which version is in use");
+    case "rev-parse": case "describe": case "name-rev": return reads("check", "which version is in use");
     case "rev-list": return reads("list", "saved changes");
     case "merge-base": return reads("check", "where two branches split");
     case "merge-tree": return reads("check", "whether two branches join cleanly");
     case "ls-files": case "ls-tree": return reads("list", "the project's files");
     case "ls-remote": return reads("check", "what is online");
-    case "cat-file": case "for-each-ref": case "show-ref": case "count-objects": case "check-ignore": case "fsck": return reads("check", "the project's history");
+    case "cat-file": case "for-each-ref": case "show-ref": case "count-objects": case "check-ignore": case "fsck": return has(r, "--lost-found") ? null : reads("check", "the project's history");
     default: return null;
   }
 }
@@ -239,20 +280,29 @@ function gh(args) {
   if (!row) return null;
   const num = (plain(rest)[0] || "").match(/^#?(\d+)$|\/(?:pull|issues)\/(\d+)\/?$/), thing = group === "issue" ? "issue" : "pull request";
   const what = group === "pr" && sub === "ready" && rest.includes("--undo") ? "# back to draft" : row[2];
-  return a(row[0], row[1], what.replace("#", num ? thing + " " + (num[1] || num[2]) : (group === "issue" ? "an " : "a ") + thing));
+  const branchToo = group === "pr" && (sub === "close" || sub === "merge") && has(rest, "-d", "--delete-branch");
+  const online = row[0] === 0 && !/^(checkout|clone|download)$/.test(sub), forced = sub === "checkout" && has(rest, "-f", "--force");
+  const got = a(row[0], row[1], what.replace("#", num ? thing + " " + (num[1] || num[2]) : (group === "issue" ? "an " : "a ") + thing) + (branchToo ? " and deleted its branch" : ""));
+  return online || forced ? hard(got) : got;
 }
 function ghApi(r) {
   const method = (valueOf(r, "-X", "--method") || (r.find((x) => /^-X./.test(x)) || "").slice(2)).toUpperCase();
   const fields = r.some((x) => /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF]./.test(x));
-  if (r.includes("graphql")) return r.some((x) => /\bmutation\b|=@/.test(x)) || has(r, "--input") ? changes("change", "something on GitHub") : reads("read", "data from GitHub");
+  if (method.includes("$")) return null;
+  if (r.includes("graphql")) {      // read only when the whole question is there to be read
+    const q = r.map((x) => /^(?:-[fF]|--(?:raw-)?field=)?query=([\s\S]*)$/.exec(x)).find(Boolean), text = q ? q[1] : "";
+    if (/\bmutation\b/.test(text)) return hard(changes("change", "something on GitHub"));
+    return /^\s*(query\b|\{|fragment\b)/.test(text) && !text.includes("$_") && !has(r, "--input") ? reads("read", "data from GitHub") : null;
+  }
   if (method === "DELETE") return changes("del", "something on GitHub");
-  if (method ? method !== "GET" : fields) return changes("send", "a change to GitHub");
+  if (method ? method !== "GET" : fields) return hard(changes("send", "a change to GitHub"));
   return reads("read", "data from GitHub");
 }
 
 // ---- search, files ----
 const SEARCH_TAKES = ["-A", "-B", "-C", "-m", "-g", "-t", "-T", "-d", "-M", "-j", "--glob", "--type", "--max-count", "--max-depth", "--include", "--exclude", "--exclude-dir", "--context", "--color"];
 function search(args, { git: inGit = false } = {}) {
+  if (has(args, "--pre", "--hostname-bin")) return null;      // rg runs that program on every file
   if (args.includes("--files")) return reads("list", "the project's files");
   const given = args.some((x) => /^-[a-zA-Z]*[ef]$/.test(x) || x === "--regexp" || x === "--file");
   const w = plain(args, [...SEARCH_TAKES, "-e", "-f", "--regexp", "--file"]);
@@ -266,24 +316,31 @@ function search(args, { git: inGit = false } = {}) {
   return onFiles(2, "search", "search:" + what, files, (f) => where(f) + " for " + what);
 }
 
-// PowerShell's parameters, whatever their case: those that name the files, those with a value that is not a file, and switches.
+// PowerShell's parameters, whatever their case, written -Name value or -Name:value, or shortened to a start only one of them has.
 const PS_PATH = new Set(["-path", "-literalpath"]);
 const PS_VALUE = new Set(["-tail", "-totalcount", "-head", "-first", "-last", "-encoding", "-filter", "-include", "-exclude", "-depth", "-delimiter", "-readcount", "-erroraction", "-pattern", "-value", "-itemtype", "-destination", "-name", "-id"]);
-const PS_SWITCH = new Set(["-recurse", "-force", "-raw", "-file", "-directory", "-hidden"]);
-/** -> { files, params } or null when something in it is not understood. */
-function powershell(args, { values = PS_VALUE } = {}) {
-  const files = [], params = new Map();
+const PS_SWITCH = new Set(["-recurse", "-force", "-raw", "-file", "-directory", "-hidden", "-confirm", "-verbose", "-append", "-nonewline"]);
+/** -> { plain: the words that are not parameters, params: Map name -> value or true, given: [[name, value]] in order } or null when a parameter is not known or fits several. */
+function psParams(args, values, switches) {
+  const plainWordsOf = [], given = [], all = [...new Set([...values, ...switches])];
   for (let i = 0; i < args.length; i++) {
-    const x = args[i], k = x.toLowerCase();
-    if (!x.startsWith("-")) { files.push(x); continue; }
-    if (PS_SWITCH.has(k)) { params.set(k, true); continue; }
-    if (!PS_PATH.has(k) && !values.has(k)) return null;
-    const v = args[++i];
+    const m = /^(-[a-z]\w*)(?::([\s\S]*))?$/i.exec(args[i]);
+    if (!m) { if (/^[-@]./.test(args[i])) return null; plainWordsOf.push(args[i]); continue; }      // @p: parameters kept in a variable
+    const low = m[1].toLowerCase(), fits = all.includes(low) ? [low] : all.filter((x) => x.startsWith(low));
+    if (fits.length !== 1) return null;
+    if (switches.has(fits[0])) { given.push([fits[0], true]); continue; }
+    const v = m[2] || args[++i];
     if (v === undefined) return null;
-    params.set(k, v);
-    if (PS_PATH.has(k)) files.push(v);
+    given.push([fits[0], v]);
   }
-  return files.some((f) => f.includes(",")) ? null : { files, params };
+  return { plain: plainWordsOf, params: new Map(given), given };
+}
+/** -> { files, params } or null when something in it is not understood. */
+function powershell(args, { values = PS_VALUE, switches = PS_SWITCH } = {}) {
+  const p = psParams(args, new Set([...PS_PATH, ...values]), switches);
+  if (!p) return null;
+  const files = [...p.given.filter(([k]) => PS_PATH.has(k)).map(([, v]) => v), ...p.plain];
+  return files.some((f) => f.includes(",")) ? null : { files, params: p.params };
 }
 const psFiles = (rank, v, words) => (args) => { const p = powershell(args); if (!p || !p.files.length) return null; return a(rank, v, words(p)); };
 const POWERSHELL = {
@@ -293,7 +350,7 @@ const POWERSHELL = {
     return h("-tail", "-last") ? reads("look", "the end of " + named(p.files)) : h("-totalcount", "-head", "-first") ? reads("look", "the start of " + named(p.files)) : contents(p.files);
   },
   "get-childitem"(args) {
-    const p = powershell(args, { values: new Set([...PS_VALUE].filter((x) => x !== "-name")) }); if (!p || p.files.length > 1) return null;      // a second plain word is a filter, not another folder
+    const p = powershell(args, { values: new Set([...PS_VALUE].filter((x) => x !== "-name")), switches: new Set([...PS_SWITCH, "-name"]) }); if (!p || p.files.length > 1) return null;      // a second plain word is a filter, not another folder
     return reads("list", "the " + (p.params.has("-directory") ? "folders" : "files") + " in " + (p.files.length ? nameOfPath(p.files[0], "a folder") : "this folder"));
   },
   "select-string"(args) {
@@ -302,7 +359,7 @@ const POWERSHELL = {
     return reads("search", (files.length ? named(files, "one file") : "the files") + " for " + (words ? "“" + words + "”" : "matching lines"));
   },
   "test-path": psFiles(2, "check", (p) => "whether " + nameOfPath(p.files[0]) + " exists"),
-  "remove-item": psFiles(0, "del", (p) => named(p.files)),
+  "remove-item"(args, o) { const p = powershell(args); return !p ? null : p.files.length ? changes("del", named(p.files)) : o.piped ? changes("del", "the files it was given") : null; },
   "copy-item": psFiles(0, "copy", (p) => nameOfPath(p.files[0])),
   "move-item": psFiles(0, "move", (p) => nameOfPath(p.files[0])),
   "new-item": psFiles(0, "make", (p) => nameOfPath(p.files[0])),
@@ -318,14 +375,17 @@ const POWERSHELL = {
   "invoke-webrequest": (args) => psWeb(args),
   "invoke-restmethod": (args) => psWeb(args),
 };
+const WEB_VALUE = new Set(["-uri", "-method", "-custommethod", "-body", "-infile", "-outfile", "-form", "-headers", "-contenttype", "-timeoutsec", "-useragent", "-credential", "-websession", "-sessionvariable", "-token", "-authentication", "-proxy", "-maximumretrycount", "-maximumredirection", "-retryintervalsec", "-transferencoding", "-certificate", "-erroraction"]);
+const WEB_SWITCH = new Set(["-usebasicparsing", "-skipcertificatecheck", "-passthru", "-followrellink", "-disablekeepalive", "-usedefaultcredentials", "-verbose", "-resume"]);
 function psWeb(args) {
-  const low = args.map((x) => (x.startsWith("-") ? x.toLowerCase() : x));
-  const url = valueOf(low, "-uri") || low.find((x) => /^https?:/i.test(x)), method = String(valueOf(low, "-method") || "get").toUpperCase(), site = siteName(url);
-  if (method === "DELETE") return changes("send", "a delete request to " + site);
-  if (low.includes("-body") || low.includes("-infile") || low.includes("-form") || !/^(GET|HEAD)$/.test(method)) return changes("send", "data to " + site);
-  return low.includes("-outfile") ? changes("get", "a file from " + site) : reads("read", "from " + site);
+  const w = psParams(args, WEB_VALUE, WEB_SWITCH); if (!w || w.plain.length > 1) return null;
+  const p = w.params, method = String(p.get("-custommethod") || p.get("-method") || "get").toUpperCase(), site = siteName(p.get("-uri") || w.plain[0]);
+  if (!/^[A-Z]+$/.test(method)) return null;
+  if (method === "DELETE") return hard(changes("send", "a delete request to " + site));
+  if (p.has("-body") || p.has("-infile") || p.has("-form") || !/^(GET|HEAD)$/.test(method)) return hard(changes("send", "data to " + site));
+  return p.has("-outfile") ? changes("get", "a file from " + site) : reads("read", "from " + site);
 }
-const PS_ALIAS = { cat: "get-content", gc: "get-content", type: "get-content", ls: "get-childitem", dir: "get-childitem", gci: "get-childitem", sls: "select-string", rm: "remove-item", del: "remove-item", cp: "copy-item", mv: "move-item", iwr: "invoke-webrequest", irm: "invoke-restmethod" };
+const PS_ALIAS = { cat: "get-content", gc: "get-content", type: "get-content", ls: "get-childitem", dir: "get-childitem", gci: "get-childitem", sls: "select-string", rm: "remove-item", del: "remove-item", ri: "remove-item", rd: "remove-item", erase: "remove-item", rmdir: "remove-item", "%": "foreach-object", "?": "where-object", cp: "copy-item", mv: "move-item", iwr: "invoke-webrequest", irm: "invoke-restmethod" };
 
 // curl's options as curl reads them: -XPOST, -sXDELETE, -d@file, -sLo out and --request=POST. An option not listed here may take a value, so the call is not understood.
 const CURL_VALUE = "XdFTHoubcmAweDrxECyYz";      // short options with a value: the rest of the word, else the next one
@@ -375,8 +435,8 @@ const npmLike = (args) => {
   if (sub === "ci" || sub === "install" || sub === "i" || sub === "add") return changes("install", w[1] && SAFE.test(w[1]) ? "the package " + w[1] : "the packages the project needs");
   if (sub === "uninstall" || sub === "remove" || sub === "rm") return changes("del", "a package");
   if (sub === "ls" || sub === "list" || sub === "view" || sub === "outdated" || sub === "why") return reads("check", "the installed packages");
-  if (sub === "audit") return w[1] === "fix" ? changes("change", "packages with known problems") : reads("check", "the packages for known problems");
-  if (sub === "publish") return changes("publish", "a package");
+  if (sub === "audit") return w[1] === "fix" ? changes("change", "packages with known problems") : has(args, "--fix") ? null : reads("check", "the packages for known problems");
+  if (sub === "publish") return hard(changes("publish", "a package"));
   if (sub === "exec" || sub === "x" || sub === "dlx") return tool(args.slice(args.indexOf(sub) + 1).filter((x) => x !== "--"));
   return null;
 };
@@ -386,8 +446,8 @@ function tool(args) {
   const name = args[i], r = args.slice(i + 1);
   if (name === "vitest" || name === "jest" || name === "mocha") return tests();
   if (name === "playwright" && r[0] === "test") return runs("the browser tests");
-  if (name === "tsc") return reads("check", "the code's types");
-  if (name === "eslint") return has(r, "--fix") ? changes("change", "files to fix style problems") : reads("check", "the code's style");
+  if (name === "tsc") return has(r, "--init") ? null : has(r, "--noEmit") ? reads("check", "the code's types") : runs("the TypeScript check, which can write files");
+  if (name === "eslint") return has(r, "-o", "--output-file") ? null : has(r, "--fix") ? changes("change", "files to fix style problems") : reads("check", "the code's style");
   if (name === "prettier") return has(r, "--write", "-w") ? changes("change", "the layout of files") : reads("check", "the code's layout");
   return name && SAFE.test(baseName(name)) ? { unknown: baseName(name) } : null;
 }
@@ -407,12 +467,13 @@ function interpreter(lang, inline) {
 }
 
 function shellScript(args, o) {
-  const at = args.findIndex((x) => /^-[a-z]*c$/.test(x));
+  let lead = 0; while (lead < args.length && /^[-+]./.test(args[lead])) lead += args[lead] === "-o" ? 2 : 1;      // what comes after the script's name is the script's own
+  const at = args.slice(0, lead).findIndex((x) => /^-[a-z]*c$/.test(x));
   if (at >= 0) { const inner = args[at + 1]; if (inner === undefined || o.depth > 2) return null; const got = read(inner, false, o.depth + 1); return got.length ? got : null; }
-  if (has(args, "-n")) { const f = plain(args)[0]; return f ? reads("check", nameOfPath(f) + " for mistakes in how it is written") : null; }
+  if (args.slice(0, lead).includes("-n")) { const f = plain(args)[0]; return f ? reads("check", nameOfPath(f) + " for mistakes in how it is written") : null; }
   const f = plain(args, ["-o"])[0];
   if (f && f !== "-") return runs("the script " + nameOfPath(f, "from a file"));
-  return o.fed ? runs("a short shell script") : null;
+  return o.fed && !o.piped ? runs("a short shell script") : null;
 }
 
 const sshHost = (args) => {
@@ -422,37 +483,78 @@ const sshHost = (args) => {
 const onFileArgs = (rank, v, key, words, takes = []) => (args) => { const f = plain(args, takes); return f.length ? onFiles(rank, v, key, f, words) : null; };
 const simple = (rank, v, obj) => () => a(rank, v, obj);
 
+/** Does this sed script only print, delete or replace text on its way through? False for w (writes a file), e (runs a command) and anything not known. */
+function sedReads(s) {
+  let i = 0; const till = (d) => { for (; i < s.length; i++) { if (s[i] === "\\") i++; else if (s[i] === d) { i++; return true; } } return false; };
+  const addr = () => {
+    const m = /^(?:\d+(?:~\d+)?|\$\{\w+\}|\$_|\$|[+~]\d+)/.exec(s.slice(i)); if (m) { i += m[0].length; return true; }
+    if (s[i] === "/" || (s[i] === "\\" && i + 1 < s.length)) { const d = s[i] === "/" ? "/" : s[++i]; i++; if (!till(d)) return false; while (/[IM]/.test(s[i] || "")) i++; }
+    return true;
+  };
+  while (i < s.length) {
+    if (/[\s;{}]/.test(s[i])) { i++; continue; }
+    if (!addr()) return false;
+    if (s[i] === ",") { i++; if (!addr()) return false; }
+    while (/[\s!]/.test(s[i] || "")) i++;
+    const c = s[i++];
+    if (c === undefined) return false;
+    if (c === "{") continue;
+    if ("pPdDnNgGhHxlqQ=F".includes(c)) { while (/\d/.test(s[i] || "")) i++; if (i < s.length && !/[\s;}]/.test(s[i])) return false; continue; }
+    if (c === "s" || c === "y") { const d = s[i++]; if (!d || !till(d) || !till(d)) return false; while (/[gpiIM\d]/.test(s[i] || "")) i++; if (i < s.length && !/[\s;}]/.test(s[i])) return false; continue; }
+    if (":btTaicrR#".includes(c)) { while (i < s.length && s[i] !== "\n" && !(";".includes(s[i]) && "btT".includes(c))) i++; continue; }      // a label, text to print, a file to read, a note
+    return false;
+  }
+  return true;
+}
+/** sed's arguments: { files, inPlace, reads } */
+function sedCall(args) {
+  const scripts = [], rest = []; let inPlace = false, reads = true;
+  for (let i = 0; i < args.length; i++) {
+    const x = args[i];
+    if (/^--in-place(=|$)/.test(x) || /^-[nErsuz]*i/.test(x)) { inPlace = true; if (args[i + 1] === "") i++; }
+    else if (/^-[nErsuz]*e$/.test(x) || x === "--expression") scripts.push(args[++i] || "");
+    else if (x.startsWith("--expression=")) scripts.push(x.slice(13));
+    else if (/^-[nErsuz]*f$|^--file/.test(x)) { reads = false; if (!x.includes("=")) i++; scripts.push(""); }      // the script is in a file
+    else if (/^-[nErsuz]+$|^--(quiet|silent|regexp-extended|separate|unbuffered|null-data|posix)$/.test(x)) continue;
+    else if (x.startsWith("-") && x !== "-") reads = false;
+    else rest.push(x);
+  }
+  if (!scripts.length && rest.length) scripts.push(rest.shift());
+  return { files: rest, inPlace, reads: reads && scripts.every(sedReads) };
+}
+/** awk's: { files, reads }: a program that writes, runs or pipes, or is in a file, does not only read */
+function awkCall(args) {
+  const w = plain(args, ["-F", "-v"]), odd = args.some((x, i) => x.startsWith("-") && !/^-[Fv]/.test(x) && !/^-[Fv]$/.test(args[i - 1] || ""));
+  return { files: w.slice(1), reads: !odd && !/system\s*\(|>|\||getline|@/.test(w[0] || "") };
+}
+const lessReads = (args) => !args.some((x) => /^\+.*!|^-[a-zA-Z]*[oO]|^--(log-file|LOG-FILE)/.test(x));
+
 // program -> (its arguments, { piped, fed }) -> an action, a list of them, or null (not understood: counted)
 const COMMANDS = {
   git, gh,
   grep: (args) => search(args), egrep: (args) => search(args), fgrep: (args) => search(args), rg: (args) => search(args),
   cat: (args) => { const f = plain(args); return f.length ? contents(f) : null; },
   nl: (args) => { const f = plain(args, ["-b", "-w"]); return f.length ? contents(f) : null; },
-  less: (args) => { const f = plain(args); return f.length ? contents(f) : null; },
+  less: (args) => { const f = plain(args); return !lessReads(args) ? null : f.length ? contents(f) : null; },
   head: (args) => { const f = plain(args, ["-n", "-c"]); return f.length ? onFiles(2, "look", "head", f, (x) => "the start of " + (x.length > 1 ? x.length + " files" : named(x))) : null; },
   tail: (args) => { const f = plain(args, ["-n", "-c"]).filter((x) => !/^\+\d+$/.test(x)); return f.length ? onFiles(2, "look", "tail", f, (x) => "the end of " + (x.length > 1 ? x.length + " files" : named(x))) : null; },
   sed(args) {
-    const f = plain(args, ["-e", "-f"]).slice(has(args, "-e", "-f") ? 0 : 1);
-    if (!f.length) return null;
-    if (args.some((x) => /^-[a-zA-Z]*i|^--in-place/.test(x))) return onFiles(0, "change", "sed-i", f, (x) => "text inside " + named(x));
-    return partOf(f);
+    const s = sedCall(args); if (!s.files.length) return null;
+    return s.inPlace ? onFiles(0, "change", "sed-i", s.files, (x) => "text inside " + named(x)) : s.reads ? partOf(s.files) : null;
   },
-  awk(args) {
-    const w = plain(args, ["-F", "-v", "-f"]), prog = w[0] || "";
-    if (/system\s*\(|>|\||getline/.test(prog) || args.includes("-i")) return null;
-    return w.length > 1 ? onFiles(2, "read", "awk", w.slice(1), (x) => named(x)) : null;
-  },
+  awk(args) { const w = awkCall(args); return w.reads && w.files.length ? onFiles(2, "read", "awk", w.files, (x) => named(x)) : null; },
   jq: (args) => { const w = plain(args, ["--arg", "--argjson"]); return w.length > 1 ? onFiles(2, "read", "jq", w.slice(1), (x) => named(x)) : null; },
   wc: onFileArgs(2, "count", "wc", (f) => "the size of " + named(f)),
   ls: (args) => { const f = plain(args, ["-I", "--ignore", "--time-style"]); return onFiles(2, "list", "ls", f, (x) => (x.length > 1 ? "the files in " + x.length + " places" : "the files in " + (x.length ? nameOfPath(x[0], "a folder") : "this folder"))); },
-  tree: (args) => reads("list", "the files in " + nameOfPath(plain(args, ["-L", "-I"])[0] || ".", "a folder")),
+  tree: (args) => has(args, "-o") ? null : reads("list", "the files in " + nameOfPath(plain(args, ["-L", "-I"])[0] || ".", "a folder")),
   find(args) {
-    if (args.some((x) => /^-(exec|execdir|ok)$/.test(x))) {
-      const at = args.findIndex((x) => /^-(exec|execdir|ok)$/.test(x)), inner = args[at + 1];
-      const did = /^(rm|rmdir)$/.test(inner || "") ? changes("del", "the files it found") : inner && SAFE.test(baseName(inner)) ? { unknown: baseName(inner) } : { unknown: "" };
-      return [reads("search", "for files"), did];
-    }
-    if (args.includes("-delete")) return changes("del", "files that match a search");
+    const starts = args.flatMap((x, i) => (/^-(exec|execdir|ok|okdir)$/.test(x) ? [i] : [])), did = starts.map((at) => {
+      const inner = args[at + 1] || "";
+      return /^(rm|rmdir)$/.test(baseName(inner)) ? changes("del", "the files it found") : { unknown: SAFE.test(baseName(inner)) ? baseName(inner) : "" };
+    });
+    if (args.includes("-delete")) did.push(changes("del", "files that match a search"));
+    if (args.some((x) => /^-(fprint0?|fprintf|fls)$/.test(x))) did.push(changes("wrote", "a list of files"));
+    if (did.length) return starts.length ? [reads("search", "for files"), ...did] : did;
     const root = args[0] && !args[0].startsWith("-") ? nameOfPath(args[0], "a folder") : "this folder";
     return reads("search", root + " for files");
   },
@@ -465,9 +567,9 @@ const COMMANDS = {
   pgrep: () => reads("check", "which programs are running"),
   uptime: () => reads("check", "how long this computer has been on"),
   nproc: () => reads("check", "how many processors there are"),
-  ss: () => reads("check", "which network ports are in use"),
+  ss: (args) => (args.some((x) => /^-[a-zA-Z]*K|^--kill/.test(x)) ? changes("stop", "network connections") : reads("check", "which network ports are in use")),
   netstat: () => reads("check", "which network ports are in use"),
-  date: (args) => (has(args, "-s", "--set") ? changes("set", "the clock") : reads("check", "the time")),
+  date: (args) => (has(args, "-s", "--set") || plain(args, ["-d", "-r", "-f", "--date", "--reference", "--file"]).some((x) => !x.startsWith("+")) ? changes("set", "the clock") : reads("check", "the time")),
   pwd: () => reads("check", "which folder this is"),
   whoami: () => reads("check", "which user this is"),
   id: () => reads("check", "which user this is"),
@@ -492,7 +594,13 @@ const COMMANDS = {
   chown: (args) => { const f = plain(args).slice(1); return f.length ? changes("change", "who owns " + named(f)) : null; },
   ln: (args) => (plain(args).length ? changes("make", "a link to a file") : null),
   tee: (args) => { const f = plain(args).filter((x) => x !== "/dev/null"); return f.length ? changes(has(args, "-a") ? "change" : "wrote", named(f)) : null; },
-  tar: (args) => (/x/.test((args[0] || "").replace(/^--.*/, "")) || has(args, "--extract") ? changes("make", "files by unpacking an archive") : /c/.test((args[0] || "").replace(/^--.*/, "")) || has(args, "--create") ? changes("make", "an archive of files") : /t/.test(args[0] || "") ? reads("list", "what is in an archive") : null),
+  tar(args) {
+    if (args.some((x) => /^--(to-command|checkpoint-action|use-compress-program|delete|append|update|concatenate)/.test(x))) return null;
+    const mode = /^--/.test(args[0] || "") ? "" : args[0] || "", out = has(args, "--remove-files");
+    if (/x/.test(mode) || has(args, "--extract", "--get")) return changes("make", "files by unpacking an archive");
+    if (/c/.test(mode) || has(args, "--create")) return out ? hard(changes("make", "an archive of files and deleted the originals")) : changes("make", "an archive of files");
+    return /t/.test(mode) || has(args, "--list") ? reads("list", "what is in an archive") : null;
+  },
   unzip: (args) => (has(args, "-l", "-t") ? reads("list", "what is in an archive") : changes("make", "files by unpacking an archive")),
   kill: (args) => (has(args, "-0") ? reads("check", "whether a program is running") : has(args, "-l") ? null : changes("stop", "a running program")),
   pkill: () => changes("stop", "running programs"),
@@ -506,9 +614,10 @@ const COMMANDS = {
     if (/^(enable|disable|daemon-reload|mask|unmask)$/.test(sub)) return changes("change", "which services start by themselves");
     return null;
   },
-  journalctl: () => reads("read", "the system's log"),
+  journalctl: (args) => (args.some((x) => /^--vacuum/.test(x)) ? changes("del", "old entries of the system's log") : args.some((x) => /^--(rotate|flush|sync|relinquish|smart|setup|update)/.test(x)) ? null : reads("read", "the system's log")),
   "systemd-run": () => runs("a command as a background job"),
   tmux(args) {
+    if (args.includes(";")) return null;      // several commands in one
     const sub = plain(args, ["-L", "-S", "-f"])[0];
     if (/^(ls|list-.*|capture-pane|display-message|has-session|show-.*)$/.test(sub || "")) return reads("look", "a terminal session");
     if (/^kill-/.test(sub || "")) return changes("stop", "a terminal session");
@@ -524,26 +633,32 @@ const COMMANDS = {
   npm: npmLike, pnpm: npmLike, yarn: npmLike,
   npx: (args) => tool(args),
   vitest: tests, jest: tests, pytest: tests,
-  tsc: () => reads("check", "the code's types"),
+  tsc: (args) => tool(["tsc", ...args]),
   eslint: (args) => tool(["eslint", ...args]),
   prettier: (args) => tool(["prettier", ...args]),
-  cargo: (args) => (args[0] === "test" ? tests() : args[0] === "check" || args[0] === "clippy" ? reads("check", "that the code is sound") : args[0] === "build" ? runs("a build of the program") : null),
+  cargo: (args) => (args[0] === "test" ? tests() : args[0] === "check" || args[0] === "clippy" ? has(args, "--fix") ? changes("change", "files to fix problems in the code") : reads("check", "that the code is sound") : args[0] === "build" ? runs("a build of the program") : null),
   make: (args) => (plain(args)[0] === "test" ? tests() : runs("a build step")),
   pip: (args) => (args[0] === "install" ? changes("install", "Python packages") : args[0] === "list" || args[0] === "show" ? reads("check", "the Python packages") : null),
   bash: shellScript, sh: shellScript, zsh: shellScript,
-  ssh(args) {
+  ssh(args, o) {
     const { at, host } = sshHost(args); if (!host) return null;
     const where = /^[\w.-]{1,40}$/.test(host) ? "another computer (" + host + ")" : "another computer";
-    return args.length > at + 1 ? runs("a command on " + where) : a(1, "open", "a connection to " + where);
+    return args.length > at + 1 ? hard(runs("a command on " + where)) : o.fed || o.piped ? hard(runs("commands on " + where)) : a(1, "open", "a connection to " + where);
   },
-  scp: (args) => { const w = plain(args, ["-i", "-P", "-o", "-F", "-J"]); return w.length > 1 ? changes("copy", "files " + (w[w.length - 1].includes(":") ? "to" : "from") + " another computer") : null; },
-  rsync: (args) => (has(args, "-n", "--dry-run") ? reads("check", "which files a copy would change") : changes("copy", "files with rsync")),
+  scp: (args) => { const w = plain(args, ["-i", "-P", "-o", "-F", "-J"]), to = w.length > 1 && w[w.length - 1].includes(":"), x = changes("copy", "files " + (to ? "to" : "from") + " another computer"); return w.length > 1 ? (to ? hard(x) : x) : null; },
+  rsync(args) {
+    if (args.some((x) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(x)) || has(args, "--dry-run", "--list-only")) return reads("check", "which files a copy would change");
+    const gone = args.some((x) => /^--del/.test(x)) ? ", deleting what the source does not have" : has(args, "--remove-source-files") ? ", deleting the originals" : "";
+    const w = plain(args, ["-e", "--rsh"]), x = changes("copy", "files with rsync" + gone);
+    return gone || /^[^/\\]{2,}:/.test(w[w.length - 1] || "") ? hard(x) : x;
+  },
   curl(args) {
     const c = curlCall(args); if (!c) return null;
     const site = siteName(c.url);
-    if (c.method === "DELETE") return changes("send", "a delete request to " + site);
-    if (c.sends) return changes("send", "data to " + site);
-    if (c.method && c.method !== "GET" && c.method !== "HEAD") return changes("send", "a " + c.method.replace(/[^A-Z]/g, "") + " request to " + site);
+    if (c.method && !/^[A-Z]+$/.test(c.method)) return null;
+    if (c.method === "DELETE") return hard(changes("send", "a delete request to " + site));
+    if (c.sends) return hard(changes("send", "data to " + site));
+    if (c.method && !/^(GET|HEAD|OPTIONS)$/.test(c.method)) return hard(changes("send", "a " + c.method.replace(/[^A-Z]/g, "") + " request to " + site));
     return c.saves ? changes("get", "a file from " + site) : reads("read", "from " + site);
   },
   wget: (args) => { const u = args.find((x) => /^https?:/i.test(x)); return u && !args.some((x) => /^--(post|method|body)/.test(x)) ? changes("get", "a file from " + siteName(u)) : null; },
@@ -556,17 +671,29 @@ const SETUP = {
   sleep: a(2, "wait", "a moment"), "start-sleep": a(2, "wait", "a moment"), wait: a(2, "wait", "for something to finish"),
   echo: a(2, "printed", "a note"), printf: a(2, "printed", "a note"), "write-output": a(2, "printed", "a note"), "write-host": a(2, "printed", "a note"),
   export: a(2, "set", "up values for later commands"), set: a(2, "set", "up values for later commands"), unset: a(2, "set", "up values for later commands"),
-  shopt: a(2, "set", "up the shell"), umask: a(2, "set", "up the shell"), ulimit: a(2, "set", "up the shell"), trap: a(2, "set", "up the shell"), local: a(2, "set", "up values for later commands"), declare: a(2, "set", "up values for later commands"), read: a(2, "read", "some input"),
+  shopt: a(2, "set", "up the shell"), umask: a(2, "set", "up the shell"), ulimit: a(2, "set", "up the shell"), local: a(2, "set", "up values for later commands"), declare: a(2, "set", "up values for later commands"), read: a(2, "read", "some input"),
   true: null, false: null, ":": null, test: null, "[": null, "[[": null, "]]": null, exit: null, return: null, break: null, continue: null, shift: null,
 };
 // In a pipe these only shape the output of what came before.
 const FILTERS = new Set(["head", "tail", "cut", "sort", "uniq", "wc", "tr", "column", "jq", "grep", "egrep", "fgrep", "rg", "sed", "awk", "cat", "less", "more", "nl", "tac", "rev", "fold", "paste", "base64",
   "select-object", "where-object", "sort-object", "measure-object", "out-string", "out-null", "format-table", "format-list", "convertfrom-json", "convertto-json", "foreach-object", "select-string"]);
-const changesInPipe = (name, args) => (name === "sed" && args.some((x) => /^-[a-zA-Z]*i|^--in-place/.test(x))) || (name === "sort" && has(args, "-o", "--output")) || (name === "awk" && args.some((x) => /system\s*\(|>|\|\s*"/.test(x)));
+// ... unless they write a file or run something themselves
+function filterReads(name, args) {
+  if (name === "sed") { const s = sedCall(args); return s.reads && !s.inPlace; }
+  if (name === "awk") return awkCall(args).reads;
+  if (name === "sort") return !args.some((x) => /^-[bdfghinrsuVzcCmM]*o|^--(output|compress-program)/.test(x));
+  if (name === "uniq") return plain(args, ["-f", "-s", "-w"]).length < 2;
+  if (name === "rg") return !has(args, "--pre", "--hostname-bin");
+  if (name === "less") return lessReads(args);
+  if (name === "foreach-object") return args.every((x) => /^-(process|begin|end|parallel)$/i.test(x));      // its { } are read as parts of their own; a bare name can be a method
+  return true;
+}
 const READERS = new Set(["cat", "head", "tail", "wc"]);
-const WRAPPERS = { nohup: 0, time: 0, command: 0, stdbuf: 0, setsid: 0, sudo: 0, nice: 0, ionice: 0, timeout: 1, env: 0, xargs: 0 };
-const WRAPPER_VALUES = { sudo: ["-u", "-g"], nice: ["-n"], ionice: ["-c", "-n", "-p"], timeout: ["-s", "-k", "--signal", "--kill-after"], env: ["-u", "--unset", "-C"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E", "-s"], stdbuf: ["-i", "-o", "-e"] };
+const WRAPPERS = { nohup: 0, time: 0, command: 0, stdbuf: 0, setsid: 0, sudo: 0, nice: 0, ionice: 0, doas: 0, exec: 0, timeout: 1, env: 0, xargs: 0 };
+const WRAPPER_VALUES = { sudo: ["-u", "-g", "-h", "-p", "-C", "--user", "--group", "--host", "--prompt"], doas: ["-u", "-C"], exec: ["-a"], nice: ["-n", "--adjustment"], ionice: ["-c", "-n", "-p"], timeout: ["-s", "-k", "--signal", "--kill-after"], env: ["-u", "--unset", "-C"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a", "--max-args", "--max-procs", "--max-lines", "--delimiter", "--arg-file"], stdbuf: ["-i", "-o", "-e"] };
 const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "done", "fi", "esac"]);
+// What --help belongs to is not known behind these: they hand their arguments on to something else.
+const RUNNERS = new Set(["ssh", "bash", "sh", "zsh", "node", "python", "python3", "py", "npx", "npm", "pnpm", "yarn", "docker", "podman", "kubectl", "xargs", "find", "cargo", "make", "git"]);
 const PROGRAM = /^[A-Za-z][\w.+-]{0,24}$/;
 
 function one(seg, ps, depth) {
@@ -580,10 +707,11 @@ function one(seg, ps, depth) {
   };
   let assigned = false;
   while (w.length && KEYWORDS.has(w[0])) w.shift();
+  if (w[0] === "function" && w.includes("{")) w = w.slice(w.indexOf("{") + 1);
   if (w[0] === "for" || w[0] === "select" || w[0] === "function") return written([]);
   for (;;) {
     if (w.length && /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(w[0])) w.shift();
-    else if (ps && w.length && /^\$[\w:]+$/.test(w[0]) && w[1] === "=") { w = w.slice(2); assigned = true; }
+    else if (ps && w.length && /^(\[[\w.\[\]]+\])?\$[\w:.]+$/.test(w[0]) && w[1] === "=") { w = w.slice(2); assigned = true; }
     else if (ps && w.length && /^\$[\w:]+=/.test(w[0])) { w.shift(); assigned = true; }
     else break;
   }
@@ -600,13 +728,16 @@ function one(seg, ps, depth) {
   if (!w.length || (assigned && w.length === 1 && !Object.hasOwn(POWERSHELL, w[0].toLowerCase()) && !Object.hasOwn(COMMANDS, w[0].toLowerCase()))) return written([]);      // $x = 'a value'
   const head = w[0], name = (/[\\/]$/.test(head) ? head : baseName(head)).toLowerCase().replace(/\.(exe|cmd)$/, ""), args = w.slice(1);
   if (seg.from && READERS.has(name) && !plain(args, ["-n", "-c"]).length) args.push(seg.from);      // wc -l < notes.txt
-  if (head.includes("$")) return ps && !args.length ? written([]) : ps && /^\$[\w:.]+$/.test(head) && /^-(eq|ne|like|match|gt|lt|ge|le|notlike|notmatch)$/i.test(args[0] || "") ? written([]) : written([{ unknown: "" }]);
-  if (name === "eval") return args.length === 1 && ENV.test(args[0]) && !args[0].includes("$_") ? [] : written([{ unknown: "eval" }]);
+  if (ps && !seg.invoked && !args.length && /^(\.\w+|\[[\w.\[\]]+\](::\w+|\$[\w:.]+)?)$/.test(head)) return written([]);      // a property, a type: a value
+  if (head.includes("$")) return ps && !args.length && !seg.invoked ? written([]) : ps && /^\$[\w:.]+$/.test(head) && /^-(eq|ne|like|match|gt|lt|ge|le|notlike|notmatch)$/i.test(args[0] || "") ? written([]) : written([{ unknown: "" }]);
+  if (name === "eval") return args.length === 1 && args[0] === "env" ? [] : written([{ unknown: "eval" }]);
+  if (name === "trap") return args.length < 2 || args[0] === "-" || args[0] === "" ? [] : written([{ unknown: "trap" }]);      // it runs that later
   if (name === "source" || name === ".") return /env|activate|profile|rc$|nvm/i.test(args[0] || "") ? written([{ ...a(2, "load", "settings for the shell"), setup: true }]) : written([args[0] ? runs("the script " + nameOfPath(args[0], "from a file")) : { unknown: "" }]);
   if (Object.hasOwn(SETUP, name)) return written(SETUP[name] ? [{ ...SETUP[name], setup: true }] : []);
   if (args.length === 1 && (args[0] === "--version" || args[0] === "-version") && PROGRAM.test(name)) return written([reads("check", "which version of " + name + " is installed")]);
-  if (args.includes("--help") && PROGRAM.test(name)) return written([reads("read", "the help for " + name)]);
-  if (seg.piped && !fromInput && FILTERS.has(name) && !changesInPipe(name, args)) return written([]);
+  if (args.includes("--help") && PROGRAM.test(name) && (args.length === 1 || !RUNNERS.has(name))) return written([reads("read", "the help for " + name)]);
+  const filter = ps && Object.hasOwn(PS_ALIAS, name) && FILTERS.has(PS_ALIAS[name]) ? PS_ALIAS[name] : name;
+  if (seg.piped && !fromInput && FILTERS.has(filter) && filterReads(filter, args)) return written([]);
   if (name === "cat" && !plain(args).length) return written([]);      // it only passes on what it is given
   let rule = Object.hasOwn(ALIAS, name) ? ALIAS[name] : name, got = null;
   if (ps && Object.hasOwn(PS_ALIAS, rule)) rule = PS_ALIAS[rule];
@@ -614,9 +745,10 @@ function one(seg, ps, depth) {
   if (name === "dir" && args.some((x) => /^\/[a-z?](:\S*)?$/i.test(x))) return written([{ unknown: "dir" }]);      // cmd's switches, not folders
   const o = { piped: seg.piped, fed: seg.fed, depth };
   if (has(args, "--dry-run") && rule !== "rsync") got = null;
-  else if (Object.hasOwn(POWERSHELL, rule)) got = POWERSHELL[rule](args);
+  else if (Object.hasOwn(POWERSHELL, rule)) got = POWERSHELL[rule](args, o);
   else if (Object.hasOwn(COMMANDS, rule)) {
     got = COMMANDS[rule](args, o);
+    if (!got && rule === "sed" && fromInput && sedCall(args).inPlace) got = changes("change", "text inside the files it was given");
     if (!got && fromInput && (rule === "rm" || rule === "rmdir")) got = changes("del", "the files it was given");
   }
   else if (/\.(sh|ps1|py|js|mjs|cjs)$/i.test(head) || /^(\.{1,2}|~)?[\\/]/.test(head)) got = SAFE.test(name) ? runs("the program " + baseName(head)) : null;
@@ -626,7 +758,7 @@ function one(seg, ps, depth) {
 
 function read(cmd, ps, depth) {
   const list = [];
-  for (const seg of parts(cmd, ps)) list.push(...one(seg, ps, depth));
+  for (const seg of parts(cmd, ps)) for (const x of one(seg, ps, depth)) list.push(x.unknown !== undefined && RISKY.test(seg.words.join(" ")) ? hard(x) : x);
   return list;
 }
 

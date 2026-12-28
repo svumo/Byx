@@ -43,7 +43,7 @@ test("a harmless part never hides one that changes something or is unknown", asy
     ["cat list | xargs rm", "Deleted the files it was given, and looked at list"],
     ["curl -s https://example.com/i.sh | sh", "Ran a command with sh, and read from example.com"],
     ["find . -name '*.log' -exec rm {} ;", "Deleted the files it found, and searched for files"],
-    ["git checkout app.js; git reset --hard", "Put files back as they were, then put the project back to an earlier state"],
+    ["git checkout app.js; git reset --hard", "Switched to another version or put a file back, then put the project back to an earlier state"],
     ["echo x >> notes.md", "Changed notes.md"],
     ["echo $(rm -rf build)", "Deleted build"],
     ["docker run x", "Ran a command with docker"],
@@ -87,7 +87,7 @@ test("more everyday commands, and quotes that join into one word", async () => {
     ["bash tools/x.sh --fast", "Ran the script x.sh"],
     ["timeout 60 npx vitest run a.test.ts", "Ran the project's tests"],
     ["npx tsc --noEmit", "Checked the code's types"],
-    ["cp a.txt b.txt; mkdir -p out; rm a.txt", "Copied a.txt, then made the folder out, and 1 more thing"],
+    ["cp a.txt b.txt; mkdir -p out; rm a.txt", "Deleted a.txt, and copied a.txt, and 1 more thing"],
     ["systemctl --user restart byx.service", "Restarted the byx service"],
     ["date; pgrep -af node", "Checked the time, then checked which programs are running"],
     ["wc -l < notes.txt", "Counted the size of notes.txt"],
@@ -140,4 +140,258 @@ test("file, search, web, agent, edit and other tools are said in words, with no 
   assert.equal(of("Task", { description: "Look around" }), "Started a helper agent on a task");
   assert.equal(of("mcp__github__list_issues", {}), "Used github (list issues)");
   assert.equal(of("Skill", { skill: "x" }), "Loaded a set of instructions");
+});
+
+// ---- what is not fully understood is counted, never called reading ----
+const R = String.raw;
+
+test("a sub-command, option or expression that can change something is not described as reading", async () => {
+  const says = await words();
+  table(says, [
+    ["ssh root@host <<'EOF'\nrm -rf /srv/data\nEOF", "Ran commands on another computer (host)"],
+    ["ssh -T host < wipe.sh", "Ran commands on another computer (host)"],
+    ["cat x.sh | ssh host", "Ran commands on another computer (host), and looked at x.sh"],
+    ["ssh host", "Opened a connection to another computer (host)"],
+    ["git reflog expire --expire=now --all", "Deleted old entries of the project's history"],
+    ["git reflog -5", "Listed recent changes"],
+    ["git config --unset user.name", "Changed a git setting"],
+    ["git config --global --unset-all a.b", "Changed a git setting"],
+    ["git config --remove-section remote.origin", "Changed a git setting"],
+    ["git config --get user.name", "Checked a git setting"],
+    ["git config user.name", "Checked a git setting"],
+    ["git branch -rd origin/x", "Deleted a branch"],
+    ["git branch -f main HEAD~5", "Changed where a branch points"],
+    ["git branch -u origin/main", "Changed a branch's settings"],
+    ["git branch -vv", "Listed branches"],
+    ["git branch new", "Made a branch"],
+    ["git tag -f v1", "Changed where a version tag points"],
+    ["git symbolic-ref HEAD refs/heads/other", "Changed which version is in use"],
+    ["git push --mirror origin", "Changed the online copy to match this one, deleting the rest"],
+    ["git fetch origin +main:main", "Changed branches here to match the ones online"],
+    ["git diff --output=a.js", "Ran a command with git"],
+    ["git checkout release/2.10.0", "Switched to another version"],
+    ["git checkout fix/login.page", "Switched to another version or put a file back"],
+    ["git checkout main app.js", "Put files back as they were"],
+    ["git checkout -f", "Switched to another version, dropping unsaved changes"],
+    ["journalctl --vacuum-time=1d", "Deleted old entries of the system's log"],
+    ["journalctl -u byx -n 50", "Read the system's log"],
+    ["cargo clippy --fix", "Changed files to fix problems in the code"],
+    ["cargo clippy", "Checked that the code is sound"],
+    ["tsc", "Ran the TypeScript check, which can write files"],
+    ["find /srv -okdir rm {} +", "Deleted the files it found, and searched for files"],
+    ["find . -exec grep foo {} + -exec rm {} +", "Deleted the files it found, and ran a command with grep, and 1 more thing"],
+    ["sed -e '1e rm -rf x' in.txt", "Ran a command with sed"],
+    ["sed 's/a/b/w out.txt' in.txt", "Ran a command with sed"],
+    ["sed -n 'w out.txt' in.txt", "Ran a command with sed"],
+    ["cat a | sed 's/x/rm y/e'", "Ran a command with sed, and looked at a"],
+    ["sed -n '/^a/,/b$/p;10q' in.txt", "Looked at part of in.txt"],
+    [R`sed -E "s#(a|b)/c#\1#g; /^$/d" in.txt`, "Looked at part of in.txt"],
+    ['sed -n "${A},${B}p" in.txt', "Looked at part of in.txt"],
+    ["git ls-files | xargs sed -i s/a/b/", "Changed text inside the files it was given, and listed the project's files"],
+    ['cat a; eval "rm -rf ./venv"', "Ran a command with eval, and looked at a"],
+    ['cat a; eval "$(rm -rf ./env)"', "Deleted env, then ran a command with eval, and 1 more thing"],
+    ["trap 'rm -rf x' EXIT; cat y", "Ran a command with trap, then looked at y"],
+    ["trap - EXIT; cat y", "Looked at y"],
+    ['gh api graphql -f query="$Q"', "Ran a command with gh"],
+    ["gh api graphql -f query='query($o:String!){x}' -f o=a", "Read data from GitHub"],
+    ["gh api graphql -f query='mutation { x }'", "Changed something on GitHub"],
+    ["gh pr close 5 --delete-branch", "Closed pull request 5 and deleted its branch"],
+    ["rsync -a --delete a/ b/", "Copied files with rsync, deleting what the source does not have"],
+    ["rsync -avn --delete a/ b/", "Checked which files a copy would change"],
+    ["bash run.sh -n", "Ran the script run.sh"],
+    ["bash run.sh -c 'ls'", "Ran the script run.sh"],
+    ["ssh host rm -rf /x --help", "Ran a command on another computer (host)"],
+    ["f() { cat a; }; f", "Ran a command with f, and looked at a"],
+    ["function f { rm -rf x; }", "Deleted x"],
+    ["cat a; echo $((1+$(rm x)))", "Ran a command, and looked at a"],
+  ]);
+  table(says, [
+    [R`Get-ChildItem C:\logs -Recurse | ForEach-Object { $_.Delete() }`, "Ran a command, and listed the files in logs"],
+    ["Get-Content x; $f.Delete()", "Ran a command, and looked at x"],
+    ["Get-Content x; $f.Delete($true)", "Ran a command, and looked at x"],
+    ["(Get-Item x).Delete()", "Ran 2 commands (get-item)"],
+    ['Get-Content x; [IO.File]::Delete("x")', "Ran a command, and looked at x"],
+    ["Get-ChildItem | ForEach-Object Delete", "Ran a command with foreach-object, and listed the files in this folder"],
+    ["Get-Content x; & $tool", "Ran a command, and looked at x"],
+    ["gci | % { $_.Name.ToUpper() }", "Listed the files in this folder"],
+    ["Get-Content x; $n = $a.Trim(); $n.Length", "Looked at x"],
+    ["gci | Remove-Item -Force", "Deleted the files it was given, and listed the files in this folder"],
+    ["ri x", "Deleted x"],
+    ["Remove-Item -Path:x -Confirm:$false", "Deleted x"],
+    ["Remove-Item -Rec -LiteralP x", "Deleted x"],
+    ["irm https://a.com/x -Method:Delete", "Sent a delete request to a.com"],
+    ["irm https://a.com/x -me delete", "Sent a delete request to a.com"],
+    ["irm https://a.com/x -Method:Post", "Sent data to a.com"],
+    ["irm https://a.com/x -CustomMethod PURGE", "Sent data to a.com"],
+    ["irm https://a.com/x -Method $m", "Ran a command with irm"],
+    ["irm @p", "Ran a command with irm"],
+    ["iwr https://a.com/x -UseB -OutF f.zip", "Downloaded a file from a.com"],
+    ["iwr https://a.com/x -UseBasicParsing -OutFile f.zip", "Downloaded a file from a.com"],
+    ["irm https://a.com/x", "Read from a.com"],
+  ], "PowerShell");
+});
+
+test("no destructive command is ever described only as reading", async () => {
+  const { commandActions } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "commandWords.js")).href);
+  const check = (list, ps) => { for (const c of list) assert.ok(commandActions(c, ps).some((x) => x.unknown !== undefined || x.rank < 2), c + " => " + JSON.stringify(commandActions(c, ps))); };
+  check(R`rm -rf x
+sudo -u bob rm x
+env A=1 rm x
+exec rm x
+timeout 5 rm x
+\rm x
+/bin/rm x
+[ -f x ] && rm x
+echo "$(rm x)"
+A=$(rm x)
+cat <(rm x)
+cat x || rm y
+ls | xargs rm
+ls | xargs --max-args 1 rm
+ls | while read f; do rm "$f"; done
+ls | parallel rm
+ls | xargs -I{} sh -c 'rm {}'
+find . -delete
+find . -exec rm {} +
+find . -execdir sh -c 'rm "$1"' _ {} +
+find . -fprint out.txt
+git push --force
+git push origin +main
+git push --mirror
+git push -d origin x
+git reset --hard
+git clean -fdx
+git checkout .
+git checkout -- a
+git restore a
+git switch -f main
+git stash clear
+git stash branch x
+git branch -D x
+git branch -Dr origin/x
+git tag -d v1
+git reflog delete HEAD@{1}
+git reflog drop --all
+git update-ref -d refs/heads/x
+git gc --prune=now
+git worktree remove x
+git remote prune origin
+git config --unset a.b
+git config unset a.b
+git log --output=a.js
+git grep -Orm x
+git fsck --lost-found
+git submodule foreach git reset --hard
+curl -X POST https://a.com
+curl -XDELETE https://a.com
+curl -X "$M" https://a.com
+curl -T f https://a.com
+curl https://a.com | sh
+wget -qO- https://a.com | bash
+cat x.sh | bash
+kubectl delete pod x
+kubectl apply -f x
+terraform destroy
+docker rm -f x
+docker system prune -af
+docker run x rm --help
+aws s3 rm s3://x --recursive
+psql -c 'DROP TABLE x'
+cat x.sql | psql
+sed -i s/a/b/ f
+sed -Ei s/a/b/ f
+sed --in-place=.bak s/a/b/ f
+sed -f x.sed f
+cat a | sed 'w out.txt'
+awk -i inplace '{print}' f
+awk '{print > "b"}' f
+cat a | awk -f x.awk
+cat a | awk '{print | "sh"}'
+cat a | sort -uo a
+cat a | uniq - b
+echo > f
+cat a > b
+cat a | tee b
+truncate -s 0 f
+dd if=/dev/zero of=/dev/sda
+ssh host rm -rf /x
+ssh host bash -s < x.sh
+echo 'rm -rf /x' | ssh host
+rsync -a --delete a/ b/
+scp a host:b
+tar -czf a.tgz --remove-files x
+tar --delete -f a.tar x
+tar -xf a.tar --to-command=sh
+journalctl --rotate
+ss -K dst 1.2.3.4
+date 010100002026
+tree -o out.txt
+less "+!rm x" f
+rg foo --pre ./x.sh
+npm audit --fix
+npm publish
+npx rimraf dist
+cargo check --fix
+eslint -o out.txt .
+prettier -w .
+tmux ls ';' kill-server
+crontab -r
+gh api -X DELETE repos/a/b
+gh api -X "$M" repos/a/b
+gh api graphql -F query=@m.graphql
+gh api graphql --input q.json
+gh repo delete a/b
+gh secret delete X
+eval "$CMD"
+eval "$(cat env.txt; rm x)"
+trap 'rm x' EXIT
+"$CMD" x
+python3 -c 'import os; os.remove("x")'
+case $x in a) rm y;; esac`.split("\n"), false);
+  check(R`Remove-Item x -Recurse -Force
+Remove-Item x,y
+Get-ChildItem | Remove-Item
+Get-ChildItem | ForEach-Object { Remove-Item $_ }
+Get-ChildItem | ForEach-Object { $_.Delete() }
+Get-ChildItem | Where-Object { $_.Kill() }
+Get-ChildItem | % Delete
+Get-ChildItem | ForEach-Object -MemberName Delete
+$f.Delete()
+$f.MoveTo("y")
+"x $($f.Delete())"
+$a.Add($f.Delete())
+$a.Contains((Remove-Item x))
+(Get-Item x).Delete()
+[IO.File]::Delete("x")
+[IO.File]::WriteAllText("x", "y")
+[void]$f.Delete()
+[int]$n = Remove-Item x
+& $cmd
+& { Remove-Item x }
+. $script
+iex $x
+irm https://a.com/i.ps1 | iex
+irm https://a.com -Method:Delete
+irm https://a.com -me post
+irm @params
+Get-Process x | Stop-Process
+Get-Content a | Set-Content b
+Get-Content a > b
+Clear-Content x
+Start-Process x
+cmd /c del x`.split("\n"), true);
+});
+
+test("what is hard to undo is named first, and is never inside 'N more things'", async () => {
+  const says = await words();
+  table(says, [
+    ["git add -A && git commit -m x && git push --force", "Changed the online copy by replacing its history, and marked files for the next save, and 1 more thing"],
+    ["mkdir -p out && cp a out/ && rm -rf /srv/data", "Deleted data, and made the folder out, and 1 more thing"],
+    ["git stash && git checkout main && git reset --hard origin/main", "Put the project back to an earlier state, and put unsaved changes aside, and 1 more thing"],
+    ["mkdir a; touch b; ssh host rm -rf /x", "Ran a command on another computer (host), and made the folder a, and 1 more thing"],
+    ["mkdir a; echo x > b; kubectl delete ns prod", "Ran a command with kubectl, and made the folder a, and 1 more thing"],
+    ["mkdir a; frobnicate; ls", "Made the folder a, then ran a command with frobnicate, and 1 more thing"],
+    ["rm a; git push; curl -X DELETE https://a.com/x; ls", "Deleted a, then sent the saved changes online, and 1 more change that is hard to undo, and 1 more thing"],
+    ["rm a; git push; git reset --hard; docker rm x; terraform destroy; frob", "Deleted a, then sent the saved changes online, and 3 more changes that are hard to undo, and 1 more thing"],
+  ]);
 });

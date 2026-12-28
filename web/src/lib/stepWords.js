@@ -54,7 +54,8 @@ export function actionsOf(s) {
   if (kind === "agent") return [act(1, "start", "a helper agent on a task")];
   if (kind === "mcp") {
     const m = mcpOf(s), words = plainWords(String(m.tool || "").replace(/[_-]+/g, " "));
-    return [act(/(create|update|delete|remove|send|write|add|set|merge|push|post|edit|reply|publish|deploy|restart)/i.test(words) ? 0 : 1, "used", String(m.server).replace(/[_-]+/g, " ") + (words ? " (" + words + ")" : ""))];
+    const changing = /(create|update|delete|remove|send|write|add|set|merge|push|post|edit|reply|publish|deploy|restart)/i.test(words);
+    return [{ ...act(changing ? 0 : 1, "used", String(m.server).replace(/[_-]+/g, " ") + (words ? " (" + words + ")" : "")), hard: changing }];
   }
   if (s.name === "Skill") return [act(2, "load", "a set of instructions")];
   return [act(1, "used", /^[\w.-]{1,40}$/.test(s.name || "") ? "the " + s.name + " tool" : "a tool")];
@@ -65,32 +66,33 @@ const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const small = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /**
- * Actions in one line. list: [{ action, state }] in the order they happened. Two are named, what changes something first, then what runs something unknown; the
- * rest are counted. { text, generic (nothing in it was understood) }.
+ * Actions in one line. list: [{ action, state }] in the order they happened. Two are named: first what is hard to undo (a delete, a force push, a change online or on another
+ * computer), then other changes, then what runs something unknown, then what reads. The rest are counted, those that are hard to undo apart. { text, generic (nothing in it was understood) }.
  */
 export function sentence(list) {
   const merged = new Map(), unknown = [];
   list.forEach(({ action: x, state = "done" }, n) => {
     const tense = Object.hasOwn(TENSE, state) ? TENSE[state] : 2;
-    if (x.unknown !== undefined) { unknown.push({ name: x.unknown, tense, n }); return; }
+    if (x.unknown !== undefined) { unknown.push({ name: x.unknown, tense, n, hard: !!x.hard }); return; }
     const key = tense + "|" + x.v[0] + "|" + (x.key ? x.key : x.obj) + "|" + (x.suffix || "");
     const had = merged.get(key);
     if (!had) merged.set(key, { ...x, tense, n, files: x.files && [...x.files] });
-    else if (x.files) for (const f of x.files) { if (!had.files.includes(f)) had.files.push(f); }
+    else { if (x.hard) had.hard = true; if (x.files) for (const f of x.files) { if (!had.files.includes(f)) had.files.push(f); } }
   });
-  const items = [...merged.values()].map((x) => ({ rank: x.rank, n: x.n, tense: x.tense, v: x.v, obj: (x.say ? x.say(x.files) : x.obj) + (x.suffix || ""), count: 1 }));
-  for (const tense of [0, 1, 2]) {
-    const u = unknown.filter((x) => x.tense === tense); if (!u.length) continue;
+  const items = [...merged.values()].map((x) => ({ rank: x.rank, n: x.n, tense: x.tense, v: x.v, obj: (x.say ? x.say(x.files) : x.obj) + (x.suffix || ""), count: 1, hard: x.hard || x.v === V.del }));
+  for (const tense of [0, 1, 2]) for (const risky of [true, false]) {
+    const u = unknown.filter((x) => x.tense === tense && x.hard === risky); if (!u.length) continue;
     const names = [...new Set(u.map((x) => x.name).filter(Boolean))].slice(0, 3);
     const obj = u.length === 1 ? "a command" + (names.length ? " with " + names[0] : "") : u.length + " commands" + (names.length ? " (" + names.join(", ") + ")" : "");
-    items.push({ rank: 1, n: u[0].n, tense, v: V.run, obj, count: u.length, generic: true });
+    items.push({ rank: 1, n: u[0].n, tense, v: V.run, obj, count: u.length, hard: risky, generic: true });
   }
   if (!items.length) return { text: "", generic: true };
-  const picked = [...items].sort((x, y) => x.rank - y.rank || x.n - y.n).slice(0, 2);
+  const picked = [...items].sort((x, y) => !!y.hard - !!x.hard || x.rank - y.rank || x.n - y.n).slice(0, 2);
   const words = (x) => (x.tense === 2 ? "Tried to " + x.v[2] : x.v[x.tense]) + " " + x.obj;
   let text = words(picked[0]);
   if (picked[1]) text += (picked[1].n >= picked[0].n ? ", then " : ", and ") + small(words(picked[1]));
-  const rest = items.reduce((n, x) => n + (picked.includes(x) ? 0 : x.count), 0);
+  const left = (isHard) => items.reduce((n, x) => n + (picked.includes(x) || !!x.hard !== isHard ? 0 : x.count), 0), more = left(true), rest = left(false);
+  if (more) text += ", and " + more + " more change" + (more === 1 ? " that is" : "s that are") + " hard to undo";
   if (rest) text += ", and " + rest + " more " + (rest === 1 ? "thing" : "things");
   return { text: capital(text), generic: picked.every((x) => x.generic) };
 }
