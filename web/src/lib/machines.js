@@ -12,7 +12,7 @@
 // never looks like a local terminal id (lib/termData.js isTermId), so nothing that talks to this computer's engine can be handed one by mistake.
 
 import { visibleChats, termKey } from "./archive.js";
-import { activityOf, liveStatus } from "./activity.js";
+import { activityOf, shownActivity, liveStatus } from "./activity.js";
 
 /** @typedef {"connected" | "reconnecting" | "offline" | "revoked"} MachineStatus */
 /** images: the per-Server "Include images" option (spec section 8: on unless switched off; images can't be checked for secrets). */
@@ -23,7 +23,7 @@ import { activityOf, liveStatus } from "./activity.js";
 /** @typedef {"off" | "pending" | "synced" | "paused" | "error"} SyncMark */
 /**
  * A chat on a Linked Server, as the console keeps it (the last copy while the machine is not connected).
- * @typedef {{ id: string, term: string, machine: string, name: string, cwd: string, project: string, status: string, lastAt: number, started: number, account: string, activity?: import("./activity.js").Activity | null }} RemoteChat
+ * @typedef {{ id: string, term: string, machine: string, name: string, cwd: string, project: string, status: string, lastAt: number, started: number, account: string, activity?: import("./activity.js").Activity | null, work?: any[] }} RemoteChat
  */
 /**
  * @typedef {{ id: string, name: string, baseUrl: string, status: MachineStatus, level: number, minLevel: number, version: string, features: string[], problem: string, note: string,
@@ -97,6 +97,7 @@ export function normalizeChat(machine, c) {
     id: remoteId(machine, c.id), term: c.id, machine, name: str(c.name, 120) || "Claude terminal", cwd: str(c.cwd, 400), project: str(c.project, 80),
     status: CHAT_STATUSES.includes(c.status) ? c.status : "idle", lastAt: num(c.lastAt), started: num(c.started), account: str(c.account, 60),
     activity: activityOf(c),      // sub-agents, background jobs and monitors still running (lib/activity.js), or null
+    ...(Array.isArray(c.work) ? { work: c.work.filter((/** @type {any} */ w) => w && typeof w.id === "string").slice(0, 40) } : {}),
   };
 }
 
@@ -197,7 +198,7 @@ export function remoteRows(list) {
   // the Server's own Chats rule (lib/archive.js visibleChats, the code its console runs): what it archived stays out, unless it runs or waits on you there
   return (list || []).flatMap((m) => visibleChats(m.chats.map((c) => ({
     id: c.id, name: c.name, cwd: REMOTE_DIR + (c.cwd || "Home"), running: reachable(m) && liveStatus(c) === "running", alive: reachable(m) && c.status !== "stopped",
-    cstatus: reachable(m) ? liveStatus(c) : "stopped", activity: reachable(m) ? activityOf(c) : null, lastAt: c.lastAt || c.started, started: c.started, acc: c.account, kind: "claude", pid: null,
+    cstatus: reachable(m) ? liveStatus(c) : "stopped", activity: reachable(m) ? shownActivity(c) : null, ...(reachable(m) && c.work ? { work: c.work } : {}), lastAt: c.lastAt || c.started, started: c.started, acc: c.account, kind: "claude", pid: null,
     project: c.project || null, pcolor: projectColorOn(m, c.project), loc: { id: m.id, name: m.name, status: m.status, reach: reachable(m) },
   })), (m.archived || []).map((k) => termKey(remoteId(m.id, k.slice(2))))));      // its "t:<terminal>" keys, in this app's ids
 }

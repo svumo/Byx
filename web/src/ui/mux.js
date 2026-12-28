@@ -43,6 +43,7 @@ export function createMux({ session, getState, nav, refreshTerms, openAttach, we
   const scoped = (wid) => {
     const id = chatOf(wid), st = getState(), s = statsById.get(id);      // a panel window draws its chat's state
     const route = { ...st.route, dest: "sessions", id };
+    if (id !== st.route.id) { delete route.agent; route.unfocused = true; }      // the other windows keep their own sub-agent (lib/agents.js agentMemory)
     if (id !== st.route.id) route.tab = "";      // a ?tab=term link is for the chat it names, not for every window of the split
     return { ...st, route, termStats: s ? { id, stats: s } : null };
   };

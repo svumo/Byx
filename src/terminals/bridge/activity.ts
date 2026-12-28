@@ -27,6 +27,18 @@ type Any = any;
 export interface Activity { subagents: number; background: number; monitors: number }
 type Kind = keyof Activity;
 interface Open { kind: Kind; at: number; until: number; use: string }
+/** How a piece of work ended, from its end note or its own result. */
+export type Outcome = "completed" | "failed" | "stopped";
+/** One call that started work: what bridge/agents.ts names it by. id: the task or agent id, "" while a foreground sub-agent has none. name: as written, not yet masked or cut. */
+export interface Call { use: string; kind: "agent" | "job" | "monitor"; name: string; at: number; id: string }
+const WORK_KIND = { subagents: "agent", background: "job", monitors: "monitor" } as const;
+const outcomeOf = (s: string): Outcome => (/^(completed|complete|done|finished|exited)$/i.test(s) ? "completed" : /^(failed|failure|error|errored|timeout|timed[_ ]out)$/i.test(s) ? "failed" : "stopped");
+function nameOf(tool: string, inp: Any): string {
+  const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  if (tool === "Workflow") return s(inp.name) || (/\bname\s*:\s*['"`]([^'"`]+)/.exec(s(inp.script)) || [])[1] || "Workflow";
+  if (tool === "Agent" || tool === "Task") return s(inp.description) || s(inp.subagent_type);
+  return s(inp.description) || s(inp.command).split("\n")[0]!;
+}
 
 const KIND_OF: Record<string, Kind> = { Agent: "subagents", Task: "subagents", Bash: "background", PowerShell: "background", Monitor: "monitors", Workflow: "background" };
 const STOPS = new Set(["TaskStop", "KillShell", "KillBash"]);
@@ -47,29 +59,36 @@ export function createActivity() {
   const pend = new Map<string, { kind: Kind | "stop"; at: number; fg: boolean; target: string; timeout: number; persistent: boolean; flag?: boolean; wf?: boolean }>();      // tool_use id -> a call waiting for its result
   const open = new Map<string, Open>();                                                   // task id -> background work that has not ended
   const gone = new Set<string>();                                                         // task ids and tool_use ids that ended (an end can come before its launch)
+  const calls = new Map<string, Call>();                                                  // tool_use id -> what it started
+  const outcomes = new Map<string, { outcome: Outcome; at: number }>();                   // task id and tool_use id -> how it ended
+  const capped = <V>(m: Map<string, V>, k: string, v: V, max = 4000) => { m.set(k, v); if (m.size > max) m.delete(m.keys().next().value as string); };
+  const ended = (k: string, outcome: Outcome, at: number) => { if (k) capped(outcomes, k, { outcome, at }); };
   let rest = "";
   // A call whose result never comes (interrupted, the chat killed mid-call) would stay forever: past PEND_MAX the oldest waiting call goes, like `gone`.
   const wait = (id: string, p: Parameters<typeof pend.set>[1]) => { pend.set(id, p); if (pend.size > PEND_MAX) pend.delete(pend.keys().next().value as string); };
   const forget = (k: string) => { if (!k) return; gone.add(k); if (gone.size > 4000) gone.delete(gone.values().next().value as string); };
   const end = (id: string) => { if (id) { open.delete(id); forget(id); } };
-  function notes(text: string) {
+  function notes(text: string, at = 0) {
     if (!text || text.indexOf("<task-notification>") < 0) return;
     NOTE.lastIndex = 0; let m: RegExpExecArray | null;
     while ((m = NOTE.exec(text))) {
       const body = m[1] || "", status = tag(body, "status"), id = tag(body, "task-id"), use = tag(body, "tool-use-id");
       if (!status && PAUSED.test(tag(body, "summary")) && open.get(id)?.kind === "background") { open.delete(id); continue; }      // not `gone`: the same id may be launched again
       if (!status || !ENDED.test(status)) continue;                                        // a monitor's event, or a progress note: still running
+      ended(id, outcomeOf(status), at); ended(use || open.get(id)?.use || "", outcomeOf(status), at);
       end(id);
       if (use) { forget(use); for (const [k, o] of open) if (o.use === use) open.delete(k); }
     }
   }
   function launched(p: Any, e: Any, b: Any) {
     const r = e.toolUseResult && typeof e.toolUseResult === "object" ? e.toolUseResult : {}, txt = textOf(b.content), at = when(e) || p.at;
-    if (b.is_error) return;
-    const add = (id: string, o: Open) => { if (!gone.has(id) && !gone.has(b.tool_use_id)) open.set(id, o); };      // ended already (its note came first): nothing opens
+    if (b.is_error) { if (p.kind === "subagents") ended(b.tool_use_id, /interrupted|rejected/i.test(txt) ? "stopped" : "failed", at); return; }
+    const call = calls.get(b.tool_use_id);
+    const add = (id: string, o: Open) => { if (call) call.id = id; if (!gone.has(id) && !gone.has(b.tool_use_id)) open.set(id, o); };      // ended already (its note came first): nothing opens
     if (p.kind === "subagents") {
       const id = r.agentId && (r.isAsync || r.status === "async_launched") ? String(r.agentId) : (/agentId:\s*([\w-]+)/.exec(txt) && /async|background/i.test(txt) ? /agentId:\s*([\w-]+)/.exec(txt)![1] : "");
       if (id) add(id, { kind: "subagents", at, until: 0, use: b.tool_use_id });
+      else { if (call && r.agentId) call.id = String(r.agentId); ended(b.tool_use_id, "completed", at); if (r.agentId) ended(String(r.agentId), "completed", at); }      // a foreground agent: its result is its end
     } else if (p.wf) {
       const id = r.taskId ? String(r.taskId) : (/\bTask ID:\s*([\w-]+)/.exec(txt) || [])[1] || "";
       if (id) add(id, { kind: "background", at, until: 0, use: b.tool_use_id });
@@ -85,21 +104,22 @@ export function createActivity() {
     if (!l || (l.indexOf("tool_use") < 0 && l.indexOf("task-notification") < 0)) return;      // most lines are neither: skip the parse
     let e: Any; try { e = JSON.parse(l); } catch { return; }
     if (!e || e.isSidechain) return;                                                        // a sub-agent's own lines (older files keep them inline)
-    if (e.type === "queue-operation") { notes(typeof e.content === "string" ? e.content : ""); return; }
+    if (e.type === "queue-operation") { notes(typeof e.content === "string" ? e.content : "", when(e)); return; }
     const c = e.message && e.message.content;
-    if (e.type === "user" && ((e.origin && e.origin.kind === "task-notification") || e.isMeta === true)) notes(textOf(c));      // Claude Code's own note, not a person's message
+    if (e.type === "user" && ((e.origin && e.origin.kind === "task-notification") || e.isMeta === true)) notes(textOf(c), when(e));      // Claude Code's own note, not a person's message
     if (!Array.isArray(c)) return;
     for (const b of c) {
       if (!b || typeof b !== "object") continue;
       if (b.type === "tool_use" && e.type === "assistant") {
         const inp = b.input && typeof b.input === "object" ? b.input : {}, kind = KIND_OF[b.name];
+        if (kind) capped(calls, b.id, { use: b.id, kind: WORK_KIND[kind], name: nameOf(b.name, inp), at: when(e), id: "" }, PEND_MAX);
         if (STOPS.has(b.name)) wait(b.id, { kind: "stop", at: when(e), fg: false, target: String(inp.task_id || inp.shell_id || inp.bash_id || ""), timeout: 0, persistent: false });
         else if (kind === "subagents") wait(b.id, { kind, at: when(e), fg: !inp.run_in_background, target: "", timeout: 0, persistent: false });
         else if (kind === "background") wait(b.id, { kind, at: when(e), fg: false, target: "", timeout: 0, persistent: false, flag: !!inp.run_in_background, wf: b.name === "Workflow" });      // a foreground call can be moved to the background
         else if (kind === "monitors") wait(b.id, { kind, at: when(e), fg: false, target: "", timeout: Number(inp.timeout_ms) || 0, persistent: !!inp.persistent });
       } else if (b.type === "tool_result" && pend.has(b.tool_use_id)) {
         const p = pend.get(b.tool_use_id)!; pend.delete(b.tool_use_id);
-        if (p.kind === "stop") end(p.target); else launched(p, e, b);
+        if (p.kind === "stop") { ended(p.target, "stopped", when(e)); ended(open.get(p.target)?.use || "", "stopped", when(e)); end(p.target); } else launched(p, e, b);
       }
     }
   }
@@ -120,6 +140,17 @@ export function createActivity() {
       }
       return out;
     },
+    /** The same work counts() counts, one entry each. */
+    running({ now = Date.now(), since = 0 }: { now?: number; since?: number } = {}): Call[] {
+      const out: Call[] = [];
+      const of = (use: string, kind: Kind, at: number, id: string): Call => ({ use, kind: WORK_KIND[kind], name: calls.get(use)?.name || "", at, id });
+      for (const [use, p] of pend) if (p.kind === "subagents" && p.fg && p.at >= since) out.push(of(use, "subagents", p.at, ""));
+      for (const [k, o] of open) if (!(o.until && now > o.until) && o.at >= since) out.push(of(o.use, o.kind, o.at, k));
+      return out;
+    },
+    /** Every call that started work, running or not, and how one ended (by task id or tool_use id). */
+    calls: (): Call[] => [...calls.values()],
+    outcome: (key: string) => outcomes.get(key),
     /** The ids of the background work that has not ended. */
     ids: (): string[] => [...open.keys()],
     /** Forget these (work only the catch-up read found, and the footer shows none). */
@@ -127,7 +158,7 @@ export function createActivity() {
     /** The footer says nothing runs in the background: forget the background ones (a foreground sub-agent is part of the turn, not the footer's). */
     clearBackground() { open.clear(); },
     /** The main turn is over: a foreground sub-agent still waiting for its result lost it (interrupted, the result never written); it runs no more. */
-    dropForeground() { for (const [k, p] of pend) if (p.kind === "subagents" && p.fg) pend.delete(k); },
+    dropForeground() { for (const [k, p] of pend) if (p.kind === "subagents" && p.fg) { ended(k, "stopped", p.at); pend.delete(k); } },
     /** for tests */ get size() { return pend.size + open.size; },
   };
 }

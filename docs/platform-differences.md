@@ -60,6 +60,10 @@ short-tmp case (tmux sockets, which only Linux and macOS have).
 
 On Windows a `claude.cmd` runs through `cmd.exe` with fixed arguments. On Windows an install can fail from folder paths of about 140 characters, and the guard switch says to try again when another program has `setup.json` open. On Linux and macOS the switch keeps the file's permissions. On Linux and macOS what is left of a command's process group is killed when it ends.
 
+## Sub-agent view
+
+The same on Windows, Linux and macOS: it reads files beside the chat's session file. A linked file in an agent folder is refused on all three. Built and tested on Linux; not yet tried on Windows or macOS.
+
 ## Model lists
 
 On Windows an npm-installed `codex` or `copilot` is a `.cmd` shim, which cannot run without a shell. Byx runs the package's own script with Node instead; if it cannot find it, the built-in list is shown.

@@ -1,7 +1,7 @@
 // Pure logic for the Claude-terminal chat (no DOM, unit-tested in node): the terminal list, the normalised stream
 // (v2/terminal-bridge.README.md), and the permission dialog. Shapes follow that contract exactly.
 import { statusText, reachable } from "./machines.js";
-import { activityOf, liveStatus } from "./activity.js";
+import { shownActivity, liveStatus } from "./activity.js";
 import { isIdleCall, isRunning } from "./activityRows.js";
 import { groupCalls } from "./jobs.js";
 import { reduceTerms } from "./engineSession.js";
@@ -89,7 +89,7 @@ export { reduceTerms };
 export function termRows(terms) {
   return (terms || []).filter((t) => t && isTermId(t.id)).map((t) => ({
     id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", running: liveStatus(t) === "running", alive: t.status !== "stopped",
-    cstatus: liveStatus(t) || "idle", activity: activityOf(t), lastAt: t.lastActiveAt || t.createdAt || 0, started: t.createdAt || 0, acc: t.account || "", kind: "claude", pid: t.pid || null, project: t.project || null,
+    cstatus: liveStatus(t) || "idle", activity: shownActivity(t), ...(Array.isArray(t.work) ? { work: t.work } : {}), lastAt: t.lastActiveAt || t.createdAt || 0, started: t.createdAt || 0, acc: t.account || "", kind: "claude", pid: t.pid || null, project: t.project || null,
   }));
 }
 
@@ -102,7 +102,7 @@ export function termAsSession(t) {
   return {
     id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", model: t.model || "", picked: t.picked, account: t.account || "", acc: t.account || "", accKnown: !!t.account,
     mode: t.permissionMode || "default", project: t.project || null, pid: t.pid || null, alive: t.status !== "stopped", running: liveStatus(t) === "running", started: t.createdAt || 0, term: true, status: t.status || "idle",
-    activity: activityOf(t),      // what runs beside the main turn (sub-agents, background jobs, monitors; lib/activity.js): lib/detailsView.js runningNow
+    activity: shownActivity(t), ...(Array.isArray(t.work) ? { work: t.work } : {}),      // what runs beside the main turn (sub-agents, background jobs, monitors; lib/activity.js): lib/detailsView.js runningNow
   };
 }
 

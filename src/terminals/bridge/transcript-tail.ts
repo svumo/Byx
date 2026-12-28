@@ -41,7 +41,7 @@ export function interruptedAt(items: readonly any[]): number {
 const readerFor = (w: TailState): Normalizer => w.agent.reader({ image: w.image || null });
 
 /** Read what was added to the file since the last call. reset: the reader started over (a new file, or the file got shorter). null: the file cannot be read. */
-export function readTail(w: TailState, file: string): { reset: boolean; changed: unknown[] } | null {
+export function readTail(w: TailState, file: string, firstMax = MAX_INITIAL_BYTES): { reset: boolean; changed: unknown[] } | null {
   let st: fs.Stats; try { st = fs.statSync(file); } catch { return null; }
   let reset = false;
   if (w.trFile !== file || st.size < w.trOff) { w.norm = readerFor(w); w.trFile = file; w.trOff = 0; w.partialRead = false; reset = true; }
@@ -49,8 +49,8 @@ export function readTail(w: TailState, file: string): { reset: boolean; changed:
   let changed: unknown[] = [];
   let fd: number; try { fd = fs.openSync(file, "r"); } catch { return null; }
   try {
-    if (w.trOff === 0 && st.size > MAX_INITIAL_BYTES) {          // a huge session: keep the newest part, from a whole line
-      w.trOff = st.size - MAX_INITIAL_BYTES; w.partialRead = true;
+    if (w.trOff === 0 && st.size > firstMax) {          // a huge session: keep the newest part, from a whole line
+      w.trOff = st.size - firstMax; w.partialRead = true;
       const b = Buffer.alloc(Math.min(1 << 20, st.size - w.trOff)); const n = fs.readSync(fd, b, 0, b.length, w.trOff); const nl = b.slice(0, n).indexOf(10);
       w.trOff += nl >= 0 ? nl + 1 : n;
     }

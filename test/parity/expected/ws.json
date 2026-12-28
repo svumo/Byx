@@ -97,7 +97,10 @@
    "source": "string",
    "status": "string",
    "title": "null",
-   "turns": "number"
+   "turns": "number",
+   "work": [
+    "empty array"
+   ]
   },
   "type": "string",
   "worktree": "null"

@@ -1,7 +1,7 @@
 // The details panel's pure parts (ui/overview.js, ui/files.js, ui/tabContent.js): what the Overview tab's chips, context card, limit tiles, cost line and
 // "Running now" card say, the Chats tab's rows, and the Files tab's changed-file rows and diff lines. No DOM; tested in node (test/v2-details-view.test.js).
 import { statusInfo } from "./termData.js";
-import { activityOf, liveStatus, runningText } from "./activity.js";
+import { shownActivity, liveStatus, runningText } from "./activity.js";
 import { autoTag, modeLabel } from "./termControls.js";
 import { accountKind, toolFull, toolWord } from "./accounts.js";
 import { ROWS } from "./slashCatalog.js";
@@ -39,13 +39,13 @@ const count = (v) => (Array.isArray(v) ? v.length : Number.isFinite(+v) && v !==
  */
 export function runningNow(t) {
   if (!t) return [];
-  const st = t.status || "idle", a = (t.activity && typeof t.activity === "object") ? t.activity : t;
+  const st = t.status || "idle", named = Array.isArray(t.work), a = named ? shownActivity(t) || {} : (t.activity && typeof t.activity === "object") ? t.activity : t;
   const main = st === "stopped" || t.alive === false ? "Stopped" : st === "running" ? "Working" : st === "needs_you" ? "Waiting for you" : st === "failed" || st === "error" ? "Failed" : st === "starting" ? "Starting" : "Idle";
   const rows = [{ key: "main", label: "Main turn", value: main }];
   if (st === "stopped" || t.alive === false) return rows;
   const pick = (...ks) => { for (const k of ks) if (a[k] != null) return count(a[k]) || 0; return 0; };
   const sub = pick("subagents", "subAgents"), jobs = pick("background", "jobs", "bgJobs"), mon = pick("monitors");
-  rows.push({ key: "subagents", label: "Sub-agents", value: sub ? sub + " running" : "None" });
+  rows.push({ key: "subagents", label: "Sub-agents", value: sub ? sub + " running" : "None", ...(named ? { list: true } : {}) });
   rows.push({ key: "jobs", label: "Background jobs", value: jobs ? jobs + " running" : "None" });
   rows.push({ key: "monitors", label: "Monitors", value: mon ? mon + " watching" : "None" });
   return rows;
@@ -54,7 +54,7 @@ export function runningNow(t) {
 export function statusChip(t) {
   if (!t || t.status === "stopped" || t.alive === false) return { kind: "idle", text: "Stopped" };
   const s = liveStatus(t), k = s === "running" ? "run" : s === "needs_you" ? "need" : s === "failed" || s === "error" ? "err" : "idle";
-  return { kind: k, text: s === "running" ? runningText(activityOf(t)) : statusInfo(s).label };
+  return { kind: k, text: s === "running" ? runningText(shownActivity(t)) : statusInfo(s).label };
 }
 /** The chip row under the tabs: status, kind · model, account, mode ([{ key, text, tone? }]); the mode chip is red when nothing asks first. */
 export function overviewChips(session, origin = "") {      // origin: the Linked Server the chat runs on ("" = this computer), whose model lists name its model

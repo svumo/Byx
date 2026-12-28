@@ -17,6 +17,9 @@ import { createTermChips } from "./termChips.js";
 import { createTermNeeds } from "./termNeeds.js";
 import { createFollowUps } from "./termFollowUps.js";
 import { toolOfKind } from "../lib/slashData.js";
+import { agentMemory, agentQuery } from "../lib/agents.js";
+import { createAgentRow, openAgentList } from "./agentRow.js";
+import { createAgentView } from "./agentView.js";
 import { afterSent } from "../lib/sentText.js";
 import { changeNote, modeRefusal } from "../lib/termControls.js";
 import { localNet } from "../lib/net.js";
@@ -68,8 +71,8 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   let zoom = { chat: 1, term: 1 }, zoomPainted = 1, zoomStamp = 0;      // this chat's levels (lib/chatZoom.js): the Chat tab's transcript and composer, and the Terminal tab's font; zoomStamp: the chat's createdAt they were read for
 
   // Show all: one call in full, through this chat's own net, so a chat on a Linked Server asks that Server (one without the route answers 404: the shortened text stays)
-  async function fullCall(call) {
-    const r = await net.request("/api/v2/term/" + encodeURIComponent(curId) + "/call?call=" + encodeURIComponent(call), { cache: "no-store" });
+  async function fullCall(call, agent) {
+    const r = await net.request("/api/v2/term/" + encodeURIComponent(curId) + "/call?call=" + encodeURIComponent(call) + (agent ? "&agent=" + encodeURIComponent(agent) : ""), { cache: "no-store" });
     return r.ok ? r.json() : r.status === 404 ? { gone: true } : null;
   }
   const log = createTermLog({ media: net.mediaSrc, fullCall }), raw = createRawTerm({ net, readOnly, onZoom: (a) => doZoom(a, "term"), attach: async (id, images) => {      // a picture pasted on the Terminal tab: the server saves it, the tab types the path
@@ -86,10 +89,19 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   const uid = "tv" + Math.random().toString(36).slice(2, 8);         // the tab list points at its two panes (aria-controls)
   const chatPane = h("div", { class: "tpane", id: uid + "-chat", role: "tabpanel", "aria-label": "Chat" }, more, log.el, empty);
   const rawPane = h("div", { class: "tpane tpane--raw", id: uid + "-term", role: "tabpanel", "aria-label": "Terminal", hidden: true }, raw.el);
+  // A sub-agent open in this window (ui/agentView.js): its conversation in place of the main one, which stays open behind it with its draft and scroll.
+  let agentId = "", agentSent = "", focused = true, kept = null, agents = [], agentsSig = "", agentsFor = "";
+  const openAgent = (id) => nav("#/sessions/" + encodeURIComponent(curId) + agentQuery(id));
+  const backToMain = () => nav("#/sessions/" + encodeURIComponent(curId));
+  const listAgents = (anchor) => openAgentList(anchor, { net, id: curId, onOpen: openAgent });
+  let agentView = null;
+  const viewOfAgent = () => { if (!agentView) { agentView = createAgentView({ media: net.mediaSrc, fullCall, onBack: backToMain }); body.insertBefore(agentView.el, rawPane); } return agentView; };
+  const agentRow = createAgentRow({ onOpen: openAgent, onBack: backToMain, list: listAgents });
+  const offBox = h("div", { class: "composer rchat-composer off agoff", "aria-disabled": "true", hidden: true }, h("span", { class: "rchat-ph" }, "You are reading a sub-agent. Go back to write to Claude."));
   const body = h("div", { class: "chat-body tbody" }, chatPane, rawPane);
   const flashEl = h("div", { class: "tflash", role: "status", hidden: true });
   const needsHost = h("div", { class: "tneeds-host" }), queueHost = h("div", { class: "tqueue-host" }), notesHost = h("div", { class: "tnotes-host", "aria-label": "Attachment changes" });
-  const dock = h("div", { class: "dock" }, h("div", { class: "dock-in" }, needsHost, notesHost, flashEl, queueHost, composer.el));
+  const dock = h("div", { class: "dock" }, h("div", { class: "dock-in" }, needsHost, notesHost, flashEl, queueHost, agentRow.el, composer.el, offBox));
   // Chat | Terminal is a tab list (spec 5.6.5): arrows move and switch, Home/End jump. On a desktop and from 600 to 899 px it is the strip under the header (spec 6.3, 6.14); under 600 px it sits in the header row as icons.
   const tabs = segmented({ options: [{ value: "chat", label: "Chat", icon: "chat" }, { value: "term", label: "Terminal", icon: "term" }], value: "chat", tabs: true, label: "Chat or Terminal", controls: (v) => uid + "-" + v, onChange: (v) => setTab(v) });
   const tabsBar = h("div", { class: "ctabs", hidden: true });
@@ -148,7 +160,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   // What happens to a message (sent, queued, refused ...) is decided in lib/sendMessage.js; here the outcome is applied. It may come once another chat is on screen: it is applied to the chat the message was sent from.
   const sendMessage = createSendMessage({ session, outbox: box });
   function send(message) {
-    const s = summary(); if (!s) return;
+    const s = summary(); if (!s || agentId) return;
     const key = keyNow(), from = box();
     const chat = { id: curId, status: s.status, who: who(s), tool: toolOfKind(accountKind(s.account || "")), readOnly: readOnly(), feedback: planFbOn(s) ? planFb.n : null, direct: directChat(s) };
     return sendMessage(message, chat, (o) => {
@@ -244,7 +256,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   // Each part is given what it uses of this view's state and actions, and no more. queue is asked for each time (a Linked Server's view moves between Servers).
   const chatId = () => curId, redraw = () => draw(), rawStatus = () => ((session.terms() || []).find((t) => t.id === curId) || {}).status || "";
   const carry = createCarryOn({ id: chatId, session, accounts, nav, flash });              // "Carry on in a new chat": the header's account chip (desktop) or the composer's (phone, split window)
-  const header = createTermHead({ id: chatId, key: keyNow, who, summary, doc: () => doc, changed, narrow, phone, call, stop, carry, zoomTab, zoomLevel: () => zoom[zoomTab()], doZoom, learning, toggleLearning: setLearning ? toggleLearning : null },
+  const header = createTermHead({ id: chatId, key: keyNow, who, summary, doc: () => doc, changed, narrow, phone, call, stop, carry, zoomTab, zoomLevel: () => zoom[zoomTab()], doZoom, agentOpen: () => !!agentId && tab === "chat", learning, toggleLearning: setLearning ? toggleLearning : null },
     { head, tabs, tabsBar, onTogglePanel, onSplit, compact, panelOpen });
   const bannerView = createTermBanners({ id: chatId, key: keyNow, who, tab: () => tab, setTab, getState, session, nav, changed, call, flash }, { banners });
   const chips = createTermChips({ id: chatId, key: keyNow, who, session, accounts, modelLink, narrow, compact, changed, call, flash, carry }, { composer });      // modelLink: where this chat's model lists are asked; null on a Linked Server below level 12
@@ -268,7 +280,8 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     const entries = [...shown.entries, ...((doc.queue && doc.queue.waiting) || []).map((w) => ({ kind: "user", key: "queue:" + w.key, text: w.text, images: w.images, ...(w.files ? { fileCount: w.files } : {}), waiting: true }))];
     const live = s.status === "running";
     if (live) runTail.set({ since: runningSince(doc.items), step: runningStep(doc.items) });
-    log.sync(entries, live ? runTail.el : null, { live: live || s.status === "needs_you", learning: learning() });      // waiting on a permission is still running: a call with no result has not been lost
+    loadAgents(s);
+    log.sync(entries, live ? runTail.el : null, { live: live || s.status === "needs_you", learning: learning(), agents, onAgent: openAgent, onAgents: listAgents });      // waiting on a permission is still running: a call with no result has not been lost
     const none = !entries.length;
     empty.hidden = !none;
     if (none) {
@@ -279,6 +292,45 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     more.hidden = !(doc.truncatedBefore > 0);
     if (!more.hidden && changed("more", [doc.truncatedBefore, moreBusy])) { clear(more); more.append(h("button", { class: "btn btn--ghost", type: "button", disabled: moreBusy, onClick: loadMore }, moreBusy ? "Loading…" : doc.truncatedBefore > 500 ? "Show 500 earlier items (" + doc.truncatedBefore + " more before that)" : "Show " + doc.truncatedBefore + " earlier item" + (doc.truncatedBefore > 1 ? "s" : ""))); }
   }
+  // Which step started which agent, also for the finished ones: read again only when what runs changed
+  async function loadAgents(s) {
+    if (!Array.isArray(s.work) || !doc.loaded) return;
+    const key = keyNow(), sig = key + "|" + s.work.map((w) => w.id).join(",");
+    if (sig === agentsSig) return;
+    agentsSig = sig;
+    const r = await net.getJson("/api/v2/term/" + encodeURIComponent(curId) + "/agents");
+    if (key !== keyNow() || !r || !r.ok) return;
+    agents = r.agents.filter((a) => a.kind === "agent" && a.canOpen); draw();
+  }
+  function subscribe() {
+    if (!agentId || agentSent === agentId || !session.open() || !curId) return;
+    agentSent = agentId; session.send({ type: "v2_term_agent_open", id: curId, agent: agentId, limit: 2000 });
+  }
+  function unsubscribe() { if (agentSent && curId && session.open()) session.send({ type: "v2_term_agent_close", id: curId, agent: agentSent }); agentSent = ""; }
+  function showAgent(next) {
+    if (next === agentId) return;
+    const was = agentId, l = log.el;
+    unsubscribe(); agentId = next;
+    if (next) {
+      if (!was) kept = { top: l.scrollTop, end: l.scrollHeight - l.scrollTop - l.clientHeight < 8 };
+      if (tab !== "chat") setTab("chat");
+      viewOfAgent().start(next); subscribe();
+    }
+    draw();
+    if (!next && was) {
+      if (kept) { if (kept.end) log.scrollEnd(); else l.scrollTop = kept.top; }
+      kept = null;
+      if (focused && !agentRow.focus(was)) composer.focus();
+    } else if (next && focused) viewOfAgent().back.focus();
+  }
+  function drawAgent(s) {
+    const open = !!agentId, chat = tab === "chat";
+    chatPane.hidden = !chat || open; if (agentView) agentView.el.hidden = !chat || !open;
+    composer.el.hidden = open; offBox.hidden = !open; needsHost.hidden = open; queueHost.hidden = open; notesHost.hidden = open;
+    agentRow.draw(s.work, agentId, agentView && agentView.info);
+    if (open && agentView) agentView.update({ runs: (s.work || []).some((w) => w.id === agentId), needs: s.status === "needs_you", learning: learning() });
+  }
+
   async function loadMore() {
     moreBusy = true; draw();
     const id = curId, key = keyNow(), n = Math.min(20000, doc.items.length + Math.min(500, doc.truncatedBefore)); wantLimit = Math.max(wantLimit, n);      // 500 more each time
@@ -296,14 +348,14 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
       for (const k of Object.keys(sigs)) delete sigs[k];
       clear(head); head.classList.remove("chd"); tabsBar.hidden = true; head.append(menuButton(), h("b", { class: "chat-title" }, listed ? "That terminal is gone" : "Loading…"));
       clear(banners); banners.hidden = true; needs.reset(); log.reset(); more.hidden = true; dock.hidden = true; chatPane.hidden = false; rawPane.hidden = true;
-      empty.hidden = false; clear(empty);
+      empty.hidden = false; clear(empty); if (agentView) agentView.el.hidden = true; agentRow.reset();
       empty.append(h("b", null, listed ? "That terminal is not running." : "Looking for the terminal…"), h("p", null, listed ? "It may have been removed or the server restarted. Pick another chat from the sidebar." : ""),
         listed ? h("a", { class: "btn", href: "#/sessions" }, "Back to sessions") : null);
       return;
     }
     chatPane.hidden = tab !== "chat"; rawPane.hidden = tab !== "term"; dock.hidden = tab !== "chat";
     replayParked();
-    header.draw(s); bannerView.draw(s); chips.draw(s); needs.draw(s); drawLog(s);
+    header.draw(s); bannerView.draw(s); chips.draw(s); needs.draw(s); drawLog(s); drawAgent(s);
     const direct = directChat(s);
     composer.setRunning(s.status === "running" && !direct);        // a message sent now is queued (follow-up) and goes in when the turn is over; a direct chat just says "Send"
     if (planFb && !planFbOn(s.status === "needs_you" ? s : null)) planFb = null;      // answered in the Terminal tab, or Claude moved on: back to the buttons
@@ -343,27 +395,35 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
     v2_term_snapshot: (m) => { if (!mine(m)) return; doc = { items: m.items || [], truncatedBefore: m.truncatedBefore || 0, stats: m.stats || null, queue: m.queue || null, loaded: true, error: "" }; claimSig = ""; setStats(curId, doc.stats); draw(); log.scrollEnd(); },
     v2_term_items: (m) => { if (!mine(m)) return; doc = { ...doc, items: upsertItems(doc.items, m.upserts), stats: m.stats || doc.stats, queue: m.queue || doc.queue }; if (m.stats) setStats(curId, doc.stats); draw(); },      // fresh totals ride with every update: the Context tab reads them
     v2_term_status: (m) => { if (mine(m)) draw(); },
+    v2_term_state: (m) => { if (mine(m)) draw(); },
+    v2_term_agent_snapshot: (m) => { if (mine(m) && m.agent === agentId) { viewOfAgent().message(m); draw(); } },
+    v2_term_agent_items: (m) => { if (mine(m) && m.agent === agentId) { viewOfAgent().message(m); draw(); } },
     v2_term_created: (m) => { carry.created(m); },
     v2_term_mode_note: (m) => { if (mine(m) && m.notAvailable) flash("", changeNote({ op: "mode", mode: m.mode, notAvailable: true, wanted: m.wanted }, m.wanted)); },      // Auto that did not take (a change queued while it worked, a chat started in Auto, Auto dropped late): no ack carries it
-    v2_term_error: (m) => { if (carry.failed(m)) return; if (mine(m) && m.op === "open") { doc = { ...doc, loaded: true, error: m.code === "no_such_terminal" ? "That terminal no longer exists." : m.error || "Could not open the terminal" }; draw(); } },
+    v2_term_error: (m) => { if (carry.failed(m)) return; if (mine(m) && m.op === "agent_open") { if (agentId) viewOfAgent().gone(); return; } if (mine(m) && m.op === "open") { doc = { ...doc, loaded: true, error: m.code === "no_such_terminal" ? "That terminal no longer exists." : m.error || "Could not open the terminal" }; draw(); } },
   };
   session.on((m) => { if (m && Object.hasOwn(heard, m.type)) heard[m.type](m); });
 
   // Esc stops a running turn (the hint on Stop), on the Chat tab of the full-size chat only: the Terminal tab sends Esc to Claude Code itself, and an open
   // menu, sheet, popover, slide-over or drawer takes Esc first (those either stop the key or are checked here).
   if (!compact) document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented || e.repeat || !curId || tab !== "chat" || !el.isConnected || openLayers()) return;
+    if (e.key !== "Escape" || e.defaultPrevented || e.repeat || agentId || !curId || tab !== "chat" || !el.isConnected || openLayers()) return;
     if (el.closest("[hidden]") || document.querySelector(".app--sheet, .app--drawer")) return;
     const s = summary(); if (!s || s.status !== "running") return;
     e.preventDefault(); stop();
   });
+  // In a sub-agent's view Esc only goes back (in a split: the window with the focus), and never stops Claude (the same one listener as below)
+  addPlanEsc(document, (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || e.repeat || !agentId || !focused || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]") || document.querySelector(".app--sheet, .app--drawer")) return;
+    e.preventDefault(); backToMain();
+  });
   // Esc on the plan card's feedback step goes back to the three buttons (the page's one listener, addPlanEsc above).
   addPlanEsc(document, (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented || !planFb || !curId || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]")) return;
+    if (e.key !== "Escape" || e.defaultPrevented || agentId || !planFb || !curId || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]")) return;
     e.preventDefault(); planFb = null; draw();
   });
 
-  function close() { if (curId && opened) session.send({ type: "v2_term_close", id: curId }); opened = false; raw.hide(); }
+  function close() { unsubscribe(); if (curId && opened) session.send({ type: "v2_term_close", id: curId }); opened = false; raw.hide(); }
 
   return {
     el, composer,
@@ -374,6 +434,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
         if (curId) close();
         for (const k of Object.keys(sigs)) delete sigs[k];
         flashEl.hidden = true;
+        agentId = ""; agentSent = ""; agents = []; agentsSig = ""; kept = null; if (agentView) agentView.el.hidden = true; agentRow.reset(); composer.el.hidden = false; offBox.hidden = true;
         planFb = null; curId = id; wantLimit = 300; doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" }; log.reset(); needs.reset(); header.reset();      // the previous chat's question card must not stay on the next chat
         if (boxKey !== keyNow()) {      // what is in the box is the draft of the chat before, also when that one was closed first
           if (boxKey) drafts.set(boxKey, { text: composer.getText(), images: composer.pictures() });
@@ -388,12 +449,17 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
       } else if (createdAtOf() && createdAtOf() !== zoomStamp) loadZoom(createdAtOf());      // the list came after the chat, or the id is a new chat now
       const open = session.open();
       if (session.listed()) { const live = (session.terms() || []).map((t) => chatKey(t.id)); box().refused.prune((session.terms() || []).map((t) => t.id)); parked.prune(live, chatKey("")); pendingFirst.prune(live, chatKey("")); }
-      if (!open) opened = false;
+      if (!open) { opened = false; agentSent = ""; }
       if (curId && isTermId(curId) && open && !opened) { opened = true; session.send({ type: "v2_term_open", id: curId, limit: wantLimit }); }
       if (wantTerm && opened) { wantTerm = false; setTab("term"); return; }      // opened by link on the Terminal tab (sign-in chat): once, after the chat is open
+      // the address says which sub-agent; a split window without the focus keeps its own
+      focused = !st.route.unfocused;
+      const agent = curId && isTermId(curId) ? (focused ? st.route.agent || "" : agentMemory.get(keyNow())) : "";
+      if (focused && curId) agentMemory.set(keyNow(), agent);
       draw();
+      showAgent(agent); subscribe();
     },
-    hide() { if (curId) { close(); curId = null; } },
+    hide() { if (curId) { close(); curId = null; agentId = ""; } },
     focus: () => composer.focus(),
     flashFor, attachNote,
   };

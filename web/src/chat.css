@@ -612,3 +612,30 @@ pre code { background: none; padding: 0; }
   .tchat .dock-in .composer.is-reply.is-empty .ta { grid-column: 2 / -1; }
   .tchat .dock-in .composer.is-reply.is-empty .sendbtn { display: none; }
 }
+
+/* Sub-agents: the one row above the message box, the list behind it, and one agent's view (ui/agentRow.js, ui/agentView.js) */
+.agrow { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; min-width: 0; overflow: hidden; padding: 2px; margin-bottom: 4px; }
+.agrow[hidden], .agchip[hidden], .agview[hidden], .agoff[hidden], .agneed[hidden], .composer[hidden] { display: none; }
+.agchip { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 190px; min-height: 30px; padding: 0 10px; border: 1px solid var(--bd); border-radius: 999px; background: var(--bg2); color: var(--tx1); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+.agchip.on { border-color: var(--accent); background: var(--bg1); }
+.agchip:disabled { cursor: default; opacity: .7; }
+.agchip-t { overflow: hidden; text-overflow: ellipsis; }
+.agbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 6px 14px; border-bottom: 1px solid var(--bd); background: var(--bg2); }
+.agbar-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.agneed { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 6px 14px; border-bottom: 1px solid var(--bd); color: var(--warn); }
+.agtask { margin: 8px 14px 0; border: 1px solid var(--bd); border-radius: 10px; padding: 6px 10px; background: var(--bg2); }
+.agtask-b { max-height: 22vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.agnote { margin: 6px 14px; color: var(--tx3); font-size: 12.5px; }
+.agpop { width: min(340px, calc(100vw - 16px)); overflow: auto; }
+.aglist { display: flex; flex-direction: column; gap: 2px; }
+.agli { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; align-items: center; min-height: 40px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--tx1); font: inherit; text-align: left; }
+button.agli { cursor: pointer; }
+button.agli:hover, button.agli:focus-visible { background: var(--bg2); }
+.agli-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agli-s, .agli-now { grid-column: 2; color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agli-h { padding: 8px 8px 2px; color: var(--tx3); font-size: 12px; }
+.job-agents { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 2px 18px; }
+.job-agents[hidden] { display: none; }
+@media (max-width: 899px), (pointer: coarse) {
+  .agchip, .agback, .agneed .btn, .job-agents .jall, .agli { min-height: 44px; }
+}

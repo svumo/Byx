@@ -8,10 +8,10 @@ import READ_ONLY from "../../../server/read-only.js";
 import { MAX_FILE_BYTES, CHAT_RE, sizeWords } from "./files.ts";
 
 type Any = any;      // the route table and its request context are http-kit's, which is JavaScript
-const HTTP: Record<string, number> = { too_large: 413, no_such_terminal: 404, bad_request: 400, unknown_account: 400, not_git: 400, busy: 409, not_running: 409, no_prompt: 409, not_offered: 409 };
+const HTTP: Record<string, number> = { too_large: 413, no_such_terminal: 404, bad_request: 400, unknown_account: 400, not_git: 400, busy: 409, not_running: 409, no_prompt: 409, not_offered: 409, no_such_agent: 404 };
 
 type Files = { save(chat: string, name: unknown, buf: Buffer): { id: string; name: string; size: number; path: string }; remove(id: unknown, chat?: string): boolean };
-export function createHttp(d: { dataDir: string; files: Files; hasChat?: (id: string) => boolean; summaries: () => unknown[]; callText?: (id: string, call: string) => Promise<unknown>; capacity?: () => unknown; accountRows: () => unknown[]; modeList: () => unknown; snapshot: (id: string, limit: number) => Any; BridgeError: new (...a: Any[]) => Error }) {
+export function createHttp(d: { dataDir: string; files: Files; hasChat?: (id: string) => boolean; summaries: () => unknown[]; callText?: (id: string, call: string, agent?: string) => Promise<unknown>; agents?: { list(id: string): unknown[]; snapshot(id: string, agent: string, limit?: number): unknown }; capacity?: () => unknown; accountRows: () => unknown[]; modeList: () => unknown; snapshot: (id: string, limit: number) => Any; BridgeError: new (...a: Any[]) => Error }) {
   const { dataDir } = d;
   const routes = (table: Any) => {
     const api = table.with({ onError: (c: Any, e: unknown, otherwise: () => unknown) => (e instanceof d.BridgeError ? c.send(HTTP[(e as Any).code] || 500, { ok: false, error: e.message, code: (e as Any).code }) : otherwise()) });
@@ -24,14 +24,20 @@ export function createHttp(d: { dataDir: string; files: Files; hasChat?: (id: st
       res.statusCode = 200; res.setHeader("Content-Type", type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox"); res.setHeader("Cache-Control", "private, max-age=3600");
       return res.end(buf);
     });
-    const transcript = (c: Any, view: (r: Any) => Any = (r) => r) => c.send(200, { ok: true, ...view(d.snapshot(c.match[1], parseInt(c.url.searchParams.get("limit"), 10) || 300)) });
+    // ?agent=<id>: the same route, reading that sub-agent's file (bridge/agents.ts)
+    const transcript = (c: Any, view: (r: Any) => Any = (r) => r) => {
+      const limit = parseInt(c.url.searchParams.get("limit"), 10) || 300, agent = c.url.searchParams.get("agent");
+      return c.send(200, { ok: true, ...view(agent !== null ? d.agents!.snapshot(c.match[1], agent, limit) : d.snapshot(c.match[1], limit)) });
+    };
+    // The chat's sub-agents, background jobs and monitors, running and finished.
+    api.get(/^\/api\/v2\/term\/(t\d{1,8})\/agents$/, { readOnly: "same" }, (c: Any) => c.send(200, { ok: true, agents: d.agents!.list(c.match[1]) }));
     api.get(/^\/api\/v2\/term\/(t\d{1,8})\/transcript$/, { readOnly: (c: Any) => transcript(c, READ_ONLY.message) }, (c: Any) => transcript(c));
     // Show all: the whole input and output of one call (bridge/call-text.ts). The chat's own record picks the session file: a request names a chat and a call, never a
     // path. A Read only device already gets the transcript this is part of. No-store (server/http-kit.js, as every JSON answer).
     api.get(/^\/api\/v2\/term\/(t\d{1,8})\/call$/, { readOnly: "same" }, async (c: Any) => {
       const call = String(c.url.searchParams.get("call") || "");
       if (!/^[^\x00-\x1f]{1,200}$/.test(call)) return c.send(400, { ok: false, error: "a call id is required", code: "bad_request" });
-      const r = await d.callText!(c.match[1], call);
+      const r = await d.callText!(c.match[1], call, c.url.searchParams.get("agent") || undefined);
       return r ? c.send(200, { ok: true, ...(r as object) }) : c.send(404, { ok: false, error: "no such call", code: "no_such_call" });
     });
     // The chip's ✕ on a file that was uploaded but not sent: the upload is deleted (only an id of the shape bridge/files.ts makes, inside its own folder).

@@ -15,6 +15,7 @@ import { isTermId } from "../lib/termData.js";
 import { folderIssue } from "../lib/newChatModels.js";
 import { setDragChat } from "../lib/dragChat.js";
 import { locTag } from "./remoteChat.js";
+import { SIDE_MAX, splitWork, agentQuery } from "../lib/agents.js";
 import { openProjectPicker } from "./projectPicker.js";
 import { readSpaces, addSpace, moveChat, spaceOf, chatKey, SPACE_NAME_MAX } from "../lib/spaces.js";
 
@@ -26,6 +27,21 @@ export function createSidebarRows(sb) {
   // The little box on a row that puts the chat away (or brings it back). Inside a link, so it must not follow it.
   const archBtn = (keys, on, what) => h("button", { class: "srow-x", type: "button", title: (on ? "Archive " : "Restore ") + what, "aria-label": (on ? "Archive " : "Restore ") + what,
     onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.setLayout({ archived: setArchived(sb.layout().archived || [], keys, on) }); } }, icon(on ? "archive" : "undo", 14));
+
+  // The sub-agents of a running chat, indented under its row: up to 3 by name, more than that as one line that unfolds. Jobs are not listed here.
+  const unfoldedAgents = new Set();
+  function withAgents(row, s, route) {
+    const list = splitWork(s.work).agents.filter((a) => a.canOpen);
+    if (!list.length) return row;
+    const links = list.map((a) => h("a", { class: "sagent" + (route.id === s.id && route.agent === a.id ? " on" : ""), href: "#/sessions/" + encodeURIComponent(s.id) + agentQuery(a.id), title: a.name }, h("span", { class: "dot dot--running", "aria-hidden": "true" }), h("span", { class: "sagent-t" }, a.name)));
+    const box = h("div", { class: "sagents" });
+    if (list.length > SIDE_MAX) {
+      const inner = h("div", { class: "sagents-in", hidden: !unfoldedAgents.has(s.id) }, ...links);
+      const fold = h("button", { class: "sagent sagent-fold", type: "button", "aria-expanded": String(unfoldedAgents.has(s.id)), onClick: () => { const open = inner.hidden; inner.hidden = !open; fold.setAttribute("aria-expanded", String(open)); if (open) unfoldedAgents.add(s.id); else unfoldedAgents.delete(s.id); } }, list.length + " sub-agents");
+      box.append(fold, inner);
+    } else box.append(...links);
+    const both = document.createDocumentFragment(); both.append(row, box); return both;
+  }
 
   /** opts.square: draw the project square in that colour in place of the status dot (the Chats by recent rows, spec 5.6.2). opts.inServer: the row sits in its
    *  Server's group in Chats, whose head names the Server, so the row has no location tag. opts.oneList: Chats' one list, where a Server's row
@@ -44,7 +60,7 @@ export function createSidebarRows(sb) {
       inSplit ? null : h("button", { class: "srow-x srow-split", type: "button", title: "Open beside the current chat", "aria-label": "Open " + sessionTitle(s) + " beside the current chat", onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.openBeside(s.id); } }, icon("layout", 14)),
       st === "running" || st === "needs" || loc ? null : sb.archBtn([termKey(s.id)], true, sessionTitle(s)));
     wire(row, s, { loc, inSplit, st });
-    return row;
+    return withAgents(row, s, route);
   }
   /** What every chat row does (sessionRow and listRow): one click previews, a double click keeps, right click or a long press opens its menu. */
   function wire(row, s, { loc, inSplit, st }) {
@@ -90,7 +106,7 @@ export function createSidebarRows(sb) {
       h("span", { class: "srow-m" }, relTime(s.lastAt || s.started)),
       more);      // a grid (sidebar.css): the dot, the title over the second line, the icons, the time, the ... button
     wire(row, s, { loc, inSplit, st });
-    return row;
+    return withAgents(row, s, route);
   }
   /** A chat's menu: New chat, Open beside, Keep, Rename, Move to project, Move to space, Archive (or Restore), Copy session id. */
   function chatMenu(anchor, s, at, { loc, inSplit, st, onClose }) {

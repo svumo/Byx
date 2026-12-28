@@ -55,7 +55,7 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
   // the page's state with this chat's own id on that Server as the route's (the view and the details panel know a chat by its terminal id)
   const routed = (/** @type {any} */ st) => ({ ...st, route: { ...st.route, id: termOfCur() } });
   // a chat the view moves to (Carry on in a new chat) is on the same Server
-  const navR = (/** @type {string} */ hash) => { const m = /^#\/sessions\/(t\d{1,8})$/.exec(String(hash || "")); nav(m && machineOfCur() ? "#/sessions/" + encodeURIComponent(remoteId(machineOfCur(), m[1])) : hash); };
+  const navR = (/** @type {string} */ hash) => { const m = /^#\/sessions\/(t\d{1,8})(\?agent=[\w%-]+)?$/.exec(String(hash || "")); nav(m && machineOfCur() ? "#/sessions/" + encodeURIComponent(remoteId(machineOfCur(), m[1])) + (m[2] || "") : hash); };
   const lead = h("div", { class: "rchat-lead", role: "status" });
   // made the first time a chat opens here (a window that only ever shows a not-connected card never builds one)
   /** @type {any} */ let view_ = null;

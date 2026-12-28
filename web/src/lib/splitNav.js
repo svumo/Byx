@@ -9,6 +9,7 @@
 // state: { get, set } of the app state (mux, route, switching, v2terms). storage: this browser's (localStorage). location: its hash is set to move the page.
 // hidden(id): the panel tabs that chat hides (they never open as a window).
 import { parseRoute } from "./group.js";
+import { agentMemory, agentQuery } from "./agents.js";
 import { isTermId } from "./termData.js";
 import { isRemoteId } from "./machines.js";
 import { entryOf, closeOnPhone } from "./phoneTabs.js";
@@ -20,7 +21,7 @@ const read = (storage, k) => { try { return storage.getItem(k) ?? ""; } catch { 
 /** The split view as this browser saved it (the app state starts from it). */
 export const savedMux = (storage) => readMux(read(storage, MUX_KEY));
 /** The page address of a chat; a panel window (lib/mux.js panelRef) routes to its chat. */
-export const hashOf = (id) => "#/sessions/" + encodeURIComponent(chatOf(id));
+export const hashOf = (id) => "#/sessions/" + encodeURIComponent(chatOf(id)) + agentQuery(agentMemory.get(chatOf(id)));      // a window that showed a sub-agent shows it again
 
 export function createSplitNav({ state, storage, location, onShared = () => {}, hidden = () => [] }) {
   const mux = () => state.get().mux;

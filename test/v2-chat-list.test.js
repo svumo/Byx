@@ -294,7 +294,7 @@ test("phone tabs: the Open chats sheet and a tab's title say what runs; the chat
   assert.equal(p.el.querySelectorAll("button.ptab")[0].getAttribute("title"), "Chat 1", "the work ended: the tab is redrawn");
   const head = src("ui/termHead.js");
   assert.ok(head.includes("runningText(act)") && head.includes("liveStatus(s)"), "the header's pill: Running and what runs, for an idle chat with work left too");
-  assert.ok(head.includes("activityText(activityOf(s))"), "and it is redrawn when the work changes");
+  assert.ok(head.includes("activityText(shownActivity(s))"), "and it is redrawn when the work changes");
 });
 
 test("sidebar: right click on a project offers New chat here (where a chat can start there), then its colours", () => {
