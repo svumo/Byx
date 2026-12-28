@@ -5,7 +5,8 @@
 | `npm run test:changed` | the test files a change can affect | while working |
 | `npm run test:fast` | every test file that is not slow, and the security tests, slow or not | before a push |
 | `npm run test:slow` | `*-browser.test.js` and the files in `test/slow-tests.json` | when you want them |
-| `npm test` | the whole suite | CI; locally when a change cannot be placed |
+| `npm test` | the whole suite | locally when a change cannot be placed |
+| `npm run test:ci` | the whole suite, and a few failed test files once more | CI; by hand when you want the same |
 
 Run the whole suite only through `npm test`, so any limit the machine sets applies.
 
@@ -39,6 +40,25 @@ What it cannot know: a test that walks some other folder, or reads a file by a p
 says "not known to read it some other way" for it. `npm run test:fast` and CI run those. Add such a test to the table when you write one.
 
 A signal to any of the three commands is passed on to the run, which stops its tests and removes its folders.
+
+## test:ci
+
+`npm run test:ci [-- --record <file>]` (`scripts/tests/ci.js`) runs what `npm test` runs. `npm test` itself never tries again.
+
+It runs the failed test files once more, only those, when the first run ended with exit code 1 and names 1 to 5 failed files, all of them files of
+the suite. A `describe` that fails by itself, for example in its `after` hook, counts as a failure of its file. The second run's exit code is the
+result, so any failure in it is red. `--test-shard` is taken out of `NODE_OPTIONS` for it, and a second run with no result for one of the files is
+red. Otherwise (a guard stop, 124 or 137; a signal; no file named; a test defined in a helper; a failure
+in the run's counts that is not named; more than 5 files) the first exit code stays and one line says why.
+
+A test that passed only on the second try gets a `::warning::` line. With `GITHUB_STEP_SUMMARY` set, the first-try failures are added to the job
+summary. With `--record`, a run that was not green on the first try also writes JSON: `version`, `os`, `shard`, `runId`, `attempt`, `commit`,
+`retried`, `reason` (why not), and `tests` with `name`, `file`, `error` (first line, folders and the user and host name masked) and `second`
+(`passed`, `failed`, `not run`, or `null` with no second run).
+
+CI keeps each job's record as an artifact named `first-try-<os>-<shard>-<attempt>` for 90 days. `node scripts/ci-flaky.js [--days <n>] [--repo <owner/name>]`
+(needs the gh CLI, signed in) adds them up per test, most frequent first, with run links. A fork's pull request can upload anything under these
+names, so the script only shows what it has checked.
 
 ## Slow tests
 

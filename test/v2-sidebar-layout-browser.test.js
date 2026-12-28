@@ -52,6 +52,14 @@ test.before(async () => {
 });
 test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { server && server.close(); } catch { /* gone */ } try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
 
+/** Waits until ready is true on the page; a page that is not drawn in time is an error that says what was there, never measured. */
+async function drawn(ev, ready) {
+  for (const end = Date.now() + 30000; !(await ev(ready));) {
+    if (Date.now() > end) throw new Error("the sidebar was not drawn in 30 s (" + ready + "). On the page: " + await ev("JSON.stringify({ url: location.href, ready: !!window.__ready, heads: document.querySelectorAll('.sb-mgroup').length, serverTiles: document.querySelectorAll('.sb-nav .nav-item--srv').length, text: (document.body ? document.body.innerText : '').slice(0, 300) })"));
+    await sleep(100);
+  }
+}
+
 /** The heads and section heads, measured at sidebar width w. */
 async function measure(w, { srv = "studio", pc = "DESK-01" } = {}) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
@@ -61,7 +69,7 @@ async function measure(w, { srv = "studio", pc = "DESK-01" } = {}) {
     await S("Runtime.enable"); await S("Emulation.setDeviceMetricsOverride", { width: 1200, height: 1400, deviceScaleFactor: 1, mobile: false });
     await S("Page.navigate", { url: origin + "/h.html?" + new URLSearchParams({ w: String(w), srv, pc }) });
     const ev = async (expression) => { const r = await S("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
-    for (let i = 0; i < 100 && !(await ev("!!window.__ready && document.querySelectorAll('.sb-mgroup').length >= 2")); i++) await sleep(100);
+    await drawn(ev, "!!window.__ready && document.querySelectorAll('.sb-mgroup').length >= 2");
     return await ev(`(() => { const R = (e) => { const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right) }; }, shown = (e) => !!e && getComputedStyle(e).display !== "none" && e.getBoundingClientRect().width > 0;
       return { heads: [...document.querySelectorAll(".sb-mgroup")].map((g) => { const b = g.querySelector(".sb-mgroup-h"), n = g.querySelector(".sb-mgroup-n"), t = g.querySelector(".sb-mgroup-tag"), nm = g.querySelector(".srv-hid-t");
           return { local: g.classList.contains("sb-mgroup--local"), btn: R(b), count: R(n), countWraps: n.getBoundingClientRect().height > 22, tag: shown(t) ? R(t) : null, nameEnd: R(nm).r, over: b.scrollWidth > b.clientWidth + 1, title: nm.title }; }),
@@ -99,7 +107,7 @@ async function measureNav(w, { srv = "studio", view = 1200 } = {}) {
     await S("Runtime.enable"); await S("Emulation.setDeviceMetricsOverride", { width: view, height: 1400, deviceScaleFactor: 1, mobile: false });
     await S("Page.navigate", { url: origin + "/h.html?" + new URLSearchParams({ w: String(w), srv, pc: "DESK-01", serverNav: "1" }) });
     const ev = async (expression) => { const r = await S("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
-    for (let i = 0; i < 100 && !(await ev("!!window.__ready && document.querySelectorAll('.sb-nav .nav-item--srv').length >= 2")); i++) await sleep(100);
+    await drawn(ev, "!!window.__ready && document.querySelectorAll('.sb-nav .nav-item--srv').length >= 2");
     await ev("document.fonts.ready.then(() => true)");
     return await ev(`(() => { const R = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height }; }, cut = (e) => e.scrollWidth > e.clientWidth + 1;
       return { sidebar: R(document.querySelector(".sidebar")),

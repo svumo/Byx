@@ -125,7 +125,7 @@ The sidebar's right-click menus (New chat and the rest) also open with the conte
 
 ## The test runner's runaway guard
 
-`npm test`, `test:fast`, `test:slow` and `test:changed` go through `scripts/run-tests.js`. On Linux and macOS it reads the process tree and stops a
+`npm test`, `test:ci`, `test:fast`, `test:slow` and `test:changed` go through `scripts/run-tests.js`. On Linux and macOS it reads the process tree and stops a
 run over its memory cap (Linux confirms with shared pages counted once; macOS adds up resident sizes, so its default cap is three quarters of
 the machine's memory and the time limit is its main protection). Windows has no such reading: each Node process
 gets a heap limit, so Chrome, buffers and many small processes are not capped, a process over the limit is an ordinary test failure with Node's own
