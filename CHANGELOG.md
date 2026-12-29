@@ -4,11 +4,16 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- A message Byx held back because a question was open is no longer sent twice when you press Enter on it yourself in the Terminal tab.
+
+## [2.12.0] - 2026-12-28
+
 ### Added
 - Claude Code chats: running sub-agents, background jobs and monitors show in a strip on top of the message box, which opens the list of their names, in the sidebar and in Details. Press a sub-agent to read its conversation in the same window, read only; Esc or **Back to main chat** returns.
 
 ### Fixed
-- A message Byx held back because a question was open is no longer sent twice when you press Enter on it yourself in the Terminal tab.
+- Two Byx installs under one host name (different ports) no longer lock each other out: each now has its own unlock cookie. After this update, each browser has to unlock once more.
 
 ## [2.11.0] - 2026-12-28
 

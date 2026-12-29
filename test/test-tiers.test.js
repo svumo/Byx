@@ -94,7 +94,7 @@ test("a test with subtests is judged by its own time: many small subtests are no
   const { pathToFileURL } = require("node:url");
   const r = cp.spawnSync(process.execPath, ["--test", "--test-reporter=" + pathToFileURL(path.join(s.dir, "scripts", "tests", "times.js")).href, "--test-reporter-destination=" + out, path.join(s.dir, "test", "sample.test.js")], { cwd: s.dir, env: s.env, encoding: "utf8", timeout: 120000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const lines = fs.readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const lines = fs.readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((l) => !l.summary);
   assert.deepEqual(lines.map((l) => l.name), ["part 1", "part 2", "part 3", "many"]);
   const parts = lines.slice(0, 3).reduce((sum, l) => sum + l.ms, 0), many = lines[3].ms;
   assert.ok(parts >= 3500, "each part is timed: " + parts);
@@ -122,6 +122,22 @@ test("the times reporter on made-up events: own time per test, suites and skippe
   for await (const line of times(source())) { const l = JSON.parse(line); got.push([l.name, l.ms, l.ok]); }
   assert.deepEqual(got, [["a1", 1000, true], ["other file", 50, true], ["a2", 2000, false], ["parent", 100, true], ["alone", 400, true], ["in suite", 700, true],
     ["side by side 1", 900, true], ["side by side 2", 900, true], ["short parent", 0, true]]);
+});
+
+test("the times reporter names a suite that failed by itself, without a time, and passes the counts on", async () => {
+  const times = require("../scripts/tests/times");
+  const suite = (name, failureType, more = {}) => ({ type: "test:fail", data: { name, file: "a", nesting: 0, details: { duration_ms: 9999, type: "suite", error: { failureType, cause: new Error("boom\nmore") } }, ...more } });
+  async function* source() {
+    yield suite("its hook threw", "hookFailed");
+    yield suite("only a test in it failed", "subtestsFailed");
+    yield suite("to do", "hookFailed", { todo: true });
+    yield { type: "test:summary", data: { file: "a", success: false, counts: { failed: 1, cancelled: 2 } } };
+    yield { type: "test:summary", data: { success: true, counts: { failed: 0, cancelled: 0 } } };
+  }
+  const got = [];
+  for await (const line of times(source())) got.push(JSON.parse(line));
+  assert.deepEqual(got, [{ name: "its hook threw", file: "a", suite: true, ok: false, error: "boom" }, { name: "to do", file: "a", suite: true, ok: false, error: "boom", todo: true },
+    { summary: true, file: "a", ok: false, failed: 3 }, { summary: true, ok: true, failed: 0 }]);
 });
 
 test("--list names the files a tier runs and leaves out, and runs nothing", (t) => {

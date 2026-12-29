@@ -110,7 +110,7 @@ test("pair, use, revoke: a Desktop end to end against a Server with BYX_DEVICES 
 
   // a browser on the Desktop's machine cannot even unlock: the console never takes a machine only pairing lets in
   const un = await request(s.port, "POST", "/unlock", { ...DESK, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded" }, "code=" + await freshCode(s));
-  assert.equal(un.status, 403, "no unlock for a browser on the auto-added machine"); assert.equal(/byx_step=/.test([].concat(un.headers["set-cookie"] || []).join(";")), false);
+  assert.equal(un.status, 403, "no unlock for a browser on the auto-added machine"); assert.equal(/byx_step(_[0-9a-f]+)?=/.test([].concat(un.headers["set-cookie"] || []).join(";")), false);
 
   // Revoke: at once, the token, the socket and the machine's place in BYX_DEVICES
   const closed = new Promise((ok) => live.ws.on("close", (code) => ok(code)));

@@ -312,11 +312,11 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
   // Which step started which agent, also for the finished ones: read again only when what runs changed
   async function loadAgents(s) {
     if (!Array.isArray(s.work) || !doc.loaded) return;
-    const key = keyNow(), sig = key + "|" + s.work.map((w) => w.id).join(",");
+    const key = keyNow(), sig = key + "|" + s.work.map((w) => [w.id, !!w.canOpen, w.step || ""].join(":")).join(",");      // an agent can be named before its file is there to open
     if (sig === agentsSig) return;
     agentsSig = sig;
     const r = await net.getJson("/api/v2/term/" + encodeURIComponent(curId) + "/agents");
-    if (key !== keyNow()) return;
+    if (key !== keyNow() || sig !== agentsSig) return;      // another chat, or an older answer than the one asked for last
     if (!r || !r.ok) { setTimeout(() => { if (agentsSig === sig) { agentsSig = ""; if (curId && el.isConnected) draw(); } }, 5000); return; }      // a dropped link, or a locked device: asked again a little later
     agents = r.agents.filter((a) => a.kind === "agent" && a.canOpen); draw();
   }

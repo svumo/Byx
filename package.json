@@ -1,6 +1,6 @@
 {
   "name": "byx",
-  "version": "2.11.0",
+  "version": "2.12.0",
   "description": "One home for all your coding-agent accounts: Claude Code, Copilot and Codex, with shared memory and projects. Desktop app or your own server.",
   "homepage": "https://github.com/svumo/Byx#readme",
   "repository": { "type": "git", "url": "git+https://github.com/svumo/Byx.git" },
@@ -12,6 +12,7 @@
     "uninstall-service": "node server/start.js --uninstall-service",
     "enrol": "node server/start.js --enrol",
     "test": "node scripts/run-tests.js --test-timeout=180000 \"test/*.test.js\" \"test/parity/*.test.js\"",
+    "test:ci": "node scripts/tests/ci.js",
     "test:changed": "node scripts/tests/changed.js",
     "test:fast": "node scripts/tests/tier.js fast",
     "test:slow": "node scripts/tests/tier.js slow",

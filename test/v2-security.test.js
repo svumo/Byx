@@ -14,7 +14,7 @@ const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "sec-")); t
 function rig(t, o = {}) {
   const dir = tmp(t); let clock = o.start || Date.UTC(2026, 10, 15, 12, 0, 0);
   const calls = [];
-  const stepUp = o.stepUp === undefined ? { enabled: () => true, valid: () => true, expiryOf: () => clock + 4 * 3600e3, methods: () => ({ totp: true, passkey: true }), confirm: (req, code) => (code === "246810" ? { ok: true } : { ok: false, reason: "bad" }) } : o.stepUp;
+  const stepUp = o.stepUp === undefined ? { enabled: () => true, valid: () => true, expiryOf: () => clock + 4 * 3600e3, methods: () => ({ totp: true, passkey: true }), clearCookie: (secure) => "byx_step_0123456789ab=; Max-Age=0" + (secure ? "; Secure" : ""), confirm: (req, code) => (code === "246810" ? { ok: true } : { ok: false, reason: "bad" }) } : o.stepUp;
   const S = createSecurity({ dataDir: dir, stepUp, panic: o.panic === undefined ? async () => { calls.push("panic"); return ["Every unlocked device was locked", "2 chat processes stopped"]; } : o.panic, log: () => {}, now: () => clock, aboutFile: path.join(dir, "deployed.json"), uptime: () => (o.uptime == null ? 90 : o.uptime), setTimer: o.setTimer });
   const handle = routesOf(S.routes, { send: (res, code, b) => { res.code = code; res.body = b; return res; }, write: (req) => req.headers["x-byx"] === "1", login: "me@example.com",
     read: (req) => new Promise((resolve, reject) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(JSON.parse(b || "{}")); } catch { reject(new Error("bad json")); } }); }) });
@@ -206,7 +206,7 @@ test("observeEvent: enrolling an authenticator, pending secrets, passkey add and
 test("lock: needs the write guard, clears the step-up cookie, and says so in the log", async (t) => {
   const r = rig(t);
   assert.equal((await r.call("POST", "/api/v2/security/lock", {}, {})).code, 403); assert.equal(r.S.list().length, 0);
-  const x = await r.call("POST", "/api/v2/security/lock", {}); assert.equal(x.code, 200); assert.match(x.headers["Set-Cookie"], /^byx_step=; .*Max-Age=0$/); assert.ok(!/Secure/.test(x.headers["Set-Cookie"]));
+  const x = await r.call("POST", "/api/v2/security/lock", {}); assert.equal(x.code, 200); assert.match(x.headers["Set-Cookie"], /^byx_step_0123456789ab=; .*Max-Age=0$/); assert.ok(!/Secure/.test(x.headers["Set-Cookie"]));
   const s = await r.call("POST", "/api/v2/security/lock", {}, { "x-byx": "1", "x-forwarded-proto": "https" }); assert.match(s.headers["Set-Cookie"], /; Secure$/);
   assert.equal(r.S.list()[0].what, "Locked this browser");
 });

@@ -24,6 +24,8 @@ docs/COMPLIANCE.md forbids headless, scheduled or automated runs. That rule is a
   on every push to `main`. A draft release is made without the macOS files when that build is missing and gets them from a re-run of the failed
   jobs in the same run; promote refuses a release with no macOS files. Re-running dropped jobs is a script a maintainer runs
   (`scripts/ci-retry-dropped.js`), not a fourth workflow and not a chained run.
+- Added 2026-12-26: a test job runs up to 5 failed test files once more itself (`npm run test:ci`) and keeps what failed on the first try as an
+  artifact of the run. No fourth workflow, and access stays read-only.
 - The release logic is `scripts/release/ci.js` over `lib.js`, so `npm test` covers it. `release.js` stays for local builds.
 
 ## Consequences

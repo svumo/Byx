@@ -39,7 +39,7 @@ async function login(port, home) {
     if (next - nowStep > 1) { await sleep(((next - 1) * 30000) - Date.now() + 200); continue; }
     usedSteps.set(home, next);
     const r = await H.request(port, "POST", "/unlock", { ...H.ID, cookie: "", "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded" }, "code=" + H.codeNow(next - nowStep));
-    const cookie = /byx_step=[^;]+/.exec([].concat(r.headers["set-cookie"] || []).join(";"));
+    const cookie = /byx_step_[0-9a-f]{12}=[^;]+/.exec([].concat(r.headers["set-cookie"] || []).join(";"));
     if (!cookie) throw new Error("login failed: " + r.status + " " + r.body.slice(0, 200));
     const st = await H.request(port, "GET", "/api/stepup", { ...H.ID, "x-forwarded-proto": "https", cookie: cookie[0] });
     const ses = { cookie: cookie[0], csrf: (st.json && st.json.csrf) || "" }; H.sessions.set(port, ses); return ses;
