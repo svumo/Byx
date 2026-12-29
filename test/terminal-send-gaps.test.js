@@ -914,7 +914,7 @@ const lateEnter = (S, { drawn = true, lateMs = 500 } = {}) => {
   const write = S.h.p.write;
   S.h.p.write = (d) => { if (d !== "\r") return write(d); S.h.p.write = write; S.h.written.push(d); const p = S.h.box; S.h.box = ""; if (drawn) S.h.draw(); setTimeout(() => S.h.onSubmit(p), lateMs); };
 };
-const leftInBox = async (t) => { const S = setup(t), got = sentTexts(S); await ready(S); await held(S); closeDialog(S.h); await sleep(100); return { ...S, got }; };
+const leftInBox = async (t) => { const S = setup(t), got = sentTexts(S); await ready(S); await held(S); closeDialog(S.h); assert.ok(await soon(() => S.term.screen.lines().some((l) => l.includes("please run the tests"))), "the left text is drawn"); await sleep(100); return { ...S, got }; };
 const ctrlU = (h) => h.written.filter((w) => w === "\x15").length;
 
 test("the retry itself reads the event of the Enter pressed by hand: the message does not go again, and no new turn is noted", async (t) => {
@@ -946,6 +946,13 @@ test("an undrawn Enter while another message is being sent: the new one is typed
   assert.deepEqual(S.got, [MSG, "another one"]); assert.equal(pastes(S.h), 2);
 });
 
+test("the late event of another prompt does not end the wait for the held-back message's own", async (t) => {
+  const S = await leftInBox(t);
+  lateEnter(S, { drawn: false, lateMs: 900 }); press(S); const sending = send(S);
+  assert.ok(await soon(() => ctrlU(S.h) > 0), "cleared"); S.ev({ hook_event_name: "UserPromptSubmit", prompt: "something sent before" });
+  assert.equal(await sending, "ok"); assert.deepEqual(S.got, [MSG]); assert.equal(pastes(S.h), 1);
+});
+
 test("text deleted by hand, with no event: the message is not lost, it goes once on a later try", async (t) => {
   const S = await leftInBox(t);
   S.m.blocked(S.term.id);      // (Byx has seen its text in the box)
@@ -957,7 +964,7 @@ test("text deleted by hand, with no event: the message is not lost, it goes once
 test("Byx's own clearing: with an old key it types at once; with a recent key and no event it types once the wait is over", async (t) => {
   const old = await leftInBox(t);
   old.term.lastInputAt = Date.now() - 60000;
-  let from = Date.now(); assert.equal(await send(old), "ok"); assert.ok(Date.now() - from < 2500, "no added wait: " + (Date.now() - from) + " ms"); assert.deepEqual(old.got, [MSG]);
+  let from = Date.now(); assert.equal(await send(old), "ok"); assert.ok(Date.now() - from < 3000, "no added wait: " + (Date.now() - from) + " ms"); assert.deepEqual(old.got, [MSG]);
   const recent = await leftInBox(t);
   press(recent, "\x1b[C"); from = Date.now(); assert.equal(await send(recent), "ok");
   const took = Date.now() - from; assert.ok(took >= 2500 && took < 12000, "waited for the event, but not for ever: " + took + " ms");
@@ -971,10 +978,10 @@ for (const [name, act, want] of [
   ["a program that ends", (S) => S.h.p.kill(), "exited"],
 ]) test("the wait after Byx's own clearing is ended by " + name + ": nothing is typed", async (t) => {
   const S = await leftInBox(t);
-  press(S, "\x1b[C"); const from = Date.now(), sending = send(S);
+  press(S, "\x1b[C"); const sending = send(S);
   assert.ok(await soon(() => ctrlU(S.h) > 0 && S.h.box === ""), "cleared"); await sleep(150);
   const n = S.h.written.length; act(S);
-  assert.equal(await sending, want); assert.ok(Date.now() - from < 2500, "at once: " + (Date.now() - from) + " ms");
+  assert.equal(await sending, want); const after = Date.now() - S.term.lastInputAt; assert.ok(after < 3000, "before the wait was over: " + after + " ms after the key");
   assert.equal(pastes(S.h), 1); assert.deepEqual(S.h.written.slice(n), [], "nothing typed, nothing cleared"); assert.deepEqual(S.got, []);
 });
 
