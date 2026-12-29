@@ -56,8 +56,7 @@ function signMacNative(dir) {
 function copyConsole(from, to) {
   const src = path.join(from, "public", "v2"), dest = path.join(to, "public", "v2");
   if (fs.existsSync(src)) fs.cpSync(src, dest, { recursive: true });
-  let m = null; try { m = /\/v2\/(assets\/[\w.-]+\.js)/.exec(fs.readFileSync(path.join(dest, "index.html"), "utf8")); } catch { /* no page */ }
-  if (!m || !fs.existsSync(path.join(dest, m[1]))) throw new Error("engine-dist has no console: public/v2/index.html or the script it names is missing (run  node server/build-console.js --force)");
+  if (!require(path.join(repo, "server", "build-console.js")).complete(dest)) throw new Error("engine-dist has no console: public/v2/index.html or the script it names is missing (run  node server/build-console.js --force)");
 }
 
 /** What the shell reads from engine/desktop-engine.json (desktop/src-tauri/src/engine/rules.rs node_args): the V8 size flags and the pre-strip hook's file name. */

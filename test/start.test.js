@@ -77,6 +77,14 @@ test("the doctor says the console build is present, out of date or missing, and 
   }
 });
 
+test("a console build that cannot be checked is a warning: --doctor finishes and the server starts", async (t) => {
+  const ui = { state() { throw Object.assign(new Error("EACCES: permission denied, open 'web/src/main.js'"), { code: "EACCES" }); }, build: () => 1 };
+  const r = await harness(t, { deps: { ui } }).run(["--doctor"]), c = r.checks.find((x) => x.id === "ui");
+  assert.equal(c.status, "warn"); assert.match(c.text, /could not be checked.*EACCES.*main\.js/);
+  const h = harness(t, { deps: { ui } });
+  assert.equal((await h.run(["--yes"])).code, 0); assert.ok(h.sup);
+});
+
 test("claude missing: how to install it is printed, and the run goes on with only a warning", async (t) => {
   const h = harness(t, { claude: null });
   const r = await h.run(["--yes"]);
