@@ -132,7 +132,7 @@ test("transcribe: one at a time, three more wait, the fifth is told busy", async
   const runs = [1, 2, 3, 4].map(() => v.transcribe(wav()));
   assert.deepEqual(await v.transcribe(wav()), { ok: false, code: "busy", error: "Voice input is busy. Try again in a moment." });
   for (let i = 0; i < 4; i++) {
-    while (held.length <= i) await new Promise((res) => setImmediate(res));
+    await until(() => held.length > i);
     assert.equal(f.calls.length, i + 1, "only one whisper-cli at a time");
     held[i].stdout.emit("data", "run " + i); held[i].emit("close", 0);
   }
@@ -241,7 +241,7 @@ test("timeout: the result waits for the killed whisper-cli to close (or 5 s at m
 test("whisper-cli runs with a small environment; a spawn that throws is a failure; the temp folder is emptied at start", async (t) => {
   const r = ready(t), f = fakeSpawn(says("ok"));
   const env = { PATH: "/usr/bin", HOME: "/home/x", LANG: "C.UTF-8", BYX_SECRET: "s3cret", ANTHROPIC_API_KEY: "k" };
-  await V.createVoice({ dataDir: r.dir, env: { ...env, BYX_WHISPER_BIN: r.bin }, spawn: f.spawn }).transcribe(wav());
+  await V.createVoice({ dataDir: r.dir, env: { ...env, BYX_WHISPER_BIN: r.bin }, spawn: f.spawn, platform: "linux" }).transcribe(wav());
   assert.deepEqual(f.calls[0].opts.env, { PATH: "/usr/bin", HOME: "/home/x", LANG: "C.UTF-8" });
   assert.deepEqual(V.childEnv({ Path: "C:\\w", SystemRoot: "C:\\Windows", TEMP: "C:\\t", SECRET: "x" }, "win32"), { Path: "C:\\w", SystemRoot: "C:\\Windows", TEMP: "C:\\t" });
   const thrown = await V.createVoice({ dataDir: r.dir, env: { PATH: "" }, spawn: () => { throw new Error("EAGAIN"); } }).transcribe(wav());
