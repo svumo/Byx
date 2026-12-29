@@ -228,6 +228,7 @@ test("chat view + outbox: while the server says the chat waits for an answer not
   u.box.queue.add("t1", { text: "wait" }); u.box.arm(); await u.tick(); u.show("t1");
   assert.deepEqual(u.sent, []); assert.equal(u.view.el.querySelector(".tqueue-t").textContent, "Waiting for your answer above.");
   const { queueHint } = await imp("lib/termQueue.js");
+  assert.match(queueHint({ status: "running", direct: true, note: "There is unsent text in the input box." }), /^There is unsent text/, "handed back while Claude works: the reason is shown");
   assert.match(queueHint({ status: "idle" }), /Sent when Claude finishes/); assert.match(queueHint({ status: "idle", waits: true, paused: true }), /Paused/, "a pause or an error is said first");
 });
 

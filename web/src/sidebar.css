@@ -182,7 +182,7 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .sb-body--short { overscroll-behavior: contain; mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent); }
 .sb-grip--sec { height: 10px; margin: 0 0 2px; }
 .sb-grip--sec .sb-grip-pill { width: 24px; opacity: .6; }
-@media (max-width: 899px) { .sb-grip--sec { height: 44px; } }
+@media (max-width: 899px) { .sb-grip--sec { height: 18px; margin: 0; } }      /* a 44px handle left a hole between the sections (owner); it is a secondary control, and the section heads fold with a full-size tap */
 .sb-grip--sec:hover .sb-grip-pill, .sb-grip--sec.rz--drag .sb-grip-pill { opacity: 1; background: var(--tx3); }
 @media (hover: none) { .srow-x { display: inline-flex; } }
 @media (max-width: 899px) { .srow-x { width: 44px; height: 44px; } }
@@ -505,3 +505,27 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sagent:hover, .sagent.on { background: var(--bg2); color: var(--tx); }
 .sagent-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (pointer: coarse) { .sagent { min-height: 44px; } }
+
+/* A project's or a space's chats hang from its square (or icon) by thin tree lines: one line runs down, with a soft elbow to each row. The elbow stops at the row's edge,
+   so it never crosses the open row's background. Sub-agents under a chat only carry the line past them. */
+.sb-tree { --tree-c: color-mix(in srgb, var(--tx3) 55%, var(--bg1)); margin-bottom: 6px; padding-left: 24px; min-width: 0; }
+.sb-tree--space { padding-left: 27px; }
+.sb-tree > * { position: relative; }
+.sb-tree > .srow { padding-left: 11px; padding-right: 10px; border-radius: 11px; }
+.sb-tree > .srow::before, .sb-tree > .sb-fold::before { content: ""; position: absolute; left: -12px; top: 0; width: 11px; height: 50%; box-sizing: border-box; border: solid var(--tree-c); border-width: 0 0 1px 1px; border-bottom-left-radius: 8px; pointer-events: none; }
+.sb-tree > .srow:first-child::before { top: -5px; height: calc(50% + 5px); }      /* reaches up to the square */
+.sb-tree > :not(:last-child)::after { content: ""; position: absolute; left: -12px; top: 0; bottom: 0; border-left: 1px solid var(--tree-c); pointer-events: none; }
+.sb-tree > .srow:has(+ .sagents:last-child)::after { content: none; }      /* the last chat: nothing below it but its own sub-agents */
+.sb-tree > .sagents::after { left: -38px; }      /* .sagents is set in by 26px */
+.sb-tree > .srow--split { box-shadow: none; }      /* open in the split view: a soft tint of the accent, not split.css's edge, which bent round the corners into a bracket beside the elbow */
+.sb-tree > .srow--split:not(.on) { background: color-mix(in srgb, var(--acc) 13%, transparent); }
+.sb-tree > .srow--split + .srow--split { margin-top: 4px; }      /* two highlighted rows stay two pills */
+.sb-tree > .srow--split + .srow--split::before { top: -4px; height: calc(50% + 4px); }
+.sb-tree > .srow--split:has(+ .srow--split)::after { bottom: -4px; }
+.sb-tree > .sb-fold { margin: 0; padding-left: 11px; border-radius: 11px; }
+@media (max-width: 899px) {
+  .sb-block + .sb-block { margin-top: 2px; }
+  .sb-tree { margin-bottom: 0; }
+  .sb-tree > .srow { box-sizing: border-box; min-height: 44px; padding-top: 0; padding-bottom: 0; border-radius: 14px; }
+  .sb-tree > .srow:first-child::before { top: -13px; height: calc(50% + 13px); }      /* the head is taller on a phone */
+}

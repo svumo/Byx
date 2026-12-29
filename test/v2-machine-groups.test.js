@@ -39,6 +39,7 @@ const hrefId = (n) => decodeURIComponent(String(n.getAttribute("href")).replace(
 function byMachine(box) {
   const out = []; let cur = null;
   for (const n of box.childNodes) { if (/(^| )sb-mgroup( |$)/.test(cls(n))) { cur = [n.dataset.machine, []]; out.push(cur); } else if (cur) cur[1].push(n); }
+  for (const g of out) g[1] = g[1].flatMap((n) => (/(^| )sb-tree( |$)/.test(cls(n)) ? [...n.childNodes] : [n]));      // and a project's chats in its tree
   return out;
 }
 

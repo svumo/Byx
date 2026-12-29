@@ -99,7 +99,7 @@ export function queueHint({ status, held, paused, error, waits = false, note = "
   if (status === "needs_you") return "Waiting for your answer above.";
   if (waits) return "Sent once the open question is answered. Check the Terminal tab.";      // the server still waits for an answer the chat shows no card for
   if (held) return "Held while the account limit is handled.";
-  if (note && canTakeMessage(status)) return note + " This message is sent by itself after that.";
+  if (note && (canTakeMessage(status) || (direct && status === "running"))) return note + " This message is sent by itself after that.";
   if (direct && status === "running") return "Sent as soon as Claude Code can take it, while this window is open.";
   return "Sent when Claude finishes, while this window is open.";
 }

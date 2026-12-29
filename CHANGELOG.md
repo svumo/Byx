@@ -6,7 +6,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 **Updating a Server from a git checkout:** `npm ci` now builds the web console and downloads its build tools, so it needs a network connection and takes longer. During the first update across this change, a running Server's page says "not built" from `git pull` until `npm ci` finishes. Then restart as usual.
 
+### Changed
+- Sidebar: the chats of a project or a Space hang from it by thin tree lines, and a chat open in the split view has a soft tint. On a phone the gap between the sections is smaller.
+
 ### Fixed
+- A message that waits while Claude works now says why, when Byx knows the reason.
 - A message Byx held back because a question was open is no longer sent twice when you press Enter on it yourself in the Terminal tab.
 
 ## [2.12.0] - 2026-12-28
