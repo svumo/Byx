@@ -43,7 +43,11 @@ function sweep(text, jobs, at) {
 function endNow(jobs) {
   if (!jobs.length) return;
   const alive = jobs.filter((j) => j.alive).map((j) => j.pid);
-  if (alive.length) { const [file, args, options] = taskkill(alive); cp.spawnSync(file, args, { ...options, timeout: 1500 }); }
+  if (alive.length) {
+    const [file, args, options] = taskkill(alive), r = cp.spawnSync(file, args, { ...options, timeout: 1500 });
+    // A busy computer can need longer than that: then each step is ended directly, and the listing below finds what it started. Node still holds their handles, so the numbers are theirs.
+    if (r.error || r.status !== 0) for (const pid of alive) { try { process.kill(pid); } catch { /* gone */ } }
+  }
   const at = Date.now(), [file, args, options] = ps();
   sweep(cp.spawnSync(file, args, { ...options, timeout: 2000 }).stdout, jobs, at);
 }
