@@ -122,6 +122,7 @@ test("cut-offs: Chats shows the 8 newest with \"Show N more\", each project its 
     click(more); assert.equal(rowsIn(r.el, "recent").length, 11, "Show N more shows them all");
     assert.equal(rowsIn(r.el, "projects").length, 3);
     const pm = r.el.querySelector(".sb-block--projects .sb-fold");
+    assert.ok(rowsIn(r.el, "projects").concat([pm]).every((x) => x.parentNode.classList.contains("sb-tree")), "the chats and the N more line hang from the project by tree lines");
     assert.equal(pm.textContent, "8 more"); assert.equal(pm.getAttribute("aria-expanded"), "false");
     assert.equal(r.el.querySelector(".sb-block--recent .srow .srow-sub").textContent, "demo-app \u00b7 Idle", "a chat list row's second line: its project and status");
   } finally { r.bits.restore(); restore(); }
@@ -304,6 +305,7 @@ test("spaces: a section of their own under Chats; a row folds open to its chats,
     assert.deepEqual(rowNames(r.el, "spaces"), ["Chat 1", "Chat 2", "Chat 3"], "the first three, as a project");
     assert.ok(rowsIn(r.el, "spaces").every((x) => x.querySelector(".psq")), "each chat keeps its project's square");
     const more = r.el.querySelector(".sb-block--spaces .sb-fold");
+    assert.ok(rowsIn(r.el, "spaces").concat([more]).every((x) => x.parentNode.classList.contains("sb-tree--space")), "the chats and the N more line hang from the space by tree lines");
     assert.equal(more.textContent, "1 more"); click(more); assert.equal(rowsIn(r.el, "spaces").length, 4);
     assert.equal(rowsIn(r.el, "recent").length, 5, "a chat in a space still shows in Chats");
     openSpace(r.el, "Empty");

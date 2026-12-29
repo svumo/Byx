@@ -87,8 +87,9 @@ export function createSidebarSpaces(sb, rows) {
       if (!open) continue;
       // a project's cut-off: the first 3 (and the one on screen, and any that needs you), the rest behind "N more"
       const cut = projectCut(mine, { max: PROJECT_MAX, openIds }), all = unfolded.has(sp.id);
-      (all ? mine : cut.shown).forEach((s) => box.append(rows.sessionRow(s, route, { square: colourOf.get(s.id) || "var(--tx3)", oneList: true })));
-      if (cut.hidden > 0) box.append(h("button", { class: "sb-more sb-fold", type: "button", "aria-expanded": String(all), "aria-label": all ? "Show fewer chats in " + sp.name : "Show " + cut.hidden + " more chats in " + sp.name, onClick: () => { if (!unfolded.delete(sp.id)) unfolded.add(sp.id); sb.redraw(); } },
+      const kids = h("div", { class: "sb-tree sb-tree--space" }); if (mine.length) box.append(kids);      // the chats hang from the space's icon by tree lines (sidebar.css)
+      (all ? mine : cut.shown).forEach((s) => kids.append(rows.sessionRow(s, route, { square: colourOf.get(s.id) || "var(--tx3)", oneList: true })));
+      if (cut.hidden > 0) kids.append(h("button", { class: "sb-more sb-fold", type: "button", "aria-expanded": String(all), "aria-label": all ? "Show fewer chats in " + sp.name : "Show " + cut.hidden + " more chats in " + sp.name, onClick: () => { if (!unfolded.delete(sp.id)) unfolded.add(sp.id); sb.redraw(); } },
         all ? "Show fewer" : cut.hidden + " more"));
       if (!mine.length) box.append(h("p", { class: "sbe" }, "No chats yet"));
     }

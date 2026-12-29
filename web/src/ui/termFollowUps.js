@@ -1,7 +1,7 @@
 // The queued follow-ups of a terminal chat (ui/termView.js): messages typed while Claude works are sent one at a time, in order,
 // once the terminal is idle, also while another chat is on screen (lib/outbox.js sends, lib/termQueue.js has the rules). Draws the "Queued (N)" box above the composer.
 import { h, clear } from "../lib/dom.js";
-import { queueHint } from "../lib/termQueue.js";
+import { queueHint, isCommand } from "../lib/termQueue.js";
 import { directChat } from "../lib/outbox.js";
 
 /** v: what it uses of the chat view's state and actions (made in termView.js): id, who, summary, rawStatus, changed, flash, redraw, outbox, queue, agentOpen. queueHost: the box above the composer (only this module shows and hides it). */
@@ -22,7 +22,7 @@ export function createFollowUps(v, { queueHost }) {
     // The outbox goes by the terminal's own status. The view drops a permission card the transcript has gone past, but while the server still says the chat waits
     // for an answer it takes no message: the hint then says so instead of "sent when Claude finishes".
     const waits = !!s && s.status !== "needs_you" && !!v.rawStatus && v.rawStatus() === "needs_you";
-    const hint = queueHint({ status: s && s.status, paused, error: err, waits, note: (items[0] || {}).note || "", direct: directChat(s) });
+    const hint = queueHint({ status: s && s.status, paused, error: err, waits, note: (items[0] || {}).note || "", direct: directChat(s) && !isCommand((items[0] || {}).text) });      // (a command waits for the turn's end, also in a direct chat)
     const canNow = !!s && (s.status === "running" || s.status === "idle" || s.status === "failed") && !items.some((i) => i.sending) && !(waits && !paused && !err);     // Send now: not over an open question (also while the hint says the message waits for one) or a stopped terminal
     const away = !!v.agentOpen && v.agentOpen();      // a sub-agent is open: no "Send now" from that view
     if (!v.changed("queue", [v.id(), items.map((i) => [i.qid, i.sending, i.error]), paused, hint, canNow, away])) return;

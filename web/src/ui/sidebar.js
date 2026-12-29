@@ -259,10 +259,12 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     // Each project shows its first 3 chats (and the one on screen, and any that needs you); the rest fold behind "N more" (not while searching or reordering).
     const foldOn = !q && !reorder, openId = route.dest === "sessions" ? route.id : "";
     const chatRows = (g) => {
-      if (!foldOn) { g.sessions.forEach((s) => pj.append(rows.sessionRow(s, route))); return; }
+      if (!g.sessions.length) return;
+      const kids = h("div", { class: "sb-tree" }); pj.append(kids);      // the chats hang from the project's square by tree lines (sidebar.css)
+      if (!foldOn) { g.sessions.forEach((s) => kids.append(rows.sessionRow(s, route))); return; }
       const mx = store.get().mux, f = projectCut(g.sessions, { max: PROJECT_MAX, openIds: [openId, ...(isMulti(mx) ? muxAll(mx) : [])] }), all = unfolded.has(g.key);
-      (all ? g.sessions : f.shown).forEach((s) => pj.append(rows.sessionRow(s, route)));
-      if (f.hidden > 0) pj.append(h("button", { class: "sb-more sb-fold", type: "button", "aria-expanded": String(all), "aria-label": all ? "Show fewer chats in " + g.name : "Show " + f.hidden + " more chats in " + g.name, onClick: () => { if (unfolded.has(g.key)) unfolded.delete(g.key); else unfolded.add(g.key); draw(store.get()); } },
+      (all ? g.sessions : f.shown).forEach((s) => kids.append(rows.sessionRow(s, route)));
+      if (f.hidden > 0) kids.append(h("button", { class: "sb-more sb-fold", type: "button", "aria-expanded": String(all), "aria-label": all ? "Show fewer chats in " + g.name : "Show " + f.hidden + " more chats in " + g.name, onClick: () => { if (unfolded.has(g.key)) unfolded.delete(g.key); else unfolded.add(g.key); draw(store.get()); } },
         all ? "Show fewer" : f.hidden + " more"));
     };
     for (const x of projSecs) {
