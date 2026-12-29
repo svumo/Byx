@@ -4,7 +4,12 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+**Voice input (unofficial draft, not released):** setup steps are in [docs/adr/0003-local-voice-input.md](docs/adr/0003-local-voice-input.md).
+
 **Updating a Server from a git checkout:** `npm ci` now builds the web console and downloads its build tools, so it needs a network connection and takes longer. During the first update across this change, a running Server's page says "not built" from `git pull` until `npm ci` finishes. Then restart as usual.
+
+### Added
+- A mic button beside Send: talk instead of typing. The words show in the box as you speak and are never sent on their own. Speech is turned into text on the machine that runs Byx, with no cloud service.
 
 ### Changed
 - Sidebar: the chats of a project or a Space hang from it by thin tree lines, and one that is open in the split view has a soft tint there. On a phone the gap between the sections is smaller.

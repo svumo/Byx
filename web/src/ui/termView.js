@@ -451,6 +451,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
       forgetClosed();
       if (id !== curId) {
         if (curId) close();
+        composer.stopVoice();      // words spoken for one chat can't go to another
         for (const k of Object.keys(sigs)) delete sigs[k];
         flashEl.hidden = true;
         toInsert = ""; agentId = ""; agentSent = ""; agents = []; agentsSig = ""; kept = null; if (agentView) agentView.el.hidden = true; agentRow.reset(); composer.el.hidden = false; offBox.hidden = true;
@@ -478,7 +479,7 @@ export function createTermView({ session, getState, nav = (hash) => { location.h
       draw();
       showAgent(agent); subscribe();
     },
-    hide() { if (curId) { close(); curId = null; agentId = ""; } },
+    hide() { composer.stopVoice(); if (curId) { close(); curId = null; agentId = ""; } },
     focus: () => composer.focus(),
     toChat() { if (tab !== "chat") setTab("chat"); },
     /** Files' "use in chat": into the main chat's box, which is brought back when a sub-agent is open over it. */

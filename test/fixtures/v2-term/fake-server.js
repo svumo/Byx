@@ -204,6 +204,9 @@ if (BIG_LIB) {
     "chat:t1003": [{ type: "skill", id: "release-notes", mode: "on" }], "chat:t1140": [{ type: "skill", id: "release-notes", mode: "on" }],
   } };
 }
+const VOICE_LIB = require("../../../v2/voice.js"), VOICE_ON = !!(process.env.BYX_WHISPER_BIN || process.env.BYX_VOICE_MODEL || process.env.BYX_FAKE_VOICE_DIR);
+const VOICE_LIVE = require("../../../v2/voice-live.js").createVoiceLive({ dataDir: process.env.BYX_FAKE_VOICE_DIR || path.join(require("os").tmpdir(), "byx-fake-voice"), log: (s) => console.log(s) });
+const VOICE = VOICE_ON ? VOICE_LIB.createVoice({ dataDir: process.env.BYX_FAKE_VOICE_DIR || path.join(require("os").tmpdir(), "byx-fake-voice"), log: (s) => console.log(s) }) : null;
 const MAX = 4, capacity = () => ({ running: Object.values(T_).filter((t) => t.live).length, max: MAX, tmux: true });
 let orphans = CAP ? [{ name: "byx-t9", pid: 7001, id: "t9" }] : [];
 const GUARD = DEMO ? {} : { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour", percent: 94, resetsAt: "", at: now, compacted: true, error: null } };
@@ -387,6 +390,24 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: now, accounts: {} });
     if (p === "/api/v2/server-usage") return json(res, 200, { ok: true, supported: false, caps: null, now, snapshot: null, history: { minute: [], live: [] } });
     if (p === "/api/terminals" && req.method === "GET") return json(res, 200, { ok: true, available: true, terminals: Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, closedIdle: null })), outside: D.outside, projects: D.projects.map((x) => x.name), accounts: D.accounts.map((a) => a.id), accountStatus: D.accounts.map((a) => ({ name: a.id, loggedIn: true, email: a.who || "", expiresAt: null })), modes: [] });
+  }
+  // Voice input with the REAL v2/voice.js (whisper-cli), only when BYX_WHISPER_BIN, BYX_VOICE_MODEL or BYX_FAKE_VOICE_DIR is set (else these stay 404, as before).
+  //   BYX_WHISPER_BIN=<whisper-cli> BYX_VOICE_MODEL=<ggml-base.en-q8_0.bin> [BYX_FAKE_VOICE_DIR=<data folder; default <tmp>/byx-fake-voice>]
+  if (VOICE && p === "/api/v2/voice" && req.method === "GET") return json(res, 200, { ...VOICE.status(), ...VOICE_LIVE.status() });
+  if (VOICE && p === "/api/v2/voice/live" && req.method === "POST") {
+    const u = new URL(req.url, "http://x"), parts = []; for await (const ch of req) parts.push(ch);
+    if (u.searchParams.get("end") === "1") return json(res, 200, VOICE_LIVE.end(u.searchParams.get("id") || ""));
+    if (u.searchParams.get("warm") === "1") return json(res, 200, VOICE_LIVE.warm());
+    const r = await VOICE_LIVE.push(u.searchParams.get("id") || "", Buffer.concat(parts), Number(u.searchParams.get("from")) || 0, u.searchParams.get("final") === "1");
+    if (process.env.BYX_FAKE_VOICE_LOG) console.log("LIVELOG", Date.now(), JSON.stringify(r.text || r.code));
+    return json(res, VOICE_LIB.httpStatusOf(r), r);
+  }
+  if (VOICE && p === "/api/v2/voice/setup" && req.method === "POST") { for await (const ch of req) void ch; return json(res, 200, VOICE.setup()); }
+  if (VOICE && p === "/api/v2/voice/transcribe" && req.method === "POST") {
+    const parts = []; let n = 0;
+    for await (const ch of req) { n += ch.length; if (n > 4 * 1024 * 1024) { res.setHeader("Connection", "close"); return json(res, 413, { ok: false, code: "too_large", error: "That recording is too long. Keep it under 2 minutes." }); } parts.push(ch); }
+    const r = await VOICE.transcribe(Buffer.concat(parts), { partial: /[?&]partial=1(&|$)/.test(req.url), prompt: new URL(req.url, "http://x").searchParams.get("prompt") || "" }); if (process.env.BYX_FAKE_VOICE_LOG) console.log("VOICELOG", req.url, ((Buffer.concat(parts).length - 44) / 32000).toFixed(2) + "s", JSON.stringify(r.text || r.code));
+    return json(res, VOICE_LIB.httpStatusOf(r), r);
   }
   // Providers added in Settings (v2/custom-providers.js), kept in memory here. A key is accepted and never returned, like the real one.
   if (p === "/api/v2/custom-providers") {

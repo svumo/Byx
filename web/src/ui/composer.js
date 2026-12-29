@@ -1,11 +1,11 @@
 // Composer [.comp, spec 5.6 item 12]: one bordered box with the images strip (up to 4 pasted / attached pictures, shrunk to JPEG), the file chips (any other
 // file, uploaded at once with its progress, lib/fileAttach.js), the growing text box and one row: "+ Attach", "@", "/", the context chips (Agent | Plan,
-// model, permissions or account: drawn by the screen into chipsEl), the hint and Send.
+// model, permissions or account: drawn by the screen into chipsEl), the hint, the mic (voice input: the words go in at the cursor, ui/voiceButton.js) and Send.
 // Files come in four ways: "+ Attach" > "Photo or file…" (and "Take a photo" on a touch screen), a paste (a screenshot, or a file copied in Explorer / Finder),
 // a drop on the box or on the chat around it (dropOn; the box lights up while files are dragged over), and a picture pasted on the page (app.js).
 // Enter sends, Shift+Enter adds a line, Alt+Enter queues a follow-up while the agent is running (the server delivers it at the next pause); the hint (only while running) says
 // which applies now. The @ and / menus open above the box (mention.js, slash.js). On a phone and in a split window the mini form [.comp.mini] keeps
-// "+", the text, the chips and Send (composer.css).
+// "+", the text, the chips, the mic and Send (composer.css).
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { menu } from "../components.js";
@@ -15,6 +15,8 @@ import { lightboxClick } from "./lightbox.js";
 import { FILE_MIME, atPath } from "../lib/filesView.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 import { afterSent } from "../lib/sentText.js";
+import { createVoiceButton } from "./voiceButton.js";
+import { spaced } from "../lib/voice.js";
 import { MAX_FILES, LIMIT_WORDS, sizeWords, isPicture, fileProblem, filesOf, dragHasFiles, uploadFile, removeUpload } from "../lib/fileAttach.js";
 
 /** composer element -> its addFiles(list): a picture or file pasted on the page (outside any field) is handed to the chat on screen (app.js). */
@@ -42,7 +44,7 @@ const touch = () => !!(globalThis.matchMedia && globalThis.matchMedia("(pointer:
  * setReply(r): while a permission card with a Deny answer is open, this box is the note that goes with the denial. r: { key, who, busy, onSend(text) }, or null
  * for the normal composer. Only text can go with a denial, so attaching and commands are off. A draft that was there when the card came is not sent by Enter,
  * also with more written behind it: only the button sends it, or the person writes something else.
- * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, pictures, setPictures, clear, dropFiles, dropOn, hasContent, insertText, menus }.
+ * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, pictures, setPictures, clear, dropFiles, dropOn, hasContent, insertText, stopVoice, menus }.
  */
 export function createComposer({ placeholder, hero, onSend, onFlash, slashTool = null, attachTo = null, atButton = false, uploadTo = null, noFilesWhy = null, net = undefined }) {      // net: where files upload (lib/net.js; a chat on a Linked Server uploads there)
   /** @type {{ key: number, name: string, size: number, state: "up" | "ok" | "err", pct: number, id: string, error: string, abort: () => void, el?: any, bar?: any, meta?: any }[]} */
@@ -66,8 +68,9 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   const slBtn = slashTool ? h("button", { class: "btn ghost c-sl", type: "button", "aria-label": "Commands", title: "Commands (/)", onClick: () => slash && slash.open() }, "/") : null;
   const hint = h("span", { class: "chint" }, hintText(false));
   const send = h("button", { class: "send sendbtn", type: "button", "aria-label": "Send", title: "Send" }, icon("send", 16));
+  const voice = createVoiceButton({ insert: (t) => insertText(spaced(ta.value.slice(0, ta.selectionStart == null ? ta.value.length : ta.selectionStart), t)), flash: (k, t) => flash(k, t), net, field: () => ta });      // net: a chat on a Linked Server is transcribed there
   const dropNote = h("div", { class: "cdrop", "aria-hidden": "true" }, icon("clip", 16), h("span", null, "Drop to attach"), h("small", null, LIMIT_WORDS));
-  const el = h("div", { class: "composer comp" + (hero ? " composer--hero" : "") }, previews, fileRow, ta, h("div", { class: "cbar" }, attach, atBtn, slBtn, chipsEl, hint, send), file, cam, dropNote);
+  const el = h("div", { class: "composer comp" + (hero ? " composer--hero" : "") }, previews, fileRow, ta, h("div", { class: "cbar" }, attach, atBtn, slBtn, chipsEl, hint, voice.el, send), file, cam, dropNote);
 
   // "+ Attach": the Attach sheet (where there is one), photos and files (any type, up to 25 MB; or pictures only where files can't go, and the menu says why),
   // and the camera on a touch screen. With nothing but "Photo or file…" to offer, the picker opens at once.
@@ -155,7 +158,9 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     drawPreviews(); drawFiles(); ta.focus();
   }
   const hasContent = () => !!(ta.value.trim() || images.length || files.some((f) => f.state === "ok"));
-  const submit = () => {
+  let flushing = false;
+  const submit = async () => {
+    if (voice.active()) { if (flushing) return; flushing = true; try { await voice.flush(); } finally { flushing = false; } }      // Send while recording: stop and wait for the final words first
     if (reply) return submitReply();
     if (pending()) { flash("", "Wait for the upload to finish, then send."); return; }
     if (files.some((f) => f.state === "err")) { flash("err", "A file was not attached (marked in red). Remove it, then send."); return; }
@@ -248,6 +253,8 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     /** The pictures in the box, and putting a kept draft's back. */
     pictures: () => images.slice(), setPictures(list) { images = (list || []).slice(); drawPreviews(); },
     hasContent, insertText,
+    /** Ends a voice recording or transcription with nothing inserted (the box moves to another chat or leaves the screen). */
+    stopVoice: () => voice.cancel(), flushVoice: () => voice.flush(),
     /** How many more pictures and files the box takes. */
     room: () => ({ images: MAX_IMAGES - images.length, files: MAX_FILES - files.length }),
     /** Returned messages come back as a draft, in front of what is in the box: their text, pictures and already uploaded files. Nothing is sent. */

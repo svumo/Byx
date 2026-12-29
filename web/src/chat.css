@@ -500,14 +500,14 @@ pre code { background: none; padding: 0; }
   .tchat .chat-sub .chip, .tchat .chat-sub .pill { min-height: 0; }      /* the phone's 44px minimum for chips is for tapping; these two are labels, and 44px opened a gap under the title */
 
   /* composer: attach, text and send share one line; model / mode / account sit on a single scrolling row under it */
-  .tchat .composer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; column-gap: 4px; row-gap: 6px; padding: 6px 8px 8px; }
+  .tchat .composer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: end; column-gap: 4px; row-gap: 6px; padding: 6px 8px 8px; }
   .tchat .composer .cbar { display: contents; }
   .tchat .composer .previews, .tchat .composer .fchips { grid-column: 1 / -1; order: 0; min-width: 0; }
   .tchat .composer .cdrop { grid-column: 1 / -1; }
   .tchat .composer .cbar > .iconbtn { order: 1; width: 44px; height: 44px; }
   .tchat .composer .ta { order: 2; padding: 10px 4px; }
   .tchat .composer .ta::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }      /* the hint is one line: a wrapped one makes the empty box two lines tall */
-  .tchat .composer .sendbtn { order: 3; margin-left: 0; }
+  .tchat .composer .vbtn, .tchat .composer .sendbtn { order: 3; margin-left: 0; }      /* "+", the text, then the mic and Send */
   .tchat .composer .chips { order: 4; grid-column: 1 / -1; flex-wrap: nowrap; overflow-x: auto; gap: 6px; scrollbar-width: none; padding: 0 2px; }
   .tchat .composer .chips::-webkit-scrollbar { display: none; }
   /* the note that goes with a denial takes its own line, so its placeholder is whole; the chips keep the row of their own below, so "Deny and send" never cuts one off */

@@ -15,6 +15,7 @@ import { readSpaces } from "../lib/spaces.js";
 import { projColor, chatDot } from "../lib/projColor.js";
 import { LOCAL_ID, whereOptions, machineOf, startRefusal } from "../lib/machines.js";
 import { winMeta } from "../lib/mux.js";
+import { fieldMic } from "./voiceButton.js";
 
 let open = null;
 // Messages whose start failed after their form was closed, newest last, each with the picks it was sent with. The next form takes one back, and keeps it until it starts or is cleared
@@ -141,6 +142,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const field = (label, p) => h("label", { class: "tp-pk" }, h("span", null, label), p);
     const ta = h("textarea", { class: "tp-ta", rows: 3, placeholder: "First message (optional)", "aria-label": "First message (optional)" });
     const msg = h("div", { class: "tp-msg", role: "status" });
+    const mic = fieldMic(() => ta, (k, t) => say(k ? "err" : "", t));      // voice input into the first message
     const beside = h("button", { class: "btn", type: "button", onClick: () => start(true) }, "Start beside");
     const go = h("button", { class: "btn btn--primary", type: "button", onClick: () => start(false) }, "Start");
     el.append(
@@ -151,12 +153,13 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
       h("div", { class: "tp-form" },
         segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, full: true, label: "Agent or Plan", onChange: (v) => { mode = v; } }),
         h("div", { class: "tp-pkg" }, wPick ? field("Where", wPick) : null, field("Model", mPick), field("Permissions", pPick), field("Project", fPick), sPick ? field("Space", sPick) : null, field("Account", aPick)),
-        ta, msg, h("div", { class: "tp-acts" }, beside, go)));
+        ta, msg, h("div", { class: "tp-acts" }, mic.el, beside, go)));
     const say = (k, t) => { noted = false; msg.className = "tp-msg" + (k ? " " + k : ""); msg.textContent = t; place(); };      // the box grows with its line, so Start stays in view
     const lock = (on) => { for (const b of [go, beside, ta]) b.disabled = on; };
     const fail = (t) => { lock(false); say("err", t); ta.focus(); };
     const draft = () => { const p = chat.picks(LOCAL_ID); return { text: ta.value.trim(), mode, where, whereName: (wopts.find((o) => o.id === where) || {}).name || "", folder, space, spaceName: (spaceRows.find((x) => x.value === space) || {}).label || "", account: p.account, permission: p.permission }; };
     function start(beside) {
+      if (mic.active()) { mic.flush().then(() => start(beside)); return; }      // Start while recording: the final words first
       const to = remoteM(), sent = draft(), gone = goneNow();
       if (gone && !chat.busy()) { say("err", gone); return; }
       // A failure with the form closed: a notice, and the message goes back to the form that is open (when nothing is typed there) or to the next one

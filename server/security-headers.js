@@ -7,7 +7,7 @@
 //   Cache-Control: no-store                      nothing here is cached by the browser or a proxy (API answers and pages alike)
 //   Content-Security-Policy                      the default is "nothing may load" (API answers, errors); the console and pages set their own below
 //   Cross-Origin-Opener-Policy / Resource-Policy same-origin
-//   Permissions-Policy                           no camera, microphone, location, payment or USB for the console
+//   Permissions-Policy                           no camera, location, payment or USB for the console; the microphone for this origin only (voice input, web/src/ui/voiceButton.js)
 //   Strict-Transport-Security                    only when the request came in over https (tailscale serve sets X-Forwarded-Proto)
 //   applyCors                                    Access-Control-Allow-Origin for the Tauri app origin the gate allowed: the desktop profile's own UI, and on a Server a paired
 //                                                Byx Desktop's requests only (gate.js checkDevice); a Server's console gets none
@@ -24,7 +24,7 @@ function applySecurityHeaders(req, res) {
   res.setHeader("Content-Security-Policy", API_CSP);
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
-  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=(), usb=()");
   if (String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https") res.setHeader("Strict-Transport-Security", "max-age=31536000");
 }
 // CORS, for Byx Desktop: the desktop engine's own UI (gate.js createLocalGate) runs on the Tauri app origin, which is cross-origin to http://127.0.0.1:<port>.

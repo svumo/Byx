@@ -9,6 +9,8 @@ import { createSwipe, wheelSeq } from "../lib/termTouch.js";
 import { keyHandler, keyTap, miniWrites, TERM_KEYS } from "../lib/termKeys.js";
 import { zoomKeyHandler } from "../lib/chatZoom.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
+import { createVoiceButton } from "./voiceButton.js";
+import { insertAt } from "../lib/voice.js";
 
 let loading = null;
 const BASE_FONT = 13;      // xterm's font size at 100% (chat zoom multiplies it)
@@ -53,15 +55,17 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
   const keepFocus = () => { if (term && !touchOnly() && !(mini && mini.contains(document.activeElement))) term.focus(); };
   const keys = h("div", { class: "pkeys", role: "group", "aria-label": "Terminal keys" },
     ...TERM_KEYS.map((k) => h("button", { type: "button", class: "pkey", "aria-label": k.aria, title: k.aria, ...keyTap(k.seq, (d) => send({ type: "in", data: d }), keepFocus) }, k.label)));
-  // The mini composer (phone): what is typed here goes into the terminal, then Enter. It keeps its focus, so the next line can be typed at once.
+  // The mini composer (phone): what is typed (or spoken, the mic) here goes into the terminal, then Enter. It keeps its focus, so the next line can be typed at once.
   const miniIn = h("input", { class: "raw-mini-in", type: "text", placeholder: "Type into the terminal", "aria-label": "Type into the terminal", autocomplete: "off", autocapitalize: "off", spellcheck: "false", enterkeyhint: "send" });
   let miniT = 0;
-  const miniSend = () => {
+  const miniSend = async () => {
+    if (voice.active()) await voice.flush();      // a recording ends, and its words go, before Enter
     const w = miniWrites(miniIn.value); miniIn.value = "";
     clearTimeout(miniT); send({ type: "in", data: w[0] });
     if (w.length > 1) miniT = setTimeout(() => send({ type: "in", data: w[1] }), 60);      // Enter as its own write, a moment later
   };
-  const mini = h("form", { class: "raw-mini", onSubmit: (e) => { e.preventDefault(); miniSend(); } }, miniIn,
+  const voice = createVoiceButton({ insert: (t) => insertAt(miniIn, t), field: () => miniIn, flash: (_k, t) => note(t, 5000), net });      // voice input into the mini line (ui/voiceButton.js): never sent by itself
+  const mini = h("form", { class: "raw-mini", onSubmit: (e) => { e.preventDefault(); miniSend(); } }, miniIn, voice.el,
     h("button", { type: "submit", class: "send sendbtn", "aria-label": "Send to the terminal", title: "Send to the terminal", onMousedown: (e) => e.preventDefault() }, icon("send", 16)));
   const el = h("div", { class: "raw" }, msg, screen, h("div", { class: "raw-dock" }, keys, mini));
   touchScroll();
@@ -136,7 +140,7 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
     },
     show(id) {
       if (curId === id && term) { resync(true); if (!touchOnly()) term.focus(); return; }
-      stop(); curId = id; const g = gen; msg.hidden = false; msg.textContent = "Loading the terminal viewer...";
+      stop(); voice.cancel(); curId = id; const g = gen; msg.hidden = false; msg.textContent = "Loading the terminal viewer...";
       loadXterm().then(fontReady).then(() => {
         if (g !== gen) return;
         const css = getComputedStyle(document.documentElement);
@@ -166,6 +170,6 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZ
         msg.textContent = "Connecting..."; connect(id, g);
       }).catch((e) => { if (g === gen) { msg.hidden = false; msg.textContent = "Could not load the terminal viewer: " + e.message; } });
     },
-    hide() { stop(); curId = null; msg.hidden = false; msg.textContent = "Opens when you choose this tab."; },
+    hide() { voice.cancel(); stop(); curId = null; msg.hidden = false; msg.textContent = "Opens when you choose this tab."; },
   };
 }

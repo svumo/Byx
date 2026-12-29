@@ -31,6 +31,7 @@ const P = {
   warn: '<path d="M12 4L2.5 20h19z"/><path d="M12 10v4.5M12 17.5h.01"/>',
   send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21M9 21h6"/>',
   clip: '<path d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L15 8"/>',
   chevron: '<path d="M6 9l6 6 6-6"/>',
   foldAll: '<path d="M7 4l5 5 5-5M7 20l5-5 5 5"/>', unfoldAll: '<path d="M7 9l5-5 5 5M7 15l5 5 5-5"/>',

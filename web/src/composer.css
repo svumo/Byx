@@ -13,9 +13,22 @@
 .cbar .chips button.chip:hover { background: var(--bg3); color: var(--tx); }
 .chint { margin-left: auto; font-size: 11px; color: var(--tx3); white-space: nowrap; }
 .chint:empty { display: none; }
-.chint:empty + .send { margin-left: auto; }      /* no hint while idle: Send keeps its place at the end */
+.chint:empty + .send, .chint:empty + .vbtn { margin-left: auto; }      /* no hint while idle: the mic and Send keep their place at the end */
+.composer .cbar > .vbtn + .send { margin-left: 0; }                     /* the mic carries the push to the end; Send sits right after it */
+/* voice input [.vbtn] (ui/voiceButton.js): the mic beside Send, red while recording with the time and a small Cancel (x) */
+.vbtn { display: inline-flex; align-items: center; gap: 4px; flex: none; min-width: 0; }
+.vbtn .vmic { width: 32px; height: 32px; border-radius: var(--r-s); }
+.vbtn.is-rec .vmic { background: var(--err); color: var(--on-err); }
+.vbtn.is-rec .vmic:hover { background: var(--err); color: var(--on-err); filter: brightness(1.1); }
+.vbtn.is-busy .vmic { cursor: progress; opacity: .7; }
+.vtime { font: 500 12px var(--font); color: var(--tx2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vbtn.is-rec .vtime { color: var(--err); }
+.vtime[hidden], .vx[hidden] { display: none; }
+.vbtn .vx { width: 26px; height: 26px; min-width: 0; min-height: 0; }
+@media (pointer: coarse) { .vbtn .vmic, .vbtn .vx { width: 44px; height: 44px; min-width: 44px; min-height: 44px; } }      /* a touch screen at any width: 44 px tap targets */
 .cbar .c-plan { flex: none; }
 @container (max-width: 640px) { .c-attl { display: none; } .cbar > .c-att { min-width: 30px; padding: 0; } }      /* a narrow composer keeps "+" so the row fits on one line */
+@container (max-width: 700px) { .composer--hero .c-attl { display: none; } .composer--hero .cbar > .c-att { min-width: 30px; padding: 0; } }      /* New chat (680 px) with every chip and the mic: "+" alone, so Send stays on the row */
 .sendbtn:disabled { cursor: progress; filter: none; }
 .previews, .imgs { display: flex; flex-wrap: wrap; gap: 6px; }
 .previews[hidden] { display: none; }
@@ -48,15 +61,17 @@
 /* ---- the mini form [.comp.mini]: a phone and a split window keep "+", the text, the chips and Send; @, / and the hint go (typing @ or / still opens the menus) */
 .mwin .composer .c-at, .mwin .composer .c-sl, .mwin .composer .chint, .mwin .composer .c-attl { display: none; }
 .mwin .composer .send { margin-left: auto; }      /* the hint is hidden in a split window, so Send keeps its place at the end, idle or busy */
+.mwin .composer .vbtn { margin-left: auto; }
 
 @media (max-width: 899px) {
   .dock { padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
   .kb-open .dock { padding-bottom: 8px; }      /* the keyboard covers the home bar */
   .kb-open .tchat .composer .chips { display: none; }      /* typing on a phone: the model, permission and account row makes room for the chat; it is back when the keyboard closes */
   .composer .send { width: 44px; height: 44px; }
+  .vbtn .vmic, .vbtn .vx { width: 44px; height: 44px; }      /* the mic and its Cancel: 44 px tap targets, like Send */
   .composer .c-at, .composer .c-sl, .composer .chint, .composer .c-attl { display: none; }
   .cbar { row-gap: 8px; }                  /* attach and send share the first line; the option chips get the full width below instead of squeezing into a column */
-  .cbar .send { margin-left: auto; }
+  .cbar .send, .cbar .vbtn { margin-left: auto; }
   .cbar .chips { order: 3; flex: 1 0 100%; }
   .cbar > .c-att { width: 44px; height: 44px; min-width: 44px; padding: 0; font-size: 18px; }
   .tchat .composer .cbar > .c-att { order: 1; }
