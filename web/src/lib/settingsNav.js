@@ -24,6 +24,7 @@ export const SECTIONS = Object.freeze([
   { sec: "providers", label: "Other providers", group: "This app", modes: ["server", "desktop"] },
   { sec: "flows", label: "Workflows", group: "This app", modes: ["server", "desktop"] },
   { sec: "notify", label: "Notifications", group: "This app", modes: ["server", "desktop"] },
+  { sec: "voice", label: "Voice input", group: "This app", modes: ["server", "desktop"] },
   { sec: "servers", label: "Servers", group: "Connections", modes: ["desktop"] },
   { sec: "usage", label: "Server usage", group: "Connections", modes: ["server"] },
   { sec: "security", label: "Sign-in and security", group: "Safety", modes: ["server", "desktop"] },

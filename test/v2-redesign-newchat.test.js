@@ -109,6 +109,49 @@ test("cliLine state: Ready only when an account of that CLI is signed in (has wh
   }
 });
 
+test("setupDone and cliSummary: set up once a CLI is signed in and a chat exists; the one line names the ready CLIs and counts the rest", async () => {
+  const F = await imp("lib/firstRun.js");
+  const all = F.cliCards({ ok: true, clis: [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: true }, { kind: "copilot", found: false }] });
+  const signed = [{ kind: "claude", who: "you@example.com" }];
+  assert.equal(F.setupDone({ cards: all, accounts: signed, sessions: [row("a", "idle", 1)] }), true);
+  assert.equal(F.setupDone({ cards: all, accounts: signed, sessions: [] }), false, "no chat yet");
+  assert.equal(F.setupDone({ cards: all, accounts: [], sessions: [row("a", "idle", 1)] }), false, "found but not signed in");
+  assert.equal(F.setupDone({ cards: F.cliCards(CLIS_NONE), accounts: signed, sessions: [row("a", "idle", 1)] }), false, "nothing installed");
+  assert.equal(F.setupDone({}), false);
+  assert.equal(F.cliSummary(all, signed), "Claude Code ready, 1 needs sign-in, 1 not installed");
+  assert.equal(F.cliSummary(all, [...signed, { kind: "codex", signedIn: true }]), "Claude Code and Codex ready, 1 not installed");
+  const three = F.cliCards({ ok: true, clis: [{ kind: "claude", found: true }, { kind: "codex", found: true }, { kind: "copilot", found: true }] });
+  assert.equal(F.cliSummary(three, signed), "Claude Code ready, 2 need sign-in");
+  assert.equal(F.cliSummary(three, [...signed, { kind: "codex", who: "x" }, { kind: "copilot", who: "y" }]), "Claude Code, Codex and Copilot ready");
+  assert.equal(F.cliSummary(F.cliCards(CLIS_NONE), []), "3 not installed");
+  assert.equal(F.cliSummary([], []), "");
+  assert.doesNotMatch(F.cliSummary(all, signed), /\u2014/, "no em dash");
+});
+
+test("New chat once set up: the CLI list is one line with a Settings link to Settings › Accounts", async (t) => {
+  withDom(t, { accounts: () => [{ id: "work", kind: "claude", who: "you@example.com" }] });
+  const A = await imp("lib/accounts.js");
+  A.setAccounts([{ id: "work", kind: "claude", who: "you@example.com" }]); t.after(() => A.setAccounts([]));
+  const state = { route: { dest: "sessions", id: null, draft: true, project: "" }, projects: PROJECTS, sessions: [row("a", "idle", 1)], conn: "open", switching: false, machines: [], termsLoaded: true, v2terms: [] };
+  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const went = [];
+  const nc = createNewChat({ ws: { send: () => true }, bus: { on: () => () => {} }, getState: () => state, nav: (h) => went.push(h) });
+  document.body.append(nc.el); nc.update(state); await flush(); await flush();
+  const fr = nc.el.querySelector(".fr-short.fr-done");
+  assert.ok(fr, "the one-line form");
+  assert.equal(fr.querySelectorAll(".li").length, 0, "no list rows");
+  assert.equal(fr.querySelector(".sec"), null, "no heading");
+  assert.equal(text(fr.querySelector(".fr-sum")).replace(/\s+/g, " ").trim(), "CLIs: Claude Code ready, 2 not installed. Settings");
+  const a = fr.querySelector("a.fr-sum-a");
+  assert.equal(a.getAttribute("href"), "#/settings/accounts");
+  a.dispatchEvent(new Event("click", { cancelable: true }));
+  assert.deepEqual(went, ["#/settings/accounts"]);
+  assert.equal(nc.el.querySelector(".nc-open-row").hidden, true, "an idle chat and nothing open: no Open chats button");
+  const css = src("newchat.css");
+  assert.match(css, /\.fr-sum-a \{[^}]*min-height: 44px/); assert.match(css, /\.nc-open \{[^}]*min-height: 44px/);
+});
+
 test("New chat's CLI list: Ready only for a signed-in CLI, else Sign in that opens Settings › Accounts; opening New chat again asks again", async (t) => {
   let served = [{ id: "work", kind: "claude", who: "you@example.com" }, { id: "copilot", kind: "copilot" }, { id: "codex", kind: "codex", signedIn: true }];
   const asked = withDom(t, { accounts: () => served, clis: { ok: true, clis: [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: true, version: "0.9.0" }, { kind: "copilot", found: true, version: "1.0.0" }] } });

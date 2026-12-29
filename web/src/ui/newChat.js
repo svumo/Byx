@@ -241,7 +241,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   let away = false;      // left for another screen: the CLI list asks again when New chat is shown again
   return {
     el, composer,
-    hide() { away = true; },
+    hide() { away = true; if (composer.stopVoice) composer.stopVoice(); },      // leaving New chat ends a voice recording
     update(st) {
       if (away) { away = false; routeKey = null; firstRun.reopen(); }      // shown again: read the link again, even when it is the same one (a Space or folder picked on the chip last visit is kept only while a message waits)
       const key = "new:" + (st.route.project || "") + ":" + (st.route.fresh || "") + ":" + (st.route.on || "") + ":" + (st.route.tab || "") + ":" + (st.route.space || "");
@@ -249,7 +249,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
         // With a message still in the composer Where, the folder and the Space stay as they are, also when that Server, folder or Space is gone meanwhile (heldNow, folderIssue, spaceGone).
         // Only a new link that names another place moves them; one that names just a Space moves the Space
         const again = key === lastLink, stay = composer.hasContent() && (again || !(st.route.on || st.route.project));
-        routeKey = lastLink = key; if (!stay || (!again && st.route.space)) { spaceId = st.route.space || ""; spaceName = ""; }
+        routeKey = lastLink = key; composer.stopVoice(); if (!stay || (!again && st.route.space)) { spaceId = st.route.space || ""; spaceName = ""; }
         const far = !!st.route.on;      // on=<Server>: the link's project is a project NAME on that Server (its own folders), never a folder on this computer
         if (stay) { /* the folder stays */ }
         else if (far) { if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } }

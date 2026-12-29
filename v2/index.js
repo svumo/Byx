@@ -33,11 +33,13 @@ const { createBypass } = require("./bypass");                                // 
 const { createFlows } = require("./flows");                                   // Workflows: short chains of steps, started by hand, on an API key only (v2/flows/)
 const { createSynced } = require("./synced");                                // Fleet > Synced from devices: the read-only records paired Byx Desktops sent (sync-store.js)
 const { createSyncOutRoutes } = require("./sync-out");                       // Byx Desktop: the per-Server Sync choice and state (sync-desktop.js)
+const VOICE = require("./voice");                                              // voice input: speech to text with whisper-cli, on this machine
+const VOICE_LIVE = require("./voice-live");                                    // the live words while speaking: sherpa-onnx in a helper process
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
 const { mcpRoutes } = require("../server/mcp");                            // Library > MCP: the servers listed in one JSON file (read-only)
 const CRED = require("../server/credentials");                         // Library > Credentials: references into a password manager, never values (credentials.js)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, chromeBrowsers = null, chromeSetup = null, crosstalk = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, libraryDir = "", sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, chromeBrowsers = null, chromeSetup = null, crosstalk = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, libraryDir = "", sysStats = null, credentials = null, setupMcp = null, deviceScope = () => "", voice = undefined, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below
   const bcast = bcastRaw;
@@ -135,6 +137,10 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   }
   const setupAdopt = home && dataDir ? require("./setup-adopt").createSetupAdopt({ home, dataDir, accounts: () => (accountStore ? accountStore.list() : []), defaultStore: () => (sharedSetup ? sharedSetup.dir() : ""), env: process.env, log, audit: (e) => security.record(e) }) : null;      // the setup store and Adopt (v2/setup-adopt.js)
 
+  // Voice input (v2/voice.js). voice: tests pass their own, or null for none; the live words (v2/voice-live.js) run only with the built-in one.
+  const voiceSvc = voice === undefined ? VOICE.createVoice({ dataDir, log }) : voice;
+  const voiceLive = voiceSvc && voice === undefined ? VOICE_LIVE.createVoiceLive({ dataDir, log }) : null;
+
   // ---- HTTP: the routes, in order. No path is in two of them (test/v2-routes.test.js), so the order decides no answer; it is the order they are listed in.
   const table = createRoutes({ send: sendJson, writeAllowed, deviceScope, onError: answerError });
   for (const add of [
@@ -168,6 +174,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     setupMemory.routes,
     settingsRoutes({ settings, bcastLogin, readOnly: readOnlySettings }),
     prompts.routes,
+    voiceSvc && VOICE.voiceRoutes({ voiceSvc, voiceLive }),
   ]) if (add) add(table);
   const handleApi = async (req, res, url) => { if (!(await table.handle(req, res, url))) sendJson(res, 404, { ok: false, error: "not found" }); };
 

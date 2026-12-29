@@ -157,7 +157,7 @@ test("quick start form: Agent | Plan, Model, Permissions, Project and Account pi
   assert.ok(pk[2].getAttribute("aria-label").includes("demo-app"), "the window's project is the default");
   assert.ok(!gate.visibleText(el).includes("Bypass"), "bypass only when the server offers it");
   // Start (no first message): the same v2_term_create as New chat, in this window
-  const go = el.querySelectorAll(".tp-acts button");
+  const go = el.querySelectorAll(".tp-acts .btn");
   assert.deepEqual(go.map((b) => b.textContent), ["Start beside", "Start"]);
   go[1].click();
   assert.equal(sent.length, 1); assert.equal(sent[0].type, "v2_term_create"); assert.equal(sent[0].cwd, "/home/demo/projects/demo-app"); assert.equal(sent[0].account, "work");
@@ -175,16 +175,16 @@ test("quick start form: Start beside, Plan, Back to the list, and a failure said
   pop.el.querySelector(".tp-new").click();
   const seg = pop.el.querySelectorAll(".seg button"); seg[1].click();      // Plan
   const ta = pop.el.querySelector(".tp-ta"); ta.value = "Check the layout at 1280";
-  pop.el.querySelectorAll(".tp-acts button")[0].click();
+  pop.el.querySelectorAll(".tp-acts .btn")[0].click();
   assert.equal(sent[0].permissionMode, "plan"); assert.equal(sent[0].text, "Check the layout at 1280"); assert.equal(sent[0].account, "alice", "the window's account is the first choice");
   bus.emit("v2_term_error", { type: "v2_term_error", rid: sent[0].rid, error: "No room for another terminal" });
   assert.ok(gate.visibleText(pop.el).includes("No room for another terminal")); assert.equal(Q.quickNewOpen() !== null, true, "the box stays to try again");
-  pop.el.querySelectorAll(".tp-acts button")[0].click();
+  pop.el.querySelectorAll(".tp-acts .btn")[0].click();
   bus.emit("v2_term_created", { type: "v2_term_created", rid: sent[1].rid, terminal: { id: "t8" } });
   assert.deepEqual(calls, [["started", "t8", true]]);
   // not connected
   const p2 = Q.openAttachPopover(anchor, { ...opts, ws: { send: () => false } }); p2.el.querySelector(".tp-new").click();
-  p2.el.querySelectorAll(".tp-acts button")[1].click();
+  p2.el.querySelectorAll(".tp-acts .btn")[1].click();
   assert.ok(gate.visibleText(p2.el).includes("Not connected"));
 });
 
@@ -248,7 +248,7 @@ test("quick start form on a Linked Server: the Server's own account, model and p
   choose("Account", "work"); assert.match(pk("Permissions").getAttribute("aria-label"), /Auto/, "back on 'work': the remembered Auto");
   choose("Account", "home"); choose("Permissions", "acceptEdits"); choose("Model", claude[1][0]);
   assert.deepEqual(optionsOf("Model"), claude.map((m) => m[0]), "still the Claude models for 'home', which is a provider here");
-  p.el.querySelectorAll(".tp-acts button")[1].click(); await new Promise((r) => setTimeout(r, 0));
+  p.el.querySelectorAll(".tp-acts .btn")[1].click(); await new Promise((r) => setTimeout(r, 0));
   assert.equal(asks.length, 1); assert.equal(asks[0][0], "studio");
   assert.deepEqual([asks[0][1].account, asks[0][1].model, asks[0][1].permission, asks[0][1].plan], ["home", claude[1][0], "acceptEdits", false], "the picks shown are the picks sent");
   assert.deepEqual(JSON.parse(mem["byx.v2.newChatRemote." + origin]), { account: "home", permission: "acceptEdits", models: { home: claude[1][0] } }, "kept per Server, by its address, the same as New chat");
@@ -276,7 +276,7 @@ async function onStudio(t, { answer = async () => ({ ok: true, id: "studio~t1" }
   const choose = (label, value) => { pk(label).click(); document.body.querySelector(".menu").querySelector('[data-value="' + value + '"]').click(); };
   const tell = (patch) => { box.state = { ...box.state, ...patch }; for (const f of [...subs]) f(box.state); };
   const model = p.el.querySelectorAll(".pkb").find((b) => (b.getAttribute("aria-label") || "").startsWith("Model:")), three = () => [model, pk("Permissions"), pk("Account")];
-  return { get p() { return p; }, reopen() { p = openForm(); }, close: () => p.el.querySelector(".tp-x").click(), ta: () => p.el.querySelector(".tp-ta"), label: (l) => pk(l).getAttribute("aria-label").replace(l + ": ", ""), notes, layout, bus, sess, Q, pk, choose, model, three, sent, asks, calls, subs, machine, msg: () => p.el.querySelector(".tp-msg").textContent, go: () => p.el.querySelectorAll(".tp-acts button")[1].click(), tell,
+  return { get p() { return p; }, reopen() { p = openForm(); }, close: () => p.el.querySelector(".tp-x").click(), ta: () => p.el.querySelector(".tp-ta"), label: (l) => pk(l).getAttribute("aria-label").replace(l + ": ", ""), notes, layout, bus, sess, Q, pk, choose, model, three, sent, asks, calls, subs, machine, msg: () => p.el.querySelector(".tp-msg").textContent, go: () => p.el.querySelectorAll(".tp-acts .btn")[1].click(), tell,
     drop() { box.dropped = true; sess.set({ listed: false }); tell({ machines: [{ ...machine, status: "reconnecting" }] }); }, back() { box.dropped = false; sess.set({ listed: true }); tell({ machines: [machine] }); } };
 }
 const NOT_LINKED = "That Server is no longer linked. Pick where the chat runs.";
@@ -419,7 +419,7 @@ test("quick start form: the Account list says who an account is signed in as, or
 test("quick start form: closed while a start here waits: its answer opens nothing and nothing listens any more; a press outside does not close it while the start waits", async (t) => {
   const { pop, bus, calls, sent, Q } = await openPop(t, { sent: [] }), subs = { n: 0 }, on = bus.on;
   bus.on = (type, f) => { subs.n++; const off = on(type, f); return () => { subs.n--; off(); }; };
-  const outside = () => document.body.dispatchEvent(dom.makeEvent("pointerdown", { target: document.body })), startOf = (p) => { p.el.querySelector(".tp-new").click(); p.el.querySelectorAll(".tp-acts button")[1].click(); return sent[sent.length - 1]; };
+  const outside = () => document.body.dispatchEvent(dom.makeEvent("pointerdown", { target: document.body })), startOf = (p) => { p.el.querySelector(".tp-new").click(); p.el.querySelectorAll(".tp-acts .btn")[1].click(); return sent[sent.length - 1]; };
   let m = startOf(pop); outside(); assert.equal(Q.quickNewOpen(), pop, "it stays");
   bus.emit("v2_term_error", { type: "v2_term_error", rid: m.rid, error: "no" }); outside(); assert.equal(Q.quickNewOpen(), null, "with nothing waiting it closes"); assert.equal(subs.n, 0);
   const again = await openPop(t, { sent }); m = startOf(again.pop); again.pop.el.querySelector(".tp-x").click();
@@ -443,7 +443,7 @@ for (const [kind, saved, picked, folded] of [["claude", "claude-opus-5-5", "clau
     const sent = [], { bus, Q, anchor, opts } = await openPop(t, { sent }), A = await imp("lib/accounts.js"), L = await imp("lib/modelList.js");
     A.setAccounts([{ id: "acc", kind, color: "#5db8ff", default: true }]); t.after(() => { A.setAccounts([]); L.forgetLists(); });
     localStorage.setItem(L.choiceKey("acc"), saved);
-    const open = () => { Q.closeQuickNew(); const p = Q.openAttachPopover(anchor, opts); p.el.querySelector(".tp-new").click(); return p; }, start = (p) => { p.el.querySelectorAll(".tp-acts button")[1].click(); return sent[sent.length - 1]; };
+    const open = () => { Q.closeQuickNew(); const p = Q.openAttachPopover(anchor, opts); p.el.querySelector(".tp-new").click(); return p; }, start = (p) => { p.el.querySelectorAll(".tp-acts .btn")[1].click(); return sent[sent.length - 1]; };
     const model = (p) => p.el.querySelectorAll(".pkb")[0], list = { type: "v2_models", account: "acc", source: "tool", fetchedAt: 1, ...LISTS[kind] };
     let p = open(); L.putList("", list);
     assert.equal(model(p).value, saved, "the saved choice, once the list is there"); let m = start(p); assert.equal(m.type, "v2_term_create"); assert.equal(m.model, saved);
@@ -461,7 +461,7 @@ async function early(t, account = {}) {
   const sent = [], { bus, Q, anchor, opts } = await openPop(t, { sent }), A = await imp("lib/accounts.js"), L = await imp("lib/modelList.js");
   L.forgetLists(); A.setAccounts([{ id: "acc", kind: "claude", color: "#5db8ff", default: true, ...account }]); t.after(() => { A.setAccounts([]); L.forgetLists(); });
   const open = () => { Q.closeQuickNew(); const p = Q.openAttachPopover(anchor, opts); p.el.querySelector(".tp-new").click(); return p; };
-  const start = (p) => { p.el.querySelectorAll(".tp-acts button")[1].click(); return sent[sent.length - 1]; };
+  const start = (p) => { p.el.querySelectorAll(".tp-acts .btn")[1].click(); return sent[sent.length - 1]; };
   const created = (m) => bus.emit("v2_term_created", { type: "v2_term_created", rid: m.rid, terminal: { id: "t9" } });
   // one whole start with `saved` as the account's remembered model: the model that was sent
   const run = (saved) => { localStorage.setItem(L.choiceKey("acc"), saved); const m = start(open()); assert.equal(m.type, "v2_term_create"); created(m); return m.model; };
@@ -524,7 +524,7 @@ test("quick start form: a refusal after an early Start is said in the form, keep
   const { bus, L, open, start } = await early(t);
   localStorage.setItem(L.choiceKey("acc"), "claude-opus-5-5");
   const p = open(), ta = p.el.querySelector(".tp-ta"); ta.value = "Fix the tests";
-  const m = start(p), go = p.el.querySelectorAll(".tp-acts button")[1];
+  const m = start(p), go = p.el.querySelectorAll(".tp-acts .btn")[1];
   assert.ok(go.disabled);
   bus.emit("v2_term_error", { type: "v2_term_error", rid: m.rid, error: "claude-opus-5-5 is not a model a Claude terminal accepts" });
   assert.match(gate.visibleText(p.el), /is not a model a Claude terminal accepts/);
@@ -604,18 +604,18 @@ test("quick start form: a Space picker only when a Space exists; the chat that s
   assert.deepEqual(document.body.querySelector(".menu").querySelectorAll("[role=option]").map((b) => b.getAttribute("data-value")), ["", "a", "b"]);
   pk(p, "Space").click();
   choose(p, "Space", "a");
-  p.el.querySelectorAll(".tp-acts button")[1].click();
+  p.el.querySelectorAll(".tp-acts .btn")[1].click();
   assert.equal(sent.length, 1); assert.deepEqual(layout, [], "nothing is saved before the chat has started");
   bus.emit("v2_term_created", { type: "v2_term_created", rid: sent[0].rid, terminal: { id: "t9" } });
   assert.deepEqual(layout, [{ spaces: ["s\ta\tWork", "s\tb\tHome", "c\tt9\ta"] }]);
 
   p = open(); choose(p, "Space", "b");
-  p.el.querySelectorAll(".tp-acts button")[1].click();
+  p.el.querySelectorAll(".tp-acts .btn")[1].click();
   bus.emit("v2_term_error", { type: "v2_term_error", rid: sent[1].rid, error: "no" });
   assert.equal(layout.length, 1, "a failed start saves nothing");
 
   p = open();
-  p.el.querySelectorAll(".tp-acts button")[1].click();
+  p.el.querySelectorAll(".tp-acts .btn")[1].click();
   bus.emit("v2_term_created", { type: "v2_term_created", rid: sent[2].rid, terminal: { id: "t3" } });
   assert.equal(layout.length, 1, "no Space chosen, nothing saved");
 
@@ -627,11 +627,11 @@ test("quick start form: a Space picker only when a Space exists; the chat that s
   const remoteStart = async (id, ask) => { asks.push(id); return answers.shift(); };
   const far = () => open({ remoteStart, sessionOf: (id) => (id === "studio" ? sess : null) });
   p = far(); choose(p, "Where", "studio"); choose(p, "Space", "a");
-  p.el.querySelectorAll(".tp-acts button")[1].click(); await new Promise((r) => setTimeout(r, 0));
+  p.el.querySelectorAll(".tp-acts .btn")[1].click(); await new Promise((r) => setTimeout(r, 0));
   assert.equal(asks.length, 1);
   assert.deepEqual(layout.at(-1), { spaces: ["s\ta\tWork", "s\tb\tHome", "c\tt9\ta", "c\tstudio/t1\ta"] });
   const n = layout.length;
   p = far(); choose(p, "Where", "studio"); choose(p, "Space", "a");
-  p.el.querySelectorAll(".tp-acts button")[1].click(); await new Promise((r) => setTimeout(r, 0));
+  p.el.querySelectorAll(".tp-acts .btn")[1].click(); await new Promise((r) => setTimeout(r, 0));
   assert.equal(asks.length, 2); assert.equal(layout.length, n, "a Server start that failed saves nothing");
 });

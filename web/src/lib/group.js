@@ -205,7 +205,7 @@ export function duration(ms) {
 }
 
 /** The sections under Settings that have a route of their own, "#/settings/<sec>" (lib/settingsNav.js SECTIONS). */
-export const SETTINGS_SUBS = ["general", "accounts", "projects", "shared", "crosstalk", "providers", "flows", "notify", "servers", "usage", "security", "approvals", "updates"];
+export const SETTINGS_SUBS = ["general", "accounts", "projects", "shared", "crosstalk", "providers", "flows", "notify", "voice", "servers", "usage", "security", "approvals", "updates"];
 /** Old destinations that moved into Settings (lib/settingsNav.js MOVED): the route is answered with that section and a redirect, so the address bar is replaced. */
 const MOVED_TO_SETTINGS = { security: "approvals" };
 

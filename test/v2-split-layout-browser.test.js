@@ -106,7 +106,7 @@ test("the quick start form fits its box at desktop and phone widths: nothing in 
     }
     // a line under the message (here "Starting…", its create held back) makes the box taller: Start stays in view
     await p.size(1280);
-    const s = await p.ev("(() => { const send = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { if (!String(d).includes('v2_term_create')) send.call(this, d); }; const go = document.querySelectorAll('.tp-acts button')[1]; go.click(); return { text: document.querySelector('.tp-msg').textContent, go: go.getBoundingClientRect().bottom, box: document.querySelector('.tpop').getBoundingClientRect().bottom }; })()");
+    const s = await p.ev("(() => { const send = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { if (!String(d).includes('v2_term_create')) send.call(this, d); }; const go = document.querySelectorAll('.tp-acts .btn')[1]; go.click(); return { text: document.querySelector('.tp-msg').textContent, go: go.getBoundingClientRect().bottom, box: document.querySelector('.tpop').getBoundingClientRect().bottom }; })()");
     assert.equal(s.text, "Starting…"); assert.ok(s.go <= s.box, JSON.stringify(s));
   } finally { await p.close(); }
 });

@@ -47,12 +47,12 @@ test("section list per mode: This app on both, Servers only on Byx Desktop, Serv
   const N = await lib("lib/settingsNav.js");
   const web = N.settingsNav({ mode: "server" }), desk = N.settingsNav({ mode: "desktop", linkedCount: 0 });
   assert.deepEqual(web.map((g) => g.group), ["This app", "Connections", "Safety", "About"], "R18 added Safety and About");
-  assert.deepEqual(web[0].items.map((i) => i.label), ["General", "Accounts", "Project folders", "Shared setup", "Crosstalk", "Other providers", "Workflows", "Notifications"]);
+  assert.deepEqual(web[0].items.map((i) => i.label), ["General", "Accounts", "Project folders", "Shared setup", "Crosstalk", "Other providers", "Workflows", "Notifications", "Voice input"]);
   assert.deepEqual(web[1].items.map((i) => i.sec), ["usage"]);
   assert.deepEqual(desk[1].items.map((i) => [i.sec, i.note]), [["servers", "0 linked"]], "Desktop: Servers with the 0 linked note");
   assert.equal(N.settingsNav({ mode: "desktop", linkedCount: 1 })[1].items[0].note, "", "linked: no note (concept)");
-  assert.deepEqual(N.sectionsFor("server"), ["general", "accounts", "projects", "shared", "crosstalk", "providers", "flows", "notify", "usage", "security", "approvals", "updates"]);
-  assert.deepEqual(N.sectionsFor("desktop"), ["general", "accounts", "projects", "shared", "crosstalk", "providers", "flows", "notify", "servers", "security", "approvals", "updates"]);
+  assert.deepEqual(N.sectionsFor("server"), ["general", "accounts", "projects", "shared", "crosstalk", "providers", "flows", "notify", "voice", "usage", "security", "approvals", "updates"]);
+  assert.deepEqual(N.sectionsFor("desktop"), ["general", "accounts", "projects", "shared", "crosstalk", "providers", "flows", "notify", "voice", "servers", "security", "approvals", "updates"]);
   assert.deepEqual(N.sectionsFor("anything"), N.sectionsFor("server"), "an unknown mode is the Web console");
   for (const g of [...web, ...desk]) for (const i of g.items) assert.equal(i.href, "#/settings/" + i.sec);
 });
@@ -121,14 +121,14 @@ test("the shell: the nav marks the open section (aria-current), group labels, th
   const restore = dom.install();
   try {
     const web = await settingsOn("providers", gate.CTX.publicServer);
-    assert.deepEqual(navText(web), ["General", "Accounts", "Project folders", "Shared setup", "Crosstalk", "Other providers", "Workflows", "Notifications", "Server usage", "Sign-in and security", "Approvals and audit", "Updates"]);
+    assert.deepEqual(navText(web), ["General", "Accounts", "Project folders", "Shared setup", "Crosstalk", "Other providers", "Workflows", "Notifications", "Voice input", "Server usage", "Sign-in and security", "Approvals and audit", "Updates"]);
     assert.deepEqual(web.querySelectorAll(".snav .g").map((g) => g.textContent), ["This app", "Connections", "Safety", "About"]);
     const on = web.querySelectorAll(".snav a.on");
     assert.equal(on.length, 1); assert.equal(on[0].getAttribute("aria-current"), "page"); assert.equal(on[0].dataset.sec, "providers");
     assert.equal(web.querySelector(".set-slot").dataset.sec, "providers");
     assert.equal(web.querySelector(".set-slot h3").textContent, "Other providers");
     const desk = await settingsOn("general", gate.CTX.publicDesktop);
-    assert.deepEqual(navText(desk), ["General", "Accounts", "Project folders", "Shared setup", "Crosstalk", "Other providers", "Workflows", "Notifications", "Servers", "Sign-in and security", "Approvals and audit", "Updates"]);
+    assert.deepEqual(navText(desk), ["General", "Accounts", "Project folders", "Shared setup", "Crosstalk", "Other providers", "Workflows", "Notifications", "Voice input", "Servers", "Sign-in and security", "Approvals and audit", "Updates"]);
     const plain = await settingsOn(undefined, gate.CTX.publicServer);
     assert.equal(plain.querySelector(".snav a.on").dataset.sec, "general", "#/settings is General");
     assert.match(rd("web/src/settings.css"), /@media \(max-width: 899px\)[^@]*\.snav \{[^}]*grid-auto-flow: column[^}]*overflow-x: auto/, "899 px and below: a horizontal row of tabs");

@@ -27,7 +27,7 @@ const ROUTES = [
   ["POST", "/api/v2/logins"], ["POST", "/api/v2/logins/chrome-profile"], ["POST", "/api/v2/logins/chrome-browsers"], ["GET", "/api/v2/shared", "view"], ["POST", "/api/v2/shared"], ["GET", "/api/v2/crosstalk", "view"], ["POST", "/api/v2/crosstalk"], ["GET", "/api/v2/setup/adopt", "view"], ["GET", "/api/v2/setup/item", "view"],
   ["POST", "/api/v2/setup/adopt"], ["GET", "/api/v2/earlier-chats", "same"], ["GET", "/api/v2/earlier-chats/a%20b", "same"], ["GET", "/api/v2/changelog", "same"],
   ["GET", "/api/v2/setup/memory", "view"], ["POST", "/api/v2/setup/memory", "view"], ["GET", "/api/v2/settings", "less"], ["POST", "/api/v2/settings"], ["GET", "/api/v2/prompts", "same"],
-  ["POST", "/api/v2/prompts"],
+  ["POST", "/api/v2/prompts"], ["GET", "/api/v2/voice", "same"], ["POST", "/api/v2/voice/setup"], ["POST", "/api/v2/voice/transcribe"], ["POST", "/api/v2/voice/live"],
 ];
 
 function rig(t) {
