@@ -250,13 +250,13 @@ export function createInput(d: InputDeps) {
     if (why) throw busy(why);
     if (wentIn()) return true;
     const l = t.left; if (!l || !readsBox(t) || !rowsOf(t)) return false;
-    await clearOwn(t, l); return false;
+    await clearOwn(t, l); return wentIn();      // (the person's Enter may have emptied the box, not Ctrl+U)
   }
   async function clearOwn(t: Term, l: Left): Promise<void> {
     // Ctrl+U takes a row or a line break each time. Pressed only while the box still holds the start of Byx's own text: one key, then a look.
     for (let i = 0; i < 400 && t.p; i++) {
       const box = boxOf(t);
-      if (box === "") { t.left = null; return; }
+      if (box === "") { await emptied(t, l); return; }
       if (asks(t)) throw busy(QUESTION);
       if (box === null || !isOwn(t, box, l, i > 0)) throw busy(box === null ? UNSEEN : DRAFT);
       const was = rowsOf(t); if (!l.cut) { l.shown = box; l.part = scrolledOf(t); } l.cut = true; t.p.write("\x15");
@@ -264,6 +264,24 @@ export function createInput(d: InputDeps) {
       if (rowsOf(t) === was && i > 5) break;
     }
     throw busy(WAITING);
+  }
+  // The box is empty again. A key of the person's a moment ago may have been an Enter that was not drawn yet: then the box emptied because the text was sent, and the hook
+  // that says so is still on its way. Waited for until GONE_MS after that key. Not for text a Stop put back, or a command: what became of those is not remembered.
+  async function emptied(t: Term, l: Left): Promise<void> {
+    const end = (t.lastInputAt || 0) + GONE_MS, stops = t.stops || 0;
+    if (t.left !== l) return;
+    if (l.restored || l.mid === null || Date.now() >= end) { t.left = null; return; }
+    for (;;) {
+      await sleep(50); d.pollEvents(t);
+      if (t.left !== l || !t.p) return;      // (promptTaken settled it, or the program ended: the caller says so)
+      if ((t.stops || 0) !== stops) throw fail(STOPPED, { code: "stopped" });
+      if (asks(t)) throw busy(QUESTION);
+      const box = boxOf(t);
+      if (box) throw busy(DRAFT);
+      if (Date.now() < end) continue;
+      if (box === null) throw busy(UNSEEN);
+      t.left = null; return;
+    }
   }
   const STOPPED = "Stop was pressed before this message went in, so it was not sent.";
   const wasStopped = (t: Term, stops: number | undefined): boolean => stops !== undefined && readsBox(t) && (t.stops || 0) !== stops;      // (Claude Code only: the others' input is not read, so nothing could be taken out of it)
@@ -320,7 +338,8 @@ export function createInput(d: InputDeps) {
   // paste, so do the same: wait until the placeholder (or the start/end of the text) is on screen and the output has gone quiet, then press Enter.
   // pasteWaitMs caps the wait. Claude Code: no Enter then (it is handed back as "busy"); Codex and Copilot, whose box is not read: Enter goes anyway, never re-pressed.
   // A paste that was seen is checked after Enter (confirmEnter). Returns true when the paste was seen.
-  async function sendPrompt(t: Term, text: unknown, mid = "", stops = t.stops || 0): Promise<boolean> {
+  // pasting: called right before the paste is written, so not when the message is found to have gone in already.
+  async function sendPrompt(t: Term, text: unknown, mid = "", stops = t.stops || 0, pasting?: () => void): Promise<boolean> {
     if (wasStopped(t, stops)) throw fail(STOPPED, { code: "stopped" });
     if (await clearToType(t, cleanInput(text), mid)) return true;
     // guarded: the keyboard was, or still is, on Claude Code's agent list, where Enter picks a row: it is pressed only once the paste shows on main's input line
@@ -329,6 +348,7 @@ export function createInput(d: InputDeps) {
     if (asks(t)) throw busy(QUESTION);
     if (wasStopped(t, stops)) throw fail(STOPPED, { code: "stopped" });
     const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12), reads = readsBox(t) && !!rowsOf(t);
+    pasting?.();
     t.p.write("\x1b[200~" + clean + "\x1b[201~");
     const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0, asked = 0, was = "", wasAt = 0, part = false;
     // The box was empty before the paste. While the person has pressed no key in the Terminal tab since (or just before: it may not have been drawn yet), what is in it now is what Claude Code made of the paste, whatever it looks like.
@@ -482,10 +502,12 @@ export function createInput(d: InputDeps) {
     t.typing = (t.typing || 0) + 1;      // (capacity.ts: a terminal being typed into is never closed to make room)
     try { if (mid && t.took && t.took.includes(mid)) return; const cuts = t.cuts, at = Date.now(), first = t.status !== "busy" && !/^\s*[\/!]/.test(String(text));      // (a /command and a "!" command start no turn that a hook tells of)
       const owes = kept || /^\s*\//.test(String(text)) ? null : { text: String(text), at };
-      const starts = first && !notStarted(t) ? { text: String(text), at } : null; if (starts) t.starting = starts;
+      // t.starting: Byx typed this and its event is due. Set only at the paste: the reading before it may bring the event of an Enter pressed by hand (promptTaken).
+      let pasted = false, starts: Term["starting"] = null;
+      const pasting = (): void => { pasted = true; if (first && t.status !== "busy" && !notStarted(t)) t.starting = starts = { text: String(text), at: Date.now() }; };
       if (owes) t.owed = [...(t.owed || []), owes].slice(-20);
-      try { await sendPrompt(t, text, mid, stops ?? (t.stops || 0)); } catch (e) { if (owes) t.owed = (t.owed || []).filter((x) => x !== owes); if (starts && t.starting === starts) t.starting = null; throw e; }
-      if (first && !notStarted(t)) t.sentAt = at; if (mid && !again && t.cuts === cuts) t.took = [...(t.took || []), mid].slice(-100); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
+      try { await sendPrompt(t, text, mid, stops ?? (t.stops || 0), pasting); } catch (e) { if (owes) t.owed = (t.owed || []).filter((x) => x !== owes); if (starts && t.starting === starts) t.starting = null; throw e; }
+      if (pasted && first && !notStarted(t)) t.sentAt = at; if (mid && !again && t.cuts === cuts) t.took = [...(t.took || []), mid].slice(-100); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
   }
   /** Is it already known what became of this message (it went in, or Byx cannot tell)? Then nothing is stopped for it ("Send now", bridge/ops.ts): the turn that runs may be its answer. */
   function known(id: unknown, mid: string): boolean {

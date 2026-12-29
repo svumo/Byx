@@ -906,3 +906,88 @@ test("messages Claude had taken and a Stop put back together: known as Byx's own
   await stop(); await sleep(1100); S.h.box = "say the first word, please"; S.h.draw(); await sleep(100);
   assert.match((await S.send("another")).error, /unsent text/); assert.equal(S.h.box, "say the first word, please");
 });
+
+// A held-back message the person then sends by hand: it must never be typed a second time. The person's keys go through write(..., { person: true }), as from the Terminal tab.
+const press = (S, key = "\r") => S.m.write(S.term.id, key, { person: true });
+// The next Enter is taken by the program at once, and its hook comes lateMs later. drawn: false leaves the old text on the screen until something else redraws it.
+const lateEnter = (S, { drawn = true, lateMs = 500 } = {}) => {
+  const write = S.h.p.write;
+  S.h.p.write = (d) => { if (d !== "\r") return write(d); S.h.p.write = write; S.h.written.push(d); const p = S.h.box; S.h.box = ""; if (drawn) S.h.draw(); setTimeout(() => S.h.onSubmit(p), lateMs); };
+};
+const leftInBox = async (t) => { const S = setup(t), got = sentTexts(S); await ready(S); await held(S); closeDialog(S.h); assert.ok(await soon(() => S.term.screen.lines().some((l) => l.includes("please run the tests"))), "the left text is drawn"); await sleep(100); return { ...S, got }; };
+const ctrlU = (h) => h.written.filter((w) => w === "\x15").length;
+
+test("the retry itself reads the event of the Enter pressed by hand: the message does not go again, and no new turn is noted", async (t) => {
+  const S = await leftInBox(t);
+  press(S); assert.equal(await send(S), "ok");
+  assert.deepEqual(S.got, [MSG]); assert.equal(pastes(S.h), 1);
+  assert.ok(!S.term.sentAt, "the retry typed nothing, so it started no turn");
+});
+
+test("the Enter pressed by hand is not drawn yet when the message is tried again: Ctrl+U empties the box, and the message still goes only once", async (t) => {
+  const S = await leftInBox(t);
+  lateEnter(S, { drawn: false }); press(S);
+  assert.equal(await send(S), "ok");
+  assert.ok(ctrlU(S.h) > 0, "the retry did see its own text and cleared it");
+  assert.deepEqual(S.got, [MSG]); assert.equal(pastes(S.h), 1);
+});
+
+test("the event of the Enter pressed by hand comes late: busy first, then ok, sent once", async (t) => {
+  const S = await leftInBox(t);
+  lateEnter(S); press(S); await sleep(60);
+  assert.equal(await send(S), "busy"); await sleep(700);
+  assert.equal(await send(S), "ok"); assert.deepEqual(S.got, [MSG]); assert.equal(pastes(S.h), 1);
+});
+
+test("an undrawn Enter while another message is being sent: the new one is typed once, and the held-back one is known to have gone", async (t) => {
+  const S = await leftInBox(t);
+  lateEnter(S, { drawn: false }); press(S);
+  assert.equal(await send(S, "another one"), "ok"); assert.equal(await send(S), "ok");
+  assert.deepEqual(S.got, [MSG, "another one"]); assert.equal(pastes(S.h), 2);
+});
+
+test("the late event of another prompt does not end the wait for the held-back message's own", async (t) => {
+  const S = await leftInBox(t);
+  lateEnter(S, { drawn: false, lateMs: 900 }); press(S); const sending = send(S);
+  assert.ok(await soon(() => ctrlU(S.h) > 0), "cleared"); S.ev({ hook_event_name: "UserPromptSubmit", prompt: "something sent before" });
+  assert.equal(await sending, "ok"); assert.deepEqual(S.got, [MSG]); assert.equal(pastes(S.h), 1);
+});
+
+test("text deleted by hand, with no event: the message is not lost, it goes once on a later try", async (t) => {
+  const S = await leftInBox(t);
+  S.m.blocked(S.term.id);      // (Byx has seen its text in the box)
+  S.h.box = ""; press(S, "\x1b[3~"); S.h.draw(); await sleep(60);
+  const seen = []; for (let i = 0; i < 60 && seen.at(-1) !== "ok"; i++) { seen.push(await send(S)); await sleep(200); }
+  assert.deepEqual([...new Set(seen)], ["busy", "unsure", "ok"]); assert.equal(seen.filter((x) => x === "unsure").length, 1); assert.deepEqual(S.got, [MSG]);
+});
+
+test("Byx's own clearing: with an old key it types at once; with a recent key and no event it types once the wait is over", async (t) => {
+  const old = await leftInBox(t);
+  old.term.lastInputAt = Date.now() - 60000;
+  let from = Date.now(); assert.equal(await send(old), "ok"); assert.ok(Date.now() - from < 3000, "no added wait: " + (Date.now() - from) + " ms"); assert.deepEqual(old.got, [MSG]);
+  const recent = await leftInBox(t);
+  press(recent, "\x1b[C"); from = Date.now(); assert.equal(await send(recent), "ok");
+  const took = Date.now() - from; assert.ok(took >= 2500 && took < 12000, "waited for the event, but not for ever: " + took + " ms");
+  assert.deepEqual(recent.got, [MSG]); assert.equal(pastes(recent.h), 2);
+});
+
+for (const [name, act, want] of [
+  ["a Stop", (S) => S.m.stopping(S.term.id), "stopped"],
+  ["a question that opens", (S) => openDialog(S.h), "busy"],
+  ["text that appears in the box", (S) => { S.h.box = "my own words"; S.h.draw(); }, "busy"],
+  ["a program that ends", (S) => S.h.p.kill(), "exited"],
+]) test("the wait after Byx's own clearing is ended by " + name + ": nothing is typed", async (t) => {
+  const S = await leftInBox(t);
+  press(S, "\x1b[C"); const sending = send(S);
+  assert.ok(await soon(() => ctrlU(S.h) > 0 && S.h.box === ""), "cleared"); await sleep(150);
+  const n = S.h.written.length; act(S);
+  assert.equal(await sending, want); const after = Date.now() - S.term.lastInputAt; assert.ok(after < 3000, "before the wait was over: " + after + " ms after the key");
+  assert.equal(pastes(S.h), 1); assert.deepEqual(S.h.written.slice(n), [], "nothing typed, nothing cleared"); assert.deepEqual(S.got, []);
+});
+
+test("Copilot: the retry itself reads the event of a left text sent by hand: it does not go again", async (t) => {
+  const S = await codex(t, "copilot"), lines = [], got = []; S.term.cop = { loginChk: -1, tail: { read: () => ({ lines: lines.splice(0) }) }, tr: require("../server/copilot-events").createTranslator() };
+  S.h.onSubmit = (p) => { got.push(p); lines.push(JSON.stringify({ type: "user.message", timestamp: new Date().toISOString(), data: { content: p, messageId: "m" } })); };
+  S.h.onPaste = () => { S.h.dialog = true; }; assert.equal(await send(S, "fix the header"), "busy"); S.h.onPaste = null; S.h.dialog = false; S.h.draw(); await sleep(60); const n = S.h.written.length;
+  press(S); assert.equal(await send(S, "fix the header"), "ok"); assert.deepEqual(got, ["fix the header"]); assert.equal(S.h.written.length, n + 1, "only the person's Enter");
+});
