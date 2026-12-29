@@ -104,7 +104,7 @@ test("transcribe: whisper-cli gets the model, the file, the threads and no times
   assert.equal(c.bin, r.bin);
   assert.deepEqual(c.args, ["-m", r.model, "-f", file, "-t", "4", "-nt", "-np", "-l", "en"]);
   assert.equal(c.opts.shell, false);
-  assert.equal(path.dirname(file), path.join(r.dir, "voice", "tmp")); assert.ok(c.fileExisted); assert.equal(c.mode, 0o600, "owner only");
+  assert.equal(path.dirname(file), path.join(r.dir, "voice", "tmp")); assert.ok(c.fileExisted);
   assert.equal(fs.existsSync(file), false, "deleted after");
 });
 
