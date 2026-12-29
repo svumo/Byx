@@ -17,7 +17,7 @@ const SETUP = "http://127.0.0.1:8601/setup?token=abc_DEF-123";
 function harness(t, o = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "byx-start-")); t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   fs.mkdirSync(path.join(home, "Documents", "github"), { recursive: true });
-  const h = { home, dataDir: path.join(home, "data"), out: [], err: [], calls: [], sup: null, stopped: 0, saved: [], asked: [] };
+  const h = { home, dataDir: path.join(home, "data"), out: [], err: [], calls: [], sup: null, stopped: 0, saved: [], asked: [], builds: [] };
   const answers = o.answers || [];
   const tsReply = o.tailscale === undefined ? { stdout: tsJson() } : o.tailscale;
   const lines = o.lines || ["byx on 127.0.0.1:8601", "SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + SETUP + "  (one-time address)", "security: logins=me@example.com devices=ANY second-factor=off"];
@@ -36,6 +36,7 @@ function harness(t, o = {}) {
     prompter: o.tty ? { ask: async (q, def = "") => { h.asked.push(q); const a = answers.shift(); return a === undefined ? def : (String(a).trim() || def); }, close() {} } : { ask() { throw new Error("must not ask"); }, close() {} },
     startSupervisor: (opts) => { h.sup = opts; setImmediate(() => lines.forEach((l) => opts.onLine(l))); return { stop() { h.stopped++; }, pid: () => 1 }; },
     secure: { lockDownDir: (d) => h.saved.push(["dir", d]), writeSecretFile: (f, data) => { h.saved.push(["file", f]); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); } },
+    ui: { state: () => o.uiState || "ok", build: (opts) => { h.builds.push(opts); return o.buildFails ? 1 : 0; } },
     ...(o.deps || {}),
   };
   h.run = (argv = []) => start.run(argv, h.deps);
@@ -49,6 +50,31 @@ test("Node older than 24 stops at once, says so, and starts nothing", async (t) 
   const r = await h.run(["--yes"]);
   assert.equal(r.code, 1); assert.match(h.text(), /Node 22\.11\.0 is too old/); assert.match(h.text(), /Node 24/);
   assert.equal(h.sup, null); assert.equal(h.calls.length, 0, "no other check ran"); assert.equal(fs.existsSync(path.join(h.dataDir, "config.json")), false);
+});
+
+test("a plain start builds a missing or stale console before the checks print; not for --doctor, --install-service or under a service", async (t) => {
+  for (const uiState of ["missing", "stale"]) {
+    const h = harness(t, { uiState });
+    assert.equal((await h.run(["--yes"])).code, 0); assert.equal(h.builds.length, 1, uiState);
+  }
+  const current = harness(t); await current.run(["--yes"]); assert.equal(current.builds.length, 0);
+  for (const [argv, env] of [[["--doctor"], {}], [["--install-service"], {}], [["--help"], {}], [["--yes"], { INVOCATION_ID: "x" }], [["--yes"], { XPC_SERVICE_NAME: "com.byx.server" }]]) {
+    const h = harness(t, { uiState: "stale", env, platform: env.XPC_SERVICE_NAME ? "darwin" : "linux" });
+    await h.run(argv); assert.equal(h.builds.length, 0, argv[0] + " " + Object.keys(env));
+  }
+});
+
+test("a failed build only warns: the server starts anyway", async (t) => {
+  const h = harness(t, { uiState: "missing", buildFails: true });
+  const r = await h.run(["--yes"]);
+  assert.equal(r.code, 0); assert.ok(h.sup); assert.match(h.text(), /\[warn\].*could not be built.*starts anyway/);
+});
+
+test("the doctor says the console build is present, out of date or missing, and names npm ci", async (t) => {
+  for (const [uiState, status, re] of [["ok", "ok", /present and current/], ["stale", "warn", /out of date.*npm ci/], ["missing", "warn", /missing.*npm ci/]]) {
+    const r = await harness(t, { uiState }).run(["--doctor"]), ui = r.checks.find((c) => c.id === "ui");
+    assert.equal(ui.status, status, uiState); assert.match(ui.text, re);
+  }
 });
 
 test("claude missing: how to install it is printed, and the run goes on with only a warning", async (t) => {
@@ -282,7 +308,8 @@ test("the old launcher flow is gone and the scripts are the short ones", () => {
   assert.equal(p.start, "node server/start.js"); assert.equal(p["web:check"], "node scripts/web-check.js");
   const ig = fs.readFileSync(path.join(ROOT, ".gitignore"), "utf8").split(/\r?\n/).map((l) => l.trim());
   for (const e of ["data/", "run.bat", "local/"]) assert.ok(ig.includes(e), ".gitignore has " + e);
-  assert.ok(ig.some((l) => /config\.json$/.test(l)), ".gitignore covers config.json"); assert.equal(ig.includes("public/v2/"), false, "the built console is committed");
+  assert.ok(ig.some((l) => /config\.json$/.test(l)), ".gitignore covers config.json"); assert.ok(ig.includes("public/v2/"), ".gitignore keeps the built console out");
+  assert.equal(p.postinstall, "node server/build-console.js"); assert.equal(p["web:build"], "node server/build-console.js --force");
 });
 
 // ---- the supervisor
@@ -299,7 +326,7 @@ test("supervise: pipes the server's output line by line, restarts it after it ex
   const noPort = supervise({ cwd: dir, env: {}, logFile: null, spawn: spawnFn }); assert.equal(kids[2].opts.env.PORT, "8601", "default port"); noPort.stop();
 });
 
-// ---- the committed console
+// ---- the built console
 test("compareDirs: identical folders pass; a changed, missing or extra file is named", (t) => {
   const mk = (files) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-cmp-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); for (const [n, c] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(d, n)), { recursive: true }); fs.writeFileSync(path.join(d, n), c); } return d; };
   const a = mk({ "index.html": "<p>x</p>\n", "assets/a.js": "1" });
@@ -310,15 +337,13 @@ test("compareDirs: identical folders pass; a changed, missing or extra file is n
   assert.deepEqual(compareDirs(a, mk({ "index.html": "<p>x</p>\n", "assets/a.js": "1", "z.js": "2" })).map((d) => d.file), ["z.js"]);
 });
 
-test("the built console is committed (public/v2 has an index.html and its assets), is not git-ignored, and .gitattributes keeps it byte-exact", () => {
-  assert.ok(fs.existsSync(path.join(ROOT, "public", "v2", "index.html")));
-  const html = fs.readFileSync(path.join(ROOT, "public", "v2", "index.html"), "utf8"); const m = /\/v2\/assets\/[\w.-]+\.js/.exec(html); assert.ok(m, "index.html references its bundle");
-  assert.ok(fs.existsSync(path.join(ROOT, "public", m[0].replace(/^\/v2\//, "v2/"))));
-  assert.match(fs.readFileSync(path.join(ROOT, ".gitattributes"), "utf8"), /^public\/v2\/\*\* -text$/m);
-  const r = cp.spawnSync("git", ["check-ignore", "-q", "public/v2/index.html"], { cwd: ROOT }); assert.equal(r.status, 1, "git does not ignore public/v2");
+test("the built console is not in git: public/v2 is ignored and no file in it is tracked", () => {
+  assert.equal(cp.spawnSync("git", ["check-ignore", "--no-index", "-q", "public/v2/index.html"], { cwd: ROOT }).status, 0, "git ignores public/v2");
+  const tracked = cp.spawnSync("git", ["ls-files", "public/v2"], { cwd: ROOT, encoding: "utf8" });
+  assert.equal(tracked.status, 0); assert.equal(tracked.stdout, "");
 });
 
-test("npm run web:check: a fresh build of web/ equals the committed public/v2 (skipped when web/node_modules is not installed)", { skip: !fs.existsSync(path.join(ROOT, "web", "node_modules", "vite")) && "web/node_modules is not installed (npm run web:install)", timeout: 170000 }, () => {
+test("npm run web:check: the local public/v2 equals a fresh build of web/ (skipped when web/node_modules is not installed)", { skip: !fs.existsSync(path.join(ROOT, "web", "node_modules", "vite")) && "web/node_modules is not installed (npm ci)", timeout: 170000 }, () => {
   const r = cp.spawnSync(process.execPath, [path.join(ROOT, "scripts", "web-check.js")], { cwd: ROOT, encoding: "utf8", timeout: 160000 });
-  assert.equal(r.status, 0, "web:check failed. Run  npm run web:build  and commit public/v2.\n" + r.stdout + r.stderr);
+  assert.equal(r.status, 0, "web:check failed. Run  npm run web:build.\n" + r.stdout + r.stderr);
 });

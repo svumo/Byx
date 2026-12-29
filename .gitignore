@@ -27,7 +27,8 @@ start.bat
 run-hidden.vbs
 folders.json
 
-# v2 console: web/ is the source and public/v2/ is the COMMITTED build (so nobody needs Vite to run Byx). `npm run web:build` rewrites it, `npm run web:check` proves it matches web/.
+# v2 console: web/ is the source and public/v2/ is its build, never committed: npm ci, npm start and packaging Byx Desktop make it (server/build-console.js).
+public/v2/
 web/node_modules
 web/dist/
 

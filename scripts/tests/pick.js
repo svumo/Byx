@@ -6,7 +6,7 @@ const { GUARDS } = require("./suite");
 // a change here can touch any test
 const EVERYTHING = [/(^|\/)package\.json$/, /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock)$/, /(^|\/)tsconfig[^/]*\.json$/, /^scripts\//, /^test\/helpers\//, /^test\/fixtures\//];
 // feature names too broad to match a test's file name on
-const BROAD = new Set(["index", "main", "types", "utils", "util", "app", "web", "server", "v2", "readme", "test"]);
+const BROAD = new Set(["index", "main", "types", "utils", "util", "app", "web", "server", "v2", "readme", "test", "build"]);
 const SERVER_HELPER = "test/helpers/server.js";
 // the server's code: every code file in these folders counts as loaded by the server (some are started by a computed path, so following
 // require and import would miss them), and so do the two files at the root that only load it
@@ -14,7 +14,7 @@ const SERVER_CODE = /^((server|v2|src)\/.+\.(js|mjs|cjs|ts|json)|server\.js|ts-h
 // the tests of the picker hold made-up repos: a path in one of them is not a test of that file
 const PICKER = /scripts\/tests\/pick\b/;
 const DOC_OR_IMAGE = /\.(md|txt|png|jpe?g|gif|svg|ico|webp)$/i;
-// the tests that check the console build itself, for a public/v2 change that comes with its source
+// the tests that check the console build itself, for a change to what it is built from
 const BUILD_CHECKS = ["test/start.test.js", "test/v2-private-gate.test.js", "test/v2-route.test.js", "test/desktop-config.test.js"];
 // documents that tests read without naming the file
 const DOC_TABLE = [
@@ -123,7 +123,6 @@ function pick({ changed, files, tests, views = {} }) {
     for (const [re, scanners] of SCAN_TABLE) if (re.test(file)) for (const t of scanners) add(t, "reads every file of that folder (" + file + ")");
     if (isTest.has(file)) { add(file, "changed"); continue; }
     if (/^test\/(parity\/)?[^/]+\.test\.js$/.test(file)) continue;      // a deleted test
-    if (file.startsWith("public/v2/")) { built = true; continue; }
     let found = false;
     const count = (hit) => { found = hit || found; };
     for (const t of tests) {
