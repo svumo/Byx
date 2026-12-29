@@ -20,9 +20,12 @@ function wav({ rate = 16000, channels = 1, bits = 16, seconds = 1, format = 1, c
 
 function tmp(t) { const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-voice-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; }
 
+/** Waits for the fake whisper-cli to be started; fails instead of waiting for ever. */
+async function until(ok) { for (let i = 0; i < 2000 && !ok(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(ok(), "whisper-cli was not started"); }
+
 /** A data folder with a fake whisper-cli and model in their default places. */
 function ready(t) {
-  const dir = tmp(t), bin = path.join(dir, "voice", "bin", "whisper-cli"), model = path.join(dir, "voice", "models", V.MODEL_NAME);
+  const dir = tmp(t), bin = path.join(dir, "voice", "bin", process.platform === "win32" ? "whisper-cli.exe" : "whisper-cli"), model = path.join(dir, "voice", "models", V.MODEL_NAME);
   fs.mkdirSync(path.dirname(bin), { recursive: true }); fs.writeFileSync(bin, "#!/bin/sh\n", { mode: 0o755 });
   fs.mkdirSync(path.dirname(model), { recursive: true }); fs.writeFileSync(model, "model");
   return { dir, bin, model };
@@ -266,14 +269,14 @@ test("busy() before the upload is read (the route answers 429 without reading), 
   });
   assert.equal(res.code, 429); assert.equal(read, false, "the body was not read");
   left = true;
-  while (!held.length) await new Promise((res2) => setImmediate(res2));
+  await until(() => !(!held.length));
   held[0].stdout.emit("data", "one"); held[0].emit("close", 0);
   assert.equal((await first).text, "one");
   assert.equal((await second).code, "gone"); 
-  while (held.length < 2) await new Promise((res2) => setImmediate(res2));
+  await until(() => !(held.length < 2));
   assert.equal(f.calls.length, 2, "the request that went away never ran");
   for (const c of held.slice(1)) { c.stdout.emit("data", "x"); c.emit("close", 0); }
-  while (held.length < 3) await new Promise((res2) => setImmediate(res2));
+  await until(() => !(held.length < 3));
   held[2].stdout.emit("data", "x"); held[2].emit("close", 0);
   await Promise.all(rest);
 });
@@ -284,7 +287,7 @@ test("transcribe partial (the live words): never waits in the queue, busy at onc
   const v = V.createVoice({ dataDir: r.dir, env: { PATH: "" }, spawn: f.spawn });
   assert.equal(v.busy(true), false);
   const first = v.transcribe(wav(), { partial: true });
-  while (!held.length) await new Promise((res) => setImmediate(res));
+  await until(() => !(!held.length));
   assert.equal(v.busy(true), true, "a partial would be refused"); assert.equal(v.busy(), false, "a final one would still wait");
   assert.equal((await v.transcribe(wav(), { partial: true })).code, "busy");
   held[0].stdout.emit("data", "live words"); held[0].emit("close", 0);
@@ -300,7 +303,7 @@ test("promptOf: the words before, one line, control characters out, the last 200
   const f = fakeSpawn((child) => held.push(child));
   const v = V.createVoice({ dataDir: r.dir, env: { PATH: "" }, spawn: f.spawn });
   const p = v.transcribe(wav(), { prompt: "Ask not." });
-  while (!held.length) await new Promise((res) => setImmediate(res));
+  await until(() => !(!held.length));
   held[0].emit("close", 0); await p;
   const args = f.calls[0].args || f.calls[0][1];
   assert.deepEqual(args.slice(-2), ["--prompt", "Ask not."]);
