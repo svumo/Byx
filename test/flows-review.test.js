@@ -360,11 +360,11 @@ test("a core.fsmonitor program that git starts while a worktree is looked at fin
 });
 
 /** Windows' two clean-up tools, stood in for, so the order of things can be looked at on any system. */
-function fakeWindows(t, list) {
+function fakeWindows(t, list, { taskkill = { status: 0 } } = {}) {
   const calls = [], ended = [], platform = Object.getOwnPropertyDescriptor(process, "platform");
   const note = (file, args) => calls.push([/taskkill/i.test(file) ? "taskkill" : "list", args]);
   t.mock.method(cp, "execFile", (file, args, options, done) => { note(file, args); const at = Date.now(); setTimeout(() => done(null, /taskkill/i.test(file) ? "" : list(at)), 60); });
-  t.mock.method(cp, "spawnSync", (file, args) => { note(file, args); return { stdout: /taskkill/i.test(file) ? "" : list(Date.now()) }; });
+  t.mock.method(cp, "spawnSync", (file, args) => { note(file, args); return /taskkill/i.test(file) ? taskkill : { status: 0, stdout: list(Date.now()) }; });
   t.mock.method(process, "kill", (pid) => { ended.push(pid); });
   Object.defineProperty(process, "platform", { value: "win32" });
   const restore = () => { Object.defineProperty(process, "platform", platform); t.mock.restoreAll(); };
@@ -391,6 +391,14 @@ test("Windows: quitting ends every run with one taskkill and one listing", (t) =
   assert.deepEqual(w.calls.map((c) => c[0]), ["taskkill", "list"]);
   assert.deepEqual(w.calls[0][1], ["/PID", "900001", "/PID", "900002", "/T", "/F"]);
   assert.deepEqual(w.ended, [501, 601]);
+});
+
+test("Windows: quitting while taskkill does not answer in time still ends every live step, and what they started", (t) => {
+  const since = Date.now() - 5000;
+  const w = fakeWindows(t, () => "501 900001 " + (since + 100) + "\n", { taskkill: { status: null, error: Object.assign(new Error("spawnSync taskkill ETIMEDOUT"), { code: "ETIMEDOUT" }) } });
+  PROCS.together(() => { for (const pid of [900001, 900002]) PROCS.killAll(pid, { since, quitting: true, alive: true }); PROCS.killAll(900003, { since, quitting: true, alive: false, exitedAt: since + 50 }); });
+  w.restore();
+  assert.deepEqual(w.ended, [900001, 900002, 501], "not 900003: it had exited, so its number may be a stranger's");
 });
 
 // Round 4: managed settings, the init line's sign-in, a claude that dies early, and the gate on quit.

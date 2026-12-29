@@ -12,6 +12,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Fixed
 - A message that waits while Claude works now says why, when Byx knows the reason.
 - A message Byx held back because a question was open is no longer sent twice when you press Enter on it yourself in the Terminal tab.
+- Workflows on Windows: a step that was running when Byx quit could keep running when the computer was very busy. It is now ended directly.
 
 ## [2.12.0] - 2026-12-28
 
