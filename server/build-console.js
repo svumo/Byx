@@ -71,23 +71,6 @@ function replace(from, to) {
   for (const f of listFiles(to)) if (!keep.has(f)) fs.rmSync(path.join(to, f), { force: true });
 }
 
-/**
- * npm ci in web/ once more, for tools that are there but do not work (damaged, or made for another platform). npm ci removes web/node_modules before it
- * downloads, so the folder is set aside and put back when the install fails: without a network, a source error must not cost the tools.
- */
-function reinstall(root, install) {
-  const mods = path.join(webDir(root), "node_modules");
-  let aside = "", old = "", ok = false;
-  try {
-    aside = fs.mkdtempSync(path.join(root, "build", "tools-"));
-    fs.renameSync(mods, path.join(aside, "node_modules")); old = path.join(aside, "node_modules");
-    ok = install().status === 0;
-  } catch { /* in use, or npm not found: as a failed install */ }
-  if (old && !ok) try { fs.rmSync(mods, { recursive: true, force: true }); fs.renameSync(old, mods); } catch { /* the next run installs them */ }
-  if (aside) try { fs.rmSync(aside, { recursive: true, force: true }); } catch { /* left under build/, which git ignores */ }
-  return ok;
-}
-
 /** Builds when needed. Returns the exit code: 0, or 1 with the earlier build and its stamp left as they were. */
 function build({ root = ROOT, force = false, env = process.env, run = runTool, log = (s) => console.log(s) } = {}) {
   const web = webDir(root), childEnv = scrubEnv(env), vite = path.join(web, "node_modules", "vite", "bin", "vite.js");
@@ -96,27 +79,20 @@ function build({ root = ROOT, force = false, env = process.env, run = runTool, l
   try {
     const was = state({ root });
     if (was === "no-source" || (was === "ok" && !force)) return 0;
-    const install = () => run({ tool: "npm", args: ["ci", "--prefix", web, "--include=dev", "--include=optional", "--no-audit", "--no-fund"], cwd: web, env: childEnv });
     let installed = false;
     const now = hashes(root);      // read before the build: an edit made while it runs leaves it out of date
     if (!fs.existsSync(vite) || readStamp(root).lock !== now.lock) {
       log("Byx: installing the console's build tools...");
       hint = "Connect to the network and run  npm ci  again.";
-      must("installing the build tools", install());
+      must("installing the build tools", run({ tool: "npm", args: ["ci", "--prefix", web, "--include=dev", "--include=optional", "--no-audit", "--no-fund"], cwd: web, env: childEnv }));
       installed = true;
     }
-    hint = "Fix the error above, then run  npm ci  again.";      // the tools are there: no download is at fault
+    // the tools are there: no download is at fault. Tools from an earlier run can be damaged or made for another platform
+    hint = "Fix the error above, then run  npm ci  again." + (installed ? "" : " If it is about the build tools, run  npm run web:install  first.");
     fs.mkdirSync(path.join(root, "build"), { recursive: true });
     tmp = fs.mkdtempSync(path.join(root, "build", "console-"));
     log("Byx: building the console...");
-    const bundle = () => run({ tool: "vite", args: [vite, "build", "--outDir", tmp, "--emptyOutDir"], cwd: web, env: childEnv });
-    let built = bundle();
-    if (built.status !== 0 && !installed) {
-      log("Byx: the console build failed. Installing its build tools once more, in case they are damaged...");
-      if (reinstall(root, install)) built = bundle();
-      else hint = "Fix the first error above. If it is about the build tools, connect to the network. Then run  npm ci  again.";
-    }
-    must("the console build", built);
+    must("the console build", run({ tool: "vite", args: [vite, "build", "--outDir", tmp, "--emptyOutDir"], cwd: web, env: childEnv }));
     if (!complete(tmp)) throw new Error("the console build wrote no index.html with its script");
     replace(tmp, outDir(root));
     fs.writeFileSync(stampFile(root), JSON.stringify(now) + "\n");

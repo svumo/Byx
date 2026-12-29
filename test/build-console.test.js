@@ -18,13 +18,11 @@ function runner(root, o = {}) {
   const calls = [];
   const run = (c) => {
     calls.push(c);
-    if (c.tool === "npm" && o.offline) { fs.rmSync(path.join(root, "web/node_modules"), { recursive: true, force: true }); return { status: 1 }; }      // npm ci removes the folder first
     if (c.tool === "npm") { put(root, "web/node_modules/vite/bin/vite.js", ""); return { status: o.npmFails ? 1 : 0 }; }
     const out = c.args[c.args.indexOf("--outDir") + 1], name = "index-" + read(root, "web/src/main.js").replace(/\W/g, "") + ".js";
     put(out, "assets/" + name, "js"); put(out, "sw.js", "sw");
     if (!o.noIndex) put(out, "index.html", '<script src="/v2/assets/' + name + '"></script>');
-    const fails = typeof o.viteFails === "function" ? o.viteFails() : o.viteFails;
-    return { status: fails ? 1 : 0 };
+    return { status: o.viteFails ? 1 : 0 };
   };
   return { run, calls };
 }
@@ -82,36 +80,14 @@ test("a failed Vite, or one that writes no page, leaves the old build and stamp 
   }
 });
 
-test("damaged build tools with an unchanged lockfile: installed again once, then built", (t) => {
-  const root = tree(t), r = runner(root), tool = "web/node_modules/vite/bin/vite.js";
-  build(root, r);
-  put(root, tool, "damaged"); put(root, "web/src/main.js", "three\n");
-  const again = runner(root, { viteFails: () => read(root, tool) === "damaged" }), res = build(root, again);
-  assert.equal(res.code, 0, res.lines.join("\n")); assert.deepEqual(tools(again), ["vite", "npm", "vite"]);
-  assert.equal(mod().state({ root }), "ok");
-  assert.deepEqual(fs.readdirSync(path.join(root, "build")), ["console.json"], "the set-aside tools are gone");
-});
-
-test("a source error: one retry at most, none when the tools were installed in this run, and the same last line", (t) => {
+test("a failed Vite runs once; the last line also names the build tools, unless they were installed in this run", (t) => {
   const root = tree(t), first = runner(root, { viteFails: true }), a = build(root, first);
   assert.equal(a.code, 1); assert.deepEqual(tools(first), ["npm", "vite"]);
-  const later = runner(root, { viteFails: true });
+  assert.match(a.lines.at(-1), /the console build failed \(exit 1\)\. Fix the error above, then run {2}npm ci {2}again\.$/);
   build(root, runner(root)); put(root, "web/src/main.js", "three\n");
-  const b = build(root, later);
-  assert.equal(b.code, 1); assert.deepEqual(tools(later), ["vite", "npm", "vite"]);
-  assert.equal(b.lines.at(-1), a.lines.at(-1));
-  assert.match(b.lines.at(-1), /the console build failed \(exit 1\)\. Fix the error above, then run {2}npm ci {2}again\./);
-});
-
-test("Vite fails and the tools cannot be installed again (no network): its error is the one named, and the tools stay", (t) => {
-  const root = tree(t), tool = "web/node_modules/vite/bin/vite.js";
-  build(root, runner(root));
-  put(root, tool, "the same tools"); put(root, "web/src/main.js", "three\n");
-  const before = snapshot(root), r = runner(root, { viteFails: true, offline: true }), res = build(root, r);
-  assert.equal(res.code, 1); assert.deepEqual(tools(r), ["vite", "npm"]);
-  assert.match(res.lines.at(-1), /not built: the console build failed \(exit 1\)\. .*first error above.*npm ci/);
-  assert.equal(read(root, tool), "the same tools", "a source error offline does not cost the tools");
-  assert.deepEqual(snapshot(root), before);
+  const later = runner(root, { viteFails: true }), b = build(root, later);
+  assert.equal(b.code, 1); assert.deepEqual(tools(later), ["vite"], "no install for a typo in the source");
+  assert.match(b.lines.at(-1), /the console build failed \(exit 1\)\. Fix the error above, then run {2}npm ci {2}again\. If it is about the build tools, run {2}npm run web:install {2}first\.$/);
 });
 
 test("a dangling symlink in web/ (an editor's lock file) is not part of the source", (t) => {
