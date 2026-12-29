@@ -6,6 +6,7 @@
   "repository": { "type": "git", "url": "git+https://github.com/svumo/Byx.git" },
   "bugs": { "url": "https://github.com/svumo/Byx/issues" },
   "scripts": {
+    "postinstall": "node server/build-console.js",
     "start": "node server/start.js",
     "doctor": "node server/start.js --doctor",
     "install-service": "node server/start.js --install-service",
@@ -17,7 +18,7 @@
     "test:fast": "node scripts/tests/tier.js fast",
     "test:slow": "node scripts/tests/tier.js slow",
     "web:install": "npm --prefix web ci",
-    "web:build": "npm --prefix web run build",
+    "web:build": "node server/build-console.js --force",
     "web:check": "node scripts/web-check.js",
     "build:ts": "node server/prestrip.js",
     "idle-rss": "node scripts/idle-rss.js",

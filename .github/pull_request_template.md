@@ -5,7 +5,7 @@
 ## How I checked it
 
 - [ ] I ran `npm run test:changed` and `npm run test:fast` locally, or `npm test`
-- [ ] If I touched the web console, I ran `npm run web:build`
+- [ ] If I touched the web console, I ran `npm run web:build` before the tests (`public/v2` is not committed)
 - [ ] I added or updated a test for a bug fix
 
 ## Checklist

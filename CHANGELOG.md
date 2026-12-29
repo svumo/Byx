@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+**Updating a Server from a git checkout:** `npm ci` now builds the web console and downloads its build tools, so it needs a network connection and takes longer. During the first update across this change, a running Server's page says "not built" from `git pull` until `npm ci` finishes. Then restart as usual.
+
 ## [2.12.0] - 2026-12-28
 
 ### Added

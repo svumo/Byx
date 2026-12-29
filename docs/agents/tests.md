@@ -29,8 +29,8 @@ These rules put safety before speed:
 - A change to any code of the server (a code file under `server/`, `v2/` or `src/`) also runs every test that starts the whole server through
   `test/helpers/server.js`. That is about 70 files, so a server change runs about a quarter of the suite. A file that nothing requires by name
   (it is started by a path worked out at run time) also runs the tests that use the code next to it.
-- A change under `web/src` or `public/v2` also runs every test that reads the built console and the checks of the build. A change under
-  `web/src` runs every `*-browser.test.js` as well.
+- A change under `web/src` also runs every test that reads the built console and the checks of the build, and every
+  `*-browser.test.js`.
 - Tests that walk a whole folder and name no file in it are listed in `SCAN_TABLE` in `scripts/tests/pick.js`: the brand-font and overlay
   rules for `web/src`, the pull-request-number check for the documents, the checks on the test files themselves, the command list of the
   desktop app's Rust code, and `test/prestrip.test.js` for every `.ts` file of the engine (`src/**/*.ts`), which it loads one by one. `test/test-changed.test.js` fails when a test that lists one of those folders is neither in the table nor on its

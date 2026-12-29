@@ -21,7 +21,7 @@ concurrency:
 jobs:
   test:
     # Windows runs npm test about 3x slower than Linux, so on Windows the tests split into shards side by side
-    # (node --test-shard, passed through NODE_OPTIONS) and the other steps (typecheck, web check, cargo test) run in their
+    # (node --test-shard, passed through NODE_OPTIONS) and the other steps (typecheck, cargo test) run in their
     # own entry, shard 0, alongside them. Linux and macOS run everything in one job (shards: 1). Public repo: GitHub-hosted
     # runners cost nothing. To split an OS further, add shard entries and raise its shards count.
     # The os list is Linux, plus macOS (arm64) when this is not a pull request; the Windows entries name another os, so each adds a job of its own.
@@ -33,7 +33,7 @@ jobs:
         shard: [1]
         shards: [1]
         include:
-          - { os: windows-latest, shard: 0, shards: 4 } # typecheck, web check, cargo test
+          - { os: windows-latest, shard: 0, shards: 4 } # typecheck, cargo test
           - { os: windows-latest, shard: 1, shards: 4 }
           - { os: windows-latest, shard: 2, shards: 4 }
           - { os: windows-latest, shard: 3, shards: 4 }
@@ -55,7 +55,9 @@ jobs:
       - name: tmux (macOS)
         if: runner.os == 'macOS'
         run: command -v tmux || brew install tmux
-      - run: npm ci
+      - run: npm ci # also builds the console (postinstall)
+      # the browser tests skip when there is no build, so a missing one must fail here
+      - run: node server/build-console.js --check
       # npm test, and a few failed test files once more (docs/agents/tests.md). "--" is quoted so that PowerShell on Windows passes it on to npm.
       - run: npm run test:ci "--" --record "${{ runner.temp }}/first-try.json"
         if: matrix.shard != 0
@@ -70,10 +72,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
       - run: npm run typecheck
-        if: matrix.shards == 1 || matrix.shard == 0
-      - run: npm run web:install
-        if: matrix.shards == 1 || matrix.shard == 0
-      - run: npm run web:check
         if: matrix.shards == 1 || matrix.shard == 0
       - uses: actions/cache@v4
         if: matrix.shards == 1 || matrix.shard == 0

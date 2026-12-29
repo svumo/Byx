@@ -65,6 +65,7 @@ function makeDeps(over = {}) {
     secure: require("./secure-file"), secureOpts: undefined,
     startSupervisor: (o) => require("./supervise").supervise(o),
     prompter: null, readyMs: 20000,
+    ui: require("./build-console"),          // the console build (public/v2 from web/)
     nodePath: process.execPath, uid: typeof process.getuid === "function" ? process.getuid() : null,
     user: (() => { try { return os.userInfo().username; } catch { return env.USER || ""; } })(),
     findAgent: (name, e) => { const T = require("./terminals"); return (name === "copilot" ? T.findCopilot : name === "codex" ? T.findCodex : T.findClaude)(e); },
@@ -137,13 +138,28 @@ async function checkTailscale(d) {
   return { id: "tailscale", status: httpsOn ? "ok" : "warn", bin, state: "ok", login, dns, ip, text };
 }
 
+function checkUi(d) {
+  const state = d.ui.state({ root: d.root });
+  if (state === "ok" || (state === "no-source" && fs.existsSync(path.join(d.root, "public", "v2", "index.html")))) return { id: "ui", status: "ok", text: "Console build present and current (public/v2)" };
+  if (state === "stale") return { id: "ui", status: "warn", text: "The console build (public/v2) is out of date: run  npm ci  in this folder, then restart." };
+  return { id: "ui", status: "warn", text: "The console build (public/v2) is missing, so the page will answer 503 until you run  npm ci  in this folder." };
+}
+// A plain npm start builds the console when it is missing or out of date. A failure only warns: an older build is still served.
+function buildConsole(d) {
+  try {
+    const state = d.ui.state({ root: d.root });
+    if (state !== "missing" && state !== "stale") return;
+    if (d.ui.build({ root: d.root, env: d.env, log: d.out }) === 0) return;
+  } catch (e) { d.err("  " + String((e && e.message) || e).split("\n")[0].slice(0, 200)); }
+  d.err("  [warn] The console could not be built. Byx starts anyway, with the older console if there is one.");
+}
+
 async function runChecks(d) {
   const node = checkNode(d);
   if (node.status === "fail") return [node];                              // nothing else is worth checking on a Node that cannot run the server
   const [claude, tailscale] = await Promise.all([checkClaude(d), checkTailscale(d)]);
   const out = [node, checkModules(d), claude, checkAgent(d, "copilot"), checkAgent(d, "codex"), tailscale];
-  out.push(fs.existsSync(path.join(d.root, "public", "v2", "index.html")) ? { id: "ui", status: "ok", text: "Console build present (public/v2)" }
-    : { id: "ui", status: "warn", text: "The console build (public/v2) is missing, so the page will answer 503 until you run  npm run web:install  and  npm run web:build." });
+  out.push(checkUi(d));
   return out;
 }
 const tag = { ok: "[ok]  ", warn: "[warn]", fail: "[FAIL]" };
@@ -230,6 +246,8 @@ async function run(argv, over = {}) {
   const version = (() => { try { return require("../package.json").version; } catch { return ""; } })();
   say("Byx " + version + (args.doctor ? " - checks" : args.install ? " - install the service" : ""));
   if (args.install && serviceOs("--install-service")) return { code: 2 };
+  // before the checks print; never for --doctor or --install-service, nor under systemd / launchd (a restart must not wait for the network)
+  if (!args.doctor && !args.install && !underService(d.env) && checkNode(d).status === "ok") buildConsole(d);
   const checks = await runChecks(d);
   printChecks(d, checks);
   if (checks.some((c) => c.status === "fail")) { d.err("Fix the line marked FAIL and run this again."); return { code: 1, checks }; }

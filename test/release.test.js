@@ -239,6 +239,8 @@ test("--dry-run prints every step of every command and runs nothing", (t) => {
     "dry run done: nothing was run",
   ]) assert.ok(out.includes(want), "missing from the dry run: " + want);
   assert.ok(!/gh release (create|edit) v1\.4\.0[^\n]*--latest/.test(out), "a preview is never marked latest");
+  assert.ok(out.indexOf("npm run web:build") >= 0 && out.indexOf("npm run web:build") < out.indexOf("npm test"), "prep builds the console before it tests");
+  assert.ok(!out.includes("web:check"));
 });
 
 test("a step without --dry-run or --run, or an unknown one, does nothing", (t) => {

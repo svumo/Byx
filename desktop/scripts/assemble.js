@@ -1,5 +1,5 @@
 // Assembles what the Tauri build bundles next to the shell (run on the build host, before `tauri build`; README.md):
-//   desktop/engine-dist/   the engine: the repo's tracked runtime files, its production dependencies for THIS platform (npm ci --omit=dev),
+//   desktop/engine-dist/   the engine: the repo's tracked runtime files, the console build (public/v2, built here when needed), its production dependencies for THIS platform (npm ci --omit=dev),
 //                          no .pdb files, on macOS the native files ad-hoc signed, the pre-stripped TypeScript cache in build/ts (prestrip.js, served by ts-hook.js; spec 13.1), and
 //                          desktop-engine.json, the node flags the shell starts it with (the V8 size flags and the hook)
 //   desktop/node/          the official node binary that runs it: the one running this script, which must be Node 24
@@ -52,11 +52,20 @@ function signMacNative(dir) {
   return files.length;
 }
 
+/** The console's build into the engine: git ls-files does not list it (it is not committed). Throws when the engine would ship without one. */
+function copyConsole(from, to) {
+  const src = path.join(from, "public", "v2"), dest = path.join(to, "public", "v2");
+  if (fs.existsSync(src)) fs.cpSync(src, dest, { recursive: true });
+  let m = null; try { m = /\/v2\/(assets\/[\w.-]+\.js)/.exec(fs.readFileSync(path.join(dest, "index.html"), "utf8")); } catch { /* no page */ }
+  if (!m || !fs.existsSync(path.join(dest, m[1]))) throw new Error("engine-dist has no console: public/v2/index.html or the script it names is missing (run  node server/build-console.js --force)");
+}
+
 /** What the shell reads from engine/desktop-engine.json (desktop/src-tauri/src/engine/rules.rs node_args): the V8 size flags and the pre-strip hook's file name. */
 const engineConfig = (P) => ({ nodeArgs: [...P.SIZE_FLAGS], hook: "ts-hook.js" });
 
 function main() {
   checkNode(process.versions.node);      // first: nothing is listed, removed or installed on the wrong node
+  if (require(path.join(repo, "server", "build-console.js")).build({ root: repo }) !== 0) throw new Error("the console could not be built");
 
   const listed = spawnSync("git", ["ls-files"], { cwd: repo, encoding: "utf8" });
   if (listed.status !== 0) throw new Error("git ls-files failed: assemble from a git checkout of the repo");
@@ -67,7 +76,8 @@ function main() {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.copyFileSync(path.join(repo, f), to);
   }
-  console.log("engine files: " + files.length);
+  copyConsole(repo, out);
+  console.log("engine files: " + files.length + ", and the console build");
 
   npm(["ci", "--omit=dev", "--no-audit", "--no-fund"], out);
   let pdb = 0;
@@ -98,5 +108,5 @@ function main() {
   console.log(N.generate({ meta: JSON.parse(meta.stdout), npmRoot: out, nodeLicenseFile: process.env.BYX_NODE_LICENSE || undefined, out: path.join(desktop, "THIRD_PARTY_NOTICES.md") }));
 }
 
-module.exports = { keep, engineConfig, isMacNative, checkNode };
+module.exports = { keep, engineConfig, isMacNative, checkNode, copyConsole };
 if (require.main === module) main();

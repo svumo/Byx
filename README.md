@@ -220,6 +220,8 @@ npm ci
 npm start
 ```
 
+`npm ci` also builds the web console, so it needs a network connection.
+
 <details>
 <summary><b>First-run setup, HTTPS and running as a service</b></summary>
 <br>
