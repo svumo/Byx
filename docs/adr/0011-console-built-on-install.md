@@ -2,7 +2,7 @@
 
 `public/v2` (the build of `web/`) used to be in git, so any two web pull requests conflicted on it. It is now ignored by git, and `server/build-console.js` builds it.
 
-A stamp in `build/console.json` holds hashes of the source and of `web/package-lock.json`. It is outside `public/v2`, which the front-end version hashes. A build goes into a temporary folder first, and `index.html` is copied last, so a failed build leaves the earlier one.
+A stamp in `build/console.json` holds hashes of the source and of `web/package-lock.json`. It is outside `public/v2`, which the front-end version hashes. A build goes into a temporary folder first, and `index.html` is copied last, so a failed build leaves the earlier one. Only regular files count as source, not symlinks.
 
 Who uses the build, and how each gets it:
 

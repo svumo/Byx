@@ -80,6 +80,35 @@ test("a failed Vite, or one that writes no page, leaves the old build and stamp 
   }
 });
 
+test("a failed Vite runs once; the last line also names the build tools, unless they were installed in this run", (t) => {
+  const root = tree(t), first = runner(root, { viteFails: true }), a = build(root, first);
+  assert.equal(a.code, 1); assert.deepEqual(tools(first), ["npm", "vite"]);
+  assert.match(a.lines.at(-1), /the console build failed \(exit 1\)\. Fix the error above, then run {2}npm ci {2}again\.$/);
+  build(root, runner(root)); put(root, "web/src/main.js", "three\n");
+  const later = runner(root, { viteFails: true }), b = build(root, later);
+  assert.equal(b.code, 1); assert.deepEqual(tools(later), ["vite"], "no install for a typo in the source");
+  assert.match(b.lines.at(-1), /the console build failed \(exit 1\)\. Fix the error above, then run {2}npm ci {2}again\. If it is about the build tools, run {2}npm run web:install {2}first\.$/);
+});
+
+test("a dangling symlink in web/ (an editor's lock file) is not part of the source", (t) => {
+  const root = tree(t), r = runner(root);
+  build(root, r);
+  try { fs.symlinkSync("someone@host.1234", path.join(root, "web/src/.#main.js")); }
+  catch (e) { if (process.platform === "win32" && e.code === "EPERM") return t.skip("this Windows account may not create symlinks"); throw e; }
+  assert.equal(mod().state({ root }), "ok");
+  put(root, "web/src/main.js", "three\n");
+  assert.equal(build(root, r).code, 0); assert.equal(mod().state({ root }), "ok");
+});
+
+test("a source file that cannot be read: one clear line and exit 1, nothing runs", (t) => {
+  const root = tree(t), r = runner(root), real = fs.readFileSync;
+  build(root, r);
+  t.mock.method(fs, "readFileSync", (f, ...a) => { if (String(f).endsWith("main.js")) throw Object.assign(new Error("EACCES: permission denied, open 'main.js'"), { code: "EACCES" }); return real(f, ...a); });
+  const res = build(root, r);
+  assert.equal(res.code, 1); assert.equal(r.calls.length, 2, "nothing more ran");
+  assert.equal(res.lines.length, 1); assert.match(res.lines[0], /not built: EACCES.*main\.js.*npm ci/); assert.doesNotMatch(res.lines[0], /network/);
+});
+
 test("npm is asked for the build tools even when the outer install omits them", (t) => {
   const root = tree(t), r = runner(root);
   build(root, r, { env: { npm_config_omit: "dev", NODE_ENV: "production", BYX_TOTP: "x" } });

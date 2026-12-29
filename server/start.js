@@ -139,7 +139,9 @@ async function checkTailscale(d) {
 }
 
 function checkUi(d) {
-  const state = d.ui.state({ root: d.root });
+  let state;
+  try { state = d.ui.state({ root: d.root }); }
+  catch (e) { return { id: "ui", status: "warn", text: "The console build (public/v2) could not be checked: " + String((e && e.message) || e).split("\n")[0].slice(0, 200) }; }
   if (state === "ok" || (state === "no-source" && fs.existsSync(path.join(d.root, "public", "v2", "index.html")))) return { id: "ui", status: "ok", text: "Console build present and current (public/v2)" };
   if (state === "stale") return { id: "ui", status: "warn", text: "The console build (public/v2) is out of date: run  npm ci  in this folder, then restart." };
   return { id: "ui", status: "warn", text: "The console build (public/v2) is missing, so the page will answer 503 until you run  npm ci  in this folder." };

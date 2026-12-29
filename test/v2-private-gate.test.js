@@ -126,7 +126,7 @@ test("sweep: every screen app.js builds has a gate test that renders it in the g
   for (const m of Object.keys(SCREENS)) assert.ok(mods.includes(m), "SCREENS lists ui/" + m + ".js, which app.js no longer builds");
 });
 
-// The quoted strings of the committed build that name a private feature (TRACES). Data keys ("workflow", "workflows") and the helper's own patterns are not text.
+// The quoted strings of the local console build that name a private feature (TRACES). Data keys ("workflow", "workflows") and the helper's own patterns are not text.
 function bundleTraceStrings() {
   const js = gate.bundleSource(), out = new Set();
   const re = /"((?:[^"\\\n]|\\.){2,240})"|'((?:[^'\\\n]|\\.){2,240})'/g;

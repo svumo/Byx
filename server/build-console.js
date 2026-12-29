@@ -15,11 +15,12 @@ const webDir = (root) => path.join(root, "web");
 const outDir = (root) => path.join(root, "public", "v2");
 const stampFile = (root) => path.join(root, "build", "console.json");      // not in public/v2: the front-end's version hashes what is there
 
+/** The regular files under dir, not the symlinks: an editor's lock file (web/src/.#main.js) points at nothing. */
 function listFiles(dir, skip = [], rel = "") {
   return fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap((e) => {
     const r = rel ? rel + "/" + e.name : e.name;
     if (!rel && skip.includes(e.name)) return [];
-    return e.isDirectory() ? listFiles(dir, skip, r) : [r];
+    return e.isDirectory() ? listFiles(dir, skip, r) : e.isFile() ? [r] : [];
   }).sort();
 }
 const lf = (file) => fs.readFileSync(file).toString("latin1").replace(/\r\n/g, "\n");      // a checkout with autocrlf is the same source
@@ -72,18 +73,22 @@ function replace(from, to) {
 
 /** Builds when needed. Returns the exit code: 0, or 1 with the earlier build and its stamp left as they were. */
 function build({ root = ROOT, force = false, env = process.env, run = runTool, log = (s) => console.log(s) } = {}) {
-  const was = state({ root });
-  if (was === "no-source" || (was === "ok" && !force)) return 0;
   const web = webDir(root), childEnv = scrubEnv(env), vite = path.join(web, "node_modules", "vite", "bin", "vite.js");
   const must = (what, r) => { if (r.status !== 0) throw new Error(what + " failed (" + (r.error ? r.error.message : "exit " + r.status) + ")"); };
-  let tmp = "", hint = "Connect to the network and run  npm ci  again.";
+  let tmp = "", hint = "Fix that, then run  npm ci  again.";
   try {
+    const was = state({ root });
+    if (was === "no-source" || (was === "ok" && !force)) return 0;
+    let installed = false;
     const now = hashes(root);      // read before the build: an edit made while it runs leaves it out of date
     if (!fs.existsSync(vite) || readStamp(root).lock !== now.lock) {
       log("Byx: installing the console's build tools...");
+      hint = "Connect to the network and run  npm ci  again.";
       must("installing the build tools", run({ tool: "npm", args: ["ci", "--prefix", web, "--include=dev", "--include=optional", "--no-audit", "--no-fund"], cwd: web, env: childEnv }));
+      installed = true;
     }
-    hint = "Fix the error above, then run  npm ci  again.";      // the tools are there: no download is at fault
+    // the tools are there: no download is at fault. Tools from an earlier run can be damaged or made for another platform
+    hint = "Fix the error above, then run  npm ci  again." + (installed ? "" : " If it is about the build tools, run  npm run web:install  first.");
     fs.mkdirSync(path.join(root, "build"), { recursive: true });
     tmp = fs.mkdtempSync(path.join(root, "build", "console-"));
     log("Byx: building the console...");
@@ -111,5 +116,5 @@ function main(argv, over = {}) {
   return build({ ...over, force: argv.includes("--force") });
 }
 
-module.exports = { state, build, main };
+module.exports = { state, build, main, complete };
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
