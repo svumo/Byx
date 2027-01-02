@@ -19,6 +19,7 @@ test("the warning says who sends prompts, that the plugin is separate, and has n
 const cp = require("child_process"), os = require("os"), net = require("net");
 const { findBrowser } = require("../v2/livebrowser");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
+const { removeProfile } = require("./helpers/remove-profile");
 const { connect } = require("../v2/cdp");
 const ROOT = path.join(__dirname, ".."), CHROME = findBrowser();
 const SKIP = !CHROME ? "no Chrome or Edge here" : !fs.existsSync(path.join(ROOT, "public", "v2", "index.html")) ? "the console is not built" : false;
@@ -30,7 +31,7 @@ test("the Try it pages: the first run's card, Not now, and Settings with install
   const fake = cp.spawn(process.execPath, [path.join(ROOT, "test", "fixtures", "v2-term", "fake-server.js"), String(port)], { cwd: ROOT, env: { ...process.env, BYX_FAKE_CROSSTALK: "1", BYX_CHROME_DIR: path.join(TEST_CHROME_DIR, "crosstalk") }, stdio: ["ignore", "pipe", "ignore"] });
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "byx-ct-"));
   let browser, cdp;
-  t.after(() => { try { cdp.close(); } catch { /* gone */ } try { browser.kill(); } catch { /* gone */ } fake.kill(); try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
+  t.after(async () => { try { cdp.close(); } catch { /* gone */ } try { browser.kill(); } catch { /* gone */ } fake.kill(); await removeProfile(profile, browser); });
   await new Promise((res, rej) => { let s = ""; fake.stdout.on("data", (d) => { s += d; if (s.includes("fake Byx on")) res(); }); fake.on("exit", (c) => rej(new Error("fake server exited " + c))); });
   browser = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
   let ws = null; for (let i = 0; i < 200 && !ws; i++) { await sleep(100); try { const l = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n"); if (l[1]) ws = "ws://127.0.0.1:" + l[0].trim() + l[1].trim(); } catch { /* not yet */ } }

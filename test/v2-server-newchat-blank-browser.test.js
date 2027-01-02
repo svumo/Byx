@@ -11,6 +11,7 @@ const { WebSocketServer } = require("ws");
 const { findBrowser } = require("../v2/livebrowser");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");      // the fake server's live browser never touches the real ~/.byx/chrome-profiles (its own subfolder)
 const { selfSigned } = require("./helpers/selfsigned");
+const { removeProfile } = require("./helpers/remove-profile");
 const { connect } = require("../v2/cdp");
 const { PROTOCOL_LEVEL } = require("../src/protocol.ts");
 
@@ -87,10 +88,10 @@ test.before(async () => {
   if (!ws) throw new Error("Chrome did not start");
   cdp = await connect(ws, { timeoutMs: 30000 });
 });
-test.after(() => {
+test.after(async () => {
   try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ }
   try { standIn && standIn.closeAllConnections && standIn.closeAllConnections(); standIn && standIn.close(); } catch { /* gone */ }
-  try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ }
+  await removeProfile(profile, browser);
 });
 
 // The shell stub Byx Desktop would give the page: which Servers are linked, and a token for each (the stand-ins accept any).

@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), cp = require("child_process"), os = require("os");
 const { findBrowser } = require("../v2/livebrowser");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
+const { removeProfile } = require("./helpers/remove-profile");
 const { connect } = require("../v2/cdp");
 const net = require("net");
 const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -34,7 +35,7 @@ test.before(async () => {
   if (!ws) throw new Error("Chrome did not start");
   cdp = await connect(ws, { timeoutMs: 60000 });
 });
-test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
+test.after(async () => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } await removeProfile(profile, browser); });
 
 /** The chats have arrived: their tabs show their own titles. Before that a click is lost in the redraw, and every title is the same placeholder (seen on a loaded machine). */
 const named = async (p) => { const ok = await p.until("(() => new Set([" + ["t4", "t7", "t6"].map((id) => titleOf(id)).join(", ") + "]).size === 3 ? 1 : null)()"); assert.ok(ok, "the chats loaded"); };

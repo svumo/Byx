@@ -305,6 +305,7 @@ test("the step's source: text goes in as text, no em dash, every class it uses h
 // ---- the step in a real browser: the card on Byx Desktop's first run and the row on a Server's console, at the phone and desktop widths, light and dark
 const { findBrowser } = require("../v2/livebrowser");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
+const { removeProfile } = require("./helpers/remove-profile");
 const { connect } = require("../v2/cdp");
 const CHROME = findBrowser(), BUILT = fs.existsSync(path.join(ROOT, "public", "v2", "index.html"));
 const SKIP = !CHROME ? "no Chrome or Edge here" : !BUILT ? "the console is not built (npm run web:build)" : false;
@@ -328,9 +329,9 @@ test.before(async () => {
   cdp = await connect(ws, { timeoutMs: 30000 });
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 });
-test.after(() => {
+test.after(async () => {
   try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ }
-  try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ }
+  await removeProfile(profile, browser);
 });
 const fixture = async (q) => (await fetch(origin + "/fake/setup-step" + (q ? "?" + q : ""))).json();
 // Byx Desktop's shell as a stub the page gets before it loads (the pattern of test/v2-update-notice-browser.test.js); every tab starts with "Not now" forgotten

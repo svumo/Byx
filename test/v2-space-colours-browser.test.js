@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), cp = require("child_process"), os = require("os"), net = require("net");
 const { findBrowser } = require("../v2/livebrowser");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
+const { removeProfile } = require("./helpers/remove-profile");
 const { connect } = require("../v2/cdp");
 const { createSettings } = require("../v2/settings");
 
@@ -75,7 +76,7 @@ async function launch(flags) {
   return { browser: b, cdp: c };
 }
 
-test.after(() => { for (const x of [cdp, touch && touch.cdp]) { try { x && x.close && x.close(); } catch { /* gone */ } } for (const x of [browser, touch && touch.browser]) { try { x && x.kill(); } catch { /* gone */ } } try { fake && fake.kill(); } catch { /* gone */ } try { tmp && fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* busy */ } });
+test.after(async () => { for (const x of [cdp, touch && touch.cdp]) { try { x && x.close && x.close(); } catch { /* gone */ } } for (const x of [browser, touch && touch.browser]) { try { x && x.kill(); } catch { /* gone */ } } try { fake && fake.kill(); } catch { /* gone */ } await removeProfile(tmp, browser, touch && touch.browser); });
 
 /** A fresh tab on route at w x h, in theme ("dark" | "light"). cdp: the browser to open it in (the one with a mouse unless a test passes the touch one). */
 async function page(route, w, h, theme = "dark", cdp = mainCdp) {

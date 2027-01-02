@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), cp = require("child_process"), os = require("os"), net = require("net");
 const { findBrowser } = require("../v2/livebrowser");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
+const { removeProfile } = require("./helpers/remove-profile");
 const { connect } = require("../v2/cdp");
 
 const ROOT = path.join(__dirname, "..");
@@ -30,9 +31,9 @@ test.before(async () => {
   if (!ws) throw new Error("Chrome did not start");
   cdp = await connect(ws, { timeoutMs: 30000 });
 });
-test.after(() => {
+test.after(async () => {
   try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ }
-  try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ }
+  await removeProfile(profile, browser);
 });
 
 // The shell stub: window.__upd is what update_status answers (the test changes it); __calls counts the commands the window made.
