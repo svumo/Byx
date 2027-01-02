@@ -29,7 +29,7 @@ const SCAN_TABLE = [
   [/^web\/src\//, ["test/v2-byx-rule.test.js", "test/v2-redesign-overlays.test.js", "test/v2-redesign-css-split.test.js", "test/v2-redesign-tokens.test.js", "test/web-transport.test.js",
     "test/v2-view-split.test.js", "test/v2-theme.test.js", "test/v2-private-gate.test.js", "test/v2-topbar.test.js", "test/v2-setup-map-web.test.js"]],
   [/^(docs\/.+\.md|README\.md)$/, ["test/version-sync.test.js", "test/desktop-features.test.js"]],
-  [/^test\/.+\.(js|ts)$/, ["test/test-chrome-dir.test.js", "test/run-tests.test.js", "test/test-tiers.test.js"]],
+  [/^test\/.+\.(js|ts)$/, ["test/test-chrome-dir.test.js", "test/run-tests.test.js", "test/test-tiers.test.js", "test/remove-profile.test.js"]],
   [/^test\/parity\/.+\.js$/, ["test/parity/table.test.js"]],
   [/^src\/.+\.ts$/, ["test/prestrip.test.js"]],      // loads every .ts file of the engine
   [/^desktop\/src-tauri\/src\/.+\.rs$/, ["test/desktop-config.test.js"]],
