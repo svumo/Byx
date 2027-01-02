@@ -9,6 +9,7 @@ const fs = require("fs"), path = require("path"), cp = require("child_process"),
 const WebSocket = require("ws");
 const { findBrowser } = require("../v2/livebrowser");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
+const { removeProfile } = require("./helpers/remove-profile");
 const { connect } = require("../v2/cdp");
 
 const ROOT = path.join(__dirname, "..");
@@ -52,7 +53,7 @@ test.before(async () => {
   if (!ws) throw new Error("Chrome did not start");
   cdp = await connect(ws, { timeoutMs: 30000 });
 });
-test.after(() => { try { driver && driver.close(); } catch { /* gone */ } try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
+test.after(async () => { try { driver && driver.close(); } catch { /* gone */ } try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } await removeProfile(profile, browser); });
 
 const SW1 = '.snd-wrap .switch[aria-label="Play a sound when a chat finishes"]', SW2 = ".snd-wrap .switch[aria-label=\"Also for the chat I'm viewing\"]", TESTBTN = ".snd-wrap button.btn";
 /** Polls fn until it returns something truthy (returns it), or throws with what after ms. No fixed sleeps: a slow machine only takes longer. */

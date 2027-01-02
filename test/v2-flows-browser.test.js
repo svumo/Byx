@@ -7,6 +7,7 @@ const fs = require("fs"), path = require("path"), os = require("os"), cp = requi
 require("./helpers/chrome-dir");      // any Chrome the server starts uses the tests' folder, never the person's
 const { flowServer, KEY } = require("./helpers/flows");
 const { ID } = require("./helpers/server");
+const { removeProfile } = require("./helpers/remove-profile");
 const { findBrowser } = require("../v2/livebrowser");
 const { connect } = require("../v2/cdp");
 
@@ -35,7 +36,7 @@ async function chrome() {
   let ws = null; for (let i = 0; i < 400 && !ws; i++) { await sleep(100); try { const l = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n"); if (l[1]) ws = "ws://127.0.0.1:" + l[0].trim() + l[1].trim(); } catch { /* not yet */ } }
   if (!ws) throw new Error("Chrome did not start");
   const cdp = await connect(ws, { timeoutMs: 60000 });
-  cleanups.push(async () => { try { cdp.close(); } catch {} b.kill(); await sleep(500); try { fs.rmSync(profile, { recursive: true, force: true }); } catch {} });
+  cleanups.push(async () => { try { cdp.close(); } catch {} b.kill(); await removeProfile(profile, b); });
   return cdp;
 }
 async function page(cdp, origin, w = 1280, h = 1000) {

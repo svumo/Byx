@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), cp = require("child_process"), os = require("os"), net = require("net");
 const { findBrowser } = require("../v2/livebrowser");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");      // the fake server's live browser never touches the real ~/.byx/chrome-profiles
+const { removeProfile } = require("./helpers/remove-profile");
 const { connect } = require("../v2/cdp");
 
 const ROOT = path.join(__dirname, "..");
@@ -29,7 +30,7 @@ test.before(async () => {
   if (!ws) throw new Error("Chrome did not start");
   cdp = await connect(ws, { timeoutMs: 30000 });
 });
-test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
+test.after(async () => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } await removeProfile(profile, browser); });
 
 // what is wrong with the card on screen: a control that is off screen or covered, a clipped card, sideways overflow. And the sizes the checks below read.
 const MEASURE = `(() => {

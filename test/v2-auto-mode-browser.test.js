@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), cp = require("child_process"), os = require("os"), net = require("net");
 const { findBrowser } = require("../v2/livebrowser");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");      // the fake server's live browser never touches the real ~/.byx/chrome-profiles
+const { removeProfile } = require("./helpers/remove-profile");
 const { connect } = require("../v2/cdp");
 
 const ROOT = path.join(__dirname, "..");
@@ -29,7 +30,7 @@ test.before(async () => {
   if (!ws) throw new Error("Chrome did not start");
   cdp = await connect(ws, { timeoutMs: 30000 });
 });
-test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
+test.after(async () => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } await removeProfile(profile, browser); });
 
 const VK = { Enter: 13, ArrowDown: 40, ArrowUp: 38, Escape: 27 };
 /** A fresh tab on route at width w, every page-to-server frame kept in window.__sent. -> { ev, click, key, type, waitFor, sent, reload, goto, close } */

@@ -6,6 +6,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), cp = require("child_process"), os = require("os"), http = require("http");
 require("./helpers/chrome-dir");      // never the real ~/.byx/chrome-profiles (test-chrome-dir.test.js); this file starts its own Chrome on a temp profile
+const { removeProfile } = require("./helpers/remove-profile");
 const { findBrowser } = require("../v2/livebrowser");
 const { connect } = require("../v2/cdp");
 
@@ -50,7 +51,7 @@ test.before(async () => {
   if (!ws) throw new Error("Chrome did not start");
   cdp = await connect(ws, { timeoutMs: 30000 });
 });
-test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { server && server.close(); } catch { /* gone */ } try { profile && fs.rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
+test.after(async () => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { server && server.close(); } catch { /* gone */ } await removeProfile(profile, browser); });
 
 /** Waits until ready is true on the page; a page that is not drawn in time is an error that says what was there, never measured. */
 async function drawn(ev, ready) {
